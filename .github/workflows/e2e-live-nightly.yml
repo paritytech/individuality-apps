@@ -19,6 +19,11 @@ on:
         type: string
         required: false
         default: ""
+      telemetry:
+        description: "Send every wave's bot telemetry to Sentry (test.tag=e2e-bot). Off by default: the nightly sends none."
+        type: boolean
+        required: false
+        default: false
 
 permissions:
   actions: read
@@ -119,7 +124,7 @@ jobs:
       bots: ${{ matrix.bots }}
       roles: true
       share: "on"
-      telemetry: ${{ matrix.telemetry }}
+      telemetry: ${{ matrix.telemetry || inputs.telemetry == true }}
       boot_only: ${{ matrix.boot_only }}
       boot_profile: ${{ matrix.boot_profile }}
       app: ${{ matrix.app }}
@@ -143,7 +148,7 @@ jobs:
       bots: ${{ matrix.bots }}
       roles: true
       share: "on"
-      telemetry: ${{ matrix.telemetry }}
+      telemetry: ${{ matrix.telemetry || inputs.telemetry == true }}
       boot_only: ${{ matrix.boot_only }}
       boot_profile: ${{ matrix.boot_profile }}
       app: ${{ matrix.app }}
@@ -167,7 +172,7 @@ jobs:
       bots: ${{ matrix.bots }}
       roles: ${{ matrix.roles }}
       share: ${{ matrix.share }}
-      telemetry: ${{ matrix.telemetry }}
+      telemetry: ${{ matrix.telemetry || inputs.telemetry == true }}
       boot_only: ${{ matrix.boot_only }}
       boot_profile: ${{ matrix.boot_profile }}
       app: ${{ matrix.app }}
@@ -191,7 +196,7 @@ jobs:
       bots: ${{ matrix.bots }}
       roles: ${{ matrix.roles }}
       share: ${{ matrix.share }}
-      telemetry: ${{ matrix.telemetry }}
+      telemetry: ${{ matrix.telemetry || inputs.telemetry == true }}
       boot_only: ${{ matrix.boot_only }}
       boot_profile: ${{ matrix.boot_profile }}
       app: ${{ matrix.app }}
