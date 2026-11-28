@@ -226,11 +226,14 @@ export function sendAdaptationStep(
             mode: "awaiting-apply",
             lastGoodRung: settledGoodRung(previous, previous.requested.direction, event.result.requested),
           },
-          // F3: a pending-only accept still happened at atMs, so the recovery
-          // hold after the request parks is measured from here, not from an
-          // older apply.
-          lastAppliedAt: event.atMs,
-          parkedWindows: 0,
+          // F3: the first pending-only accept still happened at its atMs, so
+          // the recovery hold after the request parks is measured from there,
+          // not from an older apply. A mesh that re-reports pending each time
+          // its signalling stabilises must not restart the park count or push
+          // the hold back, so both carry over once the request has been
+          // accepted (rung === requested.to is set by that first accept alone).
+          lastAppliedAt: previous.value.rung === previous.requested.to ? previous.lastAppliedAt : event.atMs,
+          parkedWindows: previous.parkedWindows,
         },
         commands: [],
       }

@@ -6,6 +6,7 @@ import {
   createSendAdaptationState,
   sendAdaptationStep,
   SendAdaptationController,
+  type SendAdaptationEvent,
 } from "./send-adaptation"
 import type { SendWindowSummary, VideoRungApplyResult, VideoRungSenderResult } from "./send-adaptation-classifier"
 
@@ -75,6 +76,29 @@ describe("send adaptation mutation guards", () => {
     const blocked = sendAdaptationStep(state, { kind: "observe", summary: summary(70_000, { pressure: "healthy" }) })
     expect(blocked.state.value.rung).toBe(2)
     expect(blocked.commands).toEqual([])
+  })
+
+  it("a repeated pending accept keeps the park count and anchors the hold at the first one", () => {
+    let state = createSendAdaptationState({ nowMs: 0 })
+    const step = (event: SendAdaptationEvent): void => {
+      state = sendAdaptationStep(state, event).state
+    }
+    const pending = result(4, [sender("pending")])
+    step({ kind: "observe", summary: summary(3_000, { availableKbps: 60 }) })
+    step({ kind: "accepted", result: pending, atMs: 3_000 })
+    expect(state.parkedWindows).toBe(0)
+    expect(state.lastAppliedAt).toBe(3_000)
+    step({ kind: "observe", summary: summary(6_000, { pressure: "healthy" }) })
+    step({ kind: "observe", summary: summary(9_000, { pressure: "healthy" }) })
+    // a renegotiating mesh answers pending again: the count carries over and the anchor stays
+    step({ kind: "accepted", result: pending, atMs: 10_500 })
+    expect(state.parkedWindows).toBe(2)
+    expect(state.lastAppliedAt).toBe(3_000)
+    step({ kind: "observe", summary: summary(12_000, { pressure: "healthy" }) })
+    step({ kind: "observe", summary: summary(15_000, { pressure: "healthy" }) })
+    expect(state.value).toMatchObject({ rung: 4, mode: "down-hold" })
+    expect(state.parkedWindows).toBe(0)
+    expect(state.lastAppliedAt).toBe(15_000)
   })
 
   it("backs repeated failed probes from 12 to 24 to 48 to 60 seconds", () => {
