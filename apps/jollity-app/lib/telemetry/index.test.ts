@@ -115,6 +115,27 @@ describe("the player and the game", () => {
     })
   })
 
+  it("marks a previous-session log from an older record as unknown, with no device model or environment (apps#29)", async () => {
+    const sink = recordingTransport()
+    startTelemetryWith(testConfig({ makeTransport: sink.factory }))
+    previousSessionEnd({
+      classification: "crash-or-kill-foreground",
+      pagehideSeen: false,
+      freezeSeen: false,
+      visibilityChanges: 0,
+      lastVisibility: "visible",
+      inGame: true,
+      openJourneys: [],
+      openJourneySteps: [],
+    })
+    await Sentry.flush(1000)
+    const [record] = logRecords(sink)
+    const values = attributeValues(record)
+    expect(values).toMatchObject({ "previous.host_relaunched": "unknown", "previous.device.class": "unknown" })
+    expect(values).not.toHaveProperty("previous.device.model")
+    expect(values).not.toHaveProperty("previous.environment")
+  })
+
   it("sends one previous-session log and counter with flattened typed diagnostics and no Error (#232)", async () => {
     const sink = recordingTransport()
     startTelemetryWith(testConfig({ makeTransport: sink.factory }))
@@ -134,6 +155,10 @@ describe("the player and the game", () => {
       inGame: true,
       openJourneys: ["join", "game"],
       openJourneySteps: ["join:mesh.open", "game:game.round"],
+      hostRelaunched: "true",
+      deviceClass: "emulator",
+      deviceModel: "sdk_gphone64_x86_64",
+      environment: "dim2.paseo",
       gameState: {
         gameIndex: 248,
         phase: "draw",
@@ -187,6 +212,10 @@ describe("the player and the game", () => {
       "previous.session.visibility_changes": 2,
       "failure.open_journeys": "join,game",
       "failure.open_journey_steps": "join:mesh.open,game:game.round",
+      "previous.host_relaunched": "true",
+      "previous.device.class": "emulator",
+      "previous.device.model": "sdk_gphone64_x86_64",
+      "previous.environment": "dim2.paseo",
     })
     expect(metricItems(sink)).toContainEqual(expect.objectContaining({
       name: "app.previous_end",

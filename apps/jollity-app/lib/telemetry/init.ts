@@ -34,7 +34,7 @@ import { APP_VERSION, LOG_PRODUCT } from "../debug/flag"
 import { scrubMnemonic } from "../debug/scrub"
 import { SESSION_ID } from "../debug/session-id"
 import { hostPortParked } from "../host/container"
-import { collectDevice, connectionSnapshot, connectionTags, deviceContext, deviceTags, normaliseGpu, readGpu, watchConnection } from "./device"
+import { collectDevice, connectionSnapshot, connectionTags, deviceContext, deviceTags, normaliseGpu, readGpu, setDeviceGpu, setDeviceIdentity, watchConnection } from "./device"
 import { detectHostKind, environmentFor, ingestHost, pageOrigin, pickDsn, type HostKind } from "./environment"
 import { installBreadcrumbSink } from "./breadcrumbs"
 import { interruptOpenJourneys, resetJourneysForTests } from "./journeys"
@@ -732,6 +732,7 @@ export function startTelemetryWith(config: TelemetryConfig): boolean {
       if (startedIn !== generation) return
       safe(() => {
         setScopeTags(deviceTags(profile))
+        setDeviceIdentity(profile)
         Sentry.setContext("device_profile", { ...profile })
         Sentry.setContext("device", deviceContext(profile))
       })
@@ -755,6 +756,7 @@ export function startTelemetryWith(config: TelemetryConfig): boolean {
     const renderer = readGpu()
     const family = normaliseGpu(renderer)
     if (!family) return
+    setDeviceGpu(family)
     safe(() => {
       setScopeTags({ "device.gpu": family })
       Sentry.setContext("device_gpu", { renderer, family })
