@@ -7,11 +7,8 @@
  * The one-time permission gate — prompts EVERYTHING the game needs (the
  * dim2/jollity set, see lib/permissions.ts), one modal at a time, and goes
  * to the home screen once every check passes. A denial keeps you here with
- * the failed rows marked and one line saying what fixes it, with no button.
- *
- * A retry would do nothing. The host keeps the answer to its own
- * prompt for the product, and iOS keeps its own answer for the Polkadot app,
- * so after a refusal every ask answers no without a prompt.
+ * the failed rows marked and one line saying what fixes it, with no button:
+ * the host remembers a refusal, so re-asking would answer no without a prompt.
  * The pass re-runs by itself on a camera grant change and when the app comes
  * back to the front, quietly: the rows and the line stay as they are until an
  * answer changes. "Open Settings" waits on a host capability to open the
@@ -37,6 +34,7 @@ import {
 import { runAlone, runPermissionPass } from "@/lib/permission-pass"
 import { CAMERA_PERMISSION_COPY, guidanceFor } from "@/lib/permission-copy"
 import { watchPageHidden } from "@/lib/page-lifecycle"
+import { inPolkadotApp } from "@/lib/host/container"
 import { lastIceOutcome } from "@/lib/webrtc/ice"
 
 type Phase = "intro" | "requesting" | "failed" | "blocked"
@@ -97,6 +95,11 @@ export default function PermissionsPage() {
       RowState
     >,
   )
+  // whether the page runs in the Polkadot app itself, for the failure line:
+  // truapi counts any iframe (dot.li embeds the product in one) as a
+  // container, but only the app's own webview carries the bridge marks, and
+  // only there is "update the app" the right advice
+  const [inApp] = useState(inPolkadotApp)
 
   const setItem = (id: PermissionId, state: RowState) =>
     setStates((current) => ({ ...current, [id]: state }))
@@ -137,6 +140,7 @@ export default function PermissionsPage() {
   })
 
   const view = { visible, phase, states }
+  const stuck = phase === "blocked" || phase === "failed"
 
   // fully granted users never see this screen — straight back to the app
   useEffect(() => {
@@ -155,7 +159,6 @@ export default function PermissionsPage() {
   // back to the front, where the player went to Settings or closed the app
   // holding the camera. iOS kills the app on a camera toggle, and the gate
   // then runs from the start.
-  const stuck = phase === "blocked" || phase === "failed"
   useEffect(() => {
     if (!stuck) return
     let cancelled = false
@@ -232,13 +235,11 @@ export default function PermissionsPage() {
           role="status"
           className={
             "max-w-sm text-center text-xs font-medium " +
-            (view.phase === "failed" || view.phase === "blocked"
-              ? "text-destructive"
-              : "text-muted-foreground/60")
+            (stuck ? "text-destructive" : "text-muted-foreground/60")
           }
         >
-          {view.phase === "failed" || view.phase === "blocked"
-            ? guidanceFor(view.states)
+          {stuck
+            ? guidanceFor(view.states, inApp)
             : view.phase === "requesting"
               ? "First-time statement-store setup may take a few minutes. Keep the Polkadot app open."
               : "You can change this later in your device settings."}
