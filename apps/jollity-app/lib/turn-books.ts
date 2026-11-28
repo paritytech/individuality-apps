@@ -350,6 +350,13 @@ export function tickBooks(
     for (const id of players) sealed[id] ??= "notperson"
     b.turnVotes = { ...current, [turn]: sealed }
   }
+  // A genuine late joiner's entry is the first turn it opened, or, before it
+  // opened one, the turn after the last the cold reconcile skipped. A chain
+  // clock that steps back below it re-lives a turn that ended before the page
+  // existed: that turn opens nothing (no floor, no ban rejects) and is not
+  // kept as prevTurn, or the forward tick would file defaults for it (#98).
+  const belowLateEntry = (turn: number): boolean =>
+    b.coldReconciled && !b.presentBeforeFirstTurn && turn < (b.pageFirstOpenedTurn ?? b.lastSealedTurn + 1)
   // a turn opened → every banned member who is votable in it is rejected
   // again, with no second tap. The ban outlives the turn that cast it. The
   // pending video evidence binds to this turn first (#426): an observation
@@ -360,6 +367,7 @@ export function tickBooks(
     roundTurn: number,
     observed = false,
   ): Partial<Record<PlayerId, Vote>> => {
+    if (belowLateEntry(turn)) return {}
     if (observed) {
       b.firstOpenedTurn = b.firstOpenedTurn ?? turn
       b.pageFirstOpenedTurn = b.pageFirstOpenedTurn ?? turn
@@ -530,8 +538,10 @@ export function tickBooks(
       // lib/clock-sync.ts), it revisits an older turn; it does not complete
       // the newer turn we just left. Sealing only on forward progress keeps
       // both turns' original evidence intact (#390).
-      openTurn(turn, snap.round, snap.hostPosition, true)
-      b.prevTurn = turn
+      if (!belowLateEntry(turn)) {
+        openTurn(turn, snap.round, snap.hostPosition, true)
+        b.prevTurn = turn
+      }
     } else {
       if (completed > b.prevTurn) sealThrough(completed)
       b.prevTurn = -1
