@@ -9,7 +9,7 @@
  * per-connection, per-peer and per-round budgets, and is the mesh's only
  * recovery decision path.
  */
-import { backoffMs, RETURN_GAP_MS, SUPERVISOR_TIMING } from "../webrtc/supervisor-timing"
+import { nextAttemptWaitMs, RETURN_GAP_MS, SUPERVISOR_TIMING } from "../webrtc/supervisor-timing"
 
 /** The one link axis: where this peer's connection is, moved
  *  only by the browser's facts, a replace, the yield and the close. A
@@ -52,7 +52,8 @@ export interface PeerDeadlines {
   strandedBy: number | null
   /** upAt + connectedWithoutChannelMs: a link up with no channel is rebuilt at it */
   channelBy: number | null
-  /** lastAttemptAt + backoffMs(failCount): the next attempt may come at it */
+  /** lastAttemptAt + backoffMs(failCount): the next attempt may come at it; after
+   *  the one ICE restart of a still-disconnected link, at the next sweep (#48) */
   nextAttemptAt: number | null
   /** max(firstHeardAt, connectingSince) + initialTimeoutMs: this connection
    *  must reach connected by it */
@@ -297,6 +298,13 @@ export type SupervisorDecision = {
   | { act: "rebuild"; cause: "failed" | "soft-disconnect" | "connect-by-deadline" | "gathering-stalled" }
 )
 
+/** #48: the last attempt was an ICE restart on this very connection, which
+ *  has not come back since. A rebuild replaces the connection and clears
+ *  disconnectedAt, so a link still disconnected whose last attempt is at or
+ *  after its disconnect was restarted, not rebuilt. */
+const restartedStillDown = (state: Pick<PeerActorState, "disconnectedAt" | "lastAttemptAt">): boolean =>
+  state.disconnectedAt !== null && state.lastAttemptAt !== null && state.lastAttemptAt >= state.disconnectedAt
+
 /** The deadlines of a state, from its times and failures. */
 export function armDeadlines(state: Pick<PeerActorState, "disconnectedAt" | "downAt" | "lastSignalAt" | "offerSentAt" | "yieldedAt" | "upAt" | "lastAttemptAt" | "firstHeardAt" | "connectingSince" | "lastRecvDescAt"> & Partial<Pick<PeerActorState, "link" | "localDescribedAt" | "remoteDescribedAt" | "gatherHiddenMs">> & { budgets: Pick<PeerBudgets, "failCount"> & Partial<Pick<PeerBudgets, "gatherStallRebuilds">> }): PeerDeadlines {
   const t = SUPERVISOR_TIMING
@@ -309,7 +317,7 @@ export function armDeadlines(state: Pick<PeerActorState, "disconnectedAt" | "dow
     unansweredBy: after(state.offerSentAt, t.answerWaitMs),
     strandedBy: after(state.yieldedAt, t.answerWaitMs),
     channelBy: after(state.upAt, t.connectedWithoutChannelMs),
-    nextAttemptAt: after(state.lastAttemptAt, backoffMs(state.budgets.failCount)),
+    nextAttemptAt: after(state.lastAttemptAt, nextAttemptWaitMs(state.budgets.failCount, restartedStillDown(state))),
     connectBy: state.firstHeardAt === null || state.connectingSince === null
       ? null
       : Math.max(state.firstHeardAt, state.connectingSince) + t.initialTimeoutMs,

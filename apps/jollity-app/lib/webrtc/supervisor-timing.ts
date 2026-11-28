@@ -18,6 +18,13 @@ export const SUPERVISE_MS = 3000
  *  the peer actor's peer-heard transition. */
 export const RETURN_GAP_MS = 20_000
 
+/** #48: an ICE restart that has not brought the link back is followed by a
+ *  rebuild at the next sweep, not after backoffMs(1) (6 s). A sweep lands
+ *  every SUPERVISE_MS, so the deadline sits this far short of one: a timer
+ *  that fires a little early (a sweep at +2998 ms) must still find it due,
+ *  not wait a second sweep (+6 s). */
+export const RESTART_REBUILD_MARGIN_MS = 500
+
 export const SUPERVISOR_TIMING = {
   /** a link that was up and stayed down longer than this: the peer is away */
   awayAfterMs: 8000,
@@ -45,6 +52,9 @@ export const SUPERVISOR_TIMING = {
   backoffMaxMs: 20000,
   /** soft ICE restarts before falling back to a full rebuild */
   restartTries: 1,
+  /** after an ICE restart that did not connect, the rebuild is due this long
+   *  after it (the next sweep) instead of after the backoff */
+  restartRebuildAfterMs: SUPERVISE_MS - RESTART_REBUILD_MARGIN_MS,
   /** #1951: this long after both descriptions are in (page-hidden time not
    *  counted), a connection made with TURN that still holds no srflx and no
    *  relay candidate and whose gathering has not completed has stalled. Mesh
@@ -57,3 +67,9 @@ export const SUPERVISOR_TIMING = {
  *  each failure, at most the max. */
 export const backoffMs = (failCount: number): number =>
   Math.min(SUPERVISOR_TIMING.backoffBaseMs * 2 ** failCount, SUPERVISOR_TIMING.backoffMaxMs)
+
+/** How long after the last attempt the next may come. After the supervisor's
+ *  one ICE restart on a connection that is still down, a rebuild is due at
+ *  the next sweep (#48); every other attempt waits the backoff. */
+export const nextAttemptWaitMs = (failCount: number, restartedIce: boolean): number =>
+  restartedIce && failCount === SUPERVISOR_TIMING.restartTries ? SUPERVISOR_TIMING.restartRebuildAfterMs : backoffMs(failCount)
