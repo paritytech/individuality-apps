@@ -181,6 +181,42 @@ describe("the chunk store", () => {
     expect((await createChunkStore<Row>(kv).read())?.entries.map((entry) => entry.ts)).toEqual([50, 51])
   })
 
+  describe("a store that was never loaded", () => {
+    async function seeded() {
+      const fake = fakeKV()
+      const first = createChunkStore<Row>(fake.kv)
+      await first.load()
+      for (let i = 1; i <= 3; i++) await first.append([{ ts: i, size: 100 }])
+      fake.writes.length = 0
+      return { ...fake, fresh: createChunkStore<Row>(fake.kv) }
+    }
+
+    it("clear writes nothing and stays not ready", async () => {
+      const { fresh, writes } = await seeded()
+      await fresh.clear()
+      expect(writes).toEqual([])
+      expect(fresh.ready).toBe(false)
+    })
+
+    it("advanceOldest writes nothing, answers false and stays not ready", async () => {
+      const { fresh, writes } = await seeded()
+      expect(await fresh.advanceOldest(3)).toBe(false)
+      expect(writes).toEqual([])
+      expect(fresh.ready).toBe(false)
+    })
+  })
+
+  it("advanceOldest answers false when its index write failed, and the index is unchanged", async () => {
+    const { kv, faults, values } = fakeKV()
+    const store = createChunkStore<Row>(kv)
+    await store.load()
+    for (let i = 1; i <= 3; i++) await store.append([{ ts: i, size: 100 }])
+    faults.failWrites = true
+    expect(await store.advanceOldest(3)).toBe(false)
+    faults.failWrites = false
+    expect(JSON.parse(values.get("jollity.debug-log.index")!).oldest).toBe(0)
+  })
+
   describe("advanceOldest", () => {
     it("drops whole chunks older than the cut with a single index write", async () => {
       const { kv, writes } = fakeKV()

@@ -83,7 +83,8 @@ export interface ChunkStore<E extends ChunkEntry> {
   /** The stored entries with `since <= ts < until`, oldest first; null when the
    *  index could not be read. */
   read(since?: number, until?: number): Promise<ChunkReadResult<E> | null>
-  /** Forgets every entry (the index is emptied; chunks are overwritten in time). */
+  /** Forgets every entry (the index is emptied; chunks are overwritten in time).
+   *  Does nothing before a successful `load`. */
   clear(): Promise<void>
   /** Advances the index's `oldest` past every whole chunk whose last entry is
    *  older than `before`, with ONE index write and no chunk rewrite: the dropped
@@ -95,7 +96,8 @@ export interface ChunkStore<E extends ChunkEntry> {
    *  The scan runs outside the write chain so it never holds back an append;
    *  only the index write rides the chain, landing after every append that
    *  started before it and clamping against the then-current index, so a late
-   *  answer can never rewind it. Never rejects. */
+   *  answer can never rewind it. Answers true only when the index write landed;
+   *  false for a refused, vetoed, unloaded or failed write. Never rejects. */
   advanceOldest(before: number, commit?: () => boolean): Promise<boolean>
 }
 
@@ -166,15 +168,20 @@ export function createChunkStore<E extends ChunkEntry>(
   }
 
   /** one index write on the chain, clamped against the then-current index so
-   *  it can never rewind `oldest` or `next` */
-  function writeIndexOnChain(oldestCandidate: number): Promise<void> {
-    return onChain(async () => {
-      const fresh = await currentIndex()
+   *  it can never rewind `oldest` or `next`. Writes only a LOADED store (the
+   *  module's rule: nothing is written until `load` succeeds). Answers whether
+   *  the write landed: false when the store is not loaded or the write failed. */
+  async function writeIndexOnChain(oldestCandidate: number): Promise<boolean> {
+    let landed = false
+    await onChain(async () => {
+      const fresh = index
       if (!fresh) return
       const written: Index = { next: fresh.next, oldest: clampOldest(fresh.next, Math.max(oldestCandidate, fresh.oldest)) }
       await kv.write(indexKey(prefix), JSON.stringify(written))
       index = written
+      landed = true
     })
+    return landed
   }
 
   async function load(): Promise<boolean> {
@@ -237,7 +244,8 @@ export function createChunkStore<E extends ChunkEntry>(
     },
     clear() {
       return onChain(async () => {
-        const current = await currentIndex()
+        // a store that was never loaded writes nothing (see the module header)
+        const current = index
         if (!current) return
         const emptied: Index = { next: current.next, oldest: current.next }
         await kv.write(indexKey(prefix), JSON.stringify(emptied))
@@ -269,9 +277,7 @@ export function createChunkStore<E extends ChunkEntry>(
       }
       const target = await scan().catch(() => null)
       if (target === null || (commit && !commit())) return false
-      // an index-write failure is swallowed here, so `true` means "attempted"
-      await writeIndexOnChain(target)
-      return true
+      return writeIndexOnChain(target)
     },
   }
 }
