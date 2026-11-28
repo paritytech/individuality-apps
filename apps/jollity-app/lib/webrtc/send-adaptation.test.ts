@@ -133,6 +133,36 @@ describe("SendAdaptationController", () => {
     expect(c.observe(summary(30_000, { pressure: "healthy" }))).toBeNull()
   })
 
+  it("a repeated pending result on a renegotiating mesh does not restart the park count", () => {
+    const c = new SendAdaptationController()
+    const down = c.observe(summary(3_000, { availableKbps: 60 }))!
+    expect(down).toMatchObject({ from: 0, to: 4, direction: "down" })
+    c.accepted(applied(down.to, "pending"), 3_000)
+    for (const at of [6_000, 9_000, 12_000]) expect(c.observe(summary(at, { pressure: "healthy" }))).toBeNull()
+    expect(c.state()).toMatchObject({ rung: 4, mode: "awaiting-apply" })
+    // the renegotiated mesh answers pending again when its signalling stabilises
+    c.accepted(applied(down.to, "pending"), 13_500)
+    expect(c.state()).toMatchObject({ rung: 4, mode: "awaiting-apply" })
+    // the fourth window still parks the request instead of the pending result restarting the count
+    expect(c.observe(summary(15_000, { pressure: "healthy" }))).toBeNull()
+    expect(c.state()).toMatchObject({ rung: 4, mode: "down-hold" })
+  })
+
+  it("measures the recovery hold from the first pending accept, not a later one on a renegotiating mesh", () => {
+    const c = new SendAdaptationController({ nowMs: 0 })
+    c.observe(summary(3_000, { pressure: "bandwidth", availableKbps: 200 }))
+    c.accepted(applied(2), 3_000)
+    const down = c.observe(summary(6_000, { pressure: "bandwidth", availableKbps: 60, severe: true }))!
+    expect(down).toMatchObject({ from: 2, to: 4 })
+    c.accepted(applied(4, "pending"), 60_000)
+    c.accepted(applied(4, "pending"), 72_000)
+    c.rejected(applied(4, "refused"), 72_000)
+    expect(c.state()).toMatchObject({ rung: 2, mode: "steady" })
+    for (const at of [61_000, 62_000, 63_000, 64_000]) expect(c.observe(summary(at, { pressure: "healthy" }))).toBeNull()
+    // the hold is measured from the pending accept at 60_000, so the probe fires at 75_000
+    expect(c.observe(summary(75_000, { pressure: "healthy" }))).toMatchObject({ from: 2, to: 1, direction: "up", probe: "start" })
+  })
+
   it("restores the last good rung when a pending down move is rejected before a failed probe", () => {
     const c = new SendAdaptationController()
     c.observe(summary(3_000, { pressure: "bandwidth", availableKbps: 200 }))

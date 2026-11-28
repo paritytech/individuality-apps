@@ -27,7 +27,9 @@ import { defineTransitionTable, type MachineDefinition, type NamedInvariant, typ
  * S5 one request is pending at a time; stale/duplicate acknowledgements do
  *    nothing, partial maxBitrate application counts, and refusal rolls back;
  * S6 pending/missing-only application parks the request, but four eligible
- *    windows settle that rung so the ladder cannot freeze;
+ *    windows settle that rung so the ladder cannot freeze; a repeated pending
+ *    result on a renegotiating mesh carries the park count over instead of
+ *    restarting it;
  * S7 regroup clears all accumulated credit without counting as probe failure;
  *    an unanswered down request stays pending across it (it still parks after
  *    four windows), an unanswered up probe rolls back to the last good rung;
@@ -49,7 +51,9 @@ type StateKey =
   | "awaiting-pending-down"
   | "awaiting-pending-up"
   | "awaiting-parked-down"
+  | "awaiting-parked-accepted-down"
   | "awaiting-parked-up"
+  | "awaiting-parked-accepted-up"
   | "down-hold-quiet"
   | "down-hold-credited"
   | "probing"
@@ -137,7 +141,8 @@ function modelAction(before: ModelState, action: Action): { state: ModelState; o
           ...before,
           tier: before.request!.to,
           goodTier: settledGoodTier(before, before.request!.direction, before.request!.to),
-          parkedWindows: 0,
+          // S6: the park count carries over a repeated pending result; the
+          // count resets only when the request itself opens.
         },
         output: [],
       }
@@ -271,10 +276,12 @@ const stateKey = (state: ModelState): StateKey => {
     return state.healthy > 0 || state.pressure > 0 ? "steady-credited" : "steady-quiet"
   }
   if (state.stage === "awaiting") {
-    if (state.parkedWindows > 0)
+    const pendingAccepted = state.request !== undefined && state.tier === state.request.to
+    if (state.parkedWindows > 0) {
+      if (pendingAccepted) return state.request!.direction === "down" ? "awaiting-parked-accepted-down" : "awaiting-parked-accepted-up"
       return state.request?.direction === "down" ? "awaiting-parked-down" : "awaiting-parked-up"
-    if (state.tier === state.request?.to)
-      return state.request?.direction === "down" ? "awaiting-pending-down" : "awaiting-pending-up"
+    }
+    if (pendingAccepted) return state.request!.direction === "down" ? "awaiting-pending-down" : "awaiting-pending-up"
     return state.request?.direction === "down" ? "awaiting-down" : "awaiting-up"
   }
   if (state.stage === "down-hold")
@@ -354,10 +361,10 @@ while (queue.length > 0) {
 
 /** Contract outcomes transcribed from S1-S8 above. The model discovers
  * witnesses for these cells, but never writes or changes the table. */
-const awaitingRow = (regroup: "transition" | "no-op"): TransitionTable<StateKey, EventKey>[StateKey] => ({
+const awaitingRow = (regroup: "transition" | "no-op", acceptPending: "transition" | "no-op"): TransitionTable<StateKey, EventKey>[StateKey] => ({
   hidden: "no-op", senderless: "no-op", unknown: "transition", healthy: "transition",
   "pressure-known": "transition", "pressure-unknown": "transition", "pressure-severe": "transition",
-  "accept-held": "transition", "accept-pending": "transition", "accept-refused": "transition", reject: "transition",
+  "accept-held": "transition", "accept-pending": acceptPending, "accept-refused": "transition", reject: "transition",
   "stale-accept": "no-op", "stale-reject": "no-op", regroup,
 })
 export const sendAdaptationTransitionTable = defineTransitionTable<StateKey, EventKey>()({
@@ -379,12 +386,14 @@ export const sendAdaptationTransitionTable = defineTransitionTable<StateKey, Eve
     "accept-held": "no-op", "accept-pending": "no-op", "accept-refused": "no-op", reject: "no-op",
     "stale-accept": "no-op", "stale-reject": "no-op", regroup: "transition",
   },
-  "awaiting-down": awaitingRow("no-op"),
-  "awaiting-up": awaitingRow("transition"),
-  "awaiting-pending-down": awaitingRow("no-op"),
-  "awaiting-pending-up": awaitingRow("transition"),
-  "awaiting-parked-down": awaitingRow("no-op"),
-  "awaiting-parked-up": awaitingRow("transition"),
+  "awaiting-down": awaitingRow("no-op", "transition"),
+  "awaiting-up": awaitingRow("transition", "transition"),
+  "awaiting-pending-down": awaitingRow("no-op", "no-op"),
+  "awaiting-pending-up": awaitingRow("transition", "no-op"),
+  "awaiting-parked-down": awaitingRow("no-op", "transition"),
+  "awaiting-parked-accepted-down": awaitingRow("no-op", "no-op"),
+  "awaiting-parked-up": awaitingRow("transition", "transition"),
+  "awaiting-parked-accepted-up": awaitingRow("transition", "no-op"),
   "down-hold-quiet": {
     hidden: "no-op", senderless: "no-op", unknown: "no-op", healthy: "transition",
     "pressure-known": "transition", "pressure-unknown": "transition", "pressure-severe": "transition",
@@ -414,6 +423,7 @@ export const sendAdaptationRegressions: NamedSequence<SendAdaptationTestEvent, S
   { name: "two healthy probe windows commit recovery", events: compile(["pressure-known", "accept-held", "healthy", "healthy", "healthy", "healthy", "accept-held", "healthy", "healthy"]) },
   { name: "probe pressure restores last good and backs off", events: compile(["pressure-known", "accept-held", "healthy", "healthy", "healthy", "healthy", "accept-held", "pressure-known", "accept-held"]) },
   { name: "pending request settles after four windows", events: compile(["pressure-known", "accept-pending", "unknown", "unknown", "unknown", "unknown"]) },
+  { name: "a repeated pending result does not restart the park count", events: compile(["pressure-known", "accept-pending", "unknown", "accept-pending", "unknown", "accept-pending", "unknown", "unknown"]) },
   { name: "regroup clears probe credit without backoff", events: compile(["pressure-known", "accept-held", "healthy", "healthy", "healthy", "healthy", "accept-held", "healthy", "regroup"]) },
   { name: "pending down move survives regroup and failed recovery probe", events: compile(["pressure-known", "accept-pending", "regroup", "healthy", "healthy", "healthy", "healthy", "accept-held", "pressure-known"]) },
   { name: "unanswered down request keeps awaiting across regroup and settles the late accept", events: compile(["pressure-known", "regroup", "accept-held"]) },
