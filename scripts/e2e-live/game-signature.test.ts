@@ -5,7 +5,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, describe, expect, it } from "vitest"
-import { compareExitCode, compareRuns, main, NotComparable, parseArgs, readRun, renderComparison, renderSignature, signBot, type BotSignature, type DevLog, type RunSignature } from "./game-signature.mts"
+import { compareExitCode, compareRuns, isOutcomeRow, main, NotComparable, parseArgs, readRun, renderComparison, renderSignature, signBot, type BotSignature, type DevLog, type RunSignature } from "./game-signature.mts"
 
 // Every fixture is an excerpt of a REAL record from the six-bot wave specialist-03: game 1357
 // (a live run) and game 1431 (a live run). Bot 1 is game259-dropped-lane-rebuild (the
@@ -321,6 +321,35 @@ describe("render", () => {
     const text = renderComparison(run, broken, c)
     expect(text).toContain("OUTCOMES: BLOCKS (1 blocking")
     expect(text.indexOf("## Outcome metrics")).toBeLessThan(text.indexOf("## Timing"))
+  })
+
+  it("keeps a hard failure (a link that never connects, shows video or recovers) in the verdict", () => {
+    for (const change of [
+      (l: BotSignature["links"][number]) => { l.connectMs = Infinity },
+      (l: BotSignature["links"][number]) => { l.firstVideoMs = Infinity },
+      (l: BotSignature["links"][number]) => { l.recoveries = [Infinity] },
+    ]) {
+      const bot = run.bots[0]!
+      const never = structuredClone(run)
+      change(never.bots[0]!.links.find((l) => l.recoveries.length > 0) ?? never.bots[0]!.links[0]!)
+      const c = compareRuns(run, never)
+      expect(c.outcomeBlocking.length, String(bot.persona)).toBeGreaterThan(0)
+      expect(compareExitCode(c)).toBe(1)
+      expect(renderComparison(run, never, c)).toContain("OUTCOMES: BLOCKS")
+    }
+  })
+
+  it("keeps connectedBeforeTurn0 in the verdict", () => {
+    const late = structuredClone(run)
+    late.bots[0]!.links[0]!.connectedBeforeTurn0 = false
+    const c = compareRuns(run, late)
+    expect(c.outcomeBlocking.map((r) => r.metric)).toContain("connectedBeforeTurn0")
+    expect(compareExitCode(c)).toBe(1)
+  })
+
+  it("fails closed: a metric nobody classified is an outcome", () => {
+    expect(isOutcomeRow({ metric: "somethingNew", key: "k", a: true, b: false, delta: null, verdict: "beyond-floor" })).toBe(true)
+    expect(isOutcomeRow({ metric: "connect", key: "k", a: 1, b: 9000, delta: 8999, verdict: "beyond-floor" })).toBe(false)
   })
 
   it("exits 0 for a timing-only difference and 1 for a lost outcome", () => {

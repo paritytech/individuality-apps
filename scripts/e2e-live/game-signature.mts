@@ -18,11 +18,13 @@
 // reader walks the log in the order it was recorded. Read-only: no network, no chain.
 //
 // THE PASS RULE IS OUTCOME-BASED, AND ONLY THE STABLE OUTCOMES DECIDE IT: the game
-// completed, the votes filed, the rounds with video, the turns with decoded video
-// (OUTCOME_METRICS). A regression there, or a hard failure, blocks and sets the exit
-// code. An improvement is a WIN. Timing (connect, first video, recovery, away, the heal
-// budget) swings past its floor between same-build games, so it is printed under a
-// "diagnostic: investigate if repeated" heading, never in the verdict. The decision
+// completed, the votes filed, every link there and connected before turn 0, the rounds
+// with video, the turns with decoded video. A regression there, or a hard failure (a
+// link that never connects, shows video or recovers), blocks and sets the exit code. An
+// improvement is a WIN. Timing (TIMING_METRICS: connect, first video, recovery, away, the
+// heal budget) swings past its floor between same-build games, so it is printed under a
+// "diagnostic: investigate if repeated" heading, never in the verdict. Every metric not
+// listed as timing is an outcome (the classification fails closed). The decision
 // sequence (which heal the mesh chose) is DIAGNOSTIC too: it explains a difference and
 // never decides one.
 //
@@ -507,10 +509,19 @@ export interface DecisionDiff {
   b: string[]
 }
 
-/** The metrics that are stable across games of the same build: what a player or the harness would notice.
- *  Only these decide the verdict. Every other metric is a timing figure, which swings past its floor between
- *  same-build games, so it is reported as a diagnostic to investigate if it repeats. */
-export const OUTCOME_METRICS: ReadonlySet<string> = new Set(["complete", "coverage", "videoRounds", "vote", "present"])
+/** The timing figures: they swing past their floor between games of the same build, so a difference is
+ *  reported as a diagnostic to investigate if it repeats and never decides the verdict. The list is
+ *  explicit and the classification fails closed: every metric NOT named here is an outcome. */
+export const TIMING_METRICS: ReadonlySet<string> = new Set(["allConnected", "connect", "firstVideo", "recovery", "away", "attempt", "heal", "healHeadroom"])
+/** The outcomes the verdict names, for the report line; any unclassified metric counts as one too. */
+const OUTCOME_NAMES = "complete, connectedBeforeTurn0, coverage, videoRounds, vote, present, and a link that never connects, shows video or recovers"
+
+/** An outcome decides the verdict. A timing metric becomes one when B never got there at all (Infinity
+ *  where A has a finite figure): that is a hard failure no floor can excuse, not a slow link. */
+export function isOutcomeRow(r: MetricRow): boolean {
+  if (!TIMING_METRICS.has(r.metric)) return true
+  return typeof r.a === "number" && Number.isFinite(r.a) && r.b === Infinity
+}
 
 export interface Comparison {
   rows: MetricRow[]
@@ -626,8 +637,8 @@ export function compareRuns(a: RunSignature, b: RunSignature, overrides: Partial
   return {
     rows,
     blocking,
-    outcomeBlocking: blocking.filter((r) => OUTCOME_METRICS.has(r.metric)),
-    timingBlocking: blocking.filter((r) => !OUTCOME_METRICS.has(r.metric)),
+    outcomeBlocking: blocking.filter(isOutcomeRow),
+    timingBlocking: blocking.filter((r) => !isOutcomeRow(r)),
     wins: rows.filter((r) => r.verdict === "better"),
     decisionDiffs,
     warnings,
@@ -714,11 +725,10 @@ export function renderSignature(run: RunSignature, json = false): string {
 
 export function renderComparison(a: RunSignature, b: RunSignature, c: Comparison, all = false): string {
   const out = [`# Game signature compare: A run ${a.runId} vs B run ${b.runId}, wave ${a.wave}`, ""]
-  const isOutcome = (r: MetricRow) => OUTCOME_METRICS.has(r.metric)
-  const outcomeRows = c.rows.filter(isOutcome)
-  const timingRows = c.rows.filter((r) => !isOutcome(r))
+  const outcomeRows = c.rows.filter(isOutcomeRow)
+  const timingRows = c.rows.filter((r) => !isOutcomeRow(r))
   const wins = (rows: readonly MetricRow[]) => rows.filter((r) => r.verdict === "better").length
-  out.push(`OUTCOMES: ${c.outcomeBlocking.length === 0 ? "PASSES" : "BLOCKS"} (${c.outcomeBlocking.length} blocking, ${wins(outcomeRows)} win(s); complete, coverage, videoRounds, votes)`)
+  out.push(`OUTCOMES: ${c.outcomeBlocking.length === 0 ? "PASSES" : "BLOCKS"} (${c.outcomeBlocking.length} blocking, ${wins(outcomeRows)} win(s); decided by: ${OUTCOME_NAMES})`)
   out.push(`timing: ${c.timingBlocking.length} figure(s) past a floor, ${wins(timingRows)} better, ${c.decisionDiffs.length} decision-sequence difference(s); diagnostic only, never part of the verdict`)
   out.push(`floors (ms; coverage in seat-turns): ${Object.entries(c.floors).map(([k, v]) => `${k}=${v}`).join(", ")}`)
   for (const w of c.warnings) out.push(`warning: ${w}`)
