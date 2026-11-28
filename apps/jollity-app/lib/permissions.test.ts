@@ -295,38 +295,18 @@ describe("the remembered permission pass", () => {
     expect(permissions.cameraAnswerOf(result)).toBe("off")
   })
 
-  it("never asks the camera a stored refusal answers off with, whatever the prompt state", async () => {
-    // Given: the last refusal is stored as "off" (issue #88), and the
-    // webview reports the ambiguous prompt state, which is not proof
+  const stubCamera = (label: string, state: string) =>
     vi.stubGlobal("navigator", {
       mediaDevices: {
-        getUserMedia: vi.fn(async () => ({ getTracks: () => [] })),
-        enumerateDevices: vi.fn(async () => [{ kind: "videoinput", label: "" }]),
+        getUserMedia: vi.fn(async () => ({ getTracks: () => [{ stop: () => {} }] })),
+        enumerateDevices: vi.fn(async () => [{ kind: "videoinput", label }]),
       },
-      permissions: { query: vi.fn(async () => ({ state: "prompt" })) },
+      permissions: { query: vi.fn(async () => ({ state })) },
     })
-    store.set(CAMERA_ANSWER, '"off"')
-    const permissions = await load()
 
-    // When
-    const result = await permissions.requestPermissionItem("camera")
-
-    // Then: the stored answer answers, no prompt can appear
-    expect(result).toEqual({ ok: false, reason: "denied" })
-    expect(navigator.mediaDevices.getUserMedia).not.toHaveBeenCalled()
-    expect(host.requestDevicePermission).not.toHaveBeenCalled()
-  })
-
-  it("never asks the camera a stored off answers with even on Android's denied prompt state", async () => {
-    // Given: iOS keeps the refusal and reports denied; the stored answer
-    // must answer before the Permissions API is even read
-    vi.stubGlobal("navigator", {
-      mediaDevices: {
-        getUserMedia: vi.fn(async () => ({ getTracks: () => [] })),
-        enumerateDevices: vi.fn(async () => [{ kind: "videoinput", label: "" }]),
-      },
-      permissions: { query: vi.fn(async () => ({ state: "denied" })) },
-    })
+  it("answers a stored off from storage, asking nothing, when the Permissions API says denied for certain", async () => {
+    // Given: the refusal is stored (issue #88) and the browser agrees it is final
+    stubCamera("", "denied")
     store.set(CAMERA_ANSWER, '"off"')
     const permissions = await load()
 
@@ -339,26 +319,44 @@ describe("the remembered permission pass", () => {
     expect(host.requestDevicePermission).not.toHaveBeenCalled()
   })
 
+  it.each(["prompt", "unknown"])(
+    "still asks a stored off the browser cannot call final (%s), so a soft refusal or a Settings toggle is not a lockout",
+    async (state) => {
+      // Given: a dismissed prompt, Android's first refusal, or a Settings
+      // grant on a webview with no reliable Permissions API
+      stubCamera("", state)
+      store.set(CAMERA_ANSWER, '"off"')
+      const permissions = await load()
+
+      // When
+      const result = await permissions.requestPermissionItem("camera")
+
+      // Then: getUserMedia answered (silently granted here)
+      expect(result).toEqual({ ok: true })
+      expect(navigator.mediaDevices.getUserMedia).toHaveBeenCalledOnce()
+    },
+  )
+
   it("asks again when a stored off no longer holds: the browser proves the camera granted", async () => {
-    // Given: the player turned the camera on in Settings and came back —
-    // a labelled videoinput is exposed only once access is granted
-    vi.stubGlobal("navigator", {
-      mediaDevices: {
-        getUserMedia: vi.fn(async () => ({ getTracks: () => [{ stop: () => {} }] })),
-        enumerateDevices: vi.fn(async () => [{ kind: "videoinput", label: "Front camera" }]),
-      },
-      permissions: { query: vi.fn(async () => ({ state: "granted" })) },
-    })
+    // Given: the player turned the camera on in Settings and came back
+    stubCamera("Front camera", "granted")
     store.set(CAMERA_ANSWER, '"off"')
     const permissions = await load()
 
-    // When
-    const result = await permissions.requestPermissionItem("camera")
-
-    // Then: the positive evidence re-asked, the grant answers, the stored
-    // answer is cleared through the normal mark
-    expect(result).toEqual({ ok: true })
+    // When / Then
+    await expect(permissions.cameraRefusedFromStorage()).resolves.toBe(false)
+    await expect(permissions.requestPermissionItem("camera")).resolves.toEqual({ ok: true })
     expect(navigator.mediaDevices.getUserMedia).toHaveBeenCalledOnce()
+  })
+
+  it("calls the camera refused from storage only for a stored off with a definite denied", async () => {
+    stubCamera("", "denied")
+    const permissions = await load()
+    await expect(permissions.cameraRefusedFromStorage()).resolves.toBe(false)
+    store.set(CAMERA_ANSWER, '"off"')
+    await expect(permissions.cameraRefusedFromStorage()).resolves.toBe(true)
+    store.set(CAMERA_ANSWER, '"on"')
+    await expect(permissions.cameraRefusedFromStorage()).resolves.toBe(false)
   })
 
   it("reads the stored camera answer, with no stored answer when the read fails", async () => {
