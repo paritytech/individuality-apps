@@ -3,7 +3,7 @@
 
 import { describe, expect, it } from "vitest";
 
-import { formatCountdown, formatGameDate, formatRegisteredCountdown } from "@features/card/domain/game-schedule.ts";
+import { formatCountdown, formatGameDate, formatGameTime, formatRegisteredCountdown } from "@features/card/domain/game-schedule.ts";
 import { resolveWeeklyGameView } from "@features/card/domain/weekly-game-view.ts";
 import type { GamePhaseView } from "@humanity/shared/chain/game-phase.ts";
 import { offersRegister, type CurrentGameResult, type NextGame } from "@features/card/domain/current-game.ts";
@@ -355,6 +355,52 @@ describe("resolveWeeklyGameView", () => {
     );
     expect(view.mode).not.toBe("registration-open");
     expect(view.mode).not.toBe("confirmed");
+  });
+});
+
+describe("formatGameDate", () => {
+  /** Local wall-clock instants, so the calendar-day rules hold in any zone. */
+  const at = (day: number, hour: number, minute = 0) =>
+    new Date(2026, 8, day, hour, minute).getTime() / 1000;
+
+  // Thursday 17 September 2026, 10:00 local.
+  const thursday = at(17, 10);
+
+  it("names a game on the same local day Today, keeping the locale time", () => {
+    expect(formatGameDate(at(17, 19), thursday)).toBe(`Today ${formatGameTime(at(17, 19))}`);
+    // 23:59 is still today.
+    expect(formatGameDate(at(17, 23, 59), thursday)).toBe(`Today ${formatGameTime(at(17, 23, 59))}`);
+  });
+
+  it("names a game on the next local day Tomorrow", () => {
+    // 00:01 the next day is already tomorrow, not today.
+    expect(formatGameDate(at(18, 0, 1), thursday)).toBe(`Tomorrow ${formatGameTime(at(18, 0, 1))}`);
+    expect(formatGameDate(at(18, 19), thursday)).toBe(`Tomorrow ${formatGameTime(at(18, 19))}`);
+  });
+
+  it("keeps the weekday for a game further out", () => {
+    const saturday = at(19, 19);
+    const weekday = new Date(saturday * 1000).toLocaleDateString(undefined, { weekday: "long" });
+    expect(formatGameDate(saturday, thursday)).toBe(`${weekday} ${formatGameTime(saturday)}`);
+  });
+
+  it("names the registration opening Today or Tomorrow the same way", () => {
+    const next: NextGame = {
+      gameDateSeconds: at(18, 19),
+      registrationStartsSeconds: at(17, 12),
+    };
+    const over = { gameDateSeconds: at(17, 9), registrationEndsSeconds: at(17, 9) - 60, nextGame: next };
+    const view = resolveWeeklyGameView(
+      game({ ...over, registered: false, phase: phase("processing") }),
+      false,
+      false,
+      thursday,
+    );
+    expect(view).toMatchObject({
+      mode: "upcoming",
+      value: `Tomorrow ${formatGameTime(at(18, 19))}`,
+      note: `Registration opens Today ${formatGameTime(at(17, 12))}.`,
+    });
   });
 });
 
