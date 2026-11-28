@@ -344,7 +344,7 @@ export async function uploadLateGameLog(now = Date.now()): Promise<boolean> {
   let any = false
   for (const [position, handover] of handovers.entries()) {
     const decide = (decision: LateDecision): void =>
-      emitGameLogDiagnostic("game-log-late-decision", { "game_log.late_decision": decision, "game.index": String(handover.gameIndex) })
+      emitGameLogDiagnostic("game-log-late-decision", { "game_log.late_decision": decision, "game.index": handover.gameIndex })
     if (gameInFlight(handover.gameIndex)) {
       decide("in-flight")
       continue

@@ -135,6 +135,8 @@ interface Trace {
   /** the game whose payoff log went at the collectables result: the hand-off
    *  sends none for it (a second full copy would double the upload) */
   payoffLogSentFor: number | null
+  /** the game whose settle send is still open: a second result waits for it */
+  payoffLogSendingFor: number | null
   /** the first stamp of each funnel stage each peer reached this mesh, for the
    *  ordering invariant: a stage stamped before the stage that causes it is a
    *  broken funnel (lib/invariants.ts FUNNEL_CAUSAL_PAIRS) */
@@ -196,6 +198,7 @@ function fresh(): Trace {
     payoffGame: null,
     payoffStartedAt: null,
     payoffLogSentFor: null,
+    payoffLogSendingFor: null,
     stages: new Map(),
     attestations: null,
     attestationsTimer: null,
@@ -1303,9 +1306,20 @@ function endPayoff(stalledAt: string | null): void {
  *  there is on disk (issue 35). */
 export function payoffSettled(): void {
   const payoff = live(trace.payoff)
-  if (!payoff || trace.payoffGame === null || trace.payoffLogSentFor === trace.payoffGame) return
-  trace.payoffLogSentFor = trace.payoffGame
-  void sendGameLog({ gameIndex: trace.payoffGame, since: trace.joinedAt, trace: payoff.trace, stage: "payoff" })
+  const game = trace.payoffGame
+  if (!payoff || game === null || trace.payoffLogSentFor === game || trace.payoffLogSendingFor === game) return
+  // the game counts as sent only once the send succeeded: a refused or failed
+  // early send (a report copy still pending, a send in flight) leaves the
+  // hand-off's own send as the fallback
+  trace.payoffLogSendingFor = game
+  void sendGameLog({ gameIndex: game, since: trace.joinedAt, trace: payoff.trace, stage: "payoff" })
+    .then((sent) => {
+      if (sent) trace.payoffLogSentFor = game
+    })
+    .catch(() => undefined)
+    .finally(() => {
+      if (trace.payoffLogSendingFor === game) trace.payoffLogSendingFor = null
+    })
 }
 
 /** the player left the collectables screen for Humanity: the payoff is over, and the

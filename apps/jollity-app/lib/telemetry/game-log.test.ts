@@ -508,7 +508,7 @@ describe("why a late upload did or did not go (issue 35, H3)", () => {
   }
 
   const decisions = (): string[] =>
-    events.filter((event) => event.name === "game-log-late-decision").map((event) => `${event.attributes["game.index"]}:${event.attributes["game_log.late_decision"]}`)
+    events.filter((event) => event.name === "game-log-late-decision").map((event) => `${String(event.attributes["game.index"])}:${event.attributes["game_log.late_decision"]}`)
 
   beforeEach(() => {
     events.length = 0
@@ -523,6 +523,7 @@ describe("why a late upload did or did not go (issue 35, H3)", () => {
     await markHandover(4, now - LATE_AFTER_MS - 1000)
     await uploadLateGameLog(now)
     expect(decisions()).toEqual(["4:uploaded"])
+    expect(events.find((event) => event.name === "game-log-late-decision")?.attributes["game.index"]).toBe(4)
   })
 
   it("says sent for a game already marked sent", async () => {

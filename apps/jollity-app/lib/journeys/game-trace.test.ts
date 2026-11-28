@@ -880,9 +880,24 @@ describe("journey.payoff", () => {
     trace.gameSettledFor(5)
     trace.drawShown({ kind: "none" }, null, 5)
     trace.payoffSettled()
-    await Promise.resolve() // the settle copy is delivered
+    await vi.waitFor(() => expect(recorded.gameLogs).toHaveLength(2)) // the settle copy goes
+    await Promise.resolve()
+    await Promise.resolve() // and its success is recorded
     trace.payoffHandedOff()
     expect(recorded.gameLogs.map((request) => request.stage)).toEqual(["report", "payoff"])
+  })
+
+  it("falls back to the hand-off's send when the early send did not go (issue 35)", async () => {
+    landed()
+    trace.gameSettledFor(5)
+    trace.drawShown({ kind: "none" }, null, 5)
+    const send = recorded.sendGameLogAnswers
+    send.push(false) // the settle send is refused: a report copy still pending
+    trace.payoffSettled()
+    await Promise.resolve()
+    await Promise.resolve()
+    trace.payoffHandedOff()
+    expect(recorded.gameLogs.map((request) => request.stage)).toEqual(["report", "payoff", "payoff"])
   })
 
   it("sends the payoff log once when the result lands twice (a reread)", () => {
