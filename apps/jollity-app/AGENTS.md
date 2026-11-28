@@ -435,8 +435,9 @@ all meet.
   `useTeachSignal`. Pill three, "No tap means it's a bot", stays until the run
   ends or a tap hides it. A tap on a visible pill hides it, and the tutorial's
   next pill still comes on its timer. Two pills never share the screen. A
-  vacant host slot replaces the tutorial — the no-host pill is the only cue
-  then.
+  vacant host slot replaces the tutorial — the no-host pill ("No host – tap
+  who's human": the seal still rejects every co-player left untapped) is the
+  only cue then.
 - **The ROUND GAP is the ROTATION SCREEN**, never a "Round N" lockup. The
   snapshot is `between-rounds` for `ROUND_GAP` (7s). For the first
   `GAP_LEAVE_SECONDS` (1) the last group leaves toward the sides, then the
