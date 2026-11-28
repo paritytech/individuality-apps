@@ -12,7 +12,10 @@ import {
   type RawParticipant,
   type ResolvedHumanityCard,
 } from "@humanity/shared/card/humanity-card-data.ts";
-import { deriveHumanityCardState } from "@humanity/shared/card/humanity-card-state.ts";
+import {
+  deriveHumanityCardState,
+  type HumanityCardParticipant,
+} from "@humanity/shared/card/humanity-card-state.ts";
 import type { HumanityCardResult } from "@humanity/shared/card/read-humanity-card.ts";
 import { CHAIN_READ_TIMEOUT_MS } from "@humanity/shared/chain/bounded-read.ts";
 import { getPeopleClient } from "@humanity/shared/chain/client.ts";
@@ -53,12 +56,12 @@ async function readParticipantAtBest(
 }
 
 /**
- * The card as a devicehood person who has just signed up should see it.
+ * The card as the chain has it at best, while the finalized read catches up.
  *
- * The finalized read finds the sign-up a finality delay after it is in a
- * block. Until it does, a record at best is the participant, and failing that
- * a sign-up Jollity has on the wire, or has seen land, stands for a fresh
- * one.
+ * A devicehood person who has just signed up: the finalized read finds the
+ * sign-up a finality delay after it is in a block, so until it does a record
+ * at best is the participant, and failing that a sign-up Jollity has on the
+ * wire, or has seen land, stands for a fresh one.
  *
  * A candidate gets the same treatment one game later: the pallet applies a
  * game's attendance to `Score.Participants` the moment the votes decide it
@@ -68,6 +71,22 @@ async function readParticipantAtBest(
  * a newer game than the finalized one; anything else (same game, older,
  * none) leaves the finalized card alone, as do all states past candidate.
  */
+
+/** Overlay `participant` onto the card and re-derive its state. */
+function overlay(
+  card: ResolvedHumanityCard,
+  participant: HumanityCardParticipant,
+): ResolvedHumanityCard {
+  const snapshot = { ...card.snapshot, participant };
+  return {
+    ...card,
+    participant,
+    participantKey: "account",
+    snapshot,
+    state: deriveHumanityCardState(snapshot),
+  };
+}
+
 export function withCandidateOverlay(
   card: HumanityCardResult | undefined,
   bestParticipant: RawParticipant | null | undefined,
@@ -75,32 +94,17 @@ export function withCandidateOverlay(
 ): HumanityCardResult | undefined {
   if (card?.kind !== "card") return card;
   if (card.state.kind === "candidate") {
-    const best = bestParticipant == null ? null : toHumanityCardParticipant(bestParticipant);
-    const finalized = card.participant;
     const newer =
-      best != null &&
-      (best.lastAttendedGame ?? 0) > (finalized?.lastAttendedGame ?? 0);
-    if (!newer) return card;
-    const snapshot = { ...card.snapshot, participant: best };
-    const state = deriveHumanityCardState(snapshot);
-    return { ...card, participant: best, participantKey: "account", snapshot, state };
+      bestParticipant != null &&
+      (bestParticipant.last_attended_game ?? 0) > (card.participant?.lastAttendedGame ?? 0);
+    return newer ? overlay(card, toHumanityCardParticipant(bestParticipant)) : card;
   }
   if (card.state.kind !== "devicehood") return card;
   const wired = registration?.phase === "sent" || registration?.phase === "registered";
   const raw = bestParticipant ?? (wired ? FRESH_PARTICIPANT : null);
   if (raw == null) return card;
-  const participant = toHumanityCardParticipant(raw);
-  const snapshot = { ...card.snapshot, participant };
-  const state = deriveHumanityCardState(snapshot);
-  if (state.kind === "devicehood") return card;
-  const overlaid: ResolvedHumanityCard = {
-    ...card,
-    participant,
-    participantKey: "account",
-    snapshot,
-    state,
-  };
-  return overlaid;
+  const overlaid = overlay(card, toHumanityCardParticipant(raw));
+  return overlaid.state.kind === "devicehood" ? card : overlaid;
 }
 
 /**
@@ -114,12 +118,14 @@ export function useCandidateOverlay(
   card: HumanityCardResult | undefined,
   enabled = true,
 ): HumanityCardResult | undefined {
-  const early =
+  // The states the best-block overlay can move: devicehood right after a
+  // sign-up, candidate right after a scored game.
+  const overlayable =
     card?.kind === "card" &&
     (card.state.kind === "devicehood" || card.state.kind === "candidate");
   const gameAccount =
     card?.kind === "card" ? card.playerIdentities.accountAddress : null;
-  const watching = enabled && early;
+  const watching = enabled && overlayable;
   const registration = useGameRegistration(watching).data;
   const best = useQuery({
     queryKey: ["chain", "participant-best", gameAccount ?? ""],

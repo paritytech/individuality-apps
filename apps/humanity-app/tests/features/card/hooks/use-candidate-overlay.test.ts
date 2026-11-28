@@ -4,17 +4,19 @@
 /**
  * A devicehood person who has just signed up reads as a candidate as soon as
  * the sign-up is at best, or on the wire from Jollity, rather than a
- * finality delay later. Every other state stays the finalized read's.
+ * finality delay later. A candidate reads the game the chain has already
+ * scored the same way. Every other state stays the finalized read's.
  */
 import type { GameRegistration } from "@individuality/shared-records";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { withCandidateOverlay } from "@features/card/hooks/use-candidate-overlay.ts";
+import { useCandidateOverlay, withCandidateOverlay } from "@features/card/hooks/use-candidate-overlay.ts";
 import {
   toHumanityCardResult,
   type HumanityCardReadInputs,
   type RawParticipant,
 } from "@humanity/shared/card/humanity-card-data.ts";
+import type { HumanityCardResult } from "@humanity/shared/card/read-humanity-card.ts";
 
 const record = (phase: GameRegistration["phase"], surface: GameRegistration["surface"] = "chat"): GameRegistration => ({
   gameIndex: 1305,
@@ -172,5 +174,80 @@ describe("withCandidateOverlay", () => {
     const olderAtBest = participant({ last_attended_game: 1304 });
     expect(withCandidateOverlay(finalized, olderAtBest, null)).toBe(finalized);
     expect(withCandidateOverlay(finalized, null, null)).toBe(finalized);
+  });
+});
+
+type BestQuery = {
+  queryKey: readonly unknown[];
+  enabled: boolean;
+};
+
+const hookMocks = vi.hoisted(() => ({
+  queries: [] as BestQuery[],
+}));
+
+vi.mock("@tanstack/react-query", () => ({
+  useQuery: (query: BestQuery) => {
+    hookMocks.queries.push(query);
+    return { data: undefined, error: null, isPending: false };
+  },
+}));
+vi.mock("@features/card/hooks/use-game-registration.ts", () => ({
+  useGameRegistration: () => ({ data: null }),
+}));
+vi.mock("@humanity/shared/chain/client.ts", () => ({
+  getPeopleClient: vi.fn(),
+}));
+vi.mock("react", () => ({
+  useMemo: <T,>(factory: () => T) => factory(),
+}));
+
+function bestQuery(): BestQuery {
+  const query = hookMocks.queries.at(-1);
+  if (query == null) throw new Error("the participant-best query was not created");
+  return query;
+}
+
+afterEach(() => {
+  hookMocks.queries.length = 0;
+});
+
+describe("useCandidateOverlay watching", () => {
+  const asCard = (result: ReturnType<typeof card>): HumanityCardResult =>
+    result as unknown as HumanityCardResult;
+
+  it("polls the participant at best for a candidate, and not for a member", () => {
+    const candidateCard = asCard(
+      card({
+        rawParticipant: participant({ score: 3, streak: { type: "Attended", value: 2 }, last_attended_game: 1304 }),
+      }),
+    );
+    useCandidateOverlay(candidateCard, true);
+    expect(bestQuery()).toMatchObject({
+      queryKey: ["chain", "participant-best", "5Candidate"],
+      enabled: true,
+    });
+
+    hookMocks.queries.length = 0;
+    const memberCard = asCard(
+      card({
+        rawParticipant: participant({
+          score: 6,
+          reached_personhood: true,
+          has_ever_reached_personhood: true,
+          recognition: { type: "Recognized", value: 1n },
+          last_attended_game: 1305,
+        }),
+        membershipStanding: {
+          source: "personhood-key",
+          personalId: null,
+          ringVrfKey: `0x${"ab".repeat(32)}`,
+          position: { kind: "included", ringIndex: 0, ringPage: 0, ringPosition: 0 },
+          ring: null,
+        },
+      }),
+    );
+    useCandidateOverlay(memberCard, true);
+    expect(bestQuery().enabled).toBe(false);
   });
 });

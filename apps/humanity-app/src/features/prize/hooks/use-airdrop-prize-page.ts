@@ -42,6 +42,9 @@ import {
 export interface AirdropPrizePageData {
   cardQuery: {
     data: HumanityCardResult | undefined;
+    /** The card before the best-block overlay: what anything that must not
+     *  act ahead of finality (the automatic `Score.register`) reads. */
+    finalizedData: HumanityCardResult | undefined;
     error: Error | null;
     isPending: boolean;
   };
@@ -104,6 +107,7 @@ export function useAirdropPrizePageData(isLive: boolean): AirdropPrizePageData {
   return {
     cardQuery: {
       data: cardQuery.data,
+      finalizedData: cardQuery.finalizedData,
       error: cardQuery.error,
       isPending: cardQuery.isPending,
     },
