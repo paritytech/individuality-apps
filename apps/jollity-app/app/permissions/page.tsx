@@ -23,6 +23,7 @@ import {
   cameraAnswerOf,
   markCameraAnswer,
   markPermissionsGranted,
+  cameraRefusedFromStorage,
   requestPermissionItem,
   requestTelemetryGrant,
   turnIssueInFlight,
@@ -31,7 +32,7 @@ import {
   type PermissionId,
   type PermissionRowState,
 } from "@/lib/permissions"
-import { runAlone, runPermissionPass } from "@/lib/permission-pass"
+import { itemsForPass, runAlone, runPermissionPass } from "@/lib/permission-pass"
 import { CAMERA_PERMISSION_COPY, guidanceFor } from "@/lib/permission-copy"
 import { watchPageHidden } from "@/lib/page-lifecycle"
 import { inPolkadotApp } from "@/lib/host/container"
@@ -105,12 +106,18 @@ export default function PermissionsPage() {
     setStates((current) => ({ ...current, [id]: state }))
 
   const passInFlight = useRef(false)
+  // set by the first tap pass: an automatic pass before it asks the camera only
+  const tapped = useRef(false)
   const requestAll = (automatic: boolean) =>
     runAlone(passInFlight, async () => {
-      if (!automatic) setPhase("requesting")
+      if (!automatic) {
+        tapped.current = true
+        setPhase("requesting")
+      }
+      const items = itemsForPass(PERMISSION_ITEMS.map((item) => item.id), automatic, tapped.current)
       // one at a time, since the host shows one consent modal per request
       const pass = await runPermissionPass({
-        items: PERMISSION_ITEMS.map((item) => item.id),
+        items,
         request: requestPermissionItem,
         turnIssue: turnIssueInFlight,
         turnReceived: () => lastIceOutcome()?.turnReceived === true,
@@ -125,6 +132,11 @@ export default function PermissionsPage() {
           }
         },
       })
+      if (!tapped.current && items.length < PERMISSION_ITEMS.length) {
+        // camera-only pass: the host asks still wait for a tap
+        setPhase(pass.allGranted ? "intro" : pass.cameraBlocked ? "blocked" : "failed")
+        return
+      }
       if (pass.allGranted) {
         await markPermissionsGranted()
         router.replace("/")
@@ -142,14 +154,27 @@ export default function PermissionsPage() {
   const view = { visible, phase, states }
   const stuck = phase === "blocked" || phase === "failed"
 
-  // fully granted users never see this screen — straight back to the app
+  // fully granted users never see this screen — straight back to the app.
+  // A refused camera the player can only undo in Settings opens the page with
+  // the Camera row already Denied and no button that asks (#88). The refusal
+  // is read after the grant check settles, which may have just proved the
+  // camera granted again.
   useEffect(() => {
     let cancelled = false
-    void allPermissionsGranted().then((granted) => {
+    void (async () => {
+      const granted = await allPermissionsGranted()
+      const refused = granted ? false : await cameraRefusedFromStorage()
       if (cancelled) return
-      if (granted) router.replace("/")
-      else setVisible(true)
-    })
+      if (granted) {
+        router.replace("/")
+        return
+      }
+      if (refused) {
+        setItem("camera", { kind: "denied", reason: "denied" })
+        setPhase("failed")
+      }
+      setVisible(true)
+    })()
     return () => {
       cancelled = true
     }
