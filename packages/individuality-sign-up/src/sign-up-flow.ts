@@ -70,6 +70,12 @@ import {
 const PRE_WIRE_TIMEOUT_MS = 90_000
 /** from the wire: finalization takes ~2 blocks (12 s) on the People chain */
 const WIRE_TIMEOUT_MS = 45_000
+/** how many answered "not registered" reads a pending wire gets before it is
+ *  presumed dropped and the next attempt may sign again (#82): the Players
+ *  row is at the best block and cannot see the pool, so a not-in read says
+ *  nothing of the pending tx; past this many the wait has run past the tx's
+ *  mortality and the pallet's AlreadyRegistered keeps a late landing safe */
+const WIRE_PENDING_READS = 5
 /** after an error past the broadcast the outcome is unknown: wait about two
  *  blocks and ask the chain before filing again */
 const LANDING_WAIT_MS = 12_000
@@ -253,12 +259,17 @@ interface RunState {
   /** the attempt whose broadcast put the optimistic flag up, once one of this
    *  tap's attempts went out: the loop's end takes the flag down through it */
   wireOwner?: object
-  /** the attempt whose sign-up is on the wire and still pending (sent, not yet
-   *  included or dropped): while set, no attempt of this tap signs again —
-   *  a second sign-up would only collide with it (#82). Cleared only when the
-   *  dispatch itself says the tx left the pool without a block (`Dropped`),
-   *  or a chain read answers the player is registered */
-  wirePending?: object
+  /** this tap's sign-up is on the wire and still pending (sent, not yet
+   *  included or dropped): while set, no attempt signs again — a second
+   *  sign-up would only collide with it (#82). Cleared when a block holds
+   *  the tx (a block-sourced dispatch failure, or a read answering
+   *  registered), when the dispatch says `Dropped`, or once
+   *  WIRE_PENDING_READS answered not-in reads have passed: past that the tx
+   *  is presumed gone and the next attempt may sign (AlreadyRegistered keeps
+   *  a late landing safe) */
+  wirePending?: true
+  /** answered "not registered" reads since this tap's sign-up went on the wire */
+  wireNotInReads?: number
 }
 
 function deferred<T>() {
@@ -822,27 +833,29 @@ export function createSignUpFlow(options: SignUpFlowOptions): SignUpFlow {
           // the best block that already contains Game.Players.
           const beforeRoute = await registeredOnChain(player)
           if (beforeRoute === true) return reconciled()
-          // WHILE THIS TAP'S SIGN-UP IS STILL PENDING IN THE POOL, no attempt
-          // signs again (#82): the Players row is read at the best block and
-          // cannot see the pool, so an answered "not registered" says nothing
-          // of the pending tx — it may land all the same. Only the dispatch's
-          // own "Dropped" (the watch ended before any block held the tx) frees
-          // the wire; until then the loop waits on the reads. A failed read is
-          // unknown, and waits the same way.
-          if (run.wirePending) {
-            // an answered "not registered" takes the optimistic flag down, but
-            // the pending tx may still land: keep waiting on it, never sign a
-            // second one (#82)
-            if (beforeRoute === false) clearOptimistic(run.wirePending)
-            log("signup", `a sign-up of this tap is still on the wire, waiting for it to land or be dropped`, { detail: typeof beforeRoute === "string" ? beforeRoute : undefined })
-            return retryAfter("wire-pending")
-          }
           // a read that answers "not registered" takes the optimistic flag of a
           // sign-up an earlier attempt of this tap put on the wire down. (The
           // read is at the best block and cannot see the pool, so it is not
           // the last word — settle()'s post-landing-wait read is.)
           if (beforeRoute === false && run.wireOwner) clearOptimistic(run.wireOwner)
+          // a failed read says the chain could not answer, not that the player
+          // is out: its own reason goes on the retry, whatever the wire's state
           if (typeof beforeRoute === "string") return retryAfter(beforeRoute)
+          // WHILE THIS TAP'S SIGN-UP IS STILL PENDING IN THE POOL, no attempt
+          // signs again (#82): the Players row cannot see the pool, so an
+          // answered not-in says nothing of the pending tx. The wire is freed
+          // by a block holding the tx, by the dispatch's Dropped, or after
+          // WIRE_PENDING_READS not-in reads — until then the loop waits.
+          if (run.wirePending) {
+            run.wireNotInReads = (run.wireNotInReads ?? 0) + 1
+            if (run.wireNotInReads >= WIRE_PENDING_READS) {
+              run.wirePending = undefined
+              run.wireNotInReads = undefined
+            } else {
+              log("signup", `a sign-up of this tap is still on the wire, waiting for it to land or be dropped`, { reads: run.wireNotInReads })
+              return retryAfter("wire-pending")
+            }
+          }
           const routeStep = journey.step("route")
           // the route step covers everything that decides the route, the
           // identifier and the lite person included: a throw in any of them
@@ -1048,10 +1061,6 @@ export function createSignUpFlow(options: SignUpFlowOptions): SignUpFlow {
             const markWire = () => {
               if (wired) return
               wired = true
-              // the tap's sign-up is on the wire and pending: from here on no
-              // attempt of this tap signs a second one until it lands or is
-              // known dropped (#82)
-              if (!run.wirePending) run.wirePending = owner
               // THE EVENT FOLLOWS THE SIGN-UP: only an attempt that went out
               // without its tickets counts, once per tap (a refused or retried
               // attempt that skipped is no sign-up without a ticket)
@@ -1129,13 +1138,19 @@ export function createSignUpFlow(options: SignUpFlowOptions): SignUpFlow {
             // AlreadyRegistered, and the seat read's AlreadyPlaying blocker
             // keeps the free route from signing twice.) A sign-up has been
             // registered nearly three minutes after "Tracking stopped".
-            const settle = async (failure: { error: string; landingUnknown?: true; thrown?: unknown }) => {
+            const settle = async (failure: { error: string; code?: string; landingUnknown?: true; thrown?: unknown }) => {
               const permanent = failure.thrown ? null : classifyPermanent(failure.error)
               if (permanent === "registered") return landed({ "signup.landed_by": "reread" })
-              // the watch ended before any block held the tx: it left the pool
-              // for good, so this tap's pending wire is free and the next
-              // attempt may sign again (#82)
-              if (wired && /\bDropped\b/.test(failure.error) && run.wirePending === owner) run.wirePending = undefined
+              // a block held the tx (its dispatch failed, so the error came from
+              // the block, not the pool) or the watch ended before any block did
+              // ("Dropped"): either way the tx has left the pool for good, so
+              // this tap's pending wire is free and the next attempt may sign
+              // again (#82). A landingUnknown failure carries no block's answer
+              // and frees nothing.
+              if (wired && run.wirePending && (!failure.landingUnknown || failure.code === "Dropped")) {
+                run.wirePending = undefined
+                run.wireNotInReads = undefined
+              }
               // past the broadcast the outcome is unknown until a chain read
               // answers: a failed read is "still confirming", never a failure
               // that takes the optimistic "you're in" down (#1355)
@@ -1242,6 +1257,7 @@ export function createSignUpFlow(options: SignUpFlowOptions): SignUpFlow {
                   optimisticGame = signupGameIndex ?? latestSlotIndex
                   optimisticOwner = owner
                   run.wireOwner = owner
+                  run.wirePending = true // on the wire and pending: no second sign-up (#82)
                   setOptimisticRegistered(true)
                   // Let the sign-up's own game read settle first when it is
                   // already available. A slow read stays unknown rather than
@@ -1254,6 +1270,13 @@ export function createSignUpFlow(options: SignUpFlowOptions): SignUpFlow {
             })
               .then((result) => {
                 if (abandoned) {
+                  // the owner's own dispatch result still frees its pending wire:
+                  // a block-sourced failure or Dropped means the tx is out of
+                  // the pool, whatever this attempt was given up on for (#82)
+                  if (!result.ok && run.wirePending && (!result.landingUnknown || result.code === "Dropped")) {
+                    run.wirePending = undefined
+                    run.wireNotInReads = undefined
+                  }
                   if (!result.ok) void rollBackAbandoned(result.error)
                   return
                 }
