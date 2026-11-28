@@ -122,6 +122,7 @@ import { readGameRegistration } from "./host/game-registration"
 import { acceptFallbackGame, getGameSource, heldStatus, makeSource, NOT_READ, statusGate, watchHostChannel, logHostExtrinsic, type GameStatus } from "./game-source"
 import { withExtrinsicLogging } from "./engine"
 import { noteHostChannelLost, noteHostChannelRestored } from "./telemetry/session-record"
+import { failClockWatchOnce } from "./telemetry/clock-fault"
 
 const PLAYER = "5HGjWAeFDfFCWPsjFQdVV2Msvz2XtMktvgocEZcCj68kUMaw"
 const OTHER = "5FHneW46xGXgs5mUiveU4sbTyGBzmstUspZC92UhjJM694ty"
@@ -2235,6 +2236,29 @@ describe("the game clock", () => {
     expect(stops[0]).toHaveBeenCalledTimes(1)
     vi.advanceTimersByTime(1_000)
     expect(watchNow).toHaveBeenCalledTimes(2)
+  })
+
+  it("registers no clock fault in a build without the harness", async () => {
+    const chain = fakeEngine()
+    makeSource("host", chain.engine)
+    await flush()
+
+    expect(failClockWatchOnce()).toBe(false)
+    vi.advanceTimersByTime(1_000)
+    expect(chain.clockWatchCount()).toBe(1)
+  })
+
+  it("lets the bot harness fail one clock watch without repeating the fault, in a previewnet build", async () => {
+    vi.stubEnv("NEXT_PUBLIC_E2E_HARNESS", "1")
+    const chain = fakeEngine()
+    makeSource("host", chain.engine)
+    await flush()
+
+    expect(failClockWatchOnce()).toBe(true)
+    expect(failClockWatchOnce()).toBe(false)
+    vi.advanceTimersByTime(1_000)
+    expect(chain.clockWatchCount()).toBe(2)
+    vi.unstubAllEnvs()
   })
 
   it("ignores callbacks from a failed watch generation after its replacement starts (#869)", async () => {
