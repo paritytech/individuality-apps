@@ -22,33 +22,25 @@ export const NO_CAMERA_LINE = "No camera was found on this device. The game is p
 /** The wording of the hosts themselves, whose failure lines open with
  * "Something went wrong." and whose old-version line is "Please update the app." */
 export const HOST_FAILED_LINE = "Something went wrong. Please update the Polkadot app."
-/** Same failure in a plain browser (dot.li), where there is no app to update:
- * the host call itself failed or its modal never answered, and neither is the
- * player's answer — so the line says what actually happened and what to do. */
-export const BROWSER_FAILED_LINE = "Something went wrong on our side. Try again."
+/** Same failure outside the Polkadot app — a plain browser or an iframe host
+ * such as dot.li, where there is no app to update. An old host really is the
+ * usual cause only inside the app, so there the update line stands. */
+export const BROWSER_FAILED_LINE = "Something went wrong talking to the host. Try again."
 export const REFUSED_LINE = "Jollity can't run without it. Turn it on in Settings, then come back."
 
-/** Whether any row failed in a way a re-ask can fix. A host call that threw or
- * timed out means nobody was asked (and the host recorded no answer), so the
- * pass can run again; a refusal — camera or host — is the player's answer the
- * host remembers, and re-asking would answer no without a prompt. */
-export function canRetry(states: Record<PermissionId, PermissionRowState>): boolean {
-  return Object.values(states).some(
-    (state) => state.kind === "denied" && (state.reason === "host-error" || state.reason === "timeout"),
-  )
-}
-
 /** What stands between the player and the game, phrased as what to do.
- * `insideContainer` says whether this page runs in the Polkadot app (or another
- * host), where an old host really is the usual cause; in a plain browser the
- * update advice is wrong, so the line fits the browser instead. */
-export function guidanceFor(states: Record<PermissionId, PermissionRowState>, insideContainer: boolean): string {
+ * `inApp` says whether this page runs in the Polkadot app itself (a webview
+ * with the bridge marks), where the update advice is right; everywhere else
+ * it is wrong, so the line fits the host instead. */
+export function guidanceFor(states: Record<PermissionId, PermissionRowState>, inApp: boolean): string {
   const camera = states.camera
   if (camera.kind === "denied") {
     if (camera.reason === "denied" || camera.reason === "blocked") return CAMERA_OFF_LINE
     if (camera.reason === "busy") return CAMERA_BUSY_LINE
     if (camera.reason === "no-camera") return NO_CAMERA_LINE
   }
-  if (canRetry(states)) return insideContainer ? HOST_FAILED_LINE : BROWSER_FAILED_LINE
-  return REFUSED_LINE
+  const hostFailed = Object.values(states).some(
+    (state) => state.kind === "denied" && (state.reason === "host-error" || state.reason === "timeout"),
+  )
+  return hostFailed ? (inApp ? HOST_FAILED_LINE : BROWSER_FAILED_LINE) : REFUSED_LINE
 }

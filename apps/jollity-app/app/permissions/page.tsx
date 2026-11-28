@@ -7,20 +7,12 @@
  * The one-time permission gate — prompts EVERYTHING the game needs (the
  * dim2/jollity set, see lib/permissions.ts), one modal at a time, and goes
  * to the home screen once every check passes. A denial keeps you here with
- * the failed rows marked and one line saying what fixes it.
- *
- * A retry after a REFUSAL would do nothing. The host keeps the answer to its
- * own prompt for the product, and iOS keeps its own answer for the Polkadot
- * app, so after a refusal every ask answers no without a prompt — those rows
- * get no button. A host error or a timeout is different: the call failed or
- * the modal never answered, nobody was asked, and the host recorded no
- * answer, so the pass CAN run again — those rows get a "Try again" button,
- * and the line fits the host we are in (an app update is only the right advice
- * inside the Polkadot app, not on dot.li in a desktop browser).
- * The pass also re-runs by itself on a camera grant change and when the app
- * comes back to the front, quietly: the rows and the line stay as they are
- * until an answer changes. "Open Settings" waits on a host capability to open
- * the settings page of the app.
+ * the failed rows marked and one line saying what fixes it, with no button:
+ * the host remembers a refusal, so re-asking would answer no without a prompt.
+ * The pass re-runs by itself on a camera grant change and when the app comes
+ * back to the front, quietly: the rows and the line stay as they are until an
+ * answer changes. "Open Settings" waits on a host capability to open the
+ * settings page of the app.
  */
 import { useEffect, useRef, useState } from "react"
 import { useRouter } from "next/navigation"
@@ -40,9 +32,9 @@ import {
   type PermissionRowState,
 } from "@/lib/permissions"
 import { runAlone, runPermissionPass } from "@/lib/permission-pass"
-import { CAMERA_PERMISSION_COPY, canRetry, guidanceFor } from "@/lib/permission-copy"
+import { CAMERA_PERMISSION_COPY, guidanceFor } from "@/lib/permission-copy"
 import { watchPageHidden } from "@/lib/page-lifecycle"
-import { hostPortParked, insideContainer } from "@/lib/host/container"
+import { inPolkadotApp } from "@/lib/host/container"
 import { lastIceOutcome } from "@/lib/webrtc/ice"
 
 type Phase = "intro" | "requesting" | "failed" | "blocked"
@@ -103,11 +95,11 @@ export default function PermissionsPage() {
       RowState
     >,
   )
-  // whether the page runs in a host container, for the failure line: seeded
-  // with the synchronous bridge-port guess (correct inside the host, where
-  // the port is parked at document start) and refined once the SDK loads, so
-  // a browser never flashes the "update the app" line
-  const [inContainer, setInContainer] = useState(hostPortParked)
+  // whether the page runs in the Polkadot app itself, for the failure line:
+  // truapi counts any iframe (dot.li embeds the product in one) as a
+  // container, but only the app's own webview carries the bridge marks, and
+  // only there is "update the app" the right advice
+  const [inApp] = useState(inPolkadotApp)
 
   const setItem = (id: PermissionId, state: RowState) =>
     setStates((current) => ({ ...current, [id]: state }))
@@ -148,9 +140,7 @@ export default function PermissionsPage() {
   })
 
   const view = { visible, phase, states }
-  // a failed pass is retryable exactly when a row failed the host call itself
-  // (host-error / timeout) — never for a refusal the host remembers
-  const retryable = (view.phase === "failed" || view.phase === "blocked") && canRetry(view.states)
+  const stuck = phase === "blocked" || phase === "failed"
 
   // fully granted users never see this screen — straight back to the app
   useEffect(() => {
@@ -165,22 +155,10 @@ export default function PermissionsPage() {
     }
   }, [router])
 
-  // refine the host guess with the SDK's own answer
-  useEffect(() => {
-    let cancelled = false
-    void insideContainer().then((inside) => {
-      if (!cancelled) setInContainer(inside)
-    })
-    return () => {
-      cancelled = true
-    }
-  }, [])
-
   // self-heal: a grant change re-runs the checks, and so does the app coming
   // back to the front, where the player went to Settings or closed the app
   // holding the camera. iOS kills the app on a camera toggle, and the gate
   // then runs from the start.
-  const stuck = phase === "blocked" || phase === "failed"
   useEffect(() => {
     if (!stuck) return
     let cancelled = false
@@ -257,13 +235,11 @@ export default function PermissionsPage() {
           role="status"
           className={
             "max-w-sm text-center text-xs font-medium " +
-            (view.phase === "failed" || view.phase === "blocked"
-              ? "text-destructive"
-              : "text-muted-foreground/60")
+            (stuck ? "text-destructive" : "text-muted-foreground/60")
           }
         >
-          {view.phase === "failed" || view.phase === "blocked"
-            ? guidanceFor(view.states, inContainer)
+          {stuck
+            ? guidanceFor(view.states, inApp)
             : view.phase === "requesting"
               ? "First-time statement-store setup may take a few minutes. Keep the Polkadot app open."
               : "You can change this later in your device settings."}
@@ -276,10 +252,6 @@ export default function PermissionsPage() {
             disabled={view.phase === "requesting"}
           >
             {view.phase === "requesting" ? "Requesting…" : "Allow access"}
-          </Button>
-        ) : retryable ? (
-          <Button size="lg" className="w-full max-w-sm" onClick={() => void requestAll(false)}>
-            Try again
           </Button>
         ) : null}
       </footer>
