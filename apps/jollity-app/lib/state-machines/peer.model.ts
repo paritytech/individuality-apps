@@ -187,7 +187,7 @@ function supervisorRule(clock: Record<string, unknown>, peer: ModelPeerState): {
     const waited = now - bothIn - peer.gatherHiddenMs
     gatherStuck = waited >= 5_000 && tick.turnConfigured === true && tick.relayOnly === false && tick.srflxOrRelaySeen === false && tick.gatheringComplete === false
   }
-  const due = connection === "failed" || (connection === "disconnected" && disconnectedAt !== null && now - disconnectedAt > 4_000) || connectByDue || gatherStuck
+  const due = connection === "failed" || (connection === "disconnected" && disconnectedAt !== null && now - disconnectedAt > 2_000) || connectByDue || gatherStuck
   const offerSentAt = at("offerSentAt")
   const unanswered = !due && peer.everConnected && !tick.laneOpen && Boolean(tick.haveLocalOffer) && offerSentAt !== null && now - offerSentAt >= 30_000
   if (!attemptAllowed || (!due && !unanswered)) return result("none")

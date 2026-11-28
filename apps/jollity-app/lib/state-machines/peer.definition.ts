@@ -650,8 +650,8 @@ const baseWitnesses: readonly NamedSequence<PeerTestEvent, PeerActorState, Model
   // the supervisor's causes, decided from the facts of the sweep
   sequence("a sweep delivered while the page is hidden holds", [tick("tick-hidden-held", { browserConnectionState: "failed" })], { hidden: true }),
   sequence("a sweep over a healthy connected link does nothing", [tick("tick-connected-idle", { browserConnectionState: "connected", upAt: 10_000, downAt: 0, disconnectedAt: 0 })]),
-  sequence("a disconnected link past its grace with the lane open restarts ICE", [tick("tick-restart", { disconnectedAt: 95_999 })]),
-  sequence("a disconnected link inside its grace is left to mend", [tick("tick-grace", { disconnectedAt: 96_000 })]),
+  sequence("a disconnected link past its grace with the lane open restarts ICE", [tick("tick-restart", { disconnectedAt: 97_999 })]),
+  sequence("a disconnected link inside its grace is left to mend", [tick("tick-grace", { disconnectedAt: 98_000 })]),
   sequence("a disconnected link with its restarts spent is rebuilt", [tick("tick-restarts-spent", { disconnectedAt: 90_000 })], { budgets: { failCount: 1 } as PeerActorState["budgets"] }),
   sequence("a disconnected link whose lane is closed is rebuilt", [tick("tick-closed-lane", { disconnectedAt: 90_000, laneOpen: false })]),
   sequence("a disconnected link that cannot restart ICE is rebuilt", [tick("tick-no-restart-api", { disconnectedAt: 90_000, canRestartIce: false })]),

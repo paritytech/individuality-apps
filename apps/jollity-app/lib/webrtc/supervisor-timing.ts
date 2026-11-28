@@ -37,8 +37,11 @@ export const SUPERVISOR_TIMING = {
   presenceFreshMs: 45000,
   /** a link that dropped this recently is chased before a hello */
   dropChaseMs: RECOVERY_GRACE_MS,
-  /** let a transient `disconnected` self-recover first */
-  disconnectGraceMs: 4000,
+  /** let a transient `disconnected` self-recover first. 2 s (was 4 s, #48): the
+   *  sweep fires a grace on the first sweep after it, so a drop is acted on
+   *  2 to 5 s after it, and the 2 to 4 s blips that mend by themselves now
+   *  get an ICE restart too (a healed restart costs 0.7 s at the median) */
+  disconnectGraceMs: 2000,
   /** heard but never connected this long: the actor replaces the connection
    *  (cause connect-by-deadline) */
   initialTimeoutMs: 18000,

@@ -1221,3 +1221,19 @@ describe("#48: a failed ICE restart is followed by a rebuild at the next sweep, 
     expect(kinds(sweep(settled(1, 100_000), clockAt(failedAgain(106_000))))).toEqual(["replace-connection:failed"])
   })
 })
+
+describe("#48: a disconnected link gets its ICE restart after a 2000 ms grace", () => {
+  const down = (disconnectedAt: number) => ({ ...tickFacts({ browserConnectionState: "disconnected", disconnectedAt, downAt: disconnectedAt, laneOpen: true }), now: 100_000 })
+  const kinds = (step: { commands: readonly PeerActorCommand[] }) => step.commands.map((command) => command.kind)
+  const start = () => initial({ everConnected: true, lastSignalAt: 99_000, laneOpen: true })
+
+  it("arms graceBy at disconnectedAt + 2000 + 1", () => {
+    const step = sweep(start(), clockAt(down(98_000)))
+    expect(step.state.deadlines.graceBy).toBe(98_000 + 2_000 + 1)
+  })
+
+  it("leaves a link down for 2000 ms alone, and restarts one down for 2001 ms", () => {
+    expect(kinds(sweep(start(), clockAt(down(98_000))))).toEqual([])
+    expect(kinds(sweep(start(), clockAt(down(97_999))))).toEqual(["restart-ice"])
+  })
+})
