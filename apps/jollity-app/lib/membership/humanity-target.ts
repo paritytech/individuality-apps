@@ -6,9 +6,12 @@
  * the Humanity product itself — on the network this BUILD targets:
  * `personhoodProduct()` of @jollity/protocol, `peopl.<tld>` for the build's
  * `NEXT_PUBLIC_NETWORK_NAME` (`peopl.paseo` on paseo, `peopl.testnet` on
- * previewnet). The same source the storage read of Humanity's sign-ups uses
- * (lib/host/game-registration.ts), so every `peopl.<tld>` the app names is
- * one name.
+ * previewnet), like the chat worker's hand-off
+ * (apps/jollity-worker/src/daily-dollar/worker.ts). The storage read of
+ * Humanity's sign-ups uses `humanityProduct()` instead
+ * (lib/host/game-registration.ts), which also honours
+ * NEXT_PUBLIC_HUMANITY_STORAGE_LABEL. `personhoodProduct()` throws when
+ * NEXT_PUBLIC_NETWORK_NAME is missing — a real build fails at prerender first.
  *
  * NOT the hostname the page is served from: the dot.li web gateway serves a
  * build as `<name>.app.<tld>.li` (issue #56), and its last label is `li`,

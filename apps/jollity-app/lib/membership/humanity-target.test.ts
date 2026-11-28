@@ -29,24 +29,24 @@ afterEach(() => {
   host.order = []
   traced.calls = []
   vi.unstubAllGlobals()
+  vi.unstubAllEnvs()
 })
 
 describe("the hand-off at the end of the game", () => {
   it("names the Humanity card the hosts pin, on the network the build targets", () => {
     // vitest.lib.config.ts pins NEXT_PUBLIC_NETWORK_NAME=paseo, so the build's
-    // network — not the served hostname — gives the target. The dot.li gateway
-    // serves the game from dim2.app.paseo.li, whose last label is "li"; the
-    // hostname must not reach the target (#56).
-    expect(humanityCardLink()).toBe("polkadotapp://pocket/open?product=peopl.paseo&card=humanity")
+    // network — not the served hostname — gives the target. Served from the
+    // dot.li gateway's dim2.app.paseo.li (last label "li"), the target is still
+    // peopl.paseo, not peopl.li (#56; fails on the hostname-derived logic).
+    vi.stubGlobal("location", { hostname: "dim2.app.paseo.li" })
+    const card = "polkadotapp://pocket/open?product=peopl.paseo&card=humanity"
+    expect(humanityCardLink()).toBe(card)
+    expect(humanityHandOff(ANDROID, 5)).toBe(card)
   })
 
   it("follows the build's network, whatever host the page is served from", () => {
     vi.stubEnv("NEXT_PUBLIC_NETWORK_NAME", "previewnet")
-    try {
-      expect(humanityCardLink()).toBe("polkadotapp://pocket/open?product=peopl.testnet&card=humanity")
-    } finally {
-      vi.unstubAllEnvs()
-    }
+    expect(humanityCardLink()).toBe("polkadotapp://pocket/open?product=peopl.testnet&card=humanity")
   })
 
   const ANDROID = "Mozilla/5.0 (Linux; Android 16; Pixel 7 Build/BP2A; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/141.0.0.0 Mobile Safari/537.36"
