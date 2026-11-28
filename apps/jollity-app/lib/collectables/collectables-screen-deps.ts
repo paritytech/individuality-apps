@@ -13,7 +13,7 @@ import { devLog } from "@/lib/debug/log-store"
 import { collectablesSeed, getGameSource } from "@/lib/game-source"
 import { describeError } from "@/lib/host/error-detail"
 import { readStashPicks } from "@/lib/host/stash-picks"
-import { collectablesOpened, collectablesReadRecovered, collectablesShown, payoffHandedOff, payoffStalled } from "@/lib/journeys/game-trace"
+import { collectablesOpened, collectablesReadRecovered, collectablesShown, payoffHandedOff, payoffSettled, payoffStalled } from "@/lib/journeys/game-trace"
 import { openHumanity } from "@/lib/membership/humanity-target"
 import { pageHidden, watchPageHidden } from "@/lib/page-lifecycle"
 import { createPayoffScreenRunner } from "@/lib/payoff-screen-runner"
@@ -95,6 +95,7 @@ export function browserCollectablesScreenDeps(): CollectablesScreenDeps {
     collectablesReadRecovered,
     payoffStalled,
     payoffHandedOff,
+    payoffSettled,
     // out of the game, to the player's Humanity card. A host that would not
     // open it leaves the player here, with Continue to try again.
     leaveForHumanity: (refused) =>

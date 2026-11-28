@@ -10,7 +10,7 @@ import { devLog } from "../debug/log-store"
 import { insideContainer } from "../host/container"
 import { describeError } from "../host/error-detail"
 import { DEBUG_LOGS } from "../debug/flag"
-import { closeExpiredDeliveryHealth, LATE_UPLOAD_DELAY_MS, installHandoverSink, uploadLateGameLog } from "./game-log"
+import { closeExpiredDeliveryHealth, LATE_UPLOAD_DELAY_MS, installHandoverSink, reportGameLogBoot, uploadLateGameLog } from "./game-log"
 import { detectHostKind } from "./environment"
 import { configFromEnvironment, setHostKind, startTelemetryWith, telemetryStarted, type TelemetryConfig } from "./init"
 import { uploadLateTelemetryHealth } from "./health-event"
@@ -54,10 +54,13 @@ export function startTelemetry(): void {
       // The game log is primary evidence and must never wait behind health-
       // store recovery or the health event's idle/delivery path.
       if (DEBUG_LOGS)
-        void uploadLateGameLog().catch((error: unknown) => {
-          devLog("telemetry", "late game log upload failed", { detail: describeError(error) }, "warn")
-          return false
-        })
+        void reportGameLogBoot()
+          .catch(() => undefined)
+          .then(() => uploadLateGameLog())
+          .catch((error: unknown) => {
+            devLog("telemetry", "late game log upload failed", { detail: describeError(error) }, "warn")
+            return false
+          })
     }, LATE_UPLOAD_DELAY_MS)
   } catch {
     /* telemetry never breaks the app */

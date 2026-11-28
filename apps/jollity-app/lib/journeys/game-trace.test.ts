@@ -863,6 +863,65 @@ describe("journey.payoff", () => {
     expect(draw?.endAttrs).toEqual({ "draw.invited": "false", "draw.reason": "not-entered", "draw.won": "false" })
   })
 
+  it("sends the payoff log at the collectables result, with no hand-off (issue 35)", () => {
+    landed()
+    trace.gameSettledFor(5)
+    trace.drawShown({ kind: "none" }, null, 5)
+    trace.payoffSettled()
+    const [payoff] = journeysNamed("payoff")
+    expect(recorded.gameLogs).toEqual([
+      { gameIndex: 5, since: expect.any(Number), trace: payoff.handle.trace, stage: "report" },
+      { gameIndex: 5, since: expect.any(Number), trace: payoff.handle.trace, stage: "payoff" },
+    ])
+  })
+
+  it("sends exactly one payoff log when the result is followed by a hand-off (issue 35)", async () => {
+    landed()
+    trace.gameSettledFor(5)
+    trace.drawShown({ kind: "none" }, null, 5)
+    trace.payoffSettled()
+    await vi.waitFor(() => expect(recorded.gameLogs).toHaveLength(2)) // the settle copy goes
+    await Promise.resolve()
+    await Promise.resolve() // and its success is recorded
+    trace.payoffHandedOff()
+    expect(recorded.gameLogs.map((request) => request.stage)).toEqual(["report", "payoff"])
+  })
+
+  it("falls back to the hand-off's send when the early send did not go (issue 35)", async () => {
+    landed()
+    trace.gameSettledFor(5)
+    trace.drawShown({ kind: "none" }, null, 5)
+    const send = recorded.sendGameLogAnswers
+    send.push(false) // the settle send is refused: a report copy still pending
+    trace.payoffSettled()
+    await Promise.resolve()
+    await Promise.resolve()
+    trace.payoffHandedOff()
+    expect(recorded.gameLogs.map((request) => request.stage)).toEqual(["report", "payoff", "payoff"])
+  })
+
+  it("sends the payoff log once when the result lands twice (a reread)", () => {
+    landed()
+    trace.gameSettledFor(5)
+    trace.drawShown({ kind: "none" }, null, 5)
+    trace.payoffSettled()
+    trace.payoffSettled()
+    expect(recorded.gameLogs.map((request) => request.stage)).toEqual(["report", "payoff"])
+  })
+
+  it("still sends the payoff log at a hand-off with no result (the skip), once", () => {
+    landed()
+    trace.gameSettledFor(5)
+    trace.drawShown({ kind: "none" }, null, 5)
+    trace.payoffHandedOff()
+    expect(recorded.gameLogs.map((request) => request.stage)).toEqual(["report", "payoff"])
+  })
+
+  it("a settle with no payoff journey sends nothing", () => {
+    trace.payoffSettled()
+    expect(recorded.gameLogs).toEqual([])
+  })
+
   it("sends the game log the moment the report lands, before any payoff screen", () => {
     landed()
     const [payoff] = journeysNamed("payoff")

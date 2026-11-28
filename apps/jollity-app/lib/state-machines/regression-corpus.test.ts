@@ -188,6 +188,7 @@ describe("state-machine regression corpus", () => {
         collectablesOpened: () => {},
         collectablesShown: () => {},
         payoffStalled: () => {},
+        payoffSettled: () => {},
         payoffEnded: payoffHandedOff,
         handOff: () => {},
         loadCollectables: () => {},

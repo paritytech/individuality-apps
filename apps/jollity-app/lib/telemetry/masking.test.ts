@@ -121,6 +121,8 @@ describe("masking-safe non-error log attributes", () => {
     "chain.health.error",
     "game_log.storage", "game_log.pending_chunks", "game_log.pending_full_parts",
     "game_log.memory_only_chunk_ids", "game_log.shed_chunk_ids", "game_log.shed_game_indexes",
+    "game_log.late_decision", "game_log.pending_games", "game_log.pending_stages",
+    "game_log.handover_games", "game_log.sent_games",
   ]
   it.each(keys.map((key) => [key]))("attribute %s", (key) => {
     expect(isMaskSafe(key)).toBe(true)
