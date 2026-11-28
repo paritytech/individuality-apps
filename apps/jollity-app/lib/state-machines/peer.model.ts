@@ -155,8 +155,8 @@ function supervisorRule(clock: Record<string, unknown>, peer: ModelPeerState): {
   // peer's own: the tick's copies of them are Mesh's, and are not read.
   const failures = peer.budgets.failCount!
   // #48: the one ICE restart of a link still down is followed by a rebuild at the next
-  // sweep (3 s less a 500 ms margin), not after 6 s. A rebuild clears disconnectedAt.
-  const restartedStillDown = peer.disconnectedAt !== null && peer.lastAttemptAt !== null && peer.lastAttemptAt >= peer.disconnectedAt
+  // sweep (3 s less a 500 ms margin), not after 6 s. A rebuild clears disconnectedAt; a network change's restart, sooner than the 2 s grace after the drop, keeps the backoff.
+  const restartedStillDown = peer.disconnectedAt !== null && peer.lastAttemptAt !== null && peer.lastAttemptAt >= peer.disconnectedAt + 2_000
   const backoffMs = failures === 1 && restartedStillDown ? 2_500 : Math.min(20_000, 3_000 * Math.pow(2, failures))
   const attemptAllowed = (peer.lastAttemptAt === null ? Number.POSITIVE_INFINITY : now - peer.lastAttemptAt) >= backoffMs
   const upAt = peer.upAt, downAt = peer.downAt, disconnectedAt = peer.disconnectedAt

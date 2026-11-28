@@ -298,12 +298,14 @@ export type SupervisorDecision = {
   | { act: "rebuild"; cause: "failed" | "soft-disconnect" | "connect-by-deadline" | "gathering-stalled" }
 )
 
-/** #48: the last attempt was an ICE restart on this very connection, which
- *  has not come back since. A rebuild replaces the connection and clears
- *  disconnectedAt, so a link still disconnected whose last attempt is at or
- *  after its disconnect was restarted, not rebuilt. */
+/** #48: the last attempt was the supervisor's ICE restart on this very
+ *  connection, which has not come back since. A rebuild replaces the
+ *  connection and clears disconnectedAt, and the supervisor restarts only past
+ *  the disconnect grace, so a link still disconnected whose last attempt came
+ *  at least a grace after its disconnect was restarted by the supervisor. (A
+ *  network change's restart comes sooner after the drop: it keeps its backoff.) */
 const restartedStillDown = (state: Pick<PeerActorState, "disconnectedAt" | "lastAttemptAt">): boolean =>
-  state.disconnectedAt !== null && state.lastAttemptAt !== null && state.lastAttemptAt >= state.disconnectedAt
+  state.disconnectedAt !== null && state.lastAttemptAt !== null && state.lastAttemptAt >= state.disconnectedAt + SUPERVISOR_TIMING.disconnectGraceMs
 
 /** The deadlines of a state, from its times and failures. */
 export function armDeadlines(state: Pick<PeerActorState, "disconnectedAt" | "downAt" | "lastSignalAt" | "offerSentAt" | "yieldedAt" | "upAt" | "lastAttemptAt" | "firstHeardAt" | "connectingSince" | "lastRecvDescAt"> & Partial<Pick<PeerActorState, "link" | "localDescribedAt" | "remoteDescribedAt" | "gatherHiddenMs">> & { budgets: Pick<PeerBudgets, "failCount"> & Partial<Pick<PeerBudgets, "gatherStallRebuilds">> }): PeerDeadlines {

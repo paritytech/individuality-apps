@@ -72,7 +72,7 @@ describe("the recovery lines a log reader parses, for a known count sequence", (
     expect(FakePC.last).toHaveLength(2) // the restart's backoff ran out: rebuilt
     const second = FakePC.last[1]!
     state(second, "failed")
-    for (let i = 0; i < 4; i++) {
+    for (let i = 0; i < 6 && FakePC.last.length < 3; i++) {
       mesh.markSeen("b")
       await vi.advanceTimersByTimeAsync(3000)
     }
@@ -90,9 +90,9 @@ describe("the recovery lines a log reader parses, for a known count sequence", (
       ["failed", "rebuild", 3, true, "connected"],
     ])
     // each record runs from its attempt's instant, the sweep that made it:
-    // the restart's until the rebuild one backoff later, the last rebuild's
+    // the restart's until its rebuild, a sweep later, the last rebuild's
     // (made on the last sweep) until it connects
-    expect(heals[0]!.healMs).toBe(6000)
+    expect(heals[0]!.healMs).toBe(3000)
     expect(heals.at(-1)!.healMs).toBe(1234)
     mesh.close()
   })

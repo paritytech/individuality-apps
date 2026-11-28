@@ -4,7 +4,7 @@
 import fc from "fast-check"
 import { createPeerActorState, stepPeerActor, type PeerActorCommand, type PeerActorEvent, type PeerActorState, type PeerLink } from "./peer-actor"
 import { clockOf, snapshotOf, tickOf as tickFrom, timesOf, withTimes, type SupervisorTickFacts } from "./peer-actor.test-helper"
-import { nextAttemptWaitMs } from "../webrtc/supervisor-timing"
+import { nextAttemptWaitMs, SUPERVISOR_TIMING } from "../webrtc/supervisor-timing"
 import { createModelPeerState, stepModelPeer, type ModelPeerEvent, type ModelPeerState } from "./peer.model"
 import { defineTransitionTable, type MachineDefinition, type NamedInvariant, type NamedSequence } from "./framework"
 
@@ -1446,7 +1446,7 @@ const invariants: readonly NamedInvariant<PeerActorState, ModelPeerState, PeerTe
       // the sweep as the actor took it: a generated one is moved past the backoff
       const tick = factFor(event, previousReal.scope.roomEpoch, previousReal.connectionEpoch, previousReal.lastAttemptAt).event
       if (tick.type !== "clock" || previousReal.lastAttemptAt === null) return
-      const restartedStillDown = previousReal.disconnectedAt !== null && previousReal.lastAttemptAt >= previousReal.disconnectedAt
+      const restartedStillDown = previousReal.disconnectedAt !== null && previousReal.lastAttemptAt >= previousReal.disconnectedAt + SUPERVISOR_TIMING.disconnectGraceMs
       const backoff = nextAttemptWaitMs(previousReal.budgets.failCount, restartedStillDown)
       const ungated = (command: string) => command.startsWith("mark-away") || command.startsWith("replace-connection:stranded-yield-unanswered") || command.startsWith("create-channel")
       const acted = realObservation.commands.some((command) => !ungated(command))
