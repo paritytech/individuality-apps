@@ -1662,7 +1662,9 @@ function backfillRow(index: number, playedAt: number): SeenGame {
 
 /**
  * Posts the card of every game since the first game of the player that the
- * chat does not have, oldest first, a few a poll.
+ * chat does not have, oldest first, a few a poll. A run of games the player
+ * missed goes as ONE plain-text line, not one card each (#63), while a game
+ * the player attended keeps its own card, since its results differ.
  *
  * A game with a recap, a tracked row or an announced play time counts as
  * posted, so a game the worker first saw while it was settling gets no card. A
@@ -1693,18 +1695,66 @@ async function backfillPastGames(host: WorkerHost, people: People, address: stri
     .sort(([a], [b]) => a - b)
   let done = start
   let posted = 0
+  // The games missed since the watermark, gathered until a game the player
+  // attended ends the run, so the line can go out once for all of them.
+  let missedRun: { index: number; playedAt: number }[] = []
   for (const [index, playedAt] of candidates) {
     const stored = await readJSON<StoredOutcome>(host, `${RECAP_KEY}:${playedAt}`)
     if (stored === undefined) return
     if (stored === null && !announcedAt.has(playedAt) && !trackedIndexes.has(index)) {
+      const attended = past.attended.has(index) || index === past.lastAttended
+      if (!attended) {
+        missedRun.push({ index, playedAt })
+        done = index
+        continue
+      }
+      await flushMissedRun(host, missedRun, done - missedRun.length)
+      missedRun = []
       if (posted === BACKFILL_PER_POLL) return
       await backfillGame(host, index, playedAt, past, done, tracked ?? [])
       posted++
+      done = index
+      continue
     }
+    // A game already posted ends a run of missed ones without a card of its own.
+    await flushMissedRun(host, missedRun, done - missedRun.length)
+    missedRun = []
     done = index
   }
+  await flushMissedRun(host, missedRun, done - missedRun.length)
   if (done > start) await tryWriteJSON(host, BACKFILL_KEY, done)
   backfillCheckedFor = running
+}
+
+/**
+ * Posts the one line for a run of missed games, after storing the outcome of
+ * each, so every one of them counts as posted: the line is claimed first like
+ * a card, given back on a prompt refusal, and kept past a deadline. The
+ * watermark is the caller's to move past the whole run.
+ */
+async function flushMissedRun(host: WorkerHost, missed: { index: number; playedAt: number }[], previous: number) {
+  if (missed.length === 0) return
+  const firstIndex = missed[0]!.index
+  if (!(await tryWriteJSON(host, BACKFILL_KEY, firstIndex))) countMemoryClaim("card")
+  try {
+    for (const { index, playedAt } of missed) {
+      const recorded = await tryWriteJSON(host, `${RECAP_KEY}:${playedAt}`, backfillOutcome(index, playedAt, false))
+      if (!recorded) throw new Error(`The record of game ${index} was not stored.`)
+    }
+    await within(host.chat.postText(ROOM_ID, cardCopy.MISSED_N_GAMES(missed.length)))
+    console.log(TAG, `posted the missed-games line for ${missed.length} games up to ${missed[missed.length - 1]!.index}`)
+    void workerLog.append(host, "success", `The worker posted one line for ${missed.length} missed games.`)
+    chatCount("chat.card.backfilled", { outcome: "missed", games: String(missed.length) }, { key: "missed" })
+  } catch (error) {
+    const how = error instanceof CallDeadlineError ? "timed-out" : "failed"
+    chatCount("chat.card.backfilled", { outcome: how }, { key: how, detail: { error: describeError(error) } })
+    countMalformedFrame(error, "text")
+    if (how === "failed") {
+      for (const { index, playedAt } of missed) await tryWriteJSON(host, `${RECAP_KEY}:${playedAt}`, null)
+      await tryWriteJSON(host, BACKFILL_KEY, previous)
+    }
+    throw error
+  }
 }
 
 /**
