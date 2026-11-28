@@ -58,14 +58,34 @@ async function readParticipantAtBest(
  * The finalized read finds the sign-up a finality delay after it is in a
  * block. Until it does, a record at best is the participant, and failing that
  * a sign-up Jollity has on the wire, or has seen land, stands for a fresh
- * one. Any state but devicehood is the finalized read's alone.
+ * one.
+ *
+ * A candidate gets the same treatment one game later: the pallet applies a
+ * game's attendance to `Score.Participants` the moment the votes decide it
+ * (#1096), at best, while the finalized read trails by the finality lag — so
+ * between the two the card would keep saying "one more game" over a game the
+ * chain has already scored. The best-block record wins exactly when it names
+ * a newer game than the finalized one; anything else (same game, older,
+ * none) leaves the finalized card alone, as do all states past candidate.
  */
 export function withCandidateOverlay(
   card: HumanityCardResult | undefined,
   bestParticipant: RawParticipant | null | undefined,
   registration: GameRegistration | null,
 ): HumanityCardResult | undefined {
-  if (card?.kind !== "card" || card.state.kind !== "devicehood") return card;
+  if (card?.kind !== "card") return card;
+  if (card.state.kind === "candidate") {
+    const best = bestParticipant == null ? null : toHumanityCardParticipant(bestParticipant);
+    const finalized = card.participant;
+    const newer =
+      best != null &&
+      (best.lastAttendedGame ?? 0) > (finalized?.lastAttendedGame ?? 0);
+    if (!newer) return card;
+    const snapshot = { ...card.snapshot, participant: best };
+    const state = deriveHumanityCardState(snapshot);
+    return { ...card, participant: best, participantKey: "account", snapshot, state };
+  }
+  if (card.state.kind !== "devicehood") return card;
   const wired = registration?.phase === "sent" || registration?.phase === "registered";
   const raw = bestParticipant ?? (wired ? FRESH_PARTICIPANT : null);
   if (raw == null) return card;
@@ -85,17 +105,21 @@ export function withCandidateOverlay(
 
 /**
  * Moves a devicehood card on to candidate as soon as the sign-up is at best,
- * or on the wire from Jollity, instead of after finality. The finalized card
- * takes over again once it holds the participant.
+ * or on the wire from Jollity, instead of after finality — and keeps a
+ * candidate's game count on the best-block record once the chain has scored
+ * the game, ahead of finality. The finalized card takes over again once it
+ * holds the newer record.
  */
 export function useCandidateOverlay(
   card: HumanityCardResult | undefined,
   enabled = true,
 ): HumanityCardResult | undefined {
-  const devicehood = card?.kind === "card" && card.state.kind === "devicehood";
+  const early =
+    card?.kind === "card" &&
+    (card.state.kind === "devicehood" || card.state.kind === "candidate");
   const gameAccount =
     card?.kind === "card" ? card.playerIdentities.accountAddress : null;
-  const watching = enabled && devicehood;
+  const watching = enabled && early;
   const registration = useGameRegistration(watching).data;
   const best = useQuery({
     queryKey: ["chain", "participant-best", gameAccount ?? ""],
