@@ -9,11 +9,10 @@ import { hostPillUp, JOIN_LEAD_S } from "@individuality/sign-up/reminder";
 const MINUTE = 60;
 const HOUR = 3600;
 const DAY = 86_400;
+const DAY_MS = DAY * 1000;
 
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 const twoDigits = (n: number) => String(n).padStart(2, "0");
-
-const DAY_MS = 86_400_000;
 
 /** Whole local calendar days from `now` to `then`: 0 on the same day, 1 the
  *  next. Rounded, so a daylight saving change inside the span still counts as
@@ -26,18 +25,21 @@ export function calendarDaysBetween(nowSeconds: number, thenSeconds: number): nu
 /** The game date, in the viewer's own locale. A game on the same local day
  *  reads "Today", one on the next "Tomorrow", both with the clock time; the
  *  weekday joins in once the day word alone would mislead, and the calendar
- *  date once "Saturday" alone would be ambiguous. */
-export function formatGameDate(gameDateSeconds: number, nowSeconds: number): string {
-  const time = new Date(gameDateSeconds * 1000).toLocaleString(undefined, {
-    hour: "numeric",
-    minute: "2-digit",
-  });
+ *  date once "Saturday" alone would be ambiguous. `dayWord` lowercases the
+ *  day word where the date sits inside a sentence ("Registration opens
+ *  today 17:00."); the locale weekday rendering keeps its own casing. */
+export function formatGameDate(
+  gameDateSeconds: number,
+  nowSeconds: number,
+  dayWord: "capital" | "lower" = "capital",
+): string {
   const daysLeft = calendarDaysBetween(nowSeconds, gameDateSeconds);
-  if (daysLeft === 0) return `Today ${time}`;
-  if (daysLeft === 1) return `Tomorrow ${time}`;
+  const today = dayWord === "capital" ? "Today" : "today";
+  const tomorrow = dayWord === "capital" ? "Tomorrow" : "tomorrow";
+  if (daysLeft === 0) return `${today} ${formatGameTime(gameDateSeconds)}`;
+  if (daysLeft === 1) return `${tomorrow} ${formatGameTime(gameDateSeconds)}`;
   const farOut = gameDateSeconds - nowSeconds > 6 * DAY;
-  const date = new Date(gameDateSeconds * 1000);
-  return date.toLocaleString(undefined, {
+  return new Date(gameDateSeconds * 1000).toLocaleString(undefined, {
     weekday: farOut ? "short" : "long",
     ...(farOut ? { month: "short" as const, day: "numeric" as const } : {}),
     hour: "numeric",

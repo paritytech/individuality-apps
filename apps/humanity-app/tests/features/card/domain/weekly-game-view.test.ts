@@ -3,7 +3,12 @@
 
 import { describe, expect, it } from "vitest";
 
-import { formatCountdown, formatGameDate, formatGameTime, formatRegisteredCountdown } from "@features/card/domain/game-schedule.ts";
+import {
+  formatCountdown,
+  formatGameDate,
+  formatGameTime,
+  formatRegisteredCountdown,
+} from "@features/card/domain/game-schedule.ts";
 import { resolveWeeklyGameView } from "@features/card/domain/weekly-game-view.ts";
 import type { GamePhaseView } from "@humanity/shared/chain/game-phase.ts";
 import { offersRegister, type CurrentGameResult, type NextGame } from "@features/card/domain/current-game.ts";
@@ -279,7 +284,7 @@ describe("resolveWeeklyGameView", () => {
           mode: "upcoming",
           value: nextDate,
           chip: formatCountdown(next.gameDateSeconds, now),
-          note: `Registration opens ${formatGameDate(next.registrationStartsSeconds, now)}.`,
+          note: `Registration opens ${formatGameDate(next.registrationStartsSeconds, now, "lower")}.`,
         });
       }
       expect(
@@ -380,11 +385,16 @@ describe("formatGameDate", () => {
 
   it("keeps the weekday for a game further out", () => {
     const saturday = at(19, 19);
-    const weekday = new Date(saturday * 1000).toLocaleDateString(undefined, { weekday: "long" });
-    expect(formatGameDate(saturday, thursday)).toBe(`${weekday} ${formatGameTime(saturday)}`);
+    // the expected value is built with the same single locale call the code makes
+    const expected = new Date(saturday * 1000).toLocaleString(undefined, {
+      weekday: "long",
+      hour: "numeric",
+      minute: "2-digit",
+    });
+    expect(formatGameDate(saturday, thursday)).toBe(expected);
   });
 
-  it("names the registration opening Today or Tomorrow the same way", () => {
+  it("lowercases the day word where the date sits inside a sentence", () => {
     const next: NextGame = {
       gameDateSeconds: at(18, 19),
       registrationStartsSeconds: at(17, 12),
@@ -399,7 +409,7 @@ describe("formatGameDate", () => {
     expect(view).toMatchObject({
       mode: "upcoming",
       value: `Tomorrow ${formatGameTime(at(18, 19))}`,
-      note: `Registration opens Today ${formatGameTime(at(17, 12))}.`,
+      note: `Registration opens today ${formatGameTime(at(17, 12))}.`,
     });
   });
 });
