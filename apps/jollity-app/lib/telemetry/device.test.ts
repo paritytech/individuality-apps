@@ -17,6 +17,7 @@ import {
   deviceTags,
   readDeviceIdentity,
   resetDeviceIdentityForTests,
+  setDeviceGpu,
   setDeviceIdentity,
   inferIosClass,
   normaliseGpu,
@@ -429,5 +430,34 @@ describe("the device identity the session record reads", () => {
   it("leaves the model out when the device names none", () => {
     setDeviceIdentity({ os: "android", model: null })
     expect(readDeviceIdentity()).toEqual({ deviceClass: "android" })
+  })
+
+  it("reads a page driven by automation (the live E2E bots' Playwright Pixel 7) as an emulator, not a real phone", () => {
+    setDeviceIdentity({ os: "android", model: "Pixel 7" }, true)
+    expect(readDeviceIdentity()).toEqual({ deviceModel: "Pixel 7", deviceClass: "emulator" })
+    setDeviceIdentity({ os: "android", model: "Pixel 7" }, false)
+    expect(readDeviceIdentity()).toEqual({ deviceModel: "Pixel 7", deviceClass: "android" })
+  })
+
+  it("takes navigator.webdriver as the automation flag by default", () => {
+    vi.stubGlobal("navigator", { webdriver: true })
+    setDeviceIdentity({ os: "android", model: "Pixel 7" })
+    vi.unstubAllGlobals()
+    expect(readDeviceIdentity()?.deviceClass).toBe("emulator")
+  })
+
+  it("reads an iOS page on an Apple M GPU (the iOS Simulator) as an emulator, and an Apple GPU as an iPhone", () => {
+    setDeviceIdentity({ os: "ios", model: "iphone-6.1in" }, false)
+    setDeviceGpu("Apple GPU")
+    expect(readDeviceIdentity()?.deviceClass).toBe("ios")
+    setDeviceGpu("Apple M5")
+    expect(readDeviceIdentity()).toEqual({ deviceModel: "iphone-6.1in", deviceClass: "emulator" })
+  })
+
+  it("sees the simulator whichever of the profile and the GPU arrives first", () => {
+    setDeviceGpu("Apple M2")
+    expect(readDeviceIdentity()).toBeNull()
+    setDeviceIdentity({ os: "ios", model: "iphone-6.1in" }, false)
+    expect(readDeviceIdentity()?.deviceClass).toBe("emulator")
   })
 })

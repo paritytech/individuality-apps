@@ -266,20 +266,46 @@ export interface DeviceIdentity {
   deviceClass: DeviceClass
 }
 
-let identity: DeviceIdentity | null = null
+/** A real iPhone's WebGL renderer reads "Apple GPU"; the iOS Simulator runs on the Mac's
+ *  chip and reads "Apple M<n>" (normaliseGpu keeps that family). */
+const SIMULATOR_GPU = /^Apple M\d/
+
+let profileClass: DeviceIdentity | null = null
+let gpuFamily: string | null = null
+let automated = false
+
+const driven = (): boolean => {
+  try {
+    return typeof navigator !== "undefined" && (navigator as { webdriver?: unknown }).webdriver === true
+  } catch {
+    return false
+  }
+}
 
 /** init.ts hands over the resolved profile. The session record reads it
- *  synchronously, so the record on disk names the device of the page that ends. */
-export function setDeviceIdentity(profile: Pick<ParsedUserAgent, "os" | "model">): void {
-  identity = { ...(profile.model ? { deviceModel: profile.model } : {}), deviceClass: deviceClassOf(profile) }
+ *  synchronously, so the record on disk names the device of the page that ends.
+ *  A page driven by automation (the live E2E bots run Playwright's Pixel 7) is not a
+ *  real phone: it reads as "emulator", the class the monitor already filters out. */
+export function setDeviceIdentity(profile: Pick<ParsedUserAgent, "os" | "model">, webdriver: boolean = driven()): void {
+  automated = webdriver
+  profileClass = { ...(profile.model ? { deviceModel: profile.model } : {}), deviceClass: deviceClassOf(profile) }
+}
+
+/** init.ts hands over the GPU family once it is read (later than the profile). */
+export function setDeviceGpu(family: string | null): void {
+  gpuFamily = family
 }
 
 export function readDeviceIdentity(): DeviceIdentity | null {
-  return identity
+  if (!profileClass) return null
+  const simulator = profileClass.deviceClass === "ios" && gpuFamily !== null && SIMULATOR_GPU.test(gpuFamily)
+  return automated || simulator ? { ...profileClass, deviceClass: "emulator" } : profileClass
 }
 
 export function resetDeviceIdentityForTests(): void {
-  identity = null
+  profileClass = null
+  gpuFamily = null
+  automated = false
 }
 
 /** The device context we send Sentry ourselves (issue 231), Android only.
