@@ -80,7 +80,7 @@ import {
   type VideoRungField,
   type VideoRungSenderResult,
 } from "./send-adaptation-classifier"
-import { takeReturnCandidateProbe } from "../resume-reload"
+import { currentReturnCandidateProbe, takeReturnCandidateProbe } from "../resume-reload"
 import { readRtcpClockEvidence, type RtcpClockEvidence } from "./rtcp-clock"
 import { registerPagePeerConnection } from "../telemetry/resource-counters"
 import { observeLegacyDecision } from "./legacy-decision-capture"
@@ -1362,7 +1362,7 @@ export class Mesh {
     }
     this.e2e?.peerCreated(peerId, pc)
     rtcLog("[jollity-rtc] addPeer", peerId, isInitiator(this.myId, peerId) ? "(initiator)" : "(answerer)")
-    const returnCandidateProbe = takeReturnCandidateProbe(peerId)
+    const returnCandidateProbe = takeReturnCandidateProbe(peerId) ?? currentReturnCandidateProbe()
     const now = monoNow()
     const hist = this.history.get(peerId) // restore across-conn state on rejoin/rebuild
     const conn: Conn = {

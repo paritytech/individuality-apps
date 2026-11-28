@@ -18,6 +18,7 @@ import {
   observeForegroundReturn,
   reloadAllowedAfterReturn,
   resetResumeReloadForTests,
+  currentReturnCandidateProbe,
   takeReturnCandidateProbe,
   watchLongSuspensionReload,
 } from "./resume-reload"
@@ -104,6 +105,28 @@ describe("reload after a long suspension", () => {
     expect(recordDistribution).not.toHaveBeenCalledWith("rtc.return_local_candidates", expect.anything(), expect.anything(), expect.anything())
     vi.advanceTimersByTime(1)
     expect(recordDistribution).toHaveBeenCalledWith("rtc.return_local_candidates", 0, "none", expect.anything())
+  })
+
+  it("lets a later connection's local description open the window when the claimer never gets one", () => {
+    observeForegroundReturn(returned(LONG_RETURN_OBSERVE_MS, waiting))
+    takeReturnCandidateProbe("peer-a") // an answerer whose offer never comes
+    const shared = currentReturnCandidateProbe()
+    expect(shared).not.toBeNull()
+    shared?.localDescriptionSet()
+    shared?.candidate()
+    vi.advanceTimersByTime(RETURN_CANDIDATE_WINDOW_MS)
+    expect(recordDistribution).toHaveBeenCalledWith("rtc.return_local_candidates", 1, "none", expect.anything())
+    expect(currentReturnCandidateProbe()).toBeNull()
+  })
+
+  it("drops the probe when the first local description comes after its TTL", () => {
+    observeForegroundReturn(returned(LONG_RETURN_OBSERVE_MS, waiting))
+    const probe = takeReturnCandidateProbe("peer-a")
+    vi.advanceTimersByTime(11 * 60_000)
+    probe?.localDescriptionSet()
+    vi.advanceTimersByTime(RETURN_CANDIDATE_WINDOW_MS * 2)
+    expect(recordDistribution).not.toHaveBeenCalledWith("rtc.return_local_candidates", expect.anything(), expect.anything(), expect.anything())
+    expect(currentReturnCandidateProbe()).toBeNull()
   })
 })
 
