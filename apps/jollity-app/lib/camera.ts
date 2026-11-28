@@ -345,8 +345,6 @@ let terminalNoFrameGeneration = -1
 /** recovery has given up on a camera that sends no frames (#1338): the player
  *  must restart the Polkadot app. Cleared when any frame is presented. */
 let cameraGaveUp = false
-/** the notice above was raised by a failed tap, not by a camera that sends no frames */
-let noticeFromTapError = false
 let pageWasSuspended = false
 let pageActivityPaused = false
 /** the attempts since the camera was last live (or first asked for): when
@@ -499,9 +497,9 @@ function freshAttempt(
       // a refusal waits for the player: a timed retry would prompt again
       if (options.tapped) {
         markNoFramesTerminal()
-        // a refusal keeps the notice; any other failure gets a retry, and the
-        // notice goes when that retry brings the camera back (#97)
-        noticeFromTapError = reason !== "denied"
+        // the notice goes when a frame is presented (onFirstFrame), not when
+        // the 12 s retry merely opens an unmuted track: a stuck camera
+        // reopens unmuted and mutes again (#97)
         stepRecovery({ kind: "tap-error", reason })
       }
       if (options.retryFailure !== false && reason !== "denied") scheduleRetry(reason)
@@ -552,10 +550,6 @@ function goLive(stream: MediaStream, answeredLate: boolean, trigger: CameraOpenT
   setState({ kind: "live", stream, muted: track?.muted === true })
   watchTrack(stream)
   if (track && !track.muted) armHealth() // 12 s unmuted since open is health, preview or not
-  if (noticeFromTapError && trigger !== "tap" && track && !track.muted) {
-    noticeFromTapError = false
-    setCameraGaveUp(false)
-  }
   if (recoveryReason && recoveryReason !== "no-frames") {
     recordCameraTrail("recover.done", stream, { reason: recoveryReason, outcome: "frame-source-open" })
     recoveryReason = null
@@ -985,7 +979,6 @@ async function stopCamera() {
   recoveryReason = null
   noFrameReopens.length = 0
   terminalNoFrameGeneration = -1
-  noticeFromTapError = false
   setCameraGaveUp(false)
   tapEpisode = null
   tappedStream = null

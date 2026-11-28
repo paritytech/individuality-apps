@@ -844,9 +844,23 @@ describe("recovery", () => {
       await vi.advanceTimersByTimeAsync(1)
       expect(opens()).toBe(afterTap + 1)
       expect(cameraState().kind).toBe("live")
-      // a retry that works takes the "restart the app" notice down with it
-      // (#97): the busy tap error raised it, the camera is back
+      // a retry that merely opens an unmuted track is not health (#97): a
+      // stuck camera reopens unmuted and mutes again ~500 ms later, so the
+      // notice stays up until a frame is presented
+      expect(cameraRecoveryGaveUp()).toBe(true)
+      const retried = current()!
+      await vi.advanceTimersByTimeAsync(500)
+      trackOf(retried).muted = true
+      trackOf(retried).dispatchEvent(new Event("mute"))
+      await vi.advanceTimersByTimeAsync(100)
+      expect(cameraRecoveryGaveUp()).toBe(true)
+      trackOf(retried).muted = false
+      trackOf(retried).dispatchEvent(new Event("unmute"))
+      const view = preview(retried)
+      const detach = attachCameraPreview(view.video as unknown as HTMLVideoElement, retried, "open")
+      view.frame()
       expect(cameraRecoveryGaveUp()).toBe(false)
+      detach()
       // the spent tap gives no second offer in the same episode: only 12 s
       // of unmuted quiet (healthy) ends it, so the next mutes start afresh
       await vi.advanceTimersByTimeAsync(12_000)
