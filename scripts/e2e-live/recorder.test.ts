@@ -1164,7 +1164,9 @@ describe("telemetry ground truth fails closed", () => {
     const hostCrashEnd = source.indexOf("\n/** the role's own assertions", hostCrashStart)
     const hostCrash = source.slice(hostCrashStart, hostCrashEnd)
     expect(hostCrash.indexOf("collectRetirementEvidence")).toBeLessThan(hostCrash.indexOf("requestHostCrash"))
-    expect(hostCrash).toContain("Math.min(2_000")
+    // the window holds the storage reserve PLUS the page evidence's own share (a window of only the reserve gave it 0 ms)
+    expect(hostCrash).toContain("const evidenceWindowMs = RELAUNCH_STORAGE_RESERVE_MS + 2_000")
+    expect(hostCrash).toContain("Math.min(evidenceWindowMs")
     expect(hostCrash.indexOf("beforeEvidence")).toBeLessThan(hostCrash.indexOf("gate?.hold()"))
 
     const t6Start = source.indexOf("async function freezeAndReopenAfterReport")

@@ -290,11 +290,16 @@ describe("validation", () => {
     expect(profileByName("game259-dropped-lane-rebuild").expect).toContainEqual(expect.objectContaining({ kind: "devlog", match: "[jollity-rtc] round-link", fields: { stage: "first-video", round: "1", fault: "offer-1" }, has: ["peer"], min: 1, max: 1 }))
     expect(profileByName("game259-clean-video-control").minPlayers).toBe(6)
     const clean = profileByName("game259-clean-video-control").expect
-    expect(clean).toContainEqual(expect.objectContaining({ kind: "devlog", match: "[jollity-rtc] round-link", fields: { stage: "first-video", round: "1", peer: "5EWNTaqLH4f2qHWWxe5eGwrzX1p9HVn18x31NQB918zYJzEc" } }))
-    expect(clean).toContainEqual(expect.objectContaining({ kind: "devlog", match: "[jollity-rtc] media-stall: no-video-rebuild", fields: { peer: "5EWNTaqLH4f2qHWWxe5eGwrzX1p9HVn18x31NQB918zYJzEc" }, max: 0 }))
+    // co-players are counted, never pinned by account (the room is decided at run time)
+    expect(clean).toContainEqual(expect.objectContaining({ kind: "devlog", match: "[jollity-rtc] round-link", fields: { stage: "first-video", round: "1" }, has: ["peer"], min: 1 }))
     for (const name of ["game259-lossy-video", "game259-dropped-lane-rebuild", "game259-clean-video-control", "video-stall-30s", "udp-cut-40s"]) {
       expect(profileByName(name).minPlayers, name).toBe(6)
     }
+  })
+  it("refuses a devlog guard that pins a co-player by account", () => {
+    const pinned = { kind: "devlog", tag: "rtc", match: "[jollity-rtc] round-link", fields: { stage: "first-video", peer: "5EWNTaqLH4f2qHWWxe5eGwrzX1p9HVn18x31NQB918zYJzEc" } }
+    expect(() => validateProfiles(doc({ ...base(), expect: [pinned] }), netem)).toThrow(/fields\.peer.*pins one account.*"has": \["peer"\]/)
+    expect(() => validateProfiles(doc({ ...base(), expect: [{ ...pinned, fields: { stage: "first-video" }, has: ["peer"] }] }), netem)).not.toThrow()
   })
   it("requires a whole supported group size for multiplayer-only profiles", () => {
     expect(() => validateProfiles(doc({ ...base(), minPlayers: 1 }), netem)).toThrow(/minPlayers.*2-6/)

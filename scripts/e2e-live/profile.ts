@@ -73,6 +73,9 @@ import { USERNAME_RE } from "./players"
 
 export const UPLINK_LIFT_PROFILE = "uplink-lift-pixel6a"
 
+/** A Substrate SS58 account: what a profile must not pin a co-player by (validateGuard). */
+const SS58_ACCOUNT_RE = /^[1-9A-HJ-NP-Za-km-z]{47,48}$/
+
 export const ROLE_KINDS = ["baseline", "late-join", "video-return", "background", "kill-relaunch", "seat-preparing", "tap-storm", "host-crash", "reload", "hidden-step", "freeze"] as const
 export type RoleKind = (typeof ROLE_KINDS)[number]
 export const GUARD_KINDS = ["metric", "event", "text", "text-cleared-any", "chain-report", "store-rejection", "devlog", "late-join-proof", "synchronized-pc-failure", "reload-video-back"] as const
@@ -473,6 +476,11 @@ export function validateGuard(where: string, raw: unknown): Guard {
         const fields = raw.fields
         if (!isObj(fields)) fail(`${where}.fields`, "expected an object")
         g.fields = Object.fromEntries(Object.entries(fields as Record<string, unknown>).map(([key, value]) => [key, str(`${where}.fields.${key}`, value)]))
+        // A co-player pinned by account goes stale with every identity remap, and the room a bot lands in is decided at
+        // run time, so the pin either fails on a stranger's game or passes on a peer who was never there (run 46167011827).
+        for (const [key, value] of Object.entries(g.fields)) {
+          if (SS58_ACCOUNT_RE.test(value)) fail(`${where}.fields.${key}`, `pins one account (${value.slice(0, 8)}…); a guard can not know who shares this bot's room: count peers with "has": ["peer"] instead`)
+        }
       }
       if (raw.has !== undefined) {
         const has = raw.has
