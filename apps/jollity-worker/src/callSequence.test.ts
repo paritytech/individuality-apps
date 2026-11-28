@@ -1364,7 +1364,7 @@ describe("the chain poll works", () => {
     expect(postedAlts(host, "jollity.gamecard")).toEqual([cardCopy.GAME_CARD_ALT])
   })
 
-  it("posts the cards of the games since the first one that the chat does not have, oldest first, played or missed by the attendance list", async () => {
+  it("posts a card per played past game and one line for the missed ones, oldest first, by the attendance list", async () => {
     // Given
     const game = running()
     const chain = await withChain(chainRead({ running: game }))
@@ -1375,8 +1375,9 @@ describe("the chain poll works", () => {
     // When
     await tick(host)
 
-    // Then
-    expect(postedCards(host)).toEqual([3, 4, 5].map((index) => ({ gamePlayTime: pastPlayTime(index) })))
+    // Then: game 4 is the only missed one, so it gets the one line, not a card.
+    expect(postedCards(host)).toEqual([3, 5].map((index) => ({ gamePlayTime: pastPlayTime(index) })))
+    expect(postedRules(host)).toEqual([cardCopy.MISSED_N_GAMES(1)])
     expect(host.store.get(pastRecap(3))).toMatchObject({ gameIndex: 3, registered: true, results: { endedAt: pastPlayTime(3), earned: 0 } })
     expect(host.store.get(pastRecap(4))).toMatchObject({ gameIndex: 4, registered: false, results: null })
     expect(host.store.get(pastRecap(5))).toMatchObject({ gameIndex: 5, registered: true, results: { endedAt: pastPlayTime(5) } })
@@ -1384,7 +1385,44 @@ describe("the chain poll works", () => {
     expect(host.store.get("jollity.wg.backfilled")).toBe(5)
   })
 
-  it("posts every past game when no game is running", async () => {
+  it("posts one line for a run of missed games, not one card each", async () => {
+    // Given
+    const game = running()
+    const chain = await withChain(chainRead({ running: game }))
+    vi.mocked(chain.readPastGames).mockResolvedValue(pastGames([3, 4, 5, 6], 3))
+    const { tick } = await import("./index")
+    const host = announcedHost(game)
+
+    // When
+    await tick(host)
+
+    // Then
+    expect(postedCards(host)).toEqual([])
+    expect(postedRules(host)).toEqual([cardCopy.MISSED_N_GAMES(4)])
+    for (const index of [3, 4, 5, 6]) {
+      expect(host.store.get(pastRecap(index))).toMatchObject({ gameIndex: index, registered: false, results: null })
+    }
+    expect(host.store.get("jollity.wg.backfilled")).toBe(6)
+  })
+
+  it("posts the missed line between the cards of the played games around it", async () => {
+    // Given
+    const game = running()
+    const chain = await withChain(chainRead({ running: game }))
+    vi.mocked(chain.readPastGames).mockResolvedValue(pastGames([3, 4, 5, 6, 7], 3, [3, 6]))
+    const { tick } = await import("./index")
+    const host = announcedHost(game)
+
+    // When
+    await tick(host)
+
+    // Then: 3 and 6 played (cards), 4 and 5 missed (one line), in order.
+    expect(postedCards(host)).toEqual([3, 6].map((index) => ({ gamePlayTime: pastPlayTime(index) })))
+    expect(postedRules(host)).toEqual([cardCopy.MISSED_N_GAMES(2)])
+    expect(host.store.get("jollity.wg.backfilled")).toBe(6)
+  })
+
+  it("posts the missed line for a past game the player never attended, with no game running", async () => {
     // Given
     const chain = await withChain(chainRead({ running: null }))
     vi.mocked(chain.readPastGames).mockResolvedValue(pastGames([3], 3))
@@ -1395,14 +1433,15 @@ describe("the chain poll works", () => {
     await tick(host)
 
     // Then
-    expect(postedCards(host)).toEqual([{ gamePlayTime: pastPlayTime(3) }])
+    expect(postedCards(host)).toEqual([])
+    expect(postedRules(host)).toEqual([cardCopy.MISSED_N_GAMES(1)])
   })
 
   it("posts no past card for a game the worker already announced or recorded, nor for the running one", async () => {
     // Given
     const game = running({ index: 7 })
     const chain = await withChain(chainRead({ running: game }))
-    const history = pastGames([3, 4, 5, 6], 3)
+    const history = pastGames([3, 4, 5, 6], 3, [6])
     history.history.set(7, game.gamePlayTime)
     vi.mocked(chain.readPastGames).mockResolvedValue(history)
     const { tick } = await import("./index")
@@ -1416,12 +1455,13 @@ describe("the chain poll works", () => {
     // When
     await tick(host)
 
-    // Then
+    // Then: 6 played, so it gets the card; the already-posted ones get nothing.
     expect(postedCards(host)).toEqual([{ gamePlayTime: pastPlayTime(6) }])
+    expect(postedRules(host)).toEqual([])
     expect(host.store.get("jollity.wg.backfilled")).toBe(6)
   })
 
-  it("posts each past card once across polls and restarts", async () => {
+  it("posts a missed run's line once across polls and restarts", async () => {
     // Given
     const game = running()
     const chain = await withChain(chainRead({ running: game }), chainRead({ running: game }))
@@ -1439,14 +1479,15 @@ describe("the chain poll works", () => {
     await second.tick(host)
 
     // Then
-    expect(postedCards(host)).toEqual([3, 4].map((index) => ({ gamePlayTime: pastPlayTime(index) })))
+    expect(postedCards(host)).toEqual([])
+    expect(postedRules(host)).toEqual([cardCopy.MISSED_N_GAMES(2)])
   })
 
   it("posts at most three past cards a poll, and the rest on the next", async () => {
     // Given
     const game = running({ index: 8 })
     const chain = await withChain(chainRead({ running: game }), chainRead({ running: game }))
-    vi.mocked(chain.readPastGames).mockResolvedValue(pastGames([3, 4, 5, 6, 7], 3))
+    vi.mocked(chain.readPastGames).mockResolvedValue(pastGames([3, 4, 5, 6, 7], 3, [3, 4, 5, 6, 7]))
     const { tick } = await import("./index")
     const host = announcedHost(game)
 
@@ -1535,15 +1576,16 @@ describe("the chain poll works", () => {
     expect(postedWhileFailing).toBe(0)
     expect(readsAfterFailedWatermark).toBe(pastReads)
     expect(watermarkWrites).toEqual([])
-    expect(postedCards(host)).toEqual([{ gamePlayTime: pastPlayTime(3) }])
+    expect(postedCards(host)).toEqual([])
+    expect(postedRules(host)).toEqual([cardCopy.MISSED_N_GAMES(1)])
     expect(host.store.get("jollity.wg.backfilled")).toBe(3)
   })
 
-  it("reads the outcome of the last attended game from the chain and makes up the older ones", async () => {
+  it("reads the outcome of the last attended game from the chain and posts the missed line for the older ones", async () => {
     // Given
     const game = running()
     const chain = await withChain(chainRead({ running: game }), chainRead({ running: game }))
-    vi.mocked(chain.readPastGames).mockResolvedValue(pastGames([3, 4], 3, [3], 4))
+    vi.mocked(chain.readPastGames).mockResolvedValue(pastGames([3, 4], 3, [4], 4))
     const outcome = { cancelled: false, gamesToMembership: null, gameIndex: 4, registered: true, memberBefore: null, results: { ...RESULTS, endedAt: pastPlayTime(4), passed: false, earned: 5 } }
     vi.mocked(chain.readOutcome).mockResolvedValue(outcome)
     const { tick } = await import("./index")
@@ -1554,10 +1596,12 @@ describe("the chain poll works", () => {
     const recapBeforeSettle = host.store.has(pastRecap(4))
     await tick(host)
 
-    // Then
-    expect(postedCards(host)).toEqual([3, 4].map((index) => ({ gamePlayTime: pastPlayTime(index) })))
+    // Then: game 4 is the last attended one, so its card is posted and handed
+    // to settleOutcome; game 3 was missed, so it gets the one line.
+    expect(postedCards(host)).toEqual([{ gamePlayTime: pastPlayTime(4) }])
+    expect(postedRules(host)).toEqual([cardCopy.MISSED_N_GAMES(1)])
     expect(recapBeforeSettle).toBe(false)
-    expect(host.store.get(pastRecap(3))).toMatchObject({ gameIndex: 3, results: { earned: 0 } })
+    expect(host.store.get(pastRecap(3))).toMatchObject({ gameIndex: 3, results: null })
     expect(host.store.get(pastRecap(4))).toEqual(outcome)
     expect(chain.readOutcome).toHaveBeenCalledWith(
       expect.anything(),
@@ -1567,7 +1611,7 @@ describe("the chain poll works", () => {
     expect(host.store.get("jollity.wg.backfilled")).toBe(4)
   })
 
-  it("posts no past card for a listed game whose play time has not come by the chain clock, with no game running", async () => {
+  it("posts no past line for a listed game whose play time has not come by the chain clock, with no game running", async () => {
     // Given
     const chain = await withChain(chainRead({ running: null, clockOffsetMs: 7_200_000 }))
     const playedByChainClock = nowSeconds() + 3600
@@ -1582,7 +1626,8 @@ describe("the chain poll works", () => {
     await tick(host)
 
     // Then
-    expect(postedCards(host)).toEqual([{ gamePlayTime: playedByChainClock }])
+    expect(postedCards(host)).toEqual([])
+    expect(postedRules(host)).toEqual([cardCopy.MISSED_N_GAMES(1)])
   })
 
   it("moves the watermark past a closing run of skipped games in one write", async () => {
@@ -7678,7 +7723,8 @@ describe("a claim the storage refuses is kept in memory", () => {
     await flush()
 
     // Then
-    expect(postedCards(host)).toEqual([{ gamePlayTime: pastPlayTime(3) }])
+    expect(postedCards(host)).toEqual([])
+    expect(postedRules(host)).toEqual([cardCopy.MISSED_N_GAMES(1)])
     expect(metrics(events, "chat.post.memory_claim").map((event) => event.tags.what)).toEqual(["card"])
     expect(metrics(events, "chat.card.backfilled").map((event) => event.tags.outcome)).toEqual(["missed"])
   })
@@ -7756,7 +7802,7 @@ describe("a claim the storage refuses is kept in memory", () => {
     expect(postedCards(host)).toEqual([{ gamePlayTime: pastPlayTime(3) }])
   })
 
-  it("never posts again a past card whose post hit its deadline", async () => {
+  it("never posts again a missed line whose post hit its deadline", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
     try {
       // Given
@@ -7766,7 +7812,7 @@ describe("a claim the storage refuses is kept in memory", () => {
       vi.mocked(chain.readPastGames).mockResolvedValue(pastGames([3], 3))
       const { tick } = await import("./index")
       const host = announcedHost(game)
-      vi.mocked(host.chat.postMessage).mockImplementationOnce(() => new Promise(() => {}))
+      vi.mocked(host.chat.postText).mockImplementationOnce(() => new Promise(() => {}))
 
       // When
       const first = tick(host)
@@ -7777,12 +7823,64 @@ describe("a claim the storage refuses is kept in memory", () => {
       await flush()
 
       // Then
-      expect(postedCards(host)).toEqual([{ gamePlayTime: pastPlayTime(3) }])
+      expect(postedCards(host)).toEqual([])
+      expect(postedRules(host)).toEqual([cardCopy.MISSED_N_GAMES(1)])
       expect(host.store.get("jollity.wg.backfilled")).toBe(3)
       expect(metrics(events, "chat.card.backfilled").map((event) => event.tags.outcome)).toEqual(["timed-out"])
     } finally {
       vi.useRealTimers()
     }
+  })
+
+  it("posts a refused missed line again on the next poll", async () => {
+    // Given
+    const events = await capture()
+    const game = running()
+    const chain = await withChain(chainRead({ running: game }), chainRead({ running: game }))
+    vi.mocked(chain.readPastGames).mockResolvedValue(pastGames([3, 4], 3))
+    const { tick } = await import("./index")
+    const host = announcedHost(game)
+    vi.mocked(host.chat.postText).mockRejectedValueOnce(new Error("busy"))
+
+    // When
+    await tick(host)
+    const watermarkAfterRefusal = host.store.get("jollity.wg.backfilled")
+    const recapAfterRefusal = host.store.get(pastRecap(3))
+    await tick(host)
+    await flush()
+
+    // Then: the refused line gives its claim back, so the whole run posts again.
+    expect(watermarkAfterRefusal).toBe(0)
+    expect(recapAfterRefusal).toBeNull()
+    expect(postedRules(host)).toEqual([cardCopy.MISSED_N_GAMES(2), cardCopy.MISSED_N_GAMES(2)])
+    expect(host.store.get("jollity.wg.backfilled")).toBe(4)
+    expect(metrics(events, "chat.card.backfilled").map((event) => event.tags.outcome)).toEqual(["failed", "missed"])
+    expect(logs(events, "chat.card.backfilled")[0]!.contexts!.detail!.error).toBe("Error: busy")
+  })
+
+  it("rolls the watermark back to the one before a refused missed run, even with a gap in the indices", async () => {
+    // Given: games 7 and 9 are missed, 8 is not in the history at all, and the
+    // watermark already stands at 6, so the run starts after 6, not after 7.
+    const events = await capture()
+    const game = running({ index: 10 })
+    const chain = await withChain(chainRead({ running: game }), chainRead({ running: game }))
+    vi.mocked(chain.readPastGames).mockResolvedValue(pastGames([7, 9], 7))
+    const { tick } = await import("./index")
+    const host = announcedHost(game)
+    host.store.set("jollity.wg.backfilled", 6)
+    vi.mocked(host.chat.postText).mockRejectedValueOnce(new Error("busy"))
+
+    // When
+    await tick(host)
+    const watermarkAfterRefusal = host.store.get("jollity.wg.backfilled")
+    await tick(host)
+    await flush()
+
+    // Then: the refusal restores 6, so game 7 is posted again with 9, not dropped.
+    expect(watermarkAfterRefusal).toBe(6)
+    expect(postedRules(host)).toEqual([cardCopy.MISSED_N_GAMES(2), cardCopy.MISSED_N_GAMES(2)])
+    expect(host.store.get("jollity.wg.backfilled")).toBe(9)
+    expect(metrics(events, "chat.card.backfilled").map((event) => event.tags.outcome)).toEqual(["failed", "missed"])
   })
 
   it("holds a past card until its outcome can be stored, and gives the claim back", async () => {

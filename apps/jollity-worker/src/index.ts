@@ -1662,7 +1662,11 @@ function backfillRow(index: number, playedAt: number): SeenGame {
 
 /**
  * Posts the card of every game since the first game of the player that the
- * chat does not have, oldest first, a few a poll.
+ * chat does not have, oldest first, a few a poll. A run of games the player
+ * missed goes as ONE plain-text line, not one card each (#63), while a game
+ * the player attended keeps its own card, since its results differ. A missed
+ * run is deliberately not bounded by BACKFILL_PER_POLL: it costs one line
+ * whatever its length, and bounding it would split it into several lines.
  *
  * A game with a recap, a tracked row or an announced play time counts as
  * posted, so a game the worker first saw while it was settling gets no card. A
@@ -1693,39 +1697,95 @@ async function backfillPastGames(host: WorkerHost, people: People, address: stri
     .sort(([a], [b]) => a - b)
   let done = start
   let posted = 0
+  // The games missed since the watermark, gathered until a game the player
+  // attended ends the run, so the line can go out once for all of them.
+  // `runStart` is the watermark the run began after, captured when the first
+  // game joins the run: game indices can have gaps, so `done - run.length`
+  // would not be that value.
+  let missedRun: { index: number; playedAt: number }[] = []
+  let runStart = start
+  const flush = async () => {
+    await flushMissedRun(host, missedRun, runStart)
+    missedRun = []
+  }
   for (const [index, playedAt] of candidates) {
     const stored = await readJSON<StoredOutcome>(host, `${RECAP_KEY}:${playedAt}`)
     if (stored === undefined) return
     if (stored === null && !announcedAt.has(playedAt) && !trackedIndexes.has(index)) {
+      const attended = past.attended.has(index) || index === past.lastAttended
+      if (!attended) {
+        if (missedRun.length === 0) runStart = done
+        missedRun.push({ index, playedAt })
+        done = index
+        continue
+      }
+      await flush()
       if (posted === BACKFILL_PER_POLL) return
       await backfillGame(host, index, playedAt, past, done, tracked ?? [])
       posted++
+      done = index
+      continue
     }
+    // A game already posted ends a run of missed ones without a card of its own.
+    await flush()
     done = index
   }
+  await flush()
   if (done > start) await tryWriteJSON(host, BACKFILL_KEY, done)
   backfillCheckedFor = running
 }
 
 /**
- * Posts one past card, as `announce` posts a live one: claimed first, the claim
- * given back on a prompt refusal, and kept past a deadline, since the host may
- * have posted. The outcome or row stored before the post is the record of a
- * game whose watermark write failed. A refusal clears it with the claim, or the
- * next poll reads it as a card already posted.
+ * Posts the one line for a run of missed games, so every one of them counts as
+ * posted: the line claims the watermark at the run's first index first, like a
+ * card, then stores the outcome of each game, then posts; a prompt refusal
+ * gives the records and the watermark back to `previous`, and a deadline keeps
+ * them, since the host may have posted. The caller moves the watermark past
+ * the whole run once the line is out.
+ */
+async function flushMissedRun(host: WorkerHost, missed: { index: number; playedAt: number }[], previous: number) {
+  if (missed.length === 0) return
+  const firstIndex = missed[0]!.index
+  if (!(await tryWriteJSON(host, BACKFILL_KEY, firstIndex))) countMemoryClaim("card")
+  try {
+    for (const { index, playedAt } of missed) {
+      const recorded = await tryWriteJSON(host, `${RECAP_KEY}:${playedAt}`, backfillOutcome(index, playedAt, false))
+      if (!recorded) throw new Error(`The record of game ${index} was not stored.`)
+    }
+    await within(host.chat.postText(ROOM_ID, cardCopy.MISSED_N_GAMES(missed.length)))
+    console.log(TAG, `posted the missed-games line for ${missed.length} ${missed.length === 1 ? "game" : "games"} up to index ${missed[missed.length - 1]!.index}`)
+    void workerLog.append(host, "success", `The worker posted one line for ${missed.length} missed ${missed.length === 1 ? "game" : "games"}.`)
+    chatCount("chat.card.backfilled", { outcome: "missed" }, { key: "missed" })
+  } catch (error) {
+    const how = error instanceof CallDeadlineError ? "timed-out" : "failed"
+    chatCount("chat.card.backfilled", { outcome: how }, { key: how, detail: { error: describeError(error) } })
+    countMalformedFrame(error, "text")
+    if (how === "failed") {
+      for (const { playedAt } of missed) await tryWriteJSON(host, `${RECAP_KEY}:${playedAt}`, null)
+      await tryWriteJSON(host, BACKFILL_KEY, previous)
+    }
+    throw error
+  }
+}
+
+/**
+ * Posts the card of one attended past game, as `announce` posts a live one:
+ * claimed first, the claim given back on a prompt refusal, and kept past a
+ * deadline, since the host may have posted. The outcome or row stored before
+ * the post is the record of a game whose watermark write failed. A refusal
+ * clears it with the claim, or the next poll reads it as a card already posted.
  */
 async function backfillGame(host: WorkerHost, index: number, playedAt: number, past: PastGames, previous: number, tracked: SeenGame[]) {
   const key = `${RECAP_KEY}:${playedAt}`
   const newest = index === past.lastAttended
-  const attended = past.attended.has(index)
   if (!(await tryWriteJSON(host, BACKFILL_KEY, index))) countMemoryClaim("card")
   try {
     const recorded = newest
       ? await tryWriteJSON(host, GAMES_KEY, await trimGames(host, [...tracked, backfillRow(index, playedAt)]))
-      : await tryWriteJSON(host, key, backfillOutcome(index, playedAt, attended))
+      : await tryWriteJSON(host, key, backfillOutcome(index, playedAt, true))
     if (!recorded) throw new Error(`The record of game ${index} was not stored.`)
     await postGameCard(host, { gamePlayTime: playedAt })
-    const how = newest ? "pending" : attended ? "played" : "missed"
+    const how = newest ? "pending" : "played"
     chatCount("chat.card.backfilled", { outcome: how }, { key: how })
   } catch (error) {
     const how = error instanceof CallDeadlineError ? "timed-out" : "failed"

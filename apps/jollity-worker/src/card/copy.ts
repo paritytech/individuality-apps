@@ -115,6 +115,11 @@ export const MISSED_OR_FAILED = "You missed the game or didn't pass."
 export const MISSED_PLAY_N_MORE = (count: number) =>
   `Play ${count} more ${count === 1 ? "game" : "games"} to get your Membership.`
 export const MISSED = "You missed the game."
+/**
+ * The one line a player who missed several games they never saw gets, in place
+ * of one card per game. Posted as plain text, since it is no card.
+ */
+export const MISSED_N_GAMES = (count: number) => `You missed ${count} ${count === 1 ? "game" : "games"}.`
 export const PLAYED_NOT_PASSED = "You played but didn't pass."
 export const PLAYED_EARNED = (count: number) => `You earned ${count} ${count === 1 ? "collectible" : "collectibles"}.`
 export const PLAYED_CLAIM_IN_STASH = (count: number) => `Open your Stash to claim ${count === 1 ? "it" : "them"}.`
