@@ -122,13 +122,33 @@ export function watchLongSuspensionReload(): () => void {
   return watchForegroundReturn(observeForegroundReturn)
 }
 
-/** Claimed once by the first RTCPeerConnection created after a long return. */
-export function takeReturnCandidateProbe(peer: string): { candidate: () => void } | null {
+/**
+ * Claimed once by the first RTCPeerConnection created after a long return.
+ * The window opens at `localDescriptionSet`, the first local description: an
+ * answerer still waiting for an offer cannot gather yet, so a zero read from
+ * it would say nothing (#1029).
+ */
+export type ReturnCandidateProbe = { candidate: () => void; localDescriptionSet: () => void }
+
+/** The probe a connection claimed after the return, shared by every connection until its window ends. */
+let claimed: ReturnCandidateProbe | null = null
+
+/**
+ * The claimed probe, for a connection created after the claiming one: the
+ * window opens at the first local description of ANY connection (#1029).
+ */
+export function currentReturnCandidateProbe(): ReturnCandidateProbe | null {
+  return claimed
+}
+
+export function takeReturnCandidateProbe(peer: string): ReturnCandidateProbe | null {
   const value = readPending()
   clearPending()
   if (!value || Date.now() - value.armedAt > RETURN_CANDIDATE_TTL_MS) return null
   let candidates = 0
-  setTimeout(() => {
+  let started = false
+  const start = () => setTimeout(() => {
+    claimed = null
     const attrs = {
       "app.screen": value.screen,
       "game.stage": value.stage,
@@ -143,10 +163,25 @@ export function takeReturnCandidateProbe(peer: string): { candidate: () => void 
     })
     recordDistribution("rtc.return_local_candidates", candidates, "none", attrs)
   }, RETURN_CANDIDATE_WINDOW_MS)
-  return { candidate: () => { candidates += 1 } }
+  const probe: ReturnCandidateProbe = {
+    candidate: () => { candidates += 1 },
+    localDescriptionSet: () => {
+      if (started) return
+      started = true
+      // a description this long after the return says nothing about it
+      if (Date.now() - value.armedAt > RETURN_CANDIDATE_TTL_MS) {
+        if (claimed === probe) claimed = null
+        return
+      }
+      start()
+    },
+  }
+  claimed = probe
+  return probe
 }
 
 export function resetResumeReloadForTests(): void {
   pending = null
+  claimed = null
   heldSeatGameAt = null
 }
