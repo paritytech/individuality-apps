@@ -23,6 +23,7 @@ import {
   cameraAnswerOf,
   markCameraAnswer,
   markPermissionsGranted,
+  readStoredCameraAnswer,
   requestPermissionItem,
   requestTelemetryGrant,
   turnIssueInFlight,
@@ -142,13 +143,23 @@ export default function PermissionsPage() {
   const view = { visible, phase, states }
   const stuck = phase === "blocked" || phase === "failed"
 
-  // fully granted users never see this screen — straight back to the app
+  // fully granted users never see this screen — straight back to the app.
+  // A camera stored as "off" is the OS's own answer: the page opens with the
+  // Camera row already Denied and the Settings line, and no button that asks
+  // for a camera the player already refused (#88).
   useEffect(() => {
     let cancelled = false
-    void allPermissionsGranted().then((granted) => {
+    void Promise.all([allPermissionsGranted(), readStoredCameraAnswer()]).then(([granted, cameraAnswer]) => {
       if (cancelled) return
-      if (granted) router.replace("/")
-      else setVisible(true)
+      if (granted) {
+        router.replace("/")
+        return
+      }
+      if (cameraAnswer === "off") {
+        setStates((current) => ({ ...current, camera: { kind: "denied", reason: "denied" } }))
+        setPhase("failed")
+      }
+      setVisible(true)
     })
     return () => {
       cancelled = true

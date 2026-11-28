@@ -48,7 +48,7 @@
  */
 import { devLog } from "./debug/log-store"
 import { describeError } from "./host/error-detail"
-import { tryReadStoredString, writeStoredJSON, writeStoredString } from "./host/storage"
+import { readStoredJSON, tryReadStoredString, writeStoredJSON, writeStoredString } from "./host/storage"
 import { CAMERA_KEY, deviceUniquenessBackendUrl, productAccount } from "@jollity/protocol"
 import { classifyHostFailure } from "@individuality/people-chain"
 import { fetchIceServers } from "./webrtc/ice"
@@ -272,6 +272,17 @@ export async function requestPermissionItem(id: PermissionId): Promise<Permissio
 
   switch (id) {
     case "camera": {
+      // A stored refusal is the OS's own answer: iOS never re-asks and
+      // Android stops after a second refusal, so asking again can only
+      // answer no without a prompt (#88). Answer it from storage — unless
+      // the browser positively proves the camera granted again (the player
+      // flipped the Settings toggle and came back), which re-asks without
+      // a prompt cost on a still-refused camera, because only positive
+      // evidence opens that door.
+      if ((await readStoredCameraAnswer()) === "off" && (await readCameraEvidence()) !== "granted") {
+        devLog("permissions", "camera answered off from storage, not asking", undefined, "info")
+        return { ok: false, reason: "denied" }
+      }
       // host device permission first (no-op outside), then the native prompt —
       // the grant is the goal, nothing is captured
       if (sdk) {
@@ -440,6 +451,21 @@ export async function markPermissionsGranted(): Promise<void> {
 /** The camera answer the chat card draws its line from, as JSON because the worker storage reads only JSON. */
 export async function markCameraAnswer(answer: "on" | "off"): Promise<void> {
   await writeStoredJSON(`${CAMERA_KEY}:${productAccount()}`, answer)
+}
+
+/**
+ * The stored camera answer, read side. iOS keeps a refused camera refused
+ * and Android stops asking after a second refusal, so a stored "off" is a
+ * refusal the OS will not ask about again — the permission page must show
+ * it before any tap (#88). Undefined when nothing is stored or the read
+ * failed (a failed read must not masquerade as a refusal). The Permissions
+ * API is deliberately not consulted here: it is untested in the host web
+ * views, and a "prompt" state is not proof of anything (see
+ * readCameraEvidence).
+ */
+export async function readStoredCameraAnswer(): Promise<"on" | "off" | undefined> {
+  const stored = await withTimeout(readStoredJSON(`${CAMERA_KEY}:${productAccount()}`), GRANTED_FLAG_READ_TIMEOUT_MS)
+  return stored === "on" || stored === "off" ? stored : undefined
 }
 
 /** What a camera result says the player answered, nothing when the host or the device failed before they could. */

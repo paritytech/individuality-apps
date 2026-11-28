@@ -42,6 +42,7 @@ beforeEach(() => {
   host.inside = true
   host.storage = null
   host.requestPermission.mockClear()
+  host.requestDevicePermission.mockClear()
   host.requestPermission.mockImplementation(async () => ({ ok: true, value: true }))
   host.requestResourceAllocation.mockReset().mockResolvedValue({ ok: true, value: ["Allocated"] })
   host.connectionListeners.clear()
@@ -292,6 +293,88 @@ describe("the remembered permission pass", () => {
     // Then
     expect(result).toEqual({ ok: false, reason: "denied" })
     expect(permissions.cameraAnswerOf(result)).toBe("off")
+  })
+
+  it("never asks the camera a stored refusal answers off with, whatever the prompt state", async () => {
+    // Given: the last refusal is stored as "off" (issue #88), and the
+    // webview reports the ambiguous prompt state, which is not proof
+    vi.stubGlobal("navigator", {
+      mediaDevices: {
+        getUserMedia: vi.fn(async () => ({ getTracks: () => [] })),
+        enumerateDevices: vi.fn(async () => [{ kind: "videoinput", label: "" }]),
+      },
+      permissions: { query: vi.fn(async () => ({ state: "prompt" })) },
+    })
+    store.set(CAMERA_ANSWER, '"off"')
+    const permissions = await load()
+
+    // When
+    const result = await permissions.requestPermissionItem("camera")
+
+    // Then: the stored answer answers, no prompt can appear
+    expect(result).toEqual({ ok: false, reason: "denied" })
+    expect(navigator.mediaDevices.getUserMedia).not.toHaveBeenCalled()
+    expect(host.requestDevicePermission).not.toHaveBeenCalled()
+  })
+
+  it("never asks the camera a stored off answers with even on Android's denied prompt state", async () => {
+    // Given: iOS keeps the refusal and reports denied; the stored answer
+    // must answer before the Permissions API is even read
+    vi.stubGlobal("navigator", {
+      mediaDevices: {
+        getUserMedia: vi.fn(async () => ({ getTracks: () => [] })),
+        enumerateDevices: vi.fn(async () => [{ kind: "videoinput", label: "" }]),
+      },
+      permissions: { query: vi.fn(async () => ({ state: "denied" })) },
+    })
+    store.set(CAMERA_ANSWER, '"off"')
+    const permissions = await load()
+
+    // When
+    const result = await permissions.requestPermissionItem("camera")
+
+    // Then
+    expect(result).toEqual({ ok: false, reason: "denied" })
+    expect(navigator.mediaDevices.getUserMedia).not.toHaveBeenCalled()
+    expect(host.requestDevicePermission).not.toHaveBeenCalled()
+  })
+
+  it("asks again when a stored off no longer holds: the browser proves the camera granted", async () => {
+    // Given: the player turned the camera on in Settings and came back —
+    // a labelled videoinput is exposed only once access is granted
+    vi.stubGlobal("navigator", {
+      mediaDevices: {
+        getUserMedia: vi.fn(async () => ({ getTracks: () => [{ stop: () => {} }] })),
+        enumerateDevices: vi.fn(async () => [{ kind: "videoinput", label: "Front camera" }]),
+      },
+      permissions: { query: vi.fn(async () => ({ state: "granted" })) },
+    })
+    store.set(CAMERA_ANSWER, '"off"')
+    const permissions = await load()
+
+    // When
+    const result = await permissions.requestPermissionItem("camera")
+
+    // Then: the positive evidence re-asked, the grant answers, the stored
+    // answer is cleared through the normal mark
+    expect(result).toEqual({ ok: true })
+    expect(navigator.mediaDevices.getUserMedia).toHaveBeenCalledOnce()
+  })
+
+  it("reads the stored camera answer, with no stored answer when the read fails", async () => {
+    // Given
+    store.set(CAMERA_ANSWER, '"off"')
+    const permissions = await load()
+
+    // When / Then
+    await expect(permissions.readStoredCameraAnswer()).resolves.toBe("off")
+    store.clear()
+    await expect(permissions.readStoredCameraAnswer()).resolves.toBeUndefined()
+    host.storage = {
+      readString: vi.fn(() => Promise.reject(new Error("storage down"))),
+      writeString: vi.fn(async () => undefined),
+    }
+    await expect(permissions.readStoredCameraAnswer()).resolves.toBeUndefined()
   })
 
   it("does not let a hung host-storage read block a player whose camera and host grants prove the prior setup", async () => {
