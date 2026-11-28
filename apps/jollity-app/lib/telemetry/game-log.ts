@@ -290,6 +290,18 @@ export async function flushCurrentGameLog(): Promise<GameLogFlush> {
   return { gameIndex, sent, note: sent ? "sent" : `not delivered within ${DELIVERY_TIMEOUT_MS / 1000} s` }
 }
 
+/** A late copy of the newest handover has no upper bound, so its records can
+ *  belong to a later game than the one the handover names (#109). The export's
+ *  own meta.gameIndex says which; any other reading keeps the requested game. */
+function laterGameOf(json: string, requested: number): number {
+  try {
+    const gameIndex = (JSON.parse(json) as { meta?: { gameIndex?: unknown } }).meta?.gameIndex
+    return typeof gameIndex === "number" && Number.isInteger(gameIndex) && gameIndex > requested ? gameIndex : requested
+  } catch {
+    return requested
+  }
+}
+
 async function send(request: GameLogRequest): Promise<boolean> {
   return (async () => {
     const [handovers, health] = await Promise.all([
@@ -305,13 +317,17 @@ async function send(request: GameLogRequest): Promise<boolean> {
         gameLogManifest: gameLogManifest(request.gameIndex),
       },
     )
-    return enqueueFullGameLog({
-      gameIndex: request.gameIndex,
+    const owner = request.stage === "late" ? laterGameOf(json, request.gameIndex) : request.gameIndex
+    const delivered = await enqueueFullGameLog({
+      gameIndex: owner,
       stage: request.stage,
       trace: request.trace,
       filename,
       json,
     })
+    // the copy holds the requested game's records too, so it must not go out again
+    if (delivered && owner !== request.gameIndex) await markGameLogSent(request.gameIndex)
+    return delivered
   })()
     .catch((error: unknown) => {
       devLog("gamelog", `game ${request.gameIndex} log delivery bookkeeping failed`, { detail: describeError(error) }, "warn")

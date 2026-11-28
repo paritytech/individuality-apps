@@ -271,6 +271,20 @@ describe("the late log", () => {
     expect(sink.items("event")).toHaveLength(1)
   })
 
+  it("tags a late copy with the game its records belong to, and settles both games", async () => {
+    // the newest handover has no upper bound, so its window can hold the next game's records
+    await markHandover(4, now - LATE_AFTER_MS - 1000)
+    vi.mocked(buildLogsExport).mockImplementationOnce(async () => ({
+      json: JSON.stringify({ meta: { gameIndex: 5 }, entries: [] }),
+      count: 0,
+      filename: "jollity-logs-2026-09-30-g5-anon-vtest.json",
+    }))
+    await expect(uploadLateGameLog(now)).resolves.toBe(true)
+    expect(sink.items("event")[0].payload.tags).toMatchObject({ "game.index": "5", "game_log.late": "true" })
+    await vi.waitFor(async () => expect(await readSentGames()).toEqual(expect.arrayContaining([4, 5])))
+    await expect(uploadLateGameLog(now)).resolves.toBe(false)
+  })
+
   it("drains a killed game on the first reopen after its chain end, before the legacy age fallback", async () => {
     setDeliveryHealthGame(14)
     await markHandover(14, now - 2 * 60_000, now - 1_000)
