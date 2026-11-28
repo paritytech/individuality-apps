@@ -9,6 +9,7 @@ import {
   assembleStagedReport,
   attestedByRule,
   checkAttendance,
+  checkDraws,
   checkpointCapturedBlocks,
   interimClamp,
   pickVotes,
@@ -327,6 +328,20 @@ describe("pickVotes: storage first, the report calls only when storage misses a 
     const r = await pickVotes({ reporters: [A], later: null, last: at(8, { [A]: false }), decode: async () => ({ tallies: new Map(), problems: ["boom"], decoded: 0 }) })
     expect(r.source).toBe("storage-incomplete")
     expect(r.warnings[0]).toMatch(/boom/)
+  })
+})
+
+describe("checkDraws: a scheduled draw with no tickets is flagged (#68)", () => {
+  const draw = (eventId: string, tickets: number) => ({ eventId, tickets })
+  it("warns for every scheduled draw that holds no tickets", () => {
+    expect(checkDraws([draw("0x01", 0), draw("0x02", 3)], 2)).toEqual(["prize draw 0x01 was scheduled but holds no tickets"])
+  })
+  it("says nothing when every scheduled draw holds tickets", () => {
+    expect(checkDraws([draw("0x01", 5)], 1)).toEqual([])
+  })
+  it("says nothing for a game with no draw scheduled, or an interim read with none read", () => {
+    expect(checkDraws([], 0)).toEqual([])
+    expect(checkDraws([], 2)).toEqual([])
   })
 })
 

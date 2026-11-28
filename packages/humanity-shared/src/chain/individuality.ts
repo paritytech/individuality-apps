@@ -31,6 +31,7 @@ export {
   decodeAbsenceGracePolicy,
   derivePersonhoodState,
   fromPapi,
+  gameAirdropEventIds,
   missesInWindow,
   parsePeopleAirdropsEventId,
   peopleAirdropsEventId,
@@ -51,6 +52,7 @@ export {
   withLiteAlias,
   withScoreParticipant,
 } from "@parity/product-sdk/individuality";
+export type { AirdropRegistrant } from "@parity/product-sdk/individuality";
 /** The sign-up's host half — the game account and its signer, the draw
  *  tickets and the personhood keys — built from `@parity/product-sdk-host`. */
 export { hostGameRegistrationCapabilities } from "@parity/product-sdk/individuality/host";
