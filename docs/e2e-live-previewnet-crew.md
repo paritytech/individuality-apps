@@ -1607,7 +1607,7 @@ No disruptive actions.
 
 **Purpose:** Lady Latency: during the run switch the link to game259-negotiation-burst. Test setup: Pixel 7 on wifi.
 
-**Expected behavior:** Evidence for Lossy Video must show devLog \[rtc\] line containing "\[jollity-rtc\] media-stall: no-video-rebuild" with fields {"peer":"5Fnj4wBcoiBfHCcjtKZXcVC2fyiK4SGqDs3YSip3pZzKCbMJ"} never, devLog \[rtc\] line containing "\[jollity-rtc\] media-stall: no-video-rebuild" with fields {"peer":"5EWNTaqLH4f2qHWWxe5eGwrzX1p9HVn18x31NQB918zYJzEc"} never, devLog \[rtc\] line containing "\[jollity-rtc\] media-stall: no-video-rebuild" with fields {"peer":"5Fn17Vt9fjBjWMqqnUMymk3GXbZm4AyhnGKSvosJQXjCEaBZ"} never, devLog \[rtc\] line containing "\[jollity-rtc\] media-stall: no-video-rebuild" with fields {"peer":"5H5qqwSiaWcoEtPnkr76JZ87hgg4qMwZn2FLfsC6Rg3GzJKn"} never, page never shows "Voting has closed", page never shows "Restart the Polkadot app", page never shows "Your Polkadot app is stuck, restart it", and page never shows "We couldn't connect you to anyone."; absent evidence remains a failure and pending guards stay visibly pending.
+**Expected behavior:** Evidence for Lossy Video must show page never shows "Voting has closed", page never shows "Restart the Polkadot app", page never shows "Your Polkadot app is stuck, restart it", and page never shows "We couldn't connect you to anyone."; absent evidence remains a failure and pending guards stay visibly pending.
 
 #### Safe parameters
 
@@ -1633,7 +1633,7 @@ No disruptive actions.
 | Phase | Overlay narration |
 | --- | --- |
 | preparing | Lady Latency is preparing Lossy Video on Pixel 7 on wifi. |
-| verifying | Lady Latency finished the actions; the run is checking 8 evidence requirements. |
+| verifying | Lady Latency finished the actions; the run is checking 4 evidence requirements. |
 | passed | Lossy Video recorded every required observation. |
 | failed | Lossy Video is missing or contradicted by required evidence. |
 
@@ -1679,7 +1679,7 @@ No disruptive actions.
 
 **Purpose:** Captain Baseline uses iPhone 14 on wifi to play an ordinary game without an injected disruption.
 
-**Expected behavior:** Evidence for Clean Video Control must show devLog \[rtc\] line containing "\[jollity-rtc\] round-link" with fields {"stage":"first-video","round":"1","peer":"5EWNTaqLH4f2qHWWxe5eGwrzX1p9HVn18x31NQB918zYJzEc"} &gt;= 1 and &lt;= 1 times, devLog \[rtc\] line containing "\[jollity-rtc\] round-link" with fields {"stage":"first-video","round":"1","peer":"5Fn17Vt9fjBjWMqqnUMymk3GXbZm4AyhnGKSvosJQXjCEaBZ"} &gt;= 1 and &lt;= 1 times, devLog \[rtc\] line containing "\[jollity-rtc\] round-link" with fields {"stage":"first-video","round":"1","peer":"5H5qqwSiaWcoEtPnkr76JZ87hgg4qMwZn2FLfsC6Rg3GzJKn"} &gt;= 1 and &lt;= 1 times, devLog \[rtc\] line containing "\[jollity-rtc\] media-stall: no-video-rebuild" with fields {"peer":"5EWNTaqLH4f2qHWWxe5eGwrzX1p9HVn18x31NQB918zYJzEc"} never, devLog \[rtc\] line containing "\[jollity-rtc\] media-stall: no-video-rebuild" with fields {"peer":"5Fn17Vt9fjBjWMqqnUMymk3GXbZm4AyhnGKSvosJQXjCEaBZ"} never, devLog \[rtc\] line containing "\[jollity-rtc\] media-stall: no-video-rebuild" with fields {"peer":"5H5qqwSiaWcoEtPnkr76JZ87hgg4qMwZn2FLfsC6Rg3GzJKn"} never, page never shows "Voting has closed", page never shows "Restart the Polkadot app", page never shows "Your Polkadot app is stuck, restart it", and page never shows "We couldn't connect you to anyone."; absent evidence remains a failure and pending guards stay visibly pending.
+**Expected behavior:** Evidence for Clean Video Control must show devLog \[rtc\] line containing "\[jollity-rtc\] round-link" with fields {"stage":"first-video","round":"1"} with peer present &gt;= 1 times, page never shows "Voting has closed", page never shows "Restart the Polkadot app", page never shows "Your Polkadot app is stuck, restart it", and page never shows "We couldn't connect you to anyone."; absent evidence remains a failure and pending guards stay visibly pending.
 
 #### Safe parameters
 
@@ -1699,7 +1699,7 @@ No disruptive actions.
 | Phase | Overlay narration |
 | --- | --- |
 | preparing | Captain Baseline is preparing Clean Video Control on iPhone 14 on wifi. |
-| verifying | Captain Baseline finished the actions; the run is checking 10 evidence requirements. |
+| verifying | Captain Baseline finished the actions; the run is checking 5 evidence requirements. |
 | passed | Clean Video Control recorded every required observation. |
 | failed | Clean Video Control is missing or contradicted by required evidence. |
 

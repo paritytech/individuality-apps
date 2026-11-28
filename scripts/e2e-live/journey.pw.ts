@@ -153,7 +153,7 @@ import {
   tileTapReady,
   tileVotable,
 } from "./record"
-import { BotRecorder, captureRelaunchStorage, captureWithReservedRelaunchBudget, flushGameLog, installGameLogDeliveryInit, installTelemetryRecoveryInit, proveNextOpenGameLogDelivery, readPage, staleUndurableTailError } from "./recorder"
+import { BotRecorder, captureRelaunchStorage, captureWithReservedRelaunchBudget, flushGameLog, RELAUNCH_STORAGE_RESERVE_MS, installGameLogDeliveryInit, installTelemetryRecoveryInit, proveNextOpenGameLogDelivery, readPage, staleUndurableTailError } from "./recorder"
 import { emptyResult, groupsOfReport, othersReported, resultFile, stageOfTitle, stageStatus, supersededRun, type RecordingSegment, type SlotResult } from "./result"
 import {
   BACKGROUND_IDLE,
@@ -2630,19 +2630,26 @@ async function crashHost(
 ): Promise<{ reopened: true; source: string | null; upS: number | undefined; page: Page }> {
   const downS = ROLE.kind === "host-crash" ? ROLE.downS : BOT?.name === "host-stuck-waiting" ? 1 : null
   if (downS === null) throw new Error("crashHost called outside a host-crash or host-stuck-waiting lifecycle")
+  // The host kill tears down the page before its callback runs. The pre-kill
+  // window holds two seconds for the page's own evidence (the text observer's
+  // seen list, the devLog snapshot) ON TOP of the storage snapshot's reserved
+  // share: a window of only the reserve left the page evidence no time at all,
+  // so every host kill dropped the texts the old page showed (run 46167011827,
+  // host-stuck-waiting: the card was on the page at the kill, the guard read
+  // "not on the page"). It starts before a scheduled kill, so evidence never
+  // shifts that fault target; an unscheduled kill waits only for what the reads
+  // actually take.
+  const evidenceWindowMs = RELAUNCH_STORAGE_RESERVE_MS + 2_000
   // Keep the recorder sampler running during a long scheduled wait. Pause it
   // only for the bounded evidence window immediately before the kill.
   if (killAtMs !== undefined) {
-    const beforeEvidence = killAtMs - 2_000 - Date.now()
+    const beforeEvidence = killAtMs - evidenceWindowMs - Date.now()
     if (beforeEvidence > 0) await new Promise((resolve) => setTimeout(resolve, beforeEvidence))
   }
   const gate = recorders.get(i)?.gate
   await gate?.hold()
   try {
-    // The host kill tears down the page before its callback runs. Give the
-    // pre-kill read a strict two-second best-effort window, starting before a
-    // scheduled waiting-room kill so evidence never shifts that fault target.
-    await collectRetirementEvidence(i, page, Math.max(1, Math.min(2_000, (killAtMs ?? Date.now() + 2_000) - Date.now())))
+    await collectRetirementEvidence(i, page, Math.max(1, Math.min(evidenceWindowMs, (killAtMs ?? Date.now() + evidenceWindowMs) - Date.now())))
       .catch((error) => slotResults[i].role.notes.push(`pre-kill evidence incomplete: ${String(error).split("\n")[0]}`))
     if (killAtMs !== undefined && killAtMs > Date.now()) await new Promise((resolve) => setTimeout(resolve, killAtMs - Date.now()))
     await beforeKill?.()
@@ -2819,9 +2826,13 @@ test("(c) play: the app's handover, a tap per turn, Confirm, /prize-draw", async
     // like a valid waiting-room outage.
     const beforeS = 90
     const afterRelaunch = await waitForAppClock(() => readAppClock(pages[0]))
-    if (!afterRelaunch) throw new Error("turn-warm-returning scheduling needs the relaunched app clock")
-    const wait = appClockWallMsFor(afterRelaunch, g.gameAt - beforeS) - Date.now()
-    if (wait <= 0) {
+    const wait = afterRelaunch ? appClockWallMsFor(afterRelaunch, g.gameAt - beforeS) - Date.now() : 0
+    if (!afterRelaunch) {
+      // NOT PROVEN, not an aborted player who would leave the game mid-play
+      const problem = "turn-warm-returning NOT PROVEN: the relaunched app clock was not readable, so the issuer fault was not scheduled"
+      roleProblems.push(problem)
+      slotResults.forEach((r) => r.role.notes.push(problem))
+    } else if (wait <= 0) {
       const problem = `turn-warm-returning NOT PROVEN: T-${beforeS} passed ${Math.round(-wait / 1000)} s ago; refusing to move the issuer fault into the game`
       roleProblems.push(problem)
       slotResults.forEach((r) => r.role.notes.push(problem))
@@ -2841,12 +2852,26 @@ test("(c) play: the app's handover, a tap per turn, Confirm, /prize-draw", async
       // The outage command installs its rule before sleeping. Keep the warmed
       // TURN credentials, then deliver the browser network edge that asks the
       // waiting-room preflight to prove whether those credentials can allocate
-      // a relay on the current path.
+      // a relay on the current path. The preflight only listens in the waiting
+      // room (T-90), which opens well after this T-240 cut: an edge delivered
+      // during registration reaches no listener (run 46167011827), so wait for
+      // the waiting room first.
       await pages[0].waitForTimeout(2_000)
-      await pages[0].evaluate(() => window.dispatchEvent(new Event("online")))
       const warningTimeoutMs = waitingNetworkWarningTimeoutMs(schedulingClock, handoverAt(g.gameAt), Date.now())
-      await pages[0].locator('[data-testid="waiting-network-blocked"]').waitFor({ state: "visible", timeout: warningTimeoutMs })
-      slotResults[0].role.notes.push("waiting-room network warning appeared before handover while warmed TURN could not allocate a relay")
+      const warningDeadline = Date.now() + warningTimeoutMs
+      try {
+        await pages[0].locator('[data-testid="home"][data-state="waiting"]').waitFor({ state: "attached", timeout: warningTimeoutMs })
+        await pages[0].evaluate(() => window.dispatchEvent(new Event("online")))
+        await pages[0].locator('[data-testid="waiting-network-blocked"]').waitFor({ state: "visible", timeout: Math.max(1_000, warningDeadline - Date.now()) })
+        slotResults[0].role.notes.push("waiting-room network warning appeared before handover while warmed TURN could not allocate a relay")
+      } catch (error) {
+        // A precondition the run did not meet is NOT PROVEN, never an aborted
+        // player: a bot that leaves mid-game takes its video from every
+        // co-player (run 46167011827: reload-video-back failed on this bot).
+        const problem = `network-blocked NOT PROVEN: the waiting-room network warning did not appear before handover (${String(error).split("\n")[0]})`
+        roleProblems.push(problem)
+        slotResults[0].role.notes.push(problem)
+      }
       // Fire at T-2 even if the waiting-room outage process is still completing its
       // cleanup/proof probes or the waiting-room preflight has not settled.
       // stop() joins the older background work before verdicts.
@@ -2896,6 +2921,9 @@ test("(c) play: the app's handover, a tap per turn, Confirm, /prize-draw", async
           // "the app never raised it" - a false app finding.
           const cardAtKill = await pageShowsText(pages[0], STUCK_CARD_TEXT)
           slotResults[0].role.notes.push(stuckCardAtKillNote(cardAtKill, hangS - Math.max(0, (killAtMs - Date.now()) / 1000)))
+          // the card on the page at the kill is an appearance the text guard counts,
+          // even when the earlier pre-kill read came too soon to see it
+          if (cardAtKill === true) preSeen[0] = [...(preSeen[0] ?? []), STUCK_CARD_TEXT]
         })
         pages[0] = recovered.page
       }

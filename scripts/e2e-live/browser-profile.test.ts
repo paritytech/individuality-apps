@@ -503,6 +503,77 @@ describe("init scripts", () => {
     timers.shift()?.()
     expect(devLog).toHaveBeenCalledWith("rtc", "[e2e-peer-fault] glare-forcer recovered peer=peer-nulled connected frames=5")
   })
+  it("says once per peer and reason why it passed a lane offer on, and never with a guard's marker", async () => {
+    const devLog = vi.fn()
+    const log = vi.fn()
+    class RTCDataChannel {
+      private handler: ((event: { data: Uint8Array }) => void) | null = null
+      get onmessage() { return this.handler }
+      set onmessage(value) { this.handler = value }
+      send() {}
+      deliver(data: Uint8Array) { this.handler?.({ data }) }
+    }
+    class RTCPeerConnection {
+      __jollityE2EPeerId = "peer-d"
+      __jollityE2EPolite = false
+      connectionState = "connected"
+      signalingState = "stable"
+      remoteDescription = { sdp: "v=0\r\nm=video 9 UDP/TLS/RTP/SAVPF 96\r\na=recvonly\r\n" }
+      private dataListeners: Array<(event: { channel: RTCDataChannel }) => void> = []
+      addEventListener(type: string, listener: (event: { channel: RTCDataChannel }) => void) { if (type === "datachannel") this.dataListeners.push(listener) }
+      createDataChannel() { return new RTCDataChannel() }
+      receiveDataChannel() { const channel = new RTCDataChannel(); for (const listener of this.dataListeners) listener({ channel }); return channel }
+      async setLocalDescription() { throw Object.assign(new Error("wrong state"), { name: "InvalidStateError" }) }
+      close() {}
+    }
+    const ctx = vm.createContext({
+      globalThis: undefined as unknown,
+      RTCPeerConnection,
+      RTCDataChannel,
+      Uint8Array,
+      ArrayBuffer,
+      TextDecoder,
+      Object,
+      Promise,
+      Set,
+      setTimeout: () => 0,
+      console: { log },
+      __jollityHarness: { devLog, peerFaultMesh: () => projectPeerFaultMesh({ selfId: "me", at: 1, peers: [{ id: "peer-d", conn: "connected", frames: 9, statsLink: 1 }] }) },
+    })
+    ;(ctx as { globalThis: unknown }).globalThis = ctx
+    vm.runInContext(lanePeerFaultScript("glare-forcer"), ctx)
+    expect(log).toHaveBeenCalledWith("[e2e-peer-fault] glare-forcer armed")
+    const pc = new (ctx as unknown as { RTCPeerConnection: typeof RTCPeerConnection }).RTCPeerConnection()
+    const channel = pc.receiveDataChannel()
+    const received: Uint8Array[] = []
+    channel.onmessage = ({ data }) => received.push(data)
+    const offer = encodeChannelMessage({ id: "webrtc_renegotiation_internal_use_case", data: encodePeerConnectionSignal({ tag: "Offer", value: "v=0" }) })
+    const answer = encodeChannelMessage({ id: "webrtc_renegotiation_internal_use_case", data: encodePeerConnectionSignal({ tag: "Answer", value: "v=0" }) })
+    const declines = () => devLog.mock.calls.map(([, message]) => message as string).filter((message) => message.includes("declined"))
+
+    channel.deliver(answer) // not an offer: nothing to say
+    channel.deliver(offer)
+    channel.deliver(offer)
+    expect(declines()).toEqual(["[e2e-peer-fault] glare-forcer declined peer=peer-d reason=impolite"])
+    pc.__jollityE2EPolite = true
+    channel.deliver(offer)
+    pc.remoteDescription = { sdp: "v=0\r\nm=video 9 UDP/TLS/RTP/SAVPF 96\r\na=sendrecv\r\n" }
+    pc.signalingState = "have-remote-offer"
+    channel.deliver(offer)
+    pc.signalingState = "stable"
+    channel.deliver(offer)
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(declines()).toEqual([
+      "[e2e-peer-fault] glare-forcer declined peer=peer-d reason=impolite",
+      "[e2e-peer-fault] glare-forcer declined peer=peer-d reason=no-video-negotiated",
+      "[e2e-peer-fault] glare-forcer declined peer=peer-d reason=signaling-have-remote-offer",
+      "[e2e-peer-fault] glare-forcer declined peer=peer-d reason=local-offer-failed-InvalidStateError",
+    ])
+    expect(received).toHaveLength(6)
+    for (const message of declines()) expect(message).not.toMatch(/fired|recovered|glare on lane with video negotiated/)
+    expect(vm.runInContext("globalThis.__e2ePeerFault.facts()", ctx)).toMatchObject({ fired: 0 })
+  })
   it("marks game 1426's already-colliding negotiated-video offer and waits for its rebuilt link", () => {
     const devLog = vi.fn()
     class RTCDataChannel {

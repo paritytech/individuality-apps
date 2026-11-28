@@ -9,7 +9,7 @@
 #   netem.sh swap <profile>    same qdisc replace: atomic, no gap between profiles
 #   netem.sh custom <delayMs> <jitterMs> <lossPct> <rateMbit>   shape with ad-hoc numbers
 #   netem.sh spike <secs> <delayMs> <jitterMs> <lossPct> <rateMbit>   ad-hoc numbers for <secs>, then the previous link back
-#   netem.sh outage <host> <secs>   drop all traffic to and from ONE host (iptables + ip6tables, every address it resolves to over three lookups) for <secs>, probing it before, during and after
+#   netem.sh outage <host> <secs>   drop all traffic to and from ONE host, or only its TCP+UDP port for <host>:<port> (iptables + ip6tables, every address it resolves to over three lookups) for <secs>, probing it before, during and after
 #   netem.sh udp-cut <secs> <relay-host> <keep-host>   cut the WebRTC path for <secs> (UDP but DNS, and every address of the relay host,
 #                              both directions) while <keep-host> (the People RPC: signalling, presence) stays reachable; proven by probes
 #   netem.sh video-stall <secs>   drop UDP packets of 300 bytes or more, both directions, for <secs>: RTP stops, ICE consent passes
@@ -314,6 +314,40 @@ probe_host() { # <label> <host> <has real v6: 0|1>
   say "outage probe ($1): $2 UNREACHABLE"
   return 1
 }
+# A target is a host, or host:port when only one service on a shared host may go dark (previewnet's TURN relay listens on
+# previewnet.substrate.dev:3478, the host of its chains: cutting the whole host would cut the chains too).
+target_host() { local p="${1##*:}"; if [ "$p" != "$1" ] && [[ "$p" =~ ^[0-9]+$ ]]; then echo "${1%:*}"; else echo "$1"; fi; }
+target_port() { local p="${1##*:}"; if [ "$p" != "$1" ] && [[ "$p" =~ ^[0-9]+$ ]]; then echo "$p"; fi; }
+# The DROP rules for one address of a target: every packet to and from it, or, for host:port, only TCP and UDP on that port.
+cut_rules() { # <iptables|ip6tables> <chain> <ip> [port]
+  if [ -z "${4:-}" ]; then
+    $SUDO "$1" -w -A "$2" -d "$3" -j DROP
+    $SUDO "$1" -w -A "$2" -s "$3" -j DROP
+    return
+  fi
+  local proto
+  for proto in tcp udp; do
+    $SUDO "$1" -w -A "$2" -p "$proto" -d "$3" --dport "$4" -j DROP
+    $SUDO "$1" -w -A "$2" -p "$proto" -s "$3" --sport "$4" -j DROP
+  done
+}
+# probe_host for a host, or for host:port a TCP connect to that port (curl's time_connect is 0 when no connection was made,
+# whatever the service then answers): REACHED when the handshake completes over either family.
+probe_target() { # <label> <host[:port]> <has real v6: 0|1>
+  local host port t fam
+  host="$(target_host "$2")"; port="$(target_port "$2")"
+  if [ -z "$port" ]; then probe_host "$@"; return; fi
+  for fam in 4 6; do
+    [ "$fam" = 6 ] && [ "$3" != 1 ] && continue
+    t="$(curl "-$fam" -s -o /dev/null --connect-timeout 4 -m 5 -w '%{time_connect}' "http://$host:$port/" 2>/dev/null || true)"
+    if awk -v t="$t" 'BEGIN { exit !(t + 0 > 0) }'; then
+      say "outage probe ($1): $2 REACHED over IPv$fam (TCP connect)"
+      return 0
+    fi
+  done
+  say "outage probe ($1): $2 UNREACHABLE"
+  return 1
+}
 # THE OUTAGE MUST PROVE IT CUT SOMETHING: the target answers before, does not answer during, answers again after. Anything else
 # (no answer before, an answer during, no answer after) makes this command exit non-zero, rules removed, so the bot's network
 # check fails instead of reading a no-op as a pass. The rules are removed on any exit or signal (trap), so a killed run never
@@ -322,26 +356,21 @@ cmd_outage() {
   setup_root
   [ $# -eq 2 ] || die "usage: outage <host> <secs>"
   command -v iptables >/dev/null || die "iptables not found"
-  local ips ips6 ip real6=0 verdict=""
-  ips="$(outage_addrs "$1" 4)"
-  ips6="$(outage_addrs "$1" 6)"
+  local ips ips6 ip real6=0 verdict="" port
+  port="$(target_port "$1")"
+  ips="$(outage_addrs "$(target_host "$1")" 4)"
+  ips6="$(outage_addrs "$(target_host "$1")" 6)"
   [ -n "$ips" ] || die "cannot resolve $1"
   if echo "$ips6" | grep -qv '^::ffff:' && [ -n "$ips6" ]; then real6=1; fi
   # the "before" probe comes first, ahead of the first rule of either family
-  probe_host "before" "$1" "$real6" || verdict="the target did not answer BEFORE the outage, so a cut cannot be shown"
+  probe_target "before" "$1" "$real6" || verdict="the target did not answer BEFORE the outage, so a cut cannot be shown"
   trap outage_off EXIT INT TERM
   $SUDO iptables -w -N "$OUTAGE_CHAIN" 2>/dev/null || $SUDO iptables -w -F "$OUTAGE_CHAIN"
-  for ip in $ips; do
-    $SUDO iptables -w -A "$OUTAGE_CHAIN" -d "$ip" -j DROP
-    $SUDO iptables -w -A "$OUTAGE_CHAIN" -s "$ip" -j DROP
-  done
+  for ip in $ips; do cut_rules iptables "$OUTAGE_CHAIN" "$ip" "$port"; done
   # IPv6: Chromium takes it when the runner has a route, and an outage that leaves it open is no outage
   if [ -n "$ips6" ] && command -v ip6tables >/dev/null; then
     $SUDO ip6tables -w -N "$OUTAGE_CHAIN" 2>/dev/null || $SUDO ip6tables -w -F "$OUTAGE_CHAIN"
-    for ip in $ips6; do
-      $SUDO ip6tables -w -A "$OUTAGE_CHAIN" -d "$ip" -j DROP
-      $SUDO ip6tables -w -A "$OUTAGE_CHAIN" -s "$ip" -j DROP
-    done
+    for ip in $ips6; do cut_rules ip6tables "$OUTAGE_CHAIN" "$ip" "$port"; done
     $SUDO ip6tables -w -C OUTPUT -j "$OUTAGE_CHAIN" 2>/dev/null || $SUDO ip6tables -w -I OUTPUT 1 -j "$OUTAGE_CHAIN"
     $SUDO ip6tables -w -C INPUT -j "$OUTAGE_CHAIN" 2>/dev/null || $SUDO ip6tables -w -I INPUT 1 -j "$OUTAGE_CHAIN"
   fi
@@ -351,14 +380,14 @@ cmd_outage() {
   say "OUTAGE of $1 (v4: $(echo $ips | tr '\n' ' '); v6: $( [ -n "$ips6" ] && echo $ips6 | tr '\n' ' ' || echo none )) for $2 s, both directions"
   local rest="$2"
   if [ "$rest" -gt 3 ]; then sleep 2; rest=$(( rest - 2 )); fi
-  if probe_host "during" "$1" "$real6"; then verdict="${verdict:+$verdict; }the target STILL ANSWERED during the outage: the rules cut nothing (shared or rotating address?)"; fi
+  if probe_target "during" "$1" "$real6"; then verdict="${verdict:+$verdict; }the target STILL ANSWERED during the outage: the rules cut nothing (shared or rotating address?)"; fi
   sleep "$rest"
   outage_off
   prove_chain_off "outage" "$OUTAGE_CHAIN" OUTPUT INPUT
   lifecycle restored outage
   say "outage of $1 over"
   sleep 1
-  probe_host "after" "$1" "$real6" || verdict="${verdict:+$verdict; }the target did not answer again after the outage"
+  probe_target "after" "$1" "$real6" || verdict="${verdict:+$verdict; }the target did not answer again after the outage"
   trap - EXIT INT TERM
   if [ -n "$verdict" ]; then die "outage of $1 NOT PROVEN: $verdict"; fi
   say "outage of $1 proven: answered before, cut during, answered after"
@@ -382,12 +411,13 @@ cmd_udp_cut() {
   setup_root
   [ $# -eq 3 ] || die "usage: udp-cut <secs> <relay-host> <keep-host>"
   command -v iptables >/dev/null || die "iptables not found"
-  local secs="$1" relay="$2" keep="$3" relays relays6 ip r verdict=""
-  relays="$(outage_addrs "$relay" 4)"
-  relays6="$(outage_addrs "$relay" 6)"
+  local secs="$1" relay="$2" keep="$3" relays relays6 ip r verdict="" relayport
+  relayport="$(target_port "$relay")"
+  relays="$(outage_addrs "$(target_host "$relay")" 4)"
+  relays6="$(outage_addrs "$(target_host "$relay")" 6)"
   [ -n "$relays" ] || die "cannot resolve $relay"
   probe_host "before" "$keep" 0 || verdict="$keep did not answer BEFORE the cut"
-  probe_host "before" "$relay" 0 || verdict="${verdict:+$verdict; }$relay did not answer BEFORE the cut"
+  probe_target "before" "$relay" 0 || verdict="${verdict:+$verdict; }$relay did not answer BEFORE the cut"
   trap udp_cut_off EXIT INT TERM
   $SUDO iptables -w -N "$UDPCUT_CHAIN" 2>/dev/null || $SUDO iptables -w -F "$UDPCUT_CHAIN"
   $SUDO iptables -w -A "$UDPCUT_CHAIN" -o lo -j ACCEPT
@@ -398,19 +428,13 @@ cmd_udp_cut() {
     $SUDO iptables -w -A "$UDPCUT_CHAIN" -p udp -s "$r" --sport 53 -j ACCEPT
   done
   $SUDO iptables -w -A "$UDPCUT_CHAIN" -p udp -j DROP
-  for ip in $relays; do
-    $SUDO iptables -w -A "$UDPCUT_CHAIN" -d "$ip" -j DROP
-    $SUDO iptables -w -A "$UDPCUT_CHAIN" -s "$ip" -j DROP
-  done
+  for ip in $relays; do cut_rules iptables "$UDPCUT_CHAIN" "$ip" "$relayport"; done
   $SUDO iptables -w -I OUTPUT 1 -j "$UDPCUT_CHAIN"
   $SUDO iptables -w -I INPUT 1 -j "$UDPCUT_CHAIN"
   if command -v ip6tables >/dev/null; then
     $SUDO ip6tables -w -N "$UDPCUT_CHAIN" 2>/dev/null || $SUDO ip6tables -w -F "$UDPCUT_CHAIN"
     $SUDO ip6tables -w -A "$UDPCUT_CHAIN" -p udp ! -o lo -j DROP
-    for ip in $relays6; do
-      $SUDO ip6tables -w -A "$UDPCUT_CHAIN" -d "$ip" -j DROP
-      $SUDO ip6tables -w -A "$UDPCUT_CHAIN" -s "$ip" -j DROP
-    done
+    for ip in $relays6; do cut_rules ip6tables "$UDPCUT_CHAIN" "$ip" "$relayport"; done
     $SUDO ip6tables -w -I OUTPUT 1 -j "$UDPCUT_CHAIN"
     $SUDO ip6tables -w -I INPUT 1 -j "$UDPCUT_CHAIN"
   fi
@@ -419,14 +443,14 @@ cmd_udp_cut() {
   local rest="$secs"
   if [ "$rest" -gt 3 ]; then sleep 2; rest=$(( rest - 2 )); fi
   probe_host "during" "$keep" 0 || verdict="${verdict:+$verdict; }$keep went UNREACHABLE during the cut: presence was cut too"
-  if probe_host "during" "$relay" 0; then verdict="${verdict:+$verdict; }$relay STILL ANSWERED during the cut"; fi
+  if probe_target "during" "$relay" 0; then verdict="${verdict:+$verdict; }$relay STILL ANSWERED during the cut"; fi
   sleep "$rest"
   udp_cut_off
   prove_chain_off "udp-cut" "$UDPCUT_CHAIN" OUTPUT INPUT
   lifecycle restored udp-cut
   say "udp cut over"
   sleep 1
-  probe_host "after" "$relay" 0 || verdict="${verdict:+$verdict; }$relay did not answer again after the cut"
+  probe_target "after" "$relay" 0 || verdict="${verdict:+$verdict; }$relay did not answer again after the cut"
   trap - EXIT INT TERM
   if [ -n "$verdict" ]; then die "udp cut NOT PROVEN: $verdict"; fi
   say "udp cut proven: $keep up throughout, $relay cut during and back after"

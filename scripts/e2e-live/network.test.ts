@@ -125,7 +125,10 @@ describe("the chaos outage profiles", () => {
   })
   it("the TURN relay is the host the app's permission list names", () => {
     const perms = readFileSync(join(__dirname, "../../apps/jollity-app/lib/permissions.ts"), "utf8")
-    for (const n of ["previewnet", "paseo-next-v2"] as const) expect(perms).toContain(`"${OUTAGE_TARGETS[n]["turn-relay"]}", // TURN relay`)
+    expect(perms).toContain(`"${OUTAGE_TARGETS["paseo-next-v2"]["turn-relay"]}", // TURN relay`)
+    // previewnet's issuer hands out its own relay on the TURN-credentials host, which the list names; only its port is cut
+    expect(OUTAGE_TARGETS.previewnet["turn-relay"]).toBe(`${OUTAGE_TARGETS.previewnet["people-rpc"]}:3478`)
+    expect(perms).toContain("new URL(deviceUniquenessBackendUrl()).hostname, // TURN credentials")
   })
   it("chain-outage cuts the People RPC (statement store, chain reads) for 10 s at a turn, on the run's network", () => {
     for (const n of ["previewnet", "paseo-next-v2"] as const) {
@@ -143,7 +146,7 @@ describe("the chaos outage profiles", () => {
     const p = profileByName("relay-outage")
     const plan = networkPlan(p)
     expect(plan.start).toContainEqual(["block-udp"])
-    expect(plan.timeline).toEqual([{ atTurn: 4, calls: [["outage", "turn.cloudflare.com", "10"]] }])
+    expect(plan.timeline).toEqual([{ atTurn: 4, calls: [["outage", "previewnet.substrate.dev:3478", "10"]] }])
   })
   it("pins #724/#757's registered-player personas to their pre-game outage and recovery edges", () => {
     const returning = profileByName("turn-warm-returning")

@@ -956,6 +956,17 @@ export function lanePeerFaultScript(kind: "glare-forcer" | "dropped-answer"): st
     }
     return false
   }
+  // The decline line deliberately carries neither the "fired" nor the
+  // "recovered" marker, so it can never satisfy a guard.
+  const declined = new Set()
+  const decline = (pc, reason) => {
+    const id = typeof pc?.__jollityE2EPeerId === "string" ? pc.__jollityE2EPeerId : "unknown"
+    if (declined.has(id + " " + reason)) return
+    declined.add(id + " " + reason)
+    const message = "[e2e-peer-fault] " + ${JSON.stringify(kind)} + " declined peer=" + id + " reason=" + reason
+    console.log(message)
+    globalThis.__jollityHarness?.devLog?.("rtc", message)
+  }
   const maybeRecovered = (pc) => {
     const link = remoteLink(pc)
     if (fired > 0 && recovered === 0 && pc !== droppedOwner && link && link === droppedLink && pc.connectionState === "connected") {
@@ -1011,6 +1022,8 @@ export function lanePeerFaultScript(kind: "glare-forcer" | "dropped-answer"): st
   }
   Object.setPrototypeOf(PeerConnection, NativePC)
   globalThis.RTCPeerConnection = PeerConnection
+  // console only: the app's devLog does not exist yet when an init script runs
+  console.log("[e2e-peer-fault] " + ${JSON.stringify(kind)} + " armed")
   if (${JSON.stringify(kind)} === "dropped-answer") {
     const send = DC.prototype.send
     DC.prototype.send = function(value) {
@@ -1037,11 +1050,23 @@ export function lanePeerFaultScript(kind: "glare-forcer" | "dropped-answer"): st
       set(handler) {
         if (typeof handler !== "function") return descriptor.set.call(this, handler)
         const wrapped = (event) => {
+          if (fired > 0 || attempting || signalTag(event.data, lane) !== 0) return handler.call(this, event)
+          // A lane offer the hook passes on says why, once per peer and reason:
+          // run 46167011827 saw four lane offers reach a polite glare-forcer and
+          // logged nothing, so which gate dropped them was unknowable.
           const owner = owners.get(this)
-          const negotiatedVideo = sendsVideo(owner?.remoteDescription?.sdp)
-          if (fired > 0 || attempting || signalTag(event.data, lane) !== 0 || !owner || owner.__jollityE2EPolite !== true || owner.connectionState !== "connected" || !negotiatedVideo || !peerDecoding(owner)) {
+          const why = !owner
+            ? "no-owner"
+            : owner.__jollityE2EPolite !== true
+              ? "impolite"
+              : owner.connectionState !== "connected"
+                ? "connection-" + owner.connectionState
+                : !sendsVideo(owner.remoteDescription?.sdp) ? "no-video-negotiated" : null
+          if (why) {
+            decline(owner, why)
             return handler.call(this, event)
           }
+          if (!peerDecoding(owner)) return handler.call(this, event)
           // Game 1426 reached the intended collision before this hook could
           // manufacture one: the lane offer arrived while the polite peer was
           // already in have-local-offer. Count that real glare and let the app
@@ -1052,7 +1077,10 @@ export function lanePeerFaultScript(kind: "glare-forcer" | "dropped-answer"): st
             provePeerRecovered(owner.__jollityE2EPeerId, true)
             return handler.call(this, event)
           }
-          if (owner.signalingState !== "stable") return handler.call(this, event)
+          if (owner.signalingState !== "stable") {
+            decline(owner, "signaling-" + owner.signalingState)
+            return handler.call(this, event)
+          }
           attempting = true
           void Promise.resolve(owner.setLocalDescription()).then(() => {
             fired = 1
@@ -1060,8 +1088,9 @@ export function lanePeerFaultScript(kind: "glare-forcer" | "dropped-answer"): st
             report("glare-1", "local-offer-before-remote-offer video-negotiated")
             provePeerRecovered(owner.__jollityE2EPeerId, true)
             handler.call(this, event)
-          }, () => {
+          }, (error) => {
             attempting = false
+            decline(owner, "local-offer-failed-" + (error?.name || "error"))
             handler.call(this, event)
           })
         }

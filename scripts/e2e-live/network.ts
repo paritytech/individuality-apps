@@ -43,7 +43,10 @@ export const OUTAGE_TARGETS: Record<RunNetwork, Record<string, string>> = {
     "statement-store": "previewnet.substrate.dev",
     // no "turn-issuer": previewnet serves it at previewnet.substrate.dev/dub/, on the host of the chains, and netem cuts by
     // host, so an outage of it would cut the chains too (see ISOLATION_GAPS)
-    "turn-relay": "turn.cloudflare.com",
+    // The relay previewnet's issuer hands out is turn:previewnet.substrate.dev:3478, on the chains' host too, so only its port
+    // is cut (netem.sh host:port). Cutting turn.cloudflare.com there hit nothing: run 46167011827's waiting-room check
+    // allocated a previewnet relay throughout the "outage".
+    "turn-relay": "previewnet.substrate.dev:3478",
   },
   "paseo-next-v2": {
     "people-rpc": "paseo-people-next-system-rpc.polkadot.io",

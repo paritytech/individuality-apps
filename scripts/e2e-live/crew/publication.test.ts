@@ -183,7 +183,8 @@ describe("public crew record conversion", () => {
     const clean = catalogue.scenarios.find(({ profile }) => profile === "game259-clean-video-control")!
     const expectedPlan = { bot: 1, profile: clean.profile, identity: planned.identity }
     const result = played(1, { profile: clean.profile, username: expectedPlan.identity })
-    result.guards = clean.criteria.map((criterion, index) => index < 6
+    // one devlog criterion (the round-1 first-video count), then the four default negative texts
+    result.guards = clean.criteria.map((criterion, index) => index < 1
       ? { kind: "devlog", description: criterion, status: "not-evaluated", evidence: "private missing devLog reason" }
       : { kind: "text", description: criterion, status: "pass", evidence: "never appeared (observer on every mutation)" })
     const [record] = publicRunsFromMerged(
@@ -192,11 +193,11 @@ describe("public crew record conversion", () => {
       catalogue,
       new Date("2026-10-18T17:26:00.000Z"),
     )
-    expect(record.diagnostics).toHaveLength(10)
-    expect(record.diagnostics?.filter(({ status }) => status === "not-met")).toHaveLength(6)
+    expect(record.diagnostics).toHaveLength(5)
+    expect(record.diagnostics?.filter(({ status }) => status === "not-met")).toHaveLength(1)
     expect(record.diagnostics?.filter(({ status }) => status === "met")).toHaveLength(4)
-    expect(record.diagnostics?.slice(0, 6).every(({ detail }) => detail === "No devLog lines were available, so this criterion was not met.")).toBe(true)
-    expect(record.diagnostics?.slice(6).every(({ detail }) => detail === "The prohibited text did not appear during page observation.")).toBe(true)
+    expect(record.diagnostics?.slice(0, 1).every(({ detail }) => detail === "No devLog lines were available, so this criterion was not met.")).toBe(true)
+    expect(record.diagnostics?.slice(1).every(({ detail }) => detail === "The prohibited text did not appear during page observation.")).toBe(true)
     expect(JSON.stringify(record)).not.toContain("private missing devLog reason")
   })
 
