@@ -2,8 +2,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+
+const configFromEnvironment = vi.hoisted(() => vi.fn((): { testTag: string } | null => null))
+vi.mock("../telemetry/init", () => ({ configFromEnvironment }))
 import { decodeChannelMessage, encodeChannelMessage, encodePeerConnectionSignal, USE_CASE_RENEGOTIATION } from "@jollity/statement-core"
-import { E2E_RENEGOTIATION_USE_CASE, MeshE2E } from "./mesh-e2e"
+import { E2E_RENEGOTIATION_USE_CASE, MeshE2E, meshFaultsEnabled } from "./mesh-e2e"
 import { FakeChannel, FakePC, sdp, setupMesh } from "./test-pc"
 
 type SetupArgs = Parameters<typeof setupMesh>
@@ -452,5 +455,19 @@ describe("test-tagged forced lane renegotiation", () => {
     ;(mesh as unknown as { sawFrames(peer: string, conn: unknown, frames: number, now: number): void }).sawFrames("a", conn, 5, 2)
     expect(logs).toContain("[jollity-rtc] round-link stage=first-video round=1 fault=offer-1 peer=a")
     mesh.close()
+  })
+})
+
+describe("which pages' meshes get the seams (useMesh, in a flagged build)", () => {
+  it("a page with an empty test tag, or no telemetry config, does not: a real previewnet player gets none", () => {
+    configFromEnvironment.mockReturnValueOnce({ testTag: "" })
+    expect(meshFaultsEnabled()).toBe(false)
+    configFromEnvironment.mockReturnValueOnce(null)
+    expect(meshFaultsEnabled()).toBe(false)
+  })
+  it("a page whose test tag is set does, read without turning telemetry on", () => {
+    configFromEnvironment.mockReturnValueOnce({ testTag: "e2e-run" })
+    expect(meshFaultsEnabled()).toBe(true)
+    expect(configFromEnvironment).toHaveBeenLastCalledWith({ allowHarnessOnly: true })
   })
 })
