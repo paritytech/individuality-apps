@@ -515,6 +515,12 @@ function renderGameCardHandler(
   let shownSlot: string | null = null
   let openFailed: string | null = null
   let shownIndex: number | undefined
+  // The index a tap resolved from a fresh chain read, for a card whose own
+  // sources (outcome, games, latest) name none. The card draws the sign-up
+  // state of that game until a poll or a sync resolves the same one (#85).
+  let tappedIndex: number | undefined
+  // One in-flight tap re-read per card: further taps join it, as they do the camera ask.
+  let registerReread: Promise<void> | undefined
   const requestedAt = Date.now()
   let firstDrawReported = false
 
@@ -566,7 +572,7 @@ function renderGameCardHandler(
     const ui = signupUiWithHumanity(state, humanity, index, slot.kind, nameGateFor(host).unowned())
     const shown = ui.notice || openFailed === null ? ui : { ...ui, notice: { text: openFailed, tone: "fg.error" as const } }
     const node = toWire(
-      gameCardNode(slot, { ...shown, busy: shown.busy || cameraAsk !== undefined, camera }, deviceNowSeconds(), {
+      gameCardNode(slot, { ...shown, busy: shown.busy || cameraAsk !== undefined || registerReread !== undefined, camera }, deviceNowSeconds(), {
         docked: req.messageId === footerMessageId(ROOM_ID),
         slide: slideRegister,
         nameSet: latest?.nameSet ?? false,
@@ -592,7 +598,21 @@ function renderGameCardHandler(
   const indexOf = () =>
     outcome?.gameIndex ??
     games.find((game) => game.gamePlayTime === data.gamePlayTime)?.index ??
-    (latest?.running?.gamePlayTime === data.gamePlayTime ? latest.running.index : undefined)
+    (latest?.running?.gamePlayTime === data.gamePlayTime ? latest.running.index : undefined) ??
+    tappedIndex
+
+  /**
+   * The card's own game as a fresh chain read holds it running, or undefined
+   * when the read fails or holds a different game. A card of a scheduled game
+   * the chain has not created yet has no index of its own, and the chain's
+   * sign-up takes none: it signs the player up for the game it holds. So the
+   * tap re-reads the chain and signs up when that running game is the card's
+   * own; the other card the chat posts is the running one.
+   */
+  const runningGameIndex = async (): Promise<number | undefined> => {
+    const read = await freshGameRead(host)
+    return read?.running?.gamePlayTime === data.gamePlayTime ? read.running.index : undefined
+  }
 
   const readCamera = async () => {
     cameraReading = true
@@ -674,12 +694,40 @@ function renderGameCardHandler(
     return cameraAsk
   }
 
+  /** The sign-up of one game, after the camera ask, whose refusal still signs up. */
+  const registerWithCamera = (index: number) => askForCamera().finally(() => signup.register(index))
+
   const unsubscribeActions = onAction((actionId) => {
     const index = indexOf()
     switch (actionId) {
       case ACTION_REGISTER:
-        if (index === undefined) void openGame(host)
-        else void askForCamera().finally(() => signup.register(index))
+        // unresolved index: re-read the chain, sign up if it runs this card's game, else open the app (#85)
+        if (index !== undefined) void registerWithCamera(index)
+        else if (!registerReread) {
+          draw() // busy while the tap's read runs
+          registerReread = runningGameIndex()
+            .then((found) => {
+              if (disposed) return
+              if (found === undefined) {
+                chatCount("chat.card.register_reread", { result: "no-game" }, { key: "no-game" })
+                void openGame(host)
+                return
+              }
+              chatCount("chat.card.register_reread", { result: "found" }, { key: "found" })
+              tappedIndex = found
+              draw()
+              void registerWithCamera(found)
+            })
+            .catch(() => {
+              if (disposed) return
+              chatCount("chat.card.register_reread", { result: "failed" }, { key: "failed" })
+              void openGame(host)
+            })
+            .finally(() => {
+              registerReread = undefined
+              draw()
+            })
+        }
         return
       case ACTION_TURN_ON_CAMERA:
         void askForCamera()
@@ -2801,6 +2849,17 @@ export function recheckUnownedName(host: WorkerHost): void {
   if (gate.unowned()) gate.recheck()
 }
 
+/**
+ * A chain read outside the poll, for a tap or a gate that cannot wait for the
+ * next one: connect and the player's address in parallel, then the game read.
+ * Null when the connect fails; a failed address read still lets the game read
+ * run with no player, as countEarned does.
+ */
+async function freshGameRead(host: WorkerHost): Promise<ChainRead | null> {
+  const [people, address] = await Promise.all([within(connect(host)).catch(() => null), within(playerAddress(host)).catch(() => null)])
+  return people ? within(readGame(host, people, address)) : null
+}
+
 /** The sign-up from the chat, over the client and the account the reads use. */
 function signupFor(host: WorkerHost): Signup {
   let engine: { people: People; value: SignupEngine } | undefined
@@ -2813,11 +2872,7 @@ function signupFor(host: WorkerHost): Signup {
       return { engine: engine.value, address }
     },
     account: { name: productAccount(), index: signupAccountIndex() },
-    remindersInPlace: (reportBlocked) =>
-      remindersInPlace(host, latest, IS_GAME_PRODUCT, reportBlocked, async () => {
-        const [people, address] = await Promise.all([within(connect(host)), within(playerAddress(host))])
-        return people ? within(readGame(host, people, address)) : null
-      }),
+    remindersInPlace: (reportBlocked) => remindersInPlace(host, latest, IS_GAME_PRODUCT, reportBlocked, () => freshGameRead(host)),
     reportInterrupted: () => reportInterruptedSignup(host),
     openApp: () => openGame(host),
     // the names on the prize-draw wheel (#456): linked ahead of Register,
