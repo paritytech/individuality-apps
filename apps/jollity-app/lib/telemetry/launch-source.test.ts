@@ -6,19 +6,26 @@ import { readLaunchSource } from "./launch-source"
 
 const ROOT = {} as typeof globalThis
 
-const hostRoot = (openSource: string, openedAtEpochMs = 1_000) =>
-  ({ __trinityHostTelemetry: { hostSessionId: "123e4567-e89b-42d3-a456-426614174000", openSource, openedAtEpochMs } }) as unknown as typeof globalThis
+const hostRoot = (openSource: string, openedAtEpochMs?: number | string) =>
+  ({
+    __trinityHostTelemetry: {
+      hostSessionId: "123e4567-e89b-42d3-a456-426614174000",
+      openSource,
+      ...(openedAtEpochMs === undefined ? {} : { openedAtEpochMs }),
+    },
+  }) as unknown as typeof globalThis
 
-/** A host bootstrap that reports an open with no timestamp at all. */
-const hostRootWithoutTimestamp = (openSource: string) =>
-  ({ __trinityHostTelemetry: { hostSessionId: "123e4567-e89b-42d3-a456-426614174000", openSource } }) as unknown as typeof globalThis
+const HOST_OPEN_TS = 1_000
 
 describe("launch source", () => {
   it.each([
-    ["maps a host alarm open to notification", hostRoot("alarm"), 2_000, "", "/", "navigate", { source: "notification", detail: "alarm" }],
-    ["maps a host deeplink open to deeplink", hostRoot("deeplink"), 2_000, "", "/", "navigate", { source: "deeplink", detail: null }],
-    ["ignores a stale host open and falls through to the URL", hostRoot("alarm"), 1_000 + 6 * 60 * 1000, "?jollity-notification=reminder&moment=start-5m", "/", "navigate", { source: "notification", detail: "start-5m" }],
-    ["never sends host free text for an unrecognised host open source", hostRoot("auto_open"), 2_000, "", "/", "navigate", { source: "unknown", detail: "host-other" }],
+    ["maps a host alarm open to notification", hostRoot("alarm", HOST_OPEN_TS), 2_000, "", "/", "navigate", { source: "notification", detail: "alarm" }],
+    ["maps a host deeplink open to deeplink", hostRoot("deeplink", HOST_OPEN_TS), 2_000, "", "/", "navigate", { source: "deeplink", detail: null }],
+    ["a fresh numeric-string timestamp still counts as a host open", hostRoot("alarm", "1000"), 2_000, "", "/", "navigate", { source: "notification", detail: "alarm" }],
+    ["ignores a stale host open and falls through to the URL", hostRoot("alarm", HOST_OPEN_TS), 1_000 + 6 * 60 * 1000, "?jollity-notification=reminder&moment=start-5m", "/", "navigate", { source: "notification", detail: "start-5m" }],
+    ["never sends host free text for an unrecognised host open source", hostRoot("auto_open", HOST_OPEN_TS), 2_000, "", "/", "navigate", { source: "unknown", detail: "host-other" }],
+    ["a host open with no timestamp is never fresh, so a reload does not count as a notification open again", hostRoot("alarm"), 2_000, "", "/", "reload", { source: "unknown", detail: null }],
+    ["a host open with no timestamp falls through to the URL on a navigate", hostRoot("alarm"), 999_999_999, "?jollity-notification=reminder&moment=start-5m", "/", "navigate", { source: "notification", detail: "start-5m" }],
   ])("%s", (_name, root, now, search, pathname, navigationType, expected) => {
     expect(readLaunchSource({ root, now, search, pathname, navigationType })).toEqual(expected)
   })
@@ -53,14 +60,7 @@ describe("launch source", () => {
   })
 
   it("a host open still wins over the reload classification", () => {
-    expect(readLaunchSource({ root: hostRoot("deeplink"), now: 2_000, search: "?game=248", pathname: "/prize-draw", navigationType: "reload" }))
+    expect(readLaunchSource({ root: hostRoot("deeplink", HOST_OPEN_TS), now: 2_000, search: "?game=248", pathname: "/prize-draw", navigationType: "reload" }))
       .toEqual({ source: "deeplink", detail: null })
-  })
-
-  it("a host open with no timestamp is never fresh, so a reload does not count as a notification open again", () => {
-    expect(readLaunchSource({ root: hostRootWithoutTimestamp("alarm"), now: 2_000, search: "", pathname: "/", navigationType: "reload" }))
-      .toEqual({ source: "unknown", detail: null })
-    expect(readLaunchSource({ root: hostRootWithoutTimestamp("alarm"), now: 999_999_999, search: "?jollity-notification=reminder&moment=start-5m", pathname: "/", navigationType: "navigate" }))
-      .toEqual({ source: "notification", detail: "start-5m" })
   })
 })
