@@ -85,7 +85,7 @@ describe("decide", () => {
     expect(v.reason).toContain("need 390 s")
   })
 
-  it("skips a joinable game when cold CI cannot reach a profile's T-300 action", () => {
+  it("skips a joinable game when cold CI cannot reach a profile's T-240 action", () => {
     const previewPhases: Phases = { registration: 300, shuffle: 60, postShuffleMargin: 30 }
     const profile = loadProfiles().find(({ name }) => name === "host-stuck-waiting")!
     const candidateMinLeftS = coldSuiteCandidateMinLeftS([profile], previewPhases)
@@ -99,7 +99,7 @@ describe("decide", () => {
       candidateMinLeftS,
     })
     expect(v).toMatchObject({ decision: "play", gameIndex: null, gameAt: nextGameAt })
-    expect(v.reason).toContain("need 600 s")
+    expect(v.reason).toContain("need 540 s")
   })
 
   it("applies the cold suite floor to scheduled candidates before registration opens", () => {

@@ -160,7 +160,7 @@ describe("the chaos outage profiles", () => {
     expect(blocked.expect).toContainEqual(expect.objectContaining({ kind: "text", text: "Restart the Polkadot app", never: true }))
     expect(blocked.expect).toContainEqual(expect.objectContaining({ kind: "event", name: "network.waiting-check", attrs: { "waiting_check.result": "blocked", "waiting_check.trigger": "network-change" } }))
     expect(networkPlan(blocked).timeline).toEqual([
-      { atBeforeGameS: 300, concurrent: true, calls: [["outage", OUTAGE_TARGETS.previewnet["turn-relay"], "298"]] },
+      { atBeforeGameS: 240, concurrent: true, calls: [["outage", OUTAGE_TARGETS.previewnet["turn-relay"], "238"]] },
       { atBeforeGameS: 2, calls: [["allow-udp"], ["swap", "lte-good"]] },
     ])
   })
@@ -208,7 +208,7 @@ describe("the stuck-host hang", () => {
     expect(networkPlan(p, undefined, "previewnet").timeline).toEqual([{ atTurn: 4, calls: [["host-chain-hang", "30", "previewnet.substrate.dev"]] }])
   })
   it("pins the two #726 personas to chain-derived waiting and in-game triggers", () => {
-    expect(networkPlan(profileByName("host-stuck-waiting")).timeline).toEqual([{ atBeforeGameS: 300, calls: [["host-chain-hang", "120", "previewnet.substrate.dev"]] }])
+    expect(networkPlan(profileByName("host-stuck-waiting")).timeline).toEqual([{ atBeforeGameS: 240, calls: [["host-chain-hang", "120", "previewnet.substrate.dev"]] }])
     expect(networkPlan(profileByName("host-stuck-in-game")).timeline).toEqual([{ atTurn: 4, calls: [["host-chain-hang", "110", "previewnet.substrate.dev"]] }])
   })
 })

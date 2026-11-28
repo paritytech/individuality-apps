@@ -1238,7 +1238,7 @@ No disruptive actions.
 
 ### host-stuck-waiting — Host Stuck Waiting
 
-**Purpose:** Relay Ray: 300 seconds before the game starts silently hang the host chain path for 120 seconds. Test setup: Pixel 7 on wifi.
+**Purpose:** Relay Ray: 240 seconds before the game starts silently hang the host chain path for 120 seconds. Test setup: Pixel 7 on wifi.
 
 **Expected behavior:** Evidence for Host Stuck Waiting must show page shows "Restart the Polkadot app", metric chain.restart\_card\_shown is recorded, metric chain.restart\_card\_next\_probe is recorded, devLog \[chain\] line containing "restart card's next probe succeeded" at least once, event report.landed seen at least once, chain report matches the bot's vote trail, metric failure with {"failure.kind":"unclean-exit"} every point &lt;= 0, metric app.previous\_end with {"previous.end":"host-reload","previous.in\_game":"false"} is recorded, and page never shows "Voting has closed"; absent evidence remains a failure and pending guards stay visibly pending.
 
@@ -1251,7 +1251,7 @@ No disruptive actions.
 - **clockOffsetS:** 0
 - **cpuThrottle:** 1
 - **device:** "Pixel 7"
-- **network1AtBeforeGameS:** 300
+- **network1AtBeforeGameS:** 240
 - **network1HostChainHangS:** 120
 - **networkProfile:** "wifi"
 - **relayOnly:** false
@@ -1270,7 +1270,7 @@ No disruptive actions.
 
 | Action | Active | Recovered | Failed |
 | --- | --- | --- | --- |
-| network.1 | 300 seconds before the game starts, Relay Ray will silently hang the host chain path for 120 seconds. | Relay Ray's network phase has ended (silently hang the host chain path for 120 seconds); recovery evidence is now being checked. | The run could not prove Relay Ray's network phase: 300 seconds before the game starts, silently hang the host chain path for 120 seconds. |
+| network.1 | 240 seconds before the game starts, Relay Ray will silently hang the host chain path for 120 seconds. | Relay Ray's network phase has ended (silently hang the host chain path for 120 seconds); recovery evidence is now being checked. | The run could not prove Relay Ray's network phase: 240 seconds before the game starts, silently hang the host chain path for 120 seconds. |
 
 ### host-stuck-in-game — Host Stuck In Game
 
@@ -1492,7 +1492,7 @@ No disruptive actions.
 
 ### network-blocked — Network Blocked
 
-**Purpose:** Handoff Hank: force media through relay only, 300 seconds before the game starts take turn-relay offline for 298 seconds, and run the disruption concurrently with the triggering game action, and 2 seconds before the game starts switch the link to lte-good, and restore direct UDP. Test setup: Pixel 6a on wifi through relay-only media.
+**Purpose:** Handoff Hank: force media through relay only, 240 seconds before the game starts take turn-relay offline for 238 seconds, and run the disruption concurrently with the triggering game action, and 2 seconds before the game starts switch the link to lte-good, and restore direct UDP. Test setup: Pixel 6a on wifi through relay-only media.
 
 **Expected behavior:** Evidence for Network Blocked must show page shows then clears one of "You can’t reach the other players" or "Switch to mobile data to join", page never shows "Restart the Polkadot app", event network.waiting-check with {"waiting\_check.result":"blocked","waiting\_check.trigger":"network-change"} seen at least once, event network.turn-receipt with {"turn.received":"cached","turn.source":"cache-hit"} seen &gt;= 2 times, event rtc.path with {"rtc.path":"relay"} seen at least once, event report.landed seen at least once, page never shows "Voting has closed", and page never shows "Your Polkadot app is stuck, restart it"; absent evidence remains a failure and pending guards stay visibly pending.
 
@@ -1505,9 +1505,9 @@ No disruptive actions.
 - **clockOffsetS:** 0
 - **cpuThrottle:** 1
 - **device:** "Pixel 6a"
-- **network1AtBeforeGameS:** 300
+- **network1AtBeforeGameS:** 240
 - **network1Concurrent:** true
-- **network1ForS:** 298
+- **network1ForS:** 238
 - **network1Outage:** "turn-relay"
 - **network2AllowUdp:** true
 - **network2AtBeforeGameS:** 2
@@ -1529,7 +1529,7 @@ No disruptive actions.
 
 | Action | Active | Recovered | Failed |
 | --- | --- | --- | --- |
-| network.1 | 300 seconds before the game starts, Handoff Hank will take turn-relay offline for 298 seconds, and run the disruption concurrently with the triggering game action. | Handoff Hank's network phase has ended (take turn-relay offline for 298 seconds, and run the disruption concurrently with the triggering game action); recovery evidence is now being checked. | The run could not prove Handoff Hank's network phase: 300 seconds before the game starts, take turn-relay offline for 298 seconds, and run the disruption concurrently with the triggering game action. |
+| network.1 | 240 seconds before the game starts, Handoff Hank will take turn-relay offline for 238 seconds, and run the disruption concurrently with the triggering game action. | Handoff Hank's network phase has ended (take turn-relay offline for 238 seconds, and run the disruption concurrently with the triggering game action); recovery evidence is now being checked. | The run could not prove Handoff Hank's network phase: 240 seconds before the game starts, take turn-relay offline for 238 seconds, and run the disruption concurrently with the triggering game action. |
 | network.2 | 2 seconds before the game starts, Handoff Hank will switch the link to lte-good, and restore direct UDP. | — | The run could not prove Handoff Hank's network phase: 2 seconds before the game starts, switch the link to lte-good, and restore direct UDP. |
 
 ### late-join-turn-5 — Late Join Turn 5

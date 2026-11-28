@@ -2772,7 +2772,7 @@ test("(c) play: the app's handover, a tap per turn, Confirm, /prize-draw", async
         }
       },
       onMissed: (beforeS, lateByMs) => {
-        const problem = BOT?.name === "network-blocked" && beforeS === 300
+        const problem = BOT?.name === "network-blocked" && beforeS === BOT.network.timeline?.find((step) => step.outage !== undefined)?.atBeforeGameS
           ? `network-blocked NOT PROVEN: T-${beforeS} passed ${Math.round(lateByMs / 1000)} s ago; refusing to move the waiting-room fault into the game`
           : BOT?.name === "host-stuck-waiting"
             ? `host-stuck-waiting NOT PROVEN: T-${beforeS} passed ${Math.round(lateByMs / 1000)} s ago; refusing to move the waiting-room fault into the game`
@@ -2833,7 +2833,8 @@ test("(c) play: the app's handover, a tap per turn, Confirm, /prize-draw", async
     }
   }
   if (BOT?.name === "network-blocked") {
-    const blockedAt = 300
+    const blockedAt = BOT.network.timeline?.find((step) => step.outage !== undefined)?.atBeforeGameS
+    if (blockedAt === undefined) throw new Error("network-blocked needs an atBeforeGameS outage step")
     const recoveredAt = 2
     const blockedRows = await beforeGameSteps.get(blockedAt)
     if (blockedRows?.length) {
@@ -2846,7 +2847,7 @@ test("(c) play: the app's handover, a tap per turn, Confirm, /prize-draw", async
       const warningTimeoutMs = waitingNetworkWarningTimeoutMs(schedulingClock, handoverAt(g.gameAt), Date.now())
       await pages[0].locator('[data-testid="waiting-network-blocked"]').waitFor({ state: "visible", timeout: warningTimeoutMs })
       slotResults[0].role.notes.push("waiting-room network warning appeared before handover while warmed TURN could not allocate a relay")
-      // Fire at T-2 even if the T-300 outage process is still completing its
+      // Fire at T-2 even if the waiting-room outage process is still completing its
       // cleanup/proof probes or the waiting-room preflight has not settled.
       // stop() joins the older background work before verdicts.
       await beforeGameSteps.get(recoveredAt)
@@ -2859,7 +2860,7 @@ test("(c) play: the app's handover, a tap per turn, Confirm, /prize-draw", async
       afterNetworkText[0] = await pages[0].evaluate(() => document.body?.innerText ?? "").catch(() => undefined)
     } else beforeGameSteps.cancel(recoveredAt)
   }
-  // #726's waiting-room proof: the player is already registered. At T-5m the harness silently hangs the host's existing
+  // #726's waiting-room proof: the player is already registered. At its atBeforeGameS step (T-4m) the harness silently hangs the host's existing
   // People-RPC socket for 120 s, waits for that bounded fault to lift, then performs the exact recovery the card requests:
   // restart the host and reopen the app. The text observer spans both pages, so the final guards prove both appearance and clear.
   if (BOT?.name === "host-stuck-waiting") {
