@@ -1227,8 +1227,8 @@ describe("a sign-up that fails after the broadcast reads the chain before it is 
     expect(journeys()[0]!.tags).toMatchObject({ "journey.outcome": "unknown", "signup.stage": "reread-failed" })
   })
 
-  // the chain refuses with a closed-window code after the tap's transaction went out
-  const closedAfterBroadcast = (code: string) => async (options: RegisterOptions): Promise<RegisterResult> => {
+  // the chain refuses with `code` after the tap's transaction went out
+  const refusedAfterBroadcast = (code: string) => async (options: RegisterOptions): Promise<RegisterResult> => {
     options.onBroadcast!()
     return { ok: false, error: code, code }
   }
@@ -1240,7 +1240,7 @@ describe("a sign-up that fails after the broadcast reads the chain before it is 
   it.each(["NoRegistration", "GameOngoing", "NoGame"])(
     "leaves %s after the broadcast whose re-read fails to the poll, never closed: no window-closed event, the record stays sent (closed-unverified, #95)",
     async (code) => {
-      const { signup, engine, host } = await run(closedAfterBroadcast(code), null)
+      const { signup, engine, host } = await run(refusedAfterBroadcast(code), null)
       await flush()
       // the chain's own refusal is no longer final on its own: this tap
       // broadcast, so only an answered Players read may end it
@@ -1278,7 +1278,7 @@ describe("a sign-up that fails after the broadcast reads the chain before it is 
   it.each(["NoRegistration", "GameOngoing", "NoGame"])(
     "files %s after the broadcast as window-closed when the re-read answers not-in (#95)",
     async (code) => {
-      const { signup, engine } = await run(closedAfterBroadcast(code), facts(["AlreadyPlaying"]), "not-in")
+      const { signup, engine } = await run(refusedAfterBroadcast(code), facts(["AlreadyPlaying"]), "not-in")
       await flush()
       expect(engine.seat.mock.calls.length).toBeGreaterThan(1) // the re-read was made, and answered not-in
       expect(signup.state()).toEqual({ kind: "failed", gameIndex: 7, notice: cardCopy.REGISTRATION_CLOSED_NOTICE })
@@ -1290,7 +1290,7 @@ describe("a sign-up that fails after the broadcast reads the chain before it is 
   it.each(["NoRegistration", "GameOngoing", "NoGame"])(
     "ends %s after the broadcast as sent without linking the name when the re-read finds the player registered (#95 review: closed refused this tap's own transaction)",
     async (code) => {
-      const { signup, linkName } = await run(closedAfterBroadcast(code), facts(["AlreadyPlaying", "AlreadyRegistered"]))
+      const { signup, linkName } = await run(refusedAfterBroadcast(code), facts(["AlreadyPlaying", "AlreadyRegistered"]))
       await flush()
       expect(signup.state()).toEqual({ kind: "sent", gameIndex: 7 })
       // the registration is another surface's or an earlier attempt's: no
@@ -1317,10 +1317,7 @@ describe("a sign-up that fails after the broadcast reads the chain before it is 
   it.each(["InvalidPlayDeposit", "CreditCapacityExhausted", "NoInvites"])(
     "files %s after the broadcast as failed even when the re-read fails, without reading the chain again",
     async (code) => {
-      const { signup, engine } = await run(async (options) => {
-        options.onBroadcast!()
-        return { ok: false, error: code, code }
-      }, null)
+      const { signup, engine } = await run(refusedAfterBroadcast(code), null)
       await flush()
       expect(signup.state()).toEqual({ kind: "failed", gameIndex: 7, notice: cardCopy.SIGN_UP_FAILED })
       expect(sent.filter((record) => record.tags["failure.kind"] === "signup-failed")).toHaveLength(1)
