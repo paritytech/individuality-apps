@@ -30,19 +30,39 @@ const PLAYER = "5GameAccount"
 const ok = <T>(value: T) => ({ ok: true as const, value })
 const err = (error: unknown) => ({ ok: false as const, error })
 
-/** a People client whose player has `participant` for a score row, under a threshold of 10 */
-function client(participant?: Record<string, unknown> | "fails") {
+/** a People client whose player has `participant` for a score row, under a threshold of 10.
+ *  `aliasBinding` is the `People.AccountToAlias[player]` row: when given, an empty
+ *  Account-keyed participant falls through to the `Person(alias)` row (the SDK's and
+ *  Humanity's fallback for externally-recognized people), but only when the binding's
+ *  context is `Score.score_context()`. */
+function client(
+  participant?: Record<string, unknown> | "fails",
+  aliasBinding?: { alias: string; context: string } | { context: string },
+  aliasParticipant?: Record<string, unknown>,
+) {
   const read = (value: unknown) => vi.fn(async () => (value === "fails" ? Promise.reject(new Error("no answer")) : value))
+  const SCORE_CONTEXT = "0x1111111111111111111111111111111111111111111111111111111111111111"
+  const participants = vi.fn(async (key: unknown) => {
+    if (participant === "fails") throw new Error("no answer")
+    if ((key as { type?: string }).type === "Person") return aliasParticipant
+    return participant
+  })
   return {
     client: {},
     api: {
       query: {
-        Score: { Participants: { getValue: read(participant) }, PersonhoodThreshold: { getValue: read(10) } },
+        Score: { Participants: { getValue: participants }, PersonhoodThreshold: { getValue: read(10) } },
+        People: {
+          AccountToAlias: {
+            getValue: read(aliasBinding && "alias" in aliasBinding ? { revision: 1, ring: 0, ca: aliasBinding } : aliasBinding),
+          },
+        },
         Game: {
           Players: { getValue: vi.fn(async () => ({ registered: true })) },
           Game: { getValue: vi.fn(async () => ({ index: 7, state: { type: "Registration" }, registration_ends: 900 })) },
         },
       },
+      constants: { Score: { score_context: vi.fn(async () => SCORE_CONTEXT) } },
     },
   } as unknown as PeopleClient
 }
@@ -178,6 +198,39 @@ describe("the draw rule (#167)", () => {
   it("leaves the tickets to the SDK when the standing cannot be read", async () => {
     await signUpFlowChain(client("fails"), { tld: "paseo" }).register(capabilities(), new Uint8Array(65))
     expect(registered().caps.signVrf).toBe(signVrf)
+  })
+
+  it("reads a Person(alias)-keyed participant through the score-context alias binding, so an externally recognized member keeps their ticket", async () => {
+    // Given: no Account-keyed row, a score-context binding, and an ExternallyRecognized Person(alias) row
+    const ALIAS = "0xabababababababababababababababababababababababababababababababab"
+    const SCORE_CONTEXT = "0x1111111111111111111111111111111111111111111111111111111111111111"
+    const externallyRecognized = { score: 21, streak: { type: "Attended", value: 3 }, recognition: { type: "ExternallyRecognized", value: 1n }, reached_personhood: true }
+    const onDraws = vi.fn()
+
+    // When
+    await signUpFlowChain(client(undefined, { alias: ALIAS, context: SCORE_CONTEXT }, externallyRecognized), { tld: "paseo" }).register(capabilities(), new Uint8Array(65), { onDraws })
+
+    // Then: the ticket goes with the sign-up, and no not-member-yet is recorded
+    expect(registered().caps.signVrf).toBe(signVrf)
+    const kinds = onDraws.mock.calls.map(([draws]) => (draws as { kind?: string }).kind)
+    expect(kinds).not.toContain("not-member-yet")
+  })
+
+  it("ignores an alias binding in another context, and still leaves the player out of the draw", async () => {
+    // Given: no Account-keyed row, a binding under a foreign context, and a Person(alias) row behind it
+    const ALIAS = "0xabababababababababababababababababababababababababababababababab"
+    const OTHER_CONTEXT = "0x2222222222222222222222222222222222222222222222222222222222222222"
+    const externallyRecognized = { score: 21, streak: { type: "Attended", value: 3 }, recognition: { type: "ExternallyRecognized", value: 1n }, reached_personhood: true }
+    const onDraws = vi.fn()
+
+    // When
+    await signUpFlowChain(client(undefined, { alias: ALIAS, context: OTHER_CONTEXT }, externallyRecognized), { tld: "paseo" }).register(capabilities(), new Uint8Array(65), { onDraws })
+    registered().options.onDraws?.({ entered: 0, scheduled: 2, skipped: "no VRF signer", kind: "signature", waitedMs: 0, retries: 0 })
+
+    // Then: the foreign-context binding is not followed; the draw rule sees no row and skips the ticket
+    expect(registered().caps.signVrf).toBeUndefined()
+    const kinds = onDraws.mock.calls.map(([draws]) => (draws as { kind?: string }).kind)
+    expect(kinds).toContain("not-member-yet")
   })
 })
 

@@ -35,21 +35,35 @@ const accountKey = (address: string): PlayerKey => Enum("Account", address)
 const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error))
 
 /** The player's `Score.Participants` row and the threshold, at the best block:
- *  what the draw rule judges a ticket by. */
+ *  what the draw rule judges a ticket by.
+ *
+ *  A participant recognized outside this game is filed under `Person(alias)`,
+ *  not under the account (`apps/humanity-app/STATES.md`, "Two roads to
+ *  Membership"): `Score.Participants[Account]` is empty for them and the row
+ *  is found through the account's `People.AccountToAlias` binding — but only
+ *  when that binding's context is `Score.score_context()`, the same guard the
+ *  SDK's `readPersonhoodState` and Humanity's card read apply, so a binding
+ *  under another context (Resources, airdrops) is never followed. */
 async function readStanding(client: PeopleClient, address: string): Promise<{ row: ScoreStanding | undefined; threshold: number }> {
   const api = client.api
-  const [participant, threshold] = await Promise.all([
-    api.query.Score.Participants.getValue(accountKey(address), { at: "best" }),
-    api.query.Score.PersonhoodThreshold.getValue({ at: "best" }),
+  const at = { at: "best" } as const
+  const [participant, threshold, binding, scoreContext] = await Promise.all([
+    api.query.Score.Participants.getValue(accountKey(address), at),
+    api.query.Score.PersonhoodThreshold.getValue(at),
+    api.query.People.AccountToAlias.getValue(address, at),
+    api.constants.Score.score_context(),
   ])
+  const alias =
+    binding !== undefined && binding.ca.context.toLowerCase() === scoreContext.toLowerCase() ? binding.ca.alias : undefined
+  const raw = participant ?? (alias === undefined ? undefined : await api.query.Score.Participants.getValue(Enum("Person", alias), at))
   const row =
-    participant === undefined
+    raw === undefined
       ? undefined
       : {
-          score: participant.score,
-          streak: { type: participant.streak.type, count: participant.streak.value },
-          recognition: { type: participant.recognition.type },
-          reached_personhood: participant.reached_personhood,
+          score: raw.score,
+          streak: { type: raw.streak.type, count: raw.streak.value },
+          recognition: { type: raw.recognition.type },
+          reached_personhood: raw.reached_personhood,
         }
   return { row, threshold }
 }
