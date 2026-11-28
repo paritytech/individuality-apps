@@ -844,6 +844,9 @@ describe("recovery", () => {
       await vi.advanceTimersByTimeAsync(1)
       expect(opens()).toBe(afterTap + 1)
       expect(cameraState().kind).toBe("live")
+      // a retry that works takes the "restart the app" notice down with it
+      // (#97): the busy tap error raised it, the camera is back
+      expect(cameraRecoveryGaveUp()).toBe(false)
       // the spent tap gives no second offer in the same episode: only 12 s
       // of unmuted quiet (healthy) ends it, so the next mutes start afresh
       await vi.advanceTimersByTimeAsync(12_000)
