@@ -4403,6 +4403,157 @@ describe("the card works", () => {
     }
   })
 
+  it("sends the sign-up a slow Allow dropped, once the host's late held lands while registration is still open (#74)", async () => {
+    // Given: the host holds the reminder call while it asks the player for the
+    // alarm, and answers "held" only after the worker's 45 s deadline
+    const game = running({ registered: false })
+    await withChain(...Array.from({ length: 6 }, () => chainRead({ running: game })))
+    const engine = await signupEngineWith(async () => ({ ok: true }))
+    const host = welcomedHost({ accounts: signingAccounts(), entropy: vi.fn().mockResolvedValue(new Uint8Array(32).fill(3)) })
+    vi.mocked(host.game.remindNextGame).mockImplementation(
+      () => new Promise((resolve) => setTimeout(() => resolve("held"), 80_000)),
+    )
+    vi.mocked(host.game.cancelNextGame).mockResolvedValue("dropped")
+    const handler = await renderHandler(host)
+    let press: ActionListener | undefined
+    handler({ messageId: "m74", messageType: "jollity.gamecard", payload: encPayload({ gamePlayTime: game.gamePlayTime }) }, vi.fn(), (listener) => {
+      press = listener
+      return () => {}
+    })
+    await flush()
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] })
+
+    try {
+      // When: the tap's ask times out at 45 s and the sign-up ends blocked, then the host answers held
+      press!("jollity.register", undefined)
+      await vi.advanceTimersByTimeAsync(50_000)
+      expect(engine.register).not.toHaveBeenCalled()
+      await vi.advanceTimersByTimeAsync(40_000)
+      for (let step = 0; step < 8; step++) await vi.advanceTimersByTimeAsync(1_000)
+      await vi.advanceTimersByTimeAsync(200_000)
+      // Then: the late held re-runs the sign-up for the still-open game, and the
+      // retry's gate does not re-ask the host (the record already reads held)
+      expect(workerLogTexts(host).some((t) => t.includes("held after its deadline"))).toBe(true)
+      expect(host.store.get("jollity.wg.host-reminder")).toMatchObject({ gamePlayTime: game.gamePlayTime, outcome: "held" })
+      expect(vi.mocked(host.game.remindNextGame).mock.calls.length).toBe(2)
+      expect(engine.register).toHaveBeenCalledTimes(1)
+    } finally {
+      vi.useRealTimers()
+    }
+  }, 20_000)
+
+  it("sends no sign-up after a late held once registration has closed on the chain clock (#74)", async () => {
+    // Given: the same slow Allow, on a game whose registration ends before the late answer
+    const now = nowSeconds()
+    const game = running({ registered: false, registrationEnds: now + 30 })
+    await withChain(...Array.from({ length: 6 }, () => chainRead({ running: game })))
+    const engine = await signupEngineWith(async () => ({ ok: true }))
+    const host = welcomedHost({ accounts: signingAccounts(), entropy: vi.fn().mockResolvedValue(new Uint8Array(32).fill(3)) })
+    vi.mocked(host.game.remindNextGame).mockImplementation(
+      () => new Promise((resolve) => setTimeout(() => resolve("held"), 80_000)),
+    )
+    vi.mocked(host.game.cancelNextGame).mockResolvedValue("dropped")
+    const handler = await renderHandler(host)
+    let press: ActionListener | undefined
+    handler({ messageId: "m74-closed", messageType: "jollity.gamecard", payload: encPayload({ gamePlayTime: game.gamePlayTime }) }, vi.fn(), (listener) => {
+      press = listener
+      return () => {}
+    })
+    await flush()
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] })
+
+    try {
+      // When: same slow Allow, advanced as far as the open-window test so the
+      // guard, not the flow's own window check, is what keeps register uncalled
+      press!("jollity.register", undefined)
+      await vi.advanceTimersByTimeAsync(50_000)
+      await vi.advanceTimersByTimeAsync(40_000)
+      for (let step = 0; step < 8; step++) await vi.advanceTimersByTimeAsync(1_000)
+      await vi.advanceTimersByTimeAsync(200_000)
+
+      // Then: the late held is recorded, but no sign-up goes out for a closed game
+      expect(workerLogTexts(host).some((t) => t.includes("held after its deadline"))).toBe(true)
+      expect(host.store.get("jollity.wg.host-reminder")).toMatchObject({ gamePlayTime: game.gamePlayTime, outcome: "held" })
+      expect(engine.register).not.toHaveBeenCalled()
+    } finally {
+      vi.useRealTimers()
+    }
+  }, 20_000)
+
+  it("sends no sign-up after a late held while the registration read is unknown (#74)", async () => {
+    // Given: the same slow Allow, on a poll read that could not say whether the player is in
+    const game = running({ registered: null })
+    await withChain(...Array.from({ length: 6 }, () => chainRead({ running: game })))
+    const engine = await signupEngineWith(async () => ({ ok: true }))
+    const host = welcomedHost({ accounts: signingAccounts(), entropy: vi.fn().mockResolvedValue(new Uint8Array(32).fill(3)) })
+    vi.mocked(host.game.remindNextGame).mockImplementation(
+      () => new Promise((resolve) => setTimeout(() => resolve("held"), 80_000)),
+    )
+    vi.mocked(host.game.cancelNextGame).mockResolvedValue("dropped")
+    const handler = await renderHandler(host)
+    let press: ActionListener | undefined
+    handler({ messageId: "m74-null", messageType: "jollity.gamecard", payload: encPayload({ gamePlayTime: game.gamePlayTime }) }, vi.fn(), (listener) => {
+      press = listener
+      return () => {}
+    })
+    await flush()
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] })
+
+    try {
+      // When
+      press!("jollity.register", undefined)
+      await vi.advanceTimersByTimeAsync(50_000)
+      await vi.advanceTimersByTimeAsync(40_000)
+      for (let step = 0; step < 8; step++) await vi.advanceTimersByTimeAsync(1_000)
+      await vi.advanceTimersByTimeAsync(200_000)
+
+      // Then: the late held is recorded, but an unknown registration does not start a sign-up
+      expect(workerLogTexts(host).some((t) => t.includes("held after its deadline"))).toBe(true)
+      expect(host.store.get("jollity.wg.host-reminder")).toMatchObject({ gamePlayTime: game.gamePlayTime, outcome: "held" })
+      expect(engine.register).not.toHaveBeenCalled()
+    } finally {
+      vi.useRealTimers()
+    }
+  }, 20_000)
+
+  it("sends no sign-up after a late held while Humanity's sign-up for the game is on its way (#74)", async () => {
+    // Given: the same slow Allow, with a live Humanity registration record for the game
+    const game = running({ registered: false })
+    await withChain(...Array.from({ length: 6 }, () => chainRead({ running: game })))
+    const engine = await signupEngineWith(async () => ({ ok: true }))
+    const host = welcomedHost({ accounts: signingAccounts(), entropy: vi.fn().mockResolvedValue(new Uint8Array(32).fill(3)) })
+    vi.mocked(host.game.remindNextGame).mockImplementation(
+      () => new Promise((resolve) => setTimeout(() => resolve("held"), 80_000)),
+    )
+    vi.mocked(host.game.cancelNextGame).mockResolvedValue("dropped")
+    const humanityRecord = { gameIndex: game.index, phase: "sent", surface: "humanity", at: Date.now(), attempt: 1 } as GameRegistration
+    const handler = await renderHandler(host)
+    let press: ActionListener | undefined
+    handler({ messageId: "m74-humanity", messageType: "jollity.gamecard", payload: encPayload({ gamePlayTime: game.gamePlayTime }) }, vi.fn(), (listener) => {
+      press = listener
+      return () => {}
+    })
+    await flush()
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] })
+
+    try {
+      // When: Humanity's sign-up lands while the tap's ask is still held
+      press!("jollity.register", undefined)
+      await vi.advanceTimersByTimeAsync(50_000)
+      vi.mocked(host.storage.readProductJSON).mockResolvedValue(humanityRecord as never)
+      await vi.advanceTimersByTimeAsync(40_000)
+      for (let step = 0; step < 8; step++) await vi.advanceTimersByTimeAsync(1_000)
+      await vi.advanceTimersByTimeAsync(200_000)
+
+      // Then: the late held is recorded, but Humanity's in-flight sign-up holds the retry
+      expect(workerLogTexts(host).some((t) => t.includes("held after its deadline"))).toBe(true)
+      expect(host.store.get("jollity.wg.host-reminder")).toMatchObject({ gamePlayTime: game.gamePlayTime, outcome: "held" })
+      expect(engine.register).not.toHaveBeenCalled()
+    } finally {
+      vi.useRealTimers()
+    }
+  }, 20_000)
+
   it("a hand-off to the app keeps the reminder the gate asked for", async () => {
     // Given: a host that hands over no signer, so the app takes the sign-up over
     const game = running({ registered: false })

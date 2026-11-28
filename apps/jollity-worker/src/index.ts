@@ -373,6 +373,9 @@ let hostRemindedGame: number | null = null
 // The index of the game a sign-up from the chat is under way for, which the
 // polls take as registered so they keep the reminders the sign-up asked for.
 let joiningGame: number | null = null
+// Set by main() to the chat's sign-up, so a reminder the host held after the
+// deadline of its ask (#74) can send the sign-up the player asked for.
+let signupAfterLateHold: ((gameIndex: number) => void) | null = null
 // A live card drawn before the first chain read would guess its face from the
 // clock alone, so cards wait until the first poll has run, read or not.
 let firstPollDone = false
@@ -2388,7 +2391,7 @@ async function keepReminder(host: WorkerHost, read: ChainRead, retryNow = false,
       if (error instanceof CallDeadlineError) {
         void asked.then(
           (late) => {
-            if (late === "held") void oneAtATime(() => recordLateHold(host, due.gamePlayTime, startsAt))
+            if (late === "held") void oneAtATime(() => recordLateHold(host, read, due.gamePlayTime, startsAt))
           },
           () => {},
         )
@@ -2432,13 +2435,41 @@ function possiblyHeld(record: HostReminder | null | undefined): boolean {
   return record?.outcome === "held" || record?.outcome === "asking" || record?.outcome === "failed"
 }
 
-/** Records a held answer that came after its ask was given up on, unless a newer word stands in the record. */
-async function recordLateHold(host: WorkerHost, gamePlayTime: number, startsAt: number) {
+/**
+ * Records a held answer that came after its ask was given up on, unless a
+ * newer word stands in the record. The host held the call while it asked the
+ * player for the alarm, so on a slow Allow (iOS, #74) the sign-up the tap
+ * started ended blocked at the reminder gate while the host holds the
+ * reminder after all: the sign-up the player asked for goes out now, unless
+ * sign-ups for that game have closed on the chain clock or one is on its way.
+ */
+async function recordLateHold(host: WorkerHost, read: ChainRead, gamePlayTime: number, startsAt: number) {
   const record = await readJSON<HostReminder>(host, HOST_REMINDER_KEY)
+  // A `failed`/`dropped` record of this ask is the one the late answer answers;
+  // an `asking` claim of another ask (the app's, a later one) is a newer word
+  // and stands.
   if (!record || record.gamePlayTime !== gamePlayTime || (record.outcome !== "failed" && record.outcome !== "dropped")) return
   await writeJSON(host, HOST_REMINDER_KEY, { gamePlayTime, startsAt: record.startsAt ?? startsAt, outcome: "held", at: Date.now() } satisfies HostReminder)
   chatCount("chat.reminder.ask", { outcome: "held-late", retry: "false" }, { key: "held-late" })
   void workerLog.append(host, "info", `Game reminder for game at ${gamePlayTime} answered held after its deadline.`)
+  // The poll's latest read when there is one, else the read the ask went out on.
+  const base = latest ?? read
+  const running = base.running
+  // An unread registration (null) is not evidence the player is out, so it
+  // must not start a sign-up the player never asked for.
+  if (!isUpcoming(running) || running.gamePlayTime !== gamePlayTime || running.registered !== false) return
+  const chainNowMs = Date.now() + base.clockOffsetMs
+  if (chainNowMs >= running.registrationEnds * 1000) return
+  const [registration, humanity] = await Promise.all([
+    gameRegistrationStore(async () => ({ readJSON: (key) => within(host.storage.readJSON(key)) })).read(),
+    humanityRegistration(host),
+  ])
+  // A sign-up of any surface still on its way, or one that has landed, holds
+  // the retry; the tap that timed out stands as `failed` and does not.
+  const inFlight = (record: GameRegistration | null) =>
+    record !== null && record.gameIndex === running.index && record.phase !== "failed"
+  if (inFlight(registration) || inFlight(humanity)) return
+  signupAfterLateHold?.(running.index)
 }
 
 /** The read with the player registered for the game it is about, for a sign-up under way. */
@@ -2881,6 +2912,7 @@ export async function main(host: WorkerHost): Promise<void> {
     hostInfoReady = Promise.resolve()
   }
   const signup = signupFor(host)
+  signupAfterLateHold = (gameIndex) => void signup.register(gameIndex)
   const claims = claimsFor(host)
   const autoClaim = autoClaimFor(claims)
   artWellFor(host)
