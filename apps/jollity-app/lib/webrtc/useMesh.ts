@@ -57,6 +57,7 @@ import { deviceNowMs } from "../device-clock"
 import { meshOpened, observeMesh, observeRtcReport, peerAway, peerBack, peersBack, recordMeshEvent, setRtcStandby, stallChanged } from "../journeys/game-trace"
 import { createSpsTap, noteSessionTap, sessionSpsTap, sessionTapTag, spsTapEngine, untappedEvent, type SpsTap, type SpsTapEngine } from "./sps-tap"
 import { setSpsTapTag } from "../telemetry"
+import { configFromEnvironment } from "../telemetry/init"
 import { effectsHealthSnapshot } from "../telemetry/smoothness"
 import { watchPageActivity, watchPageHidden } from "../page-lifecycle"
 import { SendAdaptationDriver } from "./send-adaptation-driver"
@@ -510,9 +511,10 @@ export function useMesh({ roomKey, selfId, peers, standby, createTransport, self
     void (async () => {
       // the live E2E fault personas' seams (mesh-e2e.ts): only a development
       // or previewnet build (NEXT_PUBLIC_E2E_HARNESS) has the module at all,
-      // and only a test-tagged page's mesh gets them. Loaded alongside the
-      // camera and ICE, so it costs the room nothing.
-      const e2ePromise = process.env.NEXT_PUBLIC_E2E_HARNESS === "1" || process.env.NODE_ENV === "development"
+      // and only a test-tagged page's mesh gets them. A page without the tag
+      // (a real player) never fetches the module, so the room never waits on it.
+      // Loaded alongside the camera and ICE, so it costs a bot's room nothing.
+      const e2ePromise = (process.env.NEXT_PUBLIC_E2E_HARNESS === "1" || process.env.NODE_ENV === "development") && (configFromEnvironment({ allowHarnessOnly: true })?.testTag ?? "") !== ""
         ? import("./mesh-e2e").then((seams) => (seams.meshFaultsEnabled() ? new seams.MeshE2E() : undefined)).catch(() => undefined)
         : undefined
       // ICE servers (Google STUN + TURN creds from
