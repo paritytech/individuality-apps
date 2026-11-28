@@ -289,12 +289,36 @@ describe("render", () => {
 
   it("prints the verdict, the evidence lines and the blocking list for a comparison", () => {
     const slow = structuredClone(run)
-    slow.bots[0]!.links[0]!.connectMs! += 2500
+    slow.bots[0]!.links[0]!.vote = { ...slow.bots[0]!.links[0]!.vote!, verdict: "not-person" }
     const text = renderComparison(run, slow, compareRuns(run, slow))
     expect(text).toContain("BLOCKS")
-    expect(text).toMatch(/connect .*beyond-floor/)
+    expect(text).toMatch(/vote .*beyond-floor/)
     const clean = renderComparison(run, run, compareRuns(run, run))
     expect(clean).toContain("PASSES")
+  })
+
+  it("leads with the stable outcomes and keeps timing out of the verdict", () => {
+    const slow = structuredClone(run)
+    slow.bots[0]!.links[0]!.connectMs! += 2500
+    slow.bots[0]!.links[0]!.firstVideoMs! += 900
+    const c = compareRuns(run, slow)
+    expect(c.outcomeBlocking).toEqual([])
+    expect(c.timingBlocking.map((r) => r.metric)).toEqual(expect.arrayContaining(["connect", "firstVideo"]))
+    const text = renderComparison(run, slow, c)
+    expect(text).not.toContain("BLOCKS")
+    expect(text).toContain("OUTCOMES: PASSES")
+    expect(text).toContain("diagnostic: investigate if repeated")
+    expect(text.indexOf("## Outcome metrics")).toBeLessThan(text.indexOf("diagnostic: investigate if repeated"))
+    expect(text).toMatch(/connect .*beyond-floor/)
+  })
+
+  it("still blocks on a lost outcome and lists it before the timing", () => {
+    const broken = structuredClone(run)
+    broken.bots[0]!.links[0]!.videoRounds = 0
+    broken.bots[0]!.links[0]!.connectMs! += 2500
+    const c = compareRuns(run, broken)
+    expect(c.outcomeBlocking.map((r) => r.metric)).toEqual(["videoRounds"])
+    expect(renderComparison(run, broken, c)).toContain("OUTCOMES: BLOCKS (1 blocking")
   })
 
   it("serialises Infinity as null so the JSON file stays valid", () => {
