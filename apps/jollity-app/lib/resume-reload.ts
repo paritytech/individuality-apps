@@ -122,13 +122,19 @@ export function watchLongSuspensionReload(): () => void {
   return watchForegroundReturn(observeForegroundReturn)
 }
 
-/** Claimed once by the first RTCPeerConnection created after a long return. */
-export function takeReturnCandidateProbe(peer: string): { candidate: () => void } | null {
+/**
+ * Claimed once by the first RTCPeerConnection created after a long return.
+ * The window opens at `localDescriptionSet`, the first local description: an
+ * answerer still waiting for an offer cannot gather yet, so a zero read from
+ * it would say nothing (#1029).
+ */
+export function takeReturnCandidateProbe(peer: string): { candidate: () => void; localDescriptionSet: () => void } | null {
   const value = readPending()
   clearPending()
   if (!value || Date.now() - value.armedAt > RETURN_CANDIDATE_TTL_MS) return null
   let candidates = 0
-  setTimeout(() => {
+  let started = false
+  const start = () => setTimeout(() => {
     const attrs = {
       "app.screen": value.screen,
       "game.stage": value.stage,
@@ -143,7 +149,14 @@ export function takeReturnCandidateProbe(peer: string): { candidate: () => void 
     })
     recordDistribution("rtc.return_local_candidates", candidates, "none", attrs)
   }, RETURN_CANDIDATE_WINDOW_MS)
-  return { candidate: () => { candidates += 1 } }
+  return {
+    candidate: () => { candidates += 1 },
+    localDescriptionSet: () => {
+      if (started) return
+      started = true
+      start()
+    },
+  }
 }
 
 export function resetResumeReloadForTests(): void {

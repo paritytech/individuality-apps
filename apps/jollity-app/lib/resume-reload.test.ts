@@ -86,10 +86,24 @@ describe("reload after a long suspension", () => {
     observeForegroundReturn(returned(LONG_RETURN_OBSERVE_MS, waiting))
     const first = takeReturnCandidateProbe("peer-a")
     expect(takeReturnCandidateProbe("peer-b")).toBeNull()
+    first?.localDescriptionSet()
     first?.candidate()
     first?.candidate()
     vi.advanceTimersByTime(RETURN_CANDIDATE_WINDOW_MS)
     expect(recordDistribution).toHaveBeenCalledWith("rtc.return_local_candidates", 2, "none", expect.objectContaining({ "app.screen": "waiting" }))
+  })
+
+  it("starts the window at the local description, so an answerer waiting for an offer reads nothing", () => {
+    observeForegroundReturn(returned(LONG_RETURN_OBSERVE_MS, waiting))
+    const probe = takeReturnCandidateProbe("peer-a")
+    vi.advanceTimersByTime(RETURN_CANDIDATE_WINDOW_MS * 3)
+    expect(recordDistribution).not.toHaveBeenCalledWith("rtc.return_local_candidates", expect.anything(), expect.anything(), expect.anything())
+    probe?.localDescriptionSet()
+    probe?.localDescriptionSet() // later signalling changes do not restart it
+    vi.advanceTimersByTime(RETURN_CANDIDATE_WINDOW_MS - 1)
+    expect(recordDistribution).not.toHaveBeenCalledWith("rtc.return_local_candidates", expect.anything(), expect.anything(), expect.anything())
+    vi.advanceTimersByTime(1)
+    expect(recordDistribution).toHaveBeenCalledWith("rtc.return_local_candidates", 0, "none", expect.anything())
   })
 })
 
