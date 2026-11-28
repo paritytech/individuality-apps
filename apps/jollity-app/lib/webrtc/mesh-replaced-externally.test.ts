@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 /**
- * Mesh replaces a peer's connection outside any actor command (rebuildAll and
- * the departed-session initiate) and tells the actor so with a
+ * Mesh replaces a peer's connection outside any actor command (rebuildAll, the
+ * fault personas' rebuild seams and the departed-session initiate) and tells the actor so with a
  * `connection-replaced-externally` fact. Each scenario runs the real Mesh on
  * the fake RTCPeerConnection with the peer actor driving, and checks that the
  * actor adopts the connection Mesh holds, through a supervisor sweep after it.
@@ -12,6 +12,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { encodeChannelMessage, encodePeerConnectionSignal, USE_CASE_RENEGOTIATION } from "@jollity/statement-core"
 import type { PeerActorEvent } from "../state-machines/peer-actor"
 import type { PeerRoomRunner } from "../state-machines/peer-runner"
+import { MeshE2E } from "./mesh-e2e"
 import { actorEvents, FakeChannel, FakePC, sdp, setupMesh } from "./test-pc"
 
 type Inputs = { peer: string; event: PeerActorEvent }[]
@@ -32,6 +33,15 @@ async function driven(myId: string, peerId: string, opts: Record<string, unknown
 const replacedExternally = (inputs: Inputs) =>
   inputs.flatMap(({ event }) => event.type === "connection-replaced-externally" ? [event.connectionEpoch] : [])
 
+const open = (pc: FakePC) => {
+  pc.connectionState = "connected"
+  if (!pc.channels[0]) {
+    const channel = new FakeChannel()
+    pc.channels.push(channel)
+    ;(pc.ondatachannel as (event: { channel: FakeChannel }) => void)({ channel })
+  }
+  pc.channels[0]!.readyState = "open"
+}
 /** one supervisor sweep */
 const sweep = (mesh: unknown) => (mesh as { supervise(): void }).supervise()
 const offer = (body: string) => ({ rtc: { desc: { type: "offer", sdp: body } } }) as never
@@ -62,6 +72,43 @@ describe("a connection Mesh replaces outside an actor command reaches the peer a
     expect(FakePC.last).toHaveLength(2)
     expect(replacedExternally(inputs)).toEqual([2])
     await vi.advanceTimersByTimeAsync(0)
+    sweep(mesh)
+    owned()
+    mesh.close()
+  })
+
+  it("the e2e forced peer rebuild, from the answerer", async () => {
+    const e2e = new MeshE2E()
+    const { mesh, pc, inputs, owned } = await driven("b", "a", { e2e })
+    open(pc)
+    await expect(e2e.forcePeerRebuildOnce("dropped-answer-first", "a")).resolves.toMatchObject({ rebuilt: true })
+    expect(FakePC.last).toHaveLength(2)
+    expect(inputs.filter(({ event }) => event.type === "connection-replaced-externally").map(({ event }) => event))
+      .toEqual([expect.objectContaining({ connectionEpoch: 2 })])
+    await vi.advanceTimersByTimeAsync(0)
+    sweep(mesh)
+    owned()
+    mesh.close()
+  })
+
+  it("the e2e late-signal replacements, twice", async () => {
+    const e2e = new MeshE2E()
+    const { mesh, pc, inputs, owned } = await driven("a", "b", { e2e })
+    open(pc)
+    pc.onconnectionstatechange!()
+    const pending = e2e.forceStatementGenerationsOnce("late-signal-two-generations", "b")
+    await vi.advanceTimersByTimeAsync(0)
+    const connectReplacement = async (replacement: FakePC) => {
+      await replacement.fireDataChannelNegotiationNeeded()
+      await replacement.setRemoteDescription({ type: "answer", sdp: "v=0" })
+      open(replacement)
+      replacement.onconnectionstatechange!()
+      await vi.advanceTimersByTimeAsync(100)
+    }
+    await connectReplacement(FakePC.last[1]!)
+    await connectReplacement(FakePC.last[2]!)
+    await expect(pending).resolves.toMatchObject({ replacements: 2, rejectedReason: null })
+    expect(replacedExternally(inputs)).toEqual([2, 3])
     sweep(mesh)
     owned()
     mesh.close()

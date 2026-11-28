@@ -14,7 +14,10 @@
  *    runner sets it in the copy of the bundle it serves to its own browser.
  *
  * Every method reads; none changes what the app does, except flushGameLog,
- * which sends the game log early (once, as the payoff would).
+ * which sends the game log early (once, as the payoff would), and the fault
+ * personas' seams below, which a scripted player fires on purpose:
+ * failClockWatchOnce (telemetry/clock-fault.ts) and, on a test-tagged page
+ * only, the mesh's (telemetry/mesh-fault.ts, webrtc/mesh-e2e.ts).
  */
 import { buildLogsExport } from "../debug/telemetry"
 import { devLog } from "../debug/log-store"
@@ -27,6 +30,16 @@ import { flushGameLog, type GameLogFlush } from "./index"
 import { gameLogTailDurable, gameLogTailState, type GameLogTailState } from "./game-log-outbox"
 import { configFromEnvironment } from "./init"
 import { longTaskSnapshot, type LongTaskRecord } from "./smoothness"
+import { failClockWatchOnce } from "./clock-fault"
+import {
+  forceLaneRenegotiationOnce,
+  forcePeerRebuildOnce,
+  forceStatementGenerationsOnce,
+  type ForcedLaneRenegotiationResult,
+  type ForcedPeerRebuildResult,
+  type ForcedStatementGenerationsResult,
+} from "./mesh-fault"
+import type { PeerReport } from "../webrtc/mesh"
 
 export const HARNESS_HOOK = "__jollityHarness"
 
@@ -53,6 +66,25 @@ export interface HarnessHook {
   /** A line in this page's debug log, so a runner's own steps sit in the same export. */
   devLog(tag: string, message: string): void
   mesh(): { turnServers: number; peers: number } | null
+  /** Fail the registered chain-clock watch once; false when there is none.
+   *  Consumes the callback, so one request cannot fail it twice. */
+  failClockWatchOnce(): boolean
+  /** Test-tagged pages only: renegotiate every open lane once, keeping each
+   *  link's canonical offerer. */
+  forceLaneRenegotiationOnce?(requestId: string, expectedPeers: number): Promise<ForcedLaneRenegotiationResult | null>
+  /** Test-tagged pages only: rebuild one connected peer twice, waiting for
+   *  the first replacement to reconnect before minting the second generation. */
+  forceStatementGenerationsOnce?(requestId: string, peerId: string): Promise<ForcedStatementGenerationsResult | null>
+  /** Test-tagged pages only: replace one exact peer connection now. */
+  forcePeerRebuildOnce?(requestId: string, peerId: string): Promise<ForcedPeerRebuildResult | null>
+  /** Test-tagged pages only: the mesh's current peer evidence, read-only. */
+  peerFaultMesh?(): PeerFaultMesh | null
+}
+
+export interface PeerFaultMesh {
+  selfId: string
+  at: number
+  peers: Array<{ id: string; conn: RTCPeerConnectionState; frames: number; statsLink?: number }>
 }
 
 /** A development build, or a page whose test tag is set. The tag is read at
@@ -64,9 +96,29 @@ export function harnessEnabled(nodeEnv: string | undefined = process.env.NODE_EN
   return nodeEnv === "development" || (configFromEnvironment({ allowHarnessOnly: true })?.testTag ?? "") !== ""
 }
 
+/** The destructive mesh seams are narrower than reading logs: a page whose
+ *  test tag is set, never merely a development build. */
+export function e2eFaultsEnabled(): boolean {
+  return (configFromEnvironment({ allowHarnessOnly: true })?.testTag ?? "") !== ""
+}
+
+/** Only the peer evidence a fault persona needs to prove its recovery. */
+export function projectPeerFaultMesh(snapshot: {
+  selfId: string
+  at: number
+  peers: ReadonlyArray<Pick<PeerReport, "id" | "conn" | "frames" | "statsLink">>
+}): PeerFaultMesh {
+  return {
+    selfId: snapshot.selfId,
+    at: snapshot.at,
+    peers: snapshot.peers.map(({ id, conn, frames, statsLink }) => ({ id, conn, frames: frames ?? 0, statsLink })),
+  }
+}
+
 export function installHarnessHook(
   target: Record<string, unknown> = globalThis as unknown as Record<string, unknown>,
   enabled = harnessEnabled(),
+  faults = e2eFaultsEnabled(),
 ): void {
   if (!enabled) return
   const hook: HarnessHook = {
@@ -88,6 +140,16 @@ export function installHarnessHook(
       }
     },
     devLog: (tag, message) => devLog(tag, message),
+    failClockWatchOnce,
+    ...(faults ? {
+      forceLaneRenegotiationOnce,
+      forceStatementGenerationsOnce,
+      forcePeerRebuildOnce,
+      peerFaultMesh: () => {
+        const snapshot = getHealthSnapshot()
+        return snapshot ? projectPeerFaultMesh(snapshot) : null
+      },
+    } : {}),
     mesh: () => {
       const snapshot = getHealthSnapshot()
       return snapshot ? { turnServers: snapshot.turnServers, peers: snapshot.peers.length } : null
