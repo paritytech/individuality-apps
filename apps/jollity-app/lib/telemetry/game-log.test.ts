@@ -1,7 +1,7 @@
 // Copyright 2026 Parity Technologies (UK) Ltd.
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import { beforeEach, describe, expect, it, vi } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import * as Sentry from "@sentry/react"
 
 vi.mock("../debug/telemetry", () => ({
@@ -32,10 +32,13 @@ import {
   readHandovers,
   readLastHandover,
   readSentGames,
+  reportGameLogBoot,
   uploadGameLog,
   uploadLateGameLog,
 } from "./game-log"
 import { flushGameLog, sendGameLog, setPlayer } from "./index"
+import { logEvent } from "./log-event"
+import { recordCount } from "./metrics"
 import { resetTelemetryForTests, startTelemetryWith } from "./init"
 import { recordingTransport, testConfig } from "./test-transport"
 import { flushDeliveryHealthWritesForTests, pendingDeliveryHealth, setDeliveryHealthGame } from "./delivery-health"
@@ -45,6 +48,7 @@ import {
   gameLogManifest,
   installGameLogOutbox,
   resetGameLogOutboxForTests,
+  setGameLogOutboxStorageFallbackDelivery,
 } from "./game-log-outbox"
 
 const TRACE = { traceId: "a".repeat(32), spanId: "b".repeat(16) }
@@ -246,6 +250,10 @@ describe("a webview without crypto.randomUUID", () => {
 
 describe("the late log", () => {
   const now = 1_700_010_000_000
+
+  // the diagnostic events of issue 35 would travel through the transports these tests count
+  beforeEach(() => setGameLogOutboxStorageFallbackDelivery({ logEvent: () => {}, recordCount: () => {} }))
+  afterEach(() => setGameLogOutboxStorageFallbackDelivery({ logEvent, recordCount }))
 
   async function markHandover(game: number, at: number, endsAt?: number): Promise<void> {
     const stop = installHandoverSink()
@@ -485,6 +493,111 @@ describe("the late log", () => {
     expect(await readLastHandover()).toEqual({ gameIndex: 4, at: now - LATE_AFTER_MS - 1000 })
     await expect(uploadLateGameLog(now)).resolves.toBe(true)
     expect(sink.items("event")[0].payload.tags).toMatchObject({ "game.index": "4" })
+  })
+})
+
+describe("why a late upload did or did not go (issue 35, H3)", () => {
+  const now = 1_700_010_000_000
+  const events: Array<{ name: string; attributes: Record<string, unknown> }> = []
+
+  async function markHandover(game: number, at: number, endsAt?: number): Promise<void> {
+    const stop = installHandoverSink()
+    devLog("telemetry", `game ${game} handover`, { game, at, ...(endsAt === undefined ? {} : { endsAt }) })
+    stop()
+    await vi.waitFor(async () => expect((await readHandovers()).some((h) => h.gameIndex === game)).toBe(true))
+  }
+
+  const decisions = (): string[] =>
+    events.filter((event) => event.name === "game-log-late-decision").map((event) => `${event.attributes["game.index"]}:${event.attributes["game_log.late_decision"]}`)
+
+  beforeEach(() => {
+    events.length = 0
+    setGameLogOutboxStorageFallbackDelivery({
+      logEvent: (name, _level, attributes) => void events.push({ name, attributes }),
+      recordCount: () => {},
+    })
+  })
+  afterEach(() => setGameLogOutboxStorageFallbackDelivery({ logEvent, recordCount }))
+
+  it("says uploaded for a game whose log goes", async () => {
+    await markHandover(4, now - LATE_AFTER_MS - 1000)
+    await uploadLateGameLog(now)
+    expect(decisions()).toEqual(["4:uploaded"])
+  })
+
+  it("says sent for a game already marked sent", async () => {
+    await markHandover(4, now - LATE_AFTER_MS - 1000)
+    await markGameLogSent(4)
+    await uploadLateGameLog(now)
+    expect(decisions()).toEqual(["4:sent"])
+  })
+
+  it("says not-ended for a game still on", async () => {
+    await markHandover(4, now - 1000)
+    await uploadLateGameLog(now)
+    expect(decisions()).toEqual(["4:not-ended"])
+  })
+
+  it("says empty-window when the next handover is not after this one", async () => {
+    await markHandover(4, now - LATE_AFTER_MS - 1000)
+    await markHandover(5, now - LATE_AFTER_MS - 2000)
+    await uploadLateGameLog(now)
+    expect(decisions()).toContain("4:empty-window")
+  })
+
+  it("says not-delivered when the copy could not be built", async () => {
+    await markHandover(4, now - LATE_AFTER_MS - 1000)
+    vi.mocked(buildLogsExport).mockRejectedValueOnce(new Error("export failed"))
+    await uploadLateGameLog(now)
+    expect(decisions()).toEqual(["4:not-delivered"])
+  })
+
+  it("says pending-drained when a full copy of the game is still on the device", async () => {
+    await resetTelemetryForTests()
+    startTelemetryWith(testConfig({ makeTransport: () => ({ send: () => new Promise(() => {}), flush: async () => true }) }))
+    await markHandover(4, now - LATE_AFTER_MS - 1000)
+    await uploadGameLog({ gameIndex: 4, since: 100, stage: "payoff", trace: TRACE }, 5)
+    await uploadLateGameLog(now)
+    expect(decisions()).toEqual(["4:pending-drained"])
+  })
+
+  it("says in-flight while the game's own send is open", async () => {
+    await resetTelemetryForTests()
+    let finish: ((answer: { statusCode: number }) => void) | undefined
+    startTelemetryWith(testConfig({ makeTransport: () => ({ send: () => new Promise((resolve) => (finish = resolve)), flush: async () => true }) }))
+    await markHandover(4, now - LATE_AFTER_MS - 1000)
+    const first = uploadLateGameLog(now)
+    await vi.waitFor(() => expect(finish).toBeTypeOf("function"))
+    await uploadLateGameLog(now)
+    expect(decisions()).toContain("4:in-flight")
+    finish?.({ statusCode: 200 })
+    await first
+  })
+
+  it("reports the boot state with game indexes only: pending parts, handed-over games, sent games", async () => {
+    await markHandover(4, now - LATE_AFTER_MS - 1000)
+    await markHandover(6, now - 1000)
+    await markGameLogSent(4)
+    await reportGameLogBoot()
+    const boot = events.filter((event) => event.name === "game-log-outbox-boot")
+    expect(boot).toHaveLength(1)
+    expect(boot[0].attributes).toEqual({
+      "game_log.pending_full_parts": 0,
+      "game_log.pending_games": "",
+      "game_log.pending_stages": "",
+      "game_log.handover_games": "4,6",
+      "game_log.sent_games": "4",
+    })
+  })
+
+  it("reports a pending full copy's game and stage at boot", async () => {
+    await resetTelemetryForTests()
+    startTelemetryWith(testConfig({ makeTransport: () => ({ send: () => new Promise(() => {}), flush: async () => true }) }))
+    await uploadGameLog({ gameIndex: 9, since: 100, stage: "payoff", trace: TRACE }, 5)
+    await reportGameLogBoot()
+    const [boot] = events.filter((event) => event.name === "game-log-outbox-boot")
+    expect(boot.attributes).toMatchObject({ "game_log.pending_games": "9", "game_log.pending_stages": "payoff" })
+    expect(boot.attributes["game_log.pending_full_parts"]).toBeGreaterThan(0)
   })
 })
 

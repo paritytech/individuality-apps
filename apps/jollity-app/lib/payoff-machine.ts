@@ -66,6 +66,9 @@ export type PayoffCommand =
   | { kind: "cancel-draw-idle" }
   | { kind: "mark-draw-seen" }
   | { kind: "load-collectables" }
+  /** the collectables screen has its result: the game's payoff log goes now, while the page is
+   *  in front, not at the hand-off, which can take the page down first (issue 35) */
+  | { kind: "send-game-log" }
   /** leave the game for the player's Humanity card (lib/membership/humanity-target) */
   | { kind: "hand-off" }
   | { kind: "end-payoff"; outcome: PayoffOutcome; cause: "handed-off" | "next-game" | "app-gone"; sendGameLog: boolean }
@@ -171,7 +174,10 @@ export function payoff(state: PayoffState, event: PayoffEvent): PayoffTransition
       return { state, commands: [{ kind: "telemetry", fact: "collectablesOpened" }] }
     case "collectables-result":
       if (state.kind !== "collectables-reading") return unchanged(state)
-      return { state: active(state, "collectables-showing"), commands: [{ kind: "telemetry", fact: "collectablesShown" }] }
+      return {
+        state: active(state, "collectables-showing"),
+        commands: [{ kind: "telemetry", fact: "collectablesShown" }, { kind: "send-game-log" }],
+      }
     case "collectables-error":
       return unchanged(state)
     case "collectables-reread-due":

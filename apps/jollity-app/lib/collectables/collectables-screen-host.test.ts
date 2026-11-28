@@ -71,6 +71,7 @@ function fakeDeps(over: Partial<CollectablesScreenDeps> = {}) {
     collectablesShown: (facts) => calls.push(`collectablesShown ${JSON.stringify(facts)}`),
     collectablesReadRecovered: () => calls.push("collectablesReadRecovered"),
     payoffStalled: (stage) => calls.push(`payoffStalled ${stage}`),
+    payoffSettled: () => calls.push("payoffSettled"),
     payoffHandedOff: () => calls.push("payoffHandedOff"),
     leaveForHumanity: () => calls.push("leaveForHumanity"),
     markSeen: (game) => calls.push(`markSeen ${game}`),
@@ -358,6 +359,25 @@ describe("the collectables screen's host", () => {
     await flush()
     await expect(reread()).resolves.toBe(false)
     expect(host.view()).toMatchObject({ kind: "chest", vessel: { pieces: [] } })
+  })
+
+  it("sends the payoff log when the result lands, before any hand-off (issue 35)", async () => {
+    const { deps, calls, reads } = fakeDeps()
+    const host = createCollectablesScreenHost(deps)
+    host.attach()
+    await flush()
+    reads[0]!.answer(view({ items: [item(1)] }))
+    await flush()
+    expect(calls.filter((call) => call === "payoffSettled")).toHaveLength(1)
+    expect(calls).not.toContain("payoffHandedOff")
+    host.send({ type: "landed" })
+    host.send({ type: "collected", count: 1 })
+    host.send({ type: "vessel-opened" })
+    host.send({ type: "pick", index: 0, collectionId: 18 })
+    host.send({ type: "cta" })
+    host.send({ type: "album-done" })
+    expect(calls.indexOf("payoffSettled")).toBeLessThan(calls.indexOf("payoffHandedOff"))
+    expect(calls.filter((call) => call === "payoffSettled")).toHaveLength(1)
   })
 
   it("tries the hand-off again once the payoff has ended, and saves a pick", async () => {

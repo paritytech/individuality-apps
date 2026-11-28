@@ -225,7 +225,7 @@ function modelPayoff(state: ModelPayoffState, testEvent: PayoffTestEvent): { sta
       return state.kind === "collectables-reading" ? { state, output: ["telemetry:collectablesOpened"] } : noChange()
     case "collectables-result":
       return state.kind === "collectables-reading"
-        ? { state: modelActive(state, "collectables-showing"), output: ["telemetry:collectablesShown"] }
+        ? { state: modelActive(state, "collectables-showing"), output: ["telemetry:collectablesShown", "send-game-log"] }
         : noChange()
     case "collectables-error":
       return noChange()

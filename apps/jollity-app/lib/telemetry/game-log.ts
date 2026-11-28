@@ -60,9 +60,11 @@ import { deliveryHealthFields, settledGameLogHealth } from "./health-event"
 import {
   checkpointGameLog,
   drainGameLogOutbox,
+  emitGameLogDiagnostic,
   enqueueFullGameLog,
   gameLogManifest,
   hasPendingFullGameLog,
+  pendingFullCopySummary,
   setFullGameLogDeliveredHandler,
 } from "./game-log-outbox"
 
@@ -341,18 +343,54 @@ export async function uploadLateGameLog(now = Date.now()): Promise<boolean> {
   const sent = await readSentGames()
   let any = false
   for (const [position, handover] of handovers.entries()) {
-    if (gameInFlight(handover.gameIndex)) continue
-    if (sent.includes(handover.gameIndex)) continue
+    const decide = (decision: LateDecision): void =>
+      emitGameLogDiagnostic("game-log-late-decision", { "game_log.late_decision": decision, "game.index": String(handover.gameIndex) })
+    if (gameInFlight(handover.gameIndex)) {
+      decide("in-flight")
+      continue
+    }
+    if (sent.includes(handover.gameIndex)) {
+      decide("sent")
+      continue
+    }
     if (hasPendingFullGameLog(handover.gameIndex)) {
+      decide("pending-drained")
       void drainGameLogOutbox(true)
       continue
     }
-    if (!handoverEnded(handover, now)) continue
+    if (!handoverEnded(handover, now)) {
+      decide("not-ended")
+      continue
+    }
     const until = handovers[position + 1]?.at
     // a restart can make the next game's earliest handover older than this
     // one's; an empty window is not worth a send
-    if (until !== undefined && until <= handover.at) continue
-    if (await uploadGameLog({ gameIndex: handover.gameIndex, since: handover.at, ...(until === undefined ? {} : { until }), stage: "late", trace: null })) any = true
+    if (until !== undefined && until <= handover.at) {
+      decide("empty-window")
+      continue
+    }
+    const delivered = await uploadGameLog({ gameIndex: handover.gameIndex, since: handover.at, ...(until === undefined ? {} : { until }), stage: "late", trace: null })
+    decide(delivered ? "uploaded" : "not-delivered")
+    if (delivered) any = true
   }
   return any
+}
+
+/** Why a remembered game's late upload did or did not go (issue 35, H3). */
+export type LateDecision = "in-flight" | "sent" | "pending-drained" | "not-ended" | "empty-window" | "uploaded" | "not-delivered"
+
+/** One event at boot, before the late upload decides: what the outbox holds and
+ *  which games the handover and sent lists remember. It names which of H3's
+ *  causes (lost outbox, a sent mark with no copy, a dropped handover, an empty
+ *  window) a missing log comes from. Game indexes only. */
+export async function reportGameLogBoot(): Promise<void> {
+  const [handovers, sent] = await Promise.all([readHandovers(), readSentGames()])
+  const pending = pendingFullCopySummary()
+  emitGameLogDiagnostic("game-log-outbox-boot", {
+    "game_log.pending_full_parts": pending.parts,
+    "game_log.pending_games": pending.games.join(","),
+    "game_log.pending_stages": pending.stages.join(","),
+    "game_log.handover_games": handovers.map((handover) => handover.gameIndex).join(","),
+    "game_log.sent_games": sent.join(","),
+  })
 }

@@ -59,6 +59,8 @@ export interface CollectablesScreenDeps {
   collectablesReadRecovered(ms: number): void
   payoffStalled(stage: string): void
   payoffHandedOff(): void
+  /** the collectables result is in: the game's payoff log goes now (issue 35) */
+  payoffSettled(): void
   /** leave for the player's Humanity card; `refused` when the host would not open it */
   leaveForHumanity(refused: () => void): void
   markSeen(game: number): void
@@ -147,6 +149,7 @@ export function createCollectablesScreenHost(deps: CollectablesScreenDeps): Coll
         if (facts) deps.collectablesShown(facts)
       },
       payoffStalled: deps.payoffStalled,
+      payoffSettled: deps.payoffSettled,
       payoffEnded: deps.payoffHandedOff,
       handOff: () => deps.leaveForHumanity(refused),
       // the payoff's answer to the collectables screen's reread, which has already read (C5)

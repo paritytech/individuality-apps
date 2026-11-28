@@ -12,7 +12,7 @@ describe("payoff session", () => {
 
     const collectables = payoffSession(9, "/collectables")
     expect(collectables.current().kind).toBe("collectables-reading")
-    expect(collectables.send({ type: "collectables-result" })).toEqual([{ kind: "telemetry", fact: "collectablesShown" }])
+    expect(collectables.send({ type: "collectables-result" })).toEqual([{ kind: "telemetry", fact: "collectablesShown" }, { kind: "send-game-log" }])
     expect(collectables.send({ type: "collectables-continue" })).toEqual([
       { kind: "end-payoff", outcome: "shown", cause: "handed-off", sendGameLog: true },
       { kind: "hand-off" },

@@ -132,6 +132,9 @@ interface Trace {
   /** wall ms the payoff journey began: the log-stops-before-payoff invariant's
    *  boundary (lib/invariants.ts) */
   payoffStartedAt: number | null
+  /** the game whose payoff log went at the collectables result: the hand-off
+   *  sends none for it (a second full copy would double the upload) */
+  payoffLogSentFor: number | null
   /** the first stamp of each funnel stage each peer reached this mesh, for the
    *  ordering invariant: a stage stamped before the stage that causes it is a
    *  broken funnel (lib/invariants.ts FUNNEL_CAUSAL_PAIRS) */
@@ -192,6 +195,7 @@ function fresh(): Trace {
     landed: null,
     payoffGame: null,
     payoffStartedAt: null,
+    payoffLogSentFor: null,
     stages: new Map(),
     attestations: null,
     attestationsTimer: null,
@@ -1294,13 +1298,24 @@ function endPayoff(stalledAt: string | null): void {
   clearGameSessionState()
 }
 
+/** the collectables screen has its result: the game's payoff log goes now, while
+ *  the page is in front. The hand-off can take the page down before a copy built
+ *  there is on disk (issue 35). */
+export function payoffSettled(): void {
+  const payoff = live(trace.payoff)
+  if (!payoff || trace.payoffGame === null || trace.payoffLogSentFor === trace.payoffGame) return
+  trace.payoffLogSentFor = trace.payoffGame
+  void sendGameLog({ gameIndex: trace.payoffGame, since: trace.joinedAt, trace: payoff.trace, stage: "payoff" })
+}
+
 /** the player left the collectables screen for Humanity: the payoff is over, and the
- *  game's log goes */
+ *  game's log goes, unless it already went at the result (payoffSettled). A hand-off
+ *  with no result (collectables-skip) still sends it here. */
 export function payoffHandedOff(): void {
   const payoff = live(trace.payoff)
   if (!payoff) return
   endPayoff(trace.stalledStage)
-  if (trace.payoffGame !== null)
+  if (trace.payoffGame !== null && trace.payoffLogSentFor !== trace.payoffGame)
     void sendGameLog({ gameIndex: trace.payoffGame, since: trace.joinedAt, trace: payoff.trace, stage: "payoff" })
 }
 
