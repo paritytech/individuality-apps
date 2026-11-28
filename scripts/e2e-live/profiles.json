@@ -1539,7 +1539,7 @@
         "relayOnly": false,
         "timeline": [
           {
-            "atBeforeGameS": 300,
+            "atBeforeGameS": 240,
             "hostChainHangS": 120
           }
         ]
@@ -1547,7 +1547,7 @@
       "role": {
         "kind": "baseline",
         "params": {
-          "note": "#726 P1: after registration, silently hang the deployed host's People-RPC traffic at T-5m. Once the 120s hang lifts, relaunch the host and reopen the page before playing normally."
+          "note": "#726 P1: after registration, silently hang the deployed host's People-RPC traffic at T-4m. Once the 120s hang lifts, relaunch the host and reopen the page before playing normally."
         }
       },
       "expect": [
@@ -1764,7 +1764,7 @@
         "profile": "wifi",
         "relayOnly": true,
         "timeline": [
-          { "atBeforeGameS": 300, "outage": "turn-relay", "forS": 298, "concurrent": true },
+          { "atBeforeGameS": 240, "outage": "turn-relay", "forS": 238, "concurrent": true },
           { "atBeforeGameS": 2, "profile": "lte-good", "allowUdp": true }
         ]
       },
