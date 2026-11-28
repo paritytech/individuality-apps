@@ -4040,39 +4040,50 @@ describe("reminder booking works", () => {
 })
 
 describe("the card works", () => {
-  it("Register signs up for the card's own game, which a fresh read finds running, when the card has no stored index yet", async () => {
-    // Given: a card whose game the worker cannot resolve an index for — here a
-    // scheduled game the chain has not created yet (the payload carries only
-    // the play time) — while the chain runs that same game by the time of the
-    // tap, as when the 15 s poll is a block behind the chain's creation.
-    const game = running()
-    const chain = await withChain(chainRead({ running: null, upcoming: [{ gamePlayTime: game.gamePlayTime, registrationStarts: game.registrationStarts, registrationEnds: game.registrationEnds, reportingEnds: game.reportingEnds }] }))
+  /** A card for `cardTime` whose index the worker cannot resolve, tapped Register on, over a chain whose fresh read is `fresh`. */
+  async function tapRegisterOnUnresolvedCard(cardTime: number, fresh: ChainRead) {
+    const chain = await withChain(chainRead({ running: null, upcoming: [{ gamePlayTime: cardTime, registrationStarts: cardTime - 7200, registrationEnds: cardTime - 90, reportingEnds: cardTime + 600 }] }))
     // The tap's own read, which the gate's refresh read has already used up.
-    vi.mocked(chain.readGame).mockResolvedValue(chainRead({ running: game }))
+    vi.mocked(chain.readGame).mockResolvedValue(fresh)
     const engine = await signupEngineWith(async (options) => {
       options.onBroadcast?.()
       return { ok: true }
     })
     const host = welcomedHost({ accounts: signingAccounts(), entropy: vi.fn().mockResolvedValue(new Uint8Array(32).fill(3)) })
+    vi.mocked(host.game.remindNextGame).mockResolvedValue("held")
+    host.store.set("jollity.wg.host-reminder", { gamePlayTime: cardTime, startsAt: cardTime * 1000 - 60_000, outcome: "held", at: Date.now() })
     const handler = await renderHandler(host)
+    const send = vi.fn()
     let press: ActionListener | undefined
     const teardown = handler(
-      { messageId: "m1", messageType: "jollity.gamecard", payload: encPayload({ gamePlayTime: game.gamePlayTime }) },
-      vi.fn(),
+      { messageId: "m1", messageType: "jollity.gamecard", payload: encPayload({ gamePlayTime: cardTime }) },
+      send,
       (listener) => {
         press = listener
         return () => {}
       },
     )
     await flush()
+    return { host, engine, send, press: press!, teardown, card: () => JSON.stringify(send.mock.calls.at(-1)![0]) }
+  }
+
+  it("Register signs up for the card's own game, which a fresh read finds running, when the card has no stored index yet", async () => {
+    // Given: a card whose game the worker cannot resolve an index for — here a
+    // scheduled game the chain has not created yet (the payload carries only
+    // the play time) — while the chain runs that same game by the time of the
+    // tap, as when the 15 s poll is a block behind the chain's creation.
+    const game = running()
+    const { host, engine, press, teardown, card } = await tapRegisterOnUnresolvedCard(game.gamePlayTime, chainRead({ running: game }))
 
     // When
-    press!("jollity.register", undefined)
+    press("jollity.register", undefined)
     await flush()
     await vi.waitFor(() => expect(engine.register).toHaveBeenCalled())
 
-    // Then: the tap signs up for the card's game, not opens the app.
+    // Then: the tap signs up for the card's game (index 7), not opens the app, and the card shows it.
     expect(host.navigate).not.toHaveBeenCalled()
+    expect(host.store.get(GAME_REGISTRATION_KEY)).toMatchObject({ gameIndex: game.index, surface: "chat" })
+    expect(card()).toContain("Left to join")
     teardown?.()
   })
 
@@ -4080,27 +4091,10 @@ describe("the card works", () => {
     // Given: a card for a game the chain no longer runs, while another one runs.
     const scheduled = nowSeconds() + 3600
     const other = running()
-    const chain = await withChain(chainRead({ running: null, upcoming: [{ gamePlayTime: scheduled, registrationStarts: scheduled - 7200, registrationEnds: scheduled - 90, reportingEnds: scheduled + 600 }] }))
-    vi.mocked(chain.readGame).mockResolvedValue(chainRead({ running: other }))
-    const engine = await signupEngineWith(async (options) => {
-      options.onBroadcast?.()
-      return { ok: true }
-    })
-    const host = welcomedHost({ accounts: signingAccounts(), entropy: vi.fn().mockResolvedValue(new Uint8Array(32).fill(3)) })
-    const handler = await renderHandler(host)
-    let press: ActionListener | undefined
-    const teardown = handler(
-      { messageId: "m1", messageType: "jollity.gamecard", payload: encPayload({ gamePlayTime: scheduled }) },
-      vi.fn(),
-      (listener) => {
-        press = listener
-        return () => {}
-      },
-    )
-    await flush()
+    const { host, engine, press, teardown } = await tapRegisterOnUnresolvedCard(scheduled, chainRead({ running: other }))
 
     // When
-    press!("jollity.register", undefined)
+    press("jollity.register", undefined)
     await flush()
     await vi.waitFor(() => expect(host.navigate).toHaveBeenCalledWith("/"))
 
@@ -4109,7 +4103,7 @@ describe("the card works", () => {
     teardown?.()
   })
 
-  it("Register hands the player to the app only when no read names a game to sign up for", async () => {
+  it("Register opens the app when neither the poll nor a fresh read resolves the card's game", async () => {
     // Given
     const host = welcomedHost()
     const handler = await renderHandler(host)
@@ -4129,6 +4123,91 @@ describe("the card works", () => {
 
     // Then
     expect(host.navigate).toHaveBeenCalledWith("/")
+    teardown?.()
+  })
+
+  it("a second Register tap during the tap's re-read joins it instead of starting a parallel chain read", async () => {
+    // Given
+    const game = running()
+    const chain = await withChain(chainRead({ running: null, upcoming: [{ gamePlayTime: game.gamePlayTime, registrationStarts: game.registrationStarts, registrationEnds: game.registrationEnds, reportingEnds: game.reportingEnds }] }))
+    let releaseRead: () => void = () => {}
+    const gate = new Promise<void>((resolve) => (releaseRead = resolve))
+    vi.mocked(chain.readGame).mockImplementation(async () => {
+      await gate
+      return chainRead({ running: game })
+    })
+    const engine = await signupEngineWith(async (options) => {
+      options.onBroadcast?.()
+      return { ok: true }
+    })
+    const host = welcomedHost({ accounts: signingAccounts(), entropy: vi.fn().mockResolvedValue(new Uint8Array(32).fill(3)) })
+    vi.mocked(host.game.remindNextGame).mockResolvedValue("held")
+    host.store.set("jollity.wg.host-reminder", { gamePlayTime: game.gamePlayTime, startsAt: game.gamePlayTime * 1000, outcome: "held", at: Date.now(), outSeen: true })
+    const handler = await renderHandler(host)
+    const send = vi.fn()
+    let press: ActionListener | undefined
+    const teardown = handler(
+      { messageId: "m1", messageType: "jollity.gamecard", payload: encPayload({ gamePlayTime: game.gamePlayTime }) },
+      send,
+      (listener) => {
+        press = listener
+        return () => {}
+      },
+    )
+    await flush()
+    const readsBefore = vi.mocked(chain.readGame).mock.calls.length
+    // When: the first tap starts the read, the second taps while it is still out
+    press!("jollity.register", undefined)
+    await vi.waitFor(() => expect(vi.mocked(chain.readGame).mock.calls.length).toBeGreaterThan(readsBefore))
+    const readsAfterFirstTap = vi.mocked(chain.readGame).mock.calls.length
+    press!("jollity.register", undefined)
+    await flush()
+    // Then: the second tap joined the in-flight read rather than starting another.
+    expect(vi.mocked(chain.readGame).mock.calls.length).toBe(readsAfterFirstTap)
+    releaseRead()
+    await vi.waitFor(() => expect(engine.register).toHaveBeenCalled())
+
+    // And: one sign-up, no app open.
+    expect(engine.register).toHaveBeenCalledTimes(1)
+    expect(host.navigate).not.toHaveBeenCalled()
+    teardown?.()
+  })
+
+  it("the card shows the sign-up's failure notice once the tap resolved its game", async () => {
+    // Given: a card with an unresolved index whose tap resolves it, while the
+    // sign-up the tap started fails on the chain (HostRejected), as the existing
+    // "does not remember an optimistic sent state…" test does for a resolved one.
+    const game = running({ registered: false })
+    const chain = await withChain(chainRead({ running: null, upcoming: [{ gamePlayTime: game.gamePlayTime, registrationStarts: game.registrationStarts, registrationEnds: game.registrationEnds, reportingEnds: game.reportingEnds }] }))
+    vi.mocked(chain.readGame).mockResolvedValue(chainRead({ running: game }))
+    await signupEngineWith(async (options) => {
+      options.onBroadcast?.()
+      return { ok: false, error: "HostRejected" } as never
+    })
+    const host = welcomedHost({ accounts: signingAccounts(), entropy: vi.fn().mockResolvedValue(new Uint8Array(32).fill(3)) })
+    vi.mocked(host.game.remindNextGame).mockResolvedValue("held")
+    const handler = await renderHandler(host)
+    const send = vi.fn()
+    let press: ActionListener | undefined
+    const teardown = handler(
+      { messageId: "m1", messageType: "jollity.gamecard", payload: encPayload({ gamePlayTime: game.gamePlayTime }) },
+      send,
+      (listener) => {
+        press = listener
+        return () => {}
+      },
+    )
+    await flush()
+
+    // When
+    press!("jollity.register", undefined)
+    for (let step = 0; step < 10; step++) await flush()
+    await vi.waitFor(() => expect(JSON.stringify(send.mock.calls.at(-1)![0])).toContain("Couldn't sign you up"))
+
+    // Then: the resolved index lets the card draw the sign-up's failure notice, and the record names the card's game.
+    expect(JSON.stringify(send.mock.calls.at(-1)![0])).toContain("I'll be there")
+    expect(host.store.get(GAME_REGISTRATION_KEY)).toMatchObject({ gameIndex: game.index, phase: "failed", surface: "chat" })
+    expect(host.navigate).not.toHaveBeenCalled()
     teardown?.()
   })
 
