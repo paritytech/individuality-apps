@@ -198,18 +198,19 @@ describe("useHumanityCard durable fallback", () => {
     };
     mocks.cardQuery.data = { ...STORED_CARD, state: { kind: "lite" } };
 
-    expect(renderCard()).toEqual({ data: undefined, error: null, isPending: true });
+    expect(renderCard()).toEqual({ data: undefined, error: null, isPending: true, finalizedData: undefined });
 
     mocks.cardQuery.error = new Error("refetch failed");
     expect(renderCard()).toEqual({
       data: undefined,
       error: mocks.cardQuery.error,
       isPending: false,
+      finalizedData: undefined,
     });
     mocks.cardQuery.error = null;
 
     writeLastCard("alice.42", STORED_CARD);
-    expect(renderCard()).toEqual({ data: STORED_CARD, error: null, isPending: false });
+    expect(renderCard()).toEqual({ data: STORED_CARD, error: null, isPending: false, finalizedData: STORED_CARD });
   });
 
   it("replaces a failed card read with the stored card", () => {
@@ -221,14 +222,14 @@ describe("useHumanityCard durable fallback", () => {
     };
     mocks.cardQuery.error = new Error("read failed");
 
-    expect(renderCard()).toEqual({ data: STORED_CARD, error: null, isPending: false });
+    expect(renderCard()).toEqual({ data: STORED_CARD, error: null, isPending: false, finalizedData: STORED_CARD });
   });
 
   it("replaces a pending first read with the stored card", () => {
     writeLastCard("alice.42", STORED_CARD);
     mocks.identityQuery.isPending = true;
 
-    expect(renderCard()).toEqual({ data: STORED_CARD, error: null, isPending: false });
+    expect(renderCard()).toEqual({ data: STORED_CARD, error: null, isPending: false, finalizedData: STORED_CARD });
   });
   it("hands back the same no-account result on every render", () => {
     // A fresh object per render loops `useCardPromotion`, which tracks the
@@ -249,7 +250,7 @@ describe("useHumanityCard durable fallback", () => {
     mocks.gameAccountQuery.isPending = true;
     mocks.cardQuery.data = unavailable;
 
-    expect(renderCard()).toEqual({ data: unavailable, error: null, isPending: true });
+    expect(renderCard()).toEqual({ data: unavailable, error: null, isPending: true, finalizedData: unavailable });
   });
 
 
@@ -264,7 +265,7 @@ describe("useHumanityCard durable fallback", () => {
     mocks.gameAccountQuery.isPending = true;
     mocks.cardQuery.data = { kind: "account-unavailable" };
 
-    expect(renderCard()).toEqual({ data: STORED_CARD, error: null, isPending: false });
+    expect(renderCard()).toEqual({ data: STORED_CARD, error: null, isPending: false, finalizedData: STORED_CARD });
   });
 
   it("never serves a snapshot to a resolved different username", () => {
@@ -280,6 +281,7 @@ describe("useHumanityCard durable fallback", () => {
       data: undefined,
       error: expect.any(Error),
       isPending: false,
+      finalizedData: undefined,
     });
   });
 
@@ -294,7 +296,7 @@ describe("useHumanityCard durable fallback", () => {
     mocks.getPeopleClient.mockResolvedValue(chainApi());
     mocks.toHumanityCardResult.mockReturnValue(LIVE_CARD);
 
-    expect(renderCard()).toEqual({ data: LIVE_CARD, error: null, isPending: false });
+    expect(renderCard()).toEqual({ data: LIVE_CARD, error: null, isPending: false, finalizedData: LIVE_CARD });
     await latestCardQuery().queryFn({ signal: new AbortController().signal });
 
     resetLastCardStore();
