@@ -65,10 +65,11 @@ export function createHostPersist<E extends ChunkEntry & { sessionId: string }>(
   let timer: ReturnType<typeof setTimeout> | undefined
   let loading: Promise<boolean> | null = null
   let active = false
-  /** flushes and releases run one at a time: a batch written in the middle
-   *  of a release's read and rewrite would be lost */
+  /** flushes, releases and clears run one at a time, so a release's scan and
+   *  its commit guard see a settled store */
   let serial: Promise<void> = Promise.resolve()
-  /** bumped by every clear: a release that read before it must not rewrite */
+  /** bumped by every clear: a release that scanned before it must not advance
+   *  the pointer */
   let generation = 0
   const serially = (run: () => Promise<void>): Promise<void> => {
     const next = serial.then(run)
