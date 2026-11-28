@@ -594,6 +594,30 @@ function renderGameCardHandler(
     games.find((game) => game.gamePlayTime === data.gamePlayTime)?.index ??
     (latest?.running?.gamePlayTime === data.gamePlayTime ? latest.running.index : undefined)
 
+  /**
+   * The index of the card's own game, from a fresh chain read, or undefined
+   * when the read fails or holds a different game running. A card of a
+   * scheduled game the chain has not created yet has no index of its own, and
+   * the chain's sign-up takes none: it signs the player up for the game it
+   * holds. So the tap re-reads the chain and signs up when that running game
+   * is the card's own; the other card the chat posts is the running one.
+   */
+  const runningGameIndex = async (): Promise<number | undefined> => {
+    const people = await within(connect(host)).catch(() => null)
+    if (!people) return undefined
+    const address = await within(playerAddress(host)).catch(() => null)
+    const read = await within(readGame(host, people, address)).catch(() => null)
+    return read?.running?.gamePlayTime === data.gamePlayTime ? read.running.index : undefined
+  }
+
+  /** Signs the player up for the game the chain currently holds, if there is one. */
+  const signupForRunningGame = async (): Promise<boolean> => {
+    const index = await runningGameIndex()
+    if (index === undefined) return false
+    await askForCamera().finally(() => signup.register(index))
+    return true
+  }
+
   const readCamera = async () => {
     cameraReading = true
     const answersBefore = cameraAnswers
@@ -678,7 +702,11 @@ function renderGameCardHandler(
     const index = indexOf()
     switch (actionId) {
       case ACTION_REGISTER:
-        if (index === undefined) void openGame(host)
+        // A card whose game the worker cannot resolve an index for re-reads
+        // the chain: when the running game is the card's own, the tap signs up
+        // for it, rather than open the app, whose one-time setup a player who
+        // refused the camera meets there (#85).
+        if (index === undefined) void signupForRunningGame().then((found) => (found ? undefined : openGame(host)))
         else void askForCamera().finally(() => signup.register(index))
         return
       case ACTION_TURN_ON_CAMERA:

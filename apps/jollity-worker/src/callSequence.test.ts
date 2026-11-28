@@ -4040,7 +4040,76 @@ describe("reminder booking works", () => {
 })
 
 describe("the card works", () => {
-  it("Register hands the player to the app while the card knows no game", async () => {
+  it("Register signs up for the card's own game, which a fresh read finds running, when the card has no stored index yet", async () => {
+    // Given: a card whose game the worker cannot resolve an index for — here a
+    // scheduled game the chain has not created yet (the payload carries only
+    // the play time) — while the chain runs that same game by the time of the
+    // tap, as when the 15 s poll is a block behind the chain's creation.
+    const game = running()
+    const chain = await withChain(chainRead({ running: null, upcoming: [{ gamePlayTime: game.gamePlayTime, registrationStarts: game.registrationStarts, registrationEnds: game.registrationEnds, reportingEnds: game.reportingEnds }] }))
+    // The tap's own read, which the gate's refresh read has already used up.
+    vi.mocked(chain.readGame).mockResolvedValue(chainRead({ running: game }))
+    const engine = await signupEngineWith(async (options) => {
+      options.onBroadcast?.()
+      return { ok: true }
+    })
+    const host = welcomedHost({ accounts: signingAccounts(), entropy: vi.fn().mockResolvedValue(new Uint8Array(32).fill(3)) })
+    const handler = await renderHandler(host)
+    let press: ActionListener | undefined
+    const teardown = handler(
+      { messageId: "m1", messageType: "jollity.gamecard", payload: encPayload({ gamePlayTime: game.gamePlayTime }) },
+      vi.fn(),
+      (listener) => {
+        press = listener
+        return () => {}
+      },
+    )
+    await flush()
+
+    // When
+    press!("jollity.register", undefined)
+    await flush()
+    await vi.waitFor(() => expect(engine.register).toHaveBeenCalled())
+
+    // Then: the tap signs up for the card's game, not opens the app.
+    expect(host.navigate).not.toHaveBeenCalled()
+    teardown?.()
+  })
+
+  it("Register opens the app when a fresh read holds a different game running than the card's", async () => {
+    // Given: a card for a game the chain no longer runs, while another one runs.
+    const scheduled = nowSeconds() + 3600
+    const other = running()
+    const chain = await withChain(chainRead({ running: null, upcoming: [{ gamePlayTime: scheduled, registrationStarts: scheduled - 7200, registrationEnds: scheduled - 90, reportingEnds: scheduled + 600 }] }))
+    vi.mocked(chain.readGame).mockResolvedValue(chainRead({ running: other }))
+    const engine = await signupEngineWith(async (options) => {
+      options.onBroadcast?.()
+      return { ok: true }
+    })
+    const host = welcomedHost({ accounts: signingAccounts(), entropy: vi.fn().mockResolvedValue(new Uint8Array(32).fill(3)) })
+    const handler = await renderHandler(host)
+    let press: ActionListener | undefined
+    const teardown = handler(
+      { messageId: "m1", messageType: "jollity.gamecard", payload: encPayload({ gamePlayTime: scheduled }) },
+      vi.fn(),
+      (listener) => {
+        press = listener
+        return () => {}
+      },
+    )
+    await flush()
+
+    // When
+    press!("jollity.register", undefined)
+    await flush()
+    await vi.waitFor(() => expect(host.navigate).toHaveBeenCalledWith("/"))
+
+    // Then: no sign-up for a game the card is not about.
+    expect(engine.register).not.toHaveBeenCalled()
+    teardown?.()
+  })
+
+  it("Register hands the player to the app only when no read names a game to sign up for", async () => {
     // Given
     const host = welcomedHost()
     const handler = await renderHandler(host)
