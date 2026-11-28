@@ -78,7 +78,7 @@ describe("send adaptation mutation guards", () => {
     expect(blocked.commands).toEqual([])
   })
 
-  it("a repeated pending accept keeps the park count and anchors the hold at the first one", () => {
+  it("a repeated pending accept is a no-op: park count carries over, hold anchor stays at the first accept", () => {
     let state = createSendAdaptationState({ nowMs: 0 })
     const step = (event: SendAdaptationEvent): void => {
       state = sendAdaptationStep(state, event).state
@@ -98,6 +98,7 @@ describe("send adaptation mutation guards", () => {
     step({ kind: "observe", summary: summary(15_000, { pressure: "healthy" }) })
     expect(state.value).toMatchObject({ rung: 4, mode: "down-hold" })
     expect(state.parkedWindows).toBe(0)
+    // the park branch re-anchors the hold at the parking window
     expect(state.lastAppliedAt).toBe(15_000)
   })
 
