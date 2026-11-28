@@ -4349,7 +4349,7 @@ describe("journey.game-signup", () => {
     })
   })
 
-  it("does not hang on a quiet host channel: the attempt times out, the chain is re-read, and it goes again", async () => {
+  it("does not hang on a quiet host channel: the attempt times out, and the pending wire is waited on, not signed over (#82)", async () => {
     const chain = fakeEngine()
     vi.mocked(liteKey).mockResolvedValue(null)
     let call = 0
@@ -4362,10 +4362,17 @@ describe("journey.game-signup", () => {
     })
     const { outcome, source } = await tap(chain)
     await expect(outcome).resolves.toBe("resolved") // on the wire
+    await answerReads(chain, 60_000)
+    // the first tx is still pending (the watch never answered, so it is never
+    // known dropped): the loop waits on the reads and does not sign a second
+    // one while the wire is pending (#82)
+    expect(chain.engine.register).toHaveBeenCalledTimes(1)
+    expect(signupJourneys().every((journey) => journey.outcome === "retrying")).toBe(true)
+    expect(signupJourneys()[0].attrs["signup.retry_reason"]).toBe("timeout")
+    expect(signupJourneys().at(-1)!.attrs["signup.retry_reason"]).toBe("wire-pending")
+    // past the bounded wait the wire is freed and the ladder signs again
     await answerReads(chain, 120_000)
     expect(chain.engine.register).toHaveBeenCalledTimes(2)
-    expect(signupJourneys().map((journey) => journey.outcome)).toEqual(["retrying", "landed"])
-    expect(signupJourneys()[0].attrs["signup.retry_reason"]).toBe("timeout")
     source.cancelRegister!()
   })
 
