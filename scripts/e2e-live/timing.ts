@@ -35,6 +35,14 @@ export const SETTLE_MARGIN_S = 600
  *  the waiting room for minutes, not the ~17 min the whole window used to cost.
  *  The user's "dispatch late" choice, kept open to measure in #338. */
 export const SIGNUP_SLACK_S = 240
+/** Registration closes this long before kickoff on PreviewNet: the chain's
+ *  shuffle (60 s) plus its post-shuffle margin (30 s), registration_start =
+ *  gameAt - (registration + shuffle + post_shuffle_margin) (decide.ts). */
+export const REGISTRATION_CLOSE_BEFORE_GAME_S = 90
+/** How long a sign-up may take from the tap to its finality (measured ~40 s on
+ *  PreviewNet, game 129), with margin. A waiting-room fault armed before
+ *  tap + this is missed, because those steps arm only after the sign-up stage. */
+export const SIGNUP_FINALITY_MARGIN_S = 60
 /** The probe job sleeps (one runner) until the play runners are due, so this
  *  caps how long it may idle: it must fit the probe's `timeout-minutes` (120 in
  *  the workflow) and GitHub's 6 h job ceiling. decide.ts's LEAD_S (1 h) already

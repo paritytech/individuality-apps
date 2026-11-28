@@ -392,7 +392,7 @@ describe("a sign-up goes", () => {
           options?.onBroadcast?.()
           return { ok: false, error: "Tracking stopped", landingUnknown: true }
         }
-        // the second attempt never reaches the wire: the flag must already be down
+        // reached only once the pending wire is freed (the bounded wait below)
         return new Promise<DispatchResult>(() => {})
       }),
       player: vi.fn(async (): Promise<{ registered: boolean }> => {
@@ -414,7 +414,6 @@ describe("a sign-up goes", () => {
 
     // Then: the flag this tap put up is down, the chain said so
     expect(reads).toBeGreaterThanOrEqual(3)
-    expect(chain.register).toHaveBeenCalledTimes(2)
     expect(flow.optimistic().registered).toBe(false)
     flow.cancelRegister()
     await vi.advanceTimersByTimeAsync(60_000)
@@ -990,6 +989,174 @@ describe("a sign-up goes", () => {
     await tap
   })
 
+  it("never files a second sign-up while this tap's first one is still pending in the pool (#82)", async () => {
+    // Given: the sign-up is broadcast, the landing watch fails, and the
+    // landing re-read answers "not registered" — the Players row is at the
+    // best block and cannot see the pool, so the first tx may still land.
+    // The loop goes again on its backoff, and each attempt re-reads the row.
+    let calls = 0
+    const chain = fakeChain({
+      register: vi.fn(async (_capabilities: GameRegistrationCapabilities, _id: Uint8Array, options?: RegisterOptions): Promise<DispatchResult> => {
+        calls += 1
+        options?.onDraws?.({ entered: 0, scheduled: 0, waitedMs: 0, retries: 0 })
+        options?.onBroadcast?.()
+        if (calls === 1) return { ok: false, error: "Tracking stopped", landingUnknown: true }
+        return { ok: true } // once the bounded wait frees the wire
+      }),
+      player: vi.fn(async (): Promise<{ registered: boolean }> => ({ registered: false })), // every read answers: the tx is still in the pool
+    })
+    const { flow, attrs } = flowOver(chain)
+
+    // When: the ladder runs its first not-in reads while the wire is pending
+    // (backoffs 2s + 4s + 8s + 15s land inside the first 30 s: four wire-pending
+    // attempts, the fifth read frees the wire)
+    const tap = flow.register!().catch(() => {})
+    await vi.advanceTimersByTimeAsync(0)
+    await vi.advanceTimersByTimeAsync(30_000)
+
+    // Then: no second sign-up while the wire is pending — the loop waits on
+    // the reads with "wire-pending" instead
+    expect(chain.register).toHaveBeenCalledTimes(1)
+    expect(attrs["signup.retry_reason"]).toBe("wire-pending")
+
+    // When: the wait runs past the pending wire's bound
+    await vi.advanceTimersByTimeAsync(60_000)
+    await Promise.race([tap, vi.advanceTimersByTimeAsync(0).then(() => "pending")])
+
+    // Then: the wire is freed and the next attempt signs again (the pallet's
+    // AlreadyRegistered keeps a late landing of the first safe)
+    expect(chain.register).toHaveBeenCalledTimes(2)
+    flow.cancelRegister()
+    await vi.advanceTimersByTimeAsync(60_000)
+    await tap
+  }, 30_000)
+
+  it("signs again once the dispatch says the pending tx was dropped (#82)", async () => {
+    // Given: the sign-up is broadcast, the watch ends before any block held
+    // the tx (code "Dropped": it left the pool for good), and the player row
+    // still answers "not registered" — the wire is free, the next attempt signs
+    let calls = 0
+    const chain = fakeChain({
+      register: vi.fn(async (_capabilities: GameRegistrationCapabilities, _id: Uint8Array, options?: RegisterOptions): Promise<DispatchResult> => {
+        calls += 1
+        options?.onDraws?.({ entered: 0, scheduled: 0, waitedMs: 0, retries: 0 })
+        options?.onBroadcast?.()
+        if (calls === 1) return { ok: false, error: "the watch ended before any block held the transaction", code: "Dropped", landingUnknown: true }
+        return { ok: true }
+      }),
+      player: vi.fn(async () => ({ registered: false })),
+    })
+    const { flow, ends } = flowOver(chain)
+
+    // When
+    await flow.register!()
+    await vi.advanceTimersByTimeAsync(20_000)
+
+    // Then: a second sign-up went out after the drop, and the tap landed
+    expect(chain.register).toHaveBeenCalledTimes(2)
+    expect(ends).toContainEqual(["game-signup", "landed"])
+    expect(flow.optimistic().registered).toBe(true)
+  })
+
+  it("frees the pending wire on a block-sourced dispatch failure, not only on Dropped (#82)", async () => {
+    // Given: the sign-up is broadcast, a block includes it and the dispatch
+    // fails there (a retryable alias error: the tx has left the pool), and the
+    // landing re-read answers "not registered"
+    let calls = 0
+    const chain = fakeChain({
+      register: vi.fn(async (_capabilities: GameRegistrationCapabilities, _id: Uint8Array, options?: RegisterOptions): Promise<DispatchResult> => {
+        calls += 1
+        options?.onDraws?.({ entered: 0, scheduled: 0, waitedMs: 0, retries: 0 })
+        options?.onBroadcast?.()
+        if (calls === 1) return { ok: false, error: "Invalid.Custom(172) StaleAlias", code: "Custom(172)" }
+        return { ok: true }
+      }),
+      player: vi.fn(async () => ({ registered: false })),
+    })
+    const { flow, ends } = flowOver(chain)
+
+    // When
+    await flow.register!()
+    await vi.advanceTimersByTimeAsync(20_000)
+
+    // Then: the next attempt signed again — the block's failure freed the wire
+    expect(chain.register).toHaveBeenCalledTimes(2)
+    expect(ends).toContainEqual(["game-signup", "landed"])
+    expect(flow.optimistic().registered).toBe(true)
+  })
+
+  it("frees the pending wire when the abandoned attempt's late result is Dropped (#82)", async () => {
+    // Given: the sign-up is broadcast, the wire deadline passes (the attempt
+    // is abandoned), and only then the watch completes as Dropped
+    let late: ((result: DispatchResult) => void) | undefined
+    let calls = 0
+    const chain = fakeChain({
+      register: vi.fn(async (_capabilities: GameRegistrationCapabilities, _id: Uint8Array, options?: RegisterOptions): Promise<DispatchResult> => {
+        calls += 1
+        if (calls === 1) {
+          options?.onDraws?.({ entered: 0, scheduled: 0, waitedMs: 0, retries: 0 })
+          options?.onBroadcast?.()
+          return new Promise<DispatchResult>((resolve) => (late = resolve))
+        }
+        return { ok: true }
+      }),
+      player: vi.fn(async () => ({ registered: false })),
+    })
+    const { flow } = flowOver(chain)
+
+    // When: the wire deadline passes, then the late Dropped arrives
+    const tap = flow.register!().catch(() => {})
+    await vi.advanceTimersByTimeAsync(0)
+    expect(chain.register).toHaveBeenCalledTimes(1)
+    await vi.advanceTimersByTimeAsync(45_000) // the wire timeout abandons the attempt
+    late!({ ok: false, error: "the watch ended before any block held the transaction", code: "Dropped", landingUnknown: true })
+    await vi.advanceTimersByTimeAsync(20_000) // backoff, window check, next attempt
+
+    // Then: the next attempt signed again — the late Dropped freed the wire
+    expect(chain.register).toHaveBeenCalledTimes(2)
+    flow.cancelRegister()
+    await vi.advanceTimersByTimeAsync(60_000)
+    await tap
+  }, 30_000)
+
+  it("reports a failed Players read by its own reason, not as wire-pending (#82)", async () => {
+    // Given: the sign-up is on the wire, and every Players read fails as a
+    // network error — the retry must say "network", so the actionable notice
+    // can surface, not "wire-pending"
+    const chain = fakeChain({
+      register: vi.fn(async (_capabilities: GameRegistrationCapabilities, _id: Uint8Array, options?: RegisterOptions): Promise<DispatchResult> => {
+        options?.onDraws?.({ entered: 0, scheduled: 0, waitedMs: 0, retries: 0 })
+        options?.onBroadcast?.()
+        return { ok: false, error: "Tracking stopped", landingUnknown: true }
+      }),
+      player: vi.fn(async (): Promise<{ registered: boolean }> => {
+        throw new Error("the network is unreachable")
+      }),
+    })
+    const { flow, attrs } = flowOver(chain)
+
+    // When: the attempt reaches the wire (its pre-route read must answer, so
+    // only later reads fail), then the landing wait's re-read fails as network
+    let reads = 0
+    vi.mocked(chain.player).mockImplementation(async () => {
+      reads += 1
+      if (reads === 1) return { registered: false }
+      throw new Error("the network is unreachable")
+    })
+    const tap = flow.register!().catch(() => {})
+    await vi.advanceTimersByTimeAsync(0)
+    expect(chain.register).toHaveBeenCalledTimes(1)
+    await vi.advanceTimersByTimeAsync(12_000) // the landing wait, its re-read fails as network
+    await vi.advanceTimersByTimeAsync(2_000) // the first backoff, next attempt's read fails too
+
+    // Then
+    expect(attrs["signup.retry_reason"]).toBe("network")
+    expect(chain.register).toHaveBeenCalledTimes(1)
+    flow.cancelRegister()
+    await vi.advanceTimersByTimeAsync(60_000)
+    await tap
+  }, 30_000)
+
   it("takes the retry reason from the failed landing re-read, not from the dispatch error (row 3)", async () => {
     // Given: the pre-route read answers not-in, the sign-up goes on the wire,
     // the dispatch fails as a tracking loss, and the landing re-read fails with
@@ -1294,7 +1461,7 @@ describe("a sign-up holds together", () => {
   it("settles an attempt once when the page comes back after its deadline", async () => {
     // Given: the deadline passed, and the attempt waits two blocks before it re-reads
     const { chain, page, shown } = wiredForever()
-    const { flow, ends, failures } = flowOver(chain, { page })
+    const { flow, failures } = flowOver(chain, { page })
     await flow.register!()
     await vi.advanceTimersByTimeAsync(45_001)
 
@@ -1302,8 +1469,10 @@ describe("a sign-up holds together", () => {
     shown()
     await vi.advanceTimersByTimeAsync(20_000)
 
-    // Then: one end and one failure for the attempt
-    expect(ends.filter(([name]) => name === "game-signup")).toHaveLength(1)
+    // Then: one failure for the wired attempt — the later attempts only wait
+    // on the pending wire (#82), they file no second sign-up and no second
+    // failure of the wired one
+    expect(chain.register).toHaveBeenCalledTimes(1)
     expect(failures.filter((failure) => failure.startsWith("signup-failed"))).toHaveLength(1)
   })
 
