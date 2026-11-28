@@ -71,7 +71,7 @@ import {
   CAMERA_KEY,
   type GameEngine,
 } from "@jollity/protocol"
-import { gameRegistrationStore, registrationInFlight, type GameRegistration } from "@individuality/shared-records"
+import { gameRegistrationStore, type GameRegistration } from "@individuality/shared-records"
 import {
   ASK_UNDER_WAY_MS,
   askUnderClaim,
@@ -2445,24 +2445,31 @@ function possiblyHeld(record: HostReminder | null | undefined): boolean {
  */
 async function recordLateHold(host: WorkerHost, read: ChainRead, gamePlayTime: number, startsAt: number) {
   const record = await readJSON<HostReminder>(host, HOST_REMINDER_KEY)
-  if (!record || record.gamePlayTime !== gamePlayTime || (record.outcome !== "failed" && record.outcome !== "dropped" && record.outcome !== "asking")) return
+  // A `failed`/`dropped` record of this ask is the one the late answer answers;
+  // an `asking` claim of another ask (the app's, a later one) is a newer word
+  // and stands.
+  if (!record || record.gamePlayTime !== gamePlayTime || (record.outcome !== "failed" && record.outcome !== "dropped")) return
   await writeJSON(host, HOST_REMINDER_KEY, { gamePlayTime, startsAt: record.startsAt ?? startsAt, outcome: "held", at: Date.now() } satisfies HostReminder)
   chatCount("chat.reminder.ask", { outcome: "held-late", retry: "false" }, { key: "held-late" })
   void workerLog.append(host, "info", `Game reminder for game at ${gamePlayTime} answered held after its deadline.`)
-  // The read the ask went out on is the one in hand; a fresher poll read only
-  // moves the chain clock and the registration window the guard reads.
-  const running = latest?.running ?? read.running
-  if (!isUpcoming(running) || running.gamePlayTime !== gamePlayTime || running.registered === true) return
-  const chainNowMs = Date.now() + (latest?.clockOffsetMs ?? read.clockOffsetMs)
+  // The poll's latest read when there is one, else the read the ask went out on.
+  const base = latest ?? read
+  const running = base.running
+  // An unread registration (null) is not evidence the player is out, so it
+  // must not start a sign-up the player never asked for.
+  if (!isUpcoming(running) || running.gamePlayTime !== gamePlayTime || running.registered !== false) return
+  const chainNowMs = Date.now() + base.clockOffsetMs
   if (chainNowMs >= running.registrationEnds * 1000) return
-  const registration = liveGameRegistration(await readJSON<unknown>(host, GAME_REGISTRATION_KEY), Date.now())
-  // The record of the tap that timed out stands as `failed` while its late
-  // held lands; only an in-flight sign-up for the same game holds the retry.
-  if (registration && registration.gameIndex === running.index && registrationInFlight(registration)) return
-  // Detached: the sign-up's reminder gate joins the same oneAtATime queue this
-  // record was written under, so it must not start before that queue drains.
-  const retry = signupAfterLateHold
-  if (retry) void Promise.resolve().then(() => retry(running.index))
+  const [registration, humanity] = await Promise.all([
+    gameRegistrationStore(async () => ({ readJSON: (key) => within(host.storage.readJSON(key)) })).read(),
+    humanityRegistration(host),
+  ])
+  // A sign-up of any surface still on its way, or one that has landed, holds
+  // the retry; the tap that timed out stands as `failed` and does not.
+  const inFlight = (record: GameRegistration | null) =>
+    record !== null && record.gameIndex === running.index && record.phase !== "failed"
+  if (inFlight(registration) || inFlight(humanity)) return
+  signupAfterLateHold?.(running.index)
 }
 
 /** The read with the player registered for the game it is about, for a sign-up under way. */
@@ -2809,9 +2816,7 @@ function signupFor(host: WorkerHost): Signup {
     remindersInPlace: (reportBlocked) =>
       remindersInPlace(host, latest, IS_GAME_PRODUCT, reportBlocked, async () => {
         const [people, address] = await Promise.all([within(connect(host)), within(playerAddress(host))])
-        const fresh = people ? await within(readGame(host, people, address)) : null
-        if (fresh) latest = { ...fresh, nameSet: latest?.nameSet ?? false, nameReady: latest?.nameReady ?? false }
-        return fresh
+        return people ? within(readGame(host, people, address)) : null
       }),
     reportInterrupted: () => reportInterruptedSignup(host),
     openApp: () => openGame(host),
