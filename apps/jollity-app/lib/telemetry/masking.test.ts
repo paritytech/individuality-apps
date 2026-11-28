@@ -267,7 +267,7 @@ const LANE_WORDS = [
   "probe-no-verdict", "no-verdict", "no-frames", "probe.stage", "probe.attempts", "countdown", "late",
   // the name link and the names on the wheel (#456)
   "name-link-failed", "name_link.surface", "name_link.stage", "name_link.why", "name_link.lookup_reason", "name_link.already_linked", "name_link.store", "name_link.allowance", "name_link.allowance_answer",
-  "name_link.paid_in", "name_link.sign_ms", "name_link.trigger", "background", "register", "name-pending", "name-preparing", "name-unowned", "unowned", "not-linked", "name-not-linked", "app", "chat", "setup", "skipped", "no-host", "no-username", "no-chain", "existing", "not-needed", "allocated",
+  "name_link.paid_in", "name_link.sign_ms", "name_link.kept", "host-name-unowned", "name_link.trigger", "background", "register", "name-pending", "name-preparing", "name-unowned", "unowned", "not-linked", "name-not-linked", "app", "chat", "setup", "skipped", "no-host", "no-username", "no-chain", "existing", "not-needed", "allocated",
   "not-allocated", "pgas", "native", "draw.name_lookup", "draw.name_lookup_ms", "name.outcome", "name.ticket", "winner", "named", "no-store", "no-note",
   "not-for-account", "no-holder", "no-dotns", "read-failed",
   "draw.name_shown", "draw.name_wait_ms", "draw.ticket_tap", "name.via", "name.shown", "name.error", "tap", "name", "fallback",
