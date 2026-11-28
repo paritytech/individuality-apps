@@ -1,28 +1,23 @@
 // Copyright 2026 Parity Technologies (UK) Ltd.
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-/** The card's sign-up wiring (#68): the shared flow is handed a telemetry
- *  object and a `confirmDrawTickets`, and the ticket check reads the game's
- *  draws back and says plainly at error level when the player holds no ticket
- *  in a scheduled draw. */
+/** The card's sign-up wiring and telemetry levels (#68): the shared flow is
+ *  handed a telemetry object and a `confirmDrawTickets`; failures log at
+ *  warning when they are expected (refusal, unfunded, retried) and at error
+ *  otherwise; draw-skipped is no higher than warning; bind outcomes finish as
+ *  success; and the ticket check reads the game's draws back and says plainly
+ *  at error level when the player holds no ticket in a scheduled draw. */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
   createSignUpFlow: vi.fn(),
-  createNameGate: vi.fn(() => ({ ready: () => true, request: vi.fn(), pending: () => false, subscribe: () => () => {}, unowned: () => false, clearRetry: vi.fn() })),
+  createNameGate: vi.fn(() => ({ ready: () => true, request: vi.fn() })),
   signUpFlowChain: vi.fn(() => ({})),
   getPeopleClient: vi.fn(),
   getAccountsProvider: vi.fn(),
   hostGameRegistrationCapabilities: vi.fn(),
   gameAirdropEventIds: vi.fn(),
-  openFlow: vi.fn(() => ({
-    stage: vi.fn(),
-    step: vi.fn(() => Promise.resolve()),
-    set: vi.fn(),
-    finish: vi.fn(),
-    fail: vi.fn(),
-    finished: false,
-  })),
+  openFlow: vi.fn(() => ({ stage: vi.fn(), set: vi.fn(), finish: vi.fn() })),
   error: vi.fn(),
   warning: vi.fn(),
   info: vi.fn(),
@@ -64,6 +59,20 @@ function peopleApi(tickets: { type: "Account"; value: { account_id: string } }[]
   };
 }
 
+/** The options the last createGameSignUp call handed to the shared flow. */
+async function flowOptions() {
+  mocks.createSignUpFlow.mockReturnValue({});
+  await createGameSignUp(SEAT);
+  return mocks.createSignUpFlow.mock.calls[0]![0] as {
+    telemetry: {
+      journey: (name: string, attrs?: object) => { end: (outcome: string) => void };
+      failure: (kind: string, details: { reason: string; context?: Record<string, string> }) => void;
+      draws: (entered: number, skipped?: string) => void;
+    };
+    confirmDrawTickets: unknown;
+  };
+}
+
 beforeEach(() => {
   vi.clearAllMocks();
   mocks.getAccountsProvider.mockResolvedValue({});
@@ -73,25 +82,51 @@ beforeEach(() => {
 });
 
 describe("createGameSignUp", () => {
-  it("hands the flow a telemetry object and a confirmDrawTickets (#68)", async () => {
-    mocks.createSignUpFlow.mockReturnValue({});
-    await createGameSignUp(SEAT);
-    const options = mocks.createSignUpFlow.mock.calls[0]![0];
+  it("hands the flow a telemetry object and the ticket check (#68)", async () => {
+    const options = await flowOptions();
     expect(options.telemetry).toBeTypeOf("object");
     expect(options.telemetry.journey).toBeTypeOf("function");
     expect(options.telemetry.failure).toBeTypeOf("function");
     expect(options.telemetry.draws).toBeTypeOf("function");
-    expect(options.confirmDrawTickets).toBeTypeOf("function");
+    expect(options.confirmDrawTickets).toBe(confirmDrawTickets);
   });
 
-  it("reports a draw the sign-up entered no ticket for as an error-level failure", async () => {
-    mocks.createSignUpFlow.mockReturnValue({});
-    await createGameSignUp(SEAT);
-    const { telemetry } = mocks.createSignUpFlow.mock.calls[0]![0];
+  it("logs an unexpected draw-skip at error and an expected one at warning, never error for draw-skipped", async () => {
+    const { telemetry } = await flowOptions();
     telemetry.failure("draw-skipped", { reason: "signature", context: { skipped: "no VRF signer" } });
     telemetry.draws(0, "no VRF signer");
-    expect(mocks.error).toHaveBeenCalledWith("sign-up failure {kind}: {reason}", expect.objectContaining({ kind: "draw-skipped", reason: "signature" }));
-    expect(mocks.error).toHaveBeenCalledWith("draw-skipped: {skipped}", expect.objectContaining({ skipped: "no VRF signer" }));
+    // draw-skipped is expected (Jollity's policy): warning, not error
+    expect(mocks.error).not.toHaveBeenCalledWith("draw-skipped: {skipped}", expect.anything());
+    expect(mocks.warning).toHaveBeenCalledWith("draw-skipped: {skipped}", expect.objectContaining({ skipped: "no VRF signer" }));
+    // an unexpected signup-failed still files an error
+    telemetry.failure("signup-failed", { reason: "window-closed", context: {} });
+    expect(mocks.error).toHaveBeenCalledWith("sign-up failure {kind}: {reason}", expect.objectContaining({ kind: "signup-failed", reason: "window-closed" }));
+  });
+
+  it("logs the player's own refusal, an unfunded seat and retried attempts at warning only", async () => {
+    const { telemetry } = await flowOptions();
+    telemetry.failure("signup-failed", { reason: "signing-refused", context: {} });
+    telemetry.failure("signup-failed", { reason: "not-eligible", context: {} });
+    telemetry.failure("signup-failed", { reason: "timeout", context: { retrying: "true" } });
+    expect(mocks.error).not.toHaveBeenCalled();
+    expect(mocks.warning).toHaveBeenCalledTimes(3);
+    expect(mocks.warning).toHaveBeenCalledWith("sign-up failure {kind}: {reason}", expect.objectContaining({ reason: "signing-refused" }));
+    expect(mocks.warning).toHaveBeenCalledWith("sign-up failure {kind}: {reason}", expect.objectContaining({ reason: "not-eligible" }));
+    expect(mocks.warning).toHaveBeenCalledWith("sign-up failure {kind}: {reason}", expect.objectContaining({ reason: "timeout" }));
+  });
+
+  it("finishes a successful bind and a retried attempt as ok, a failure as not ok", async () => {
+    const { telemetry } = await flowOptions();
+    const finish = vi.fn();
+    mocks.openFlow.mockReturnValue({ stage: vi.fn(), set: vi.fn(), finish });
+    telemetry.journey("person").end("bound");
+    telemetry.journey("person").end("already-bound");
+    telemetry.journey("game-signup").end("retrying");
+    telemetry.journey("game-signup").end("unbound");
+    telemetry.journey("game-signup").end("landed");
+    for (const call of finish.mock.calls) expect(call[0].ok).toBe(true);
+    telemetry.journey("game-signup").end("failed");
+    expect(finish).toHaveBeenLastCalledWith(expect.objectContaining({ kind: "failed", ok: false }));
   });
 });
 
