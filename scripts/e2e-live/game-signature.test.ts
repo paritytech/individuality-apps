@@ -5,7 +5,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, describe, expect, it } from "vitest"
-import { compareRuns, main, NotComparable, parseArgs, readRun, renderComparison, renderSignature, signBot, type BotSignature, type DevLog, type RunSignature } from "./game-signature.mts"
+import { compareExitCode, compareRuns, main, NotComparable, parseArgs, readRun, renderComparison, renderSignature, signBot, type BotSignature, type DevLog, type RunSignature } from "./game-signature.mts"
 
 // Every fixture is an excerpt of a REAL record from the six-bot wave specialist-03: game 1357
 // (a live run) and game 1431 (a live run). Bot 1 is game259-dropped-lane-rebuild (the
@@ -318,7 +318,19 @@ describe("render", () => {
     broken.bots[0]!.links[0]!.connectMs! += 2500
     const c = compareRuns(run, broken)
     expect(c.outcomeBlocking.map((r) => r.metric)).toEqual(["videoRounds"])
-    expect(renderComparison(run, broken, c)).toContain("OUTCOMES: BLOCKS (1 blocking")
+    const text = renderComparison(run, broken, c)
+    expect(text).toContain("OUTCOMES: BLOCKS (1 blocking")
+    expect(text.indexOf("## Outcome metrics")).toBeLessThan(text.indexOf("## Timing"))
+  })
+
+  it("exits 0 for a timing-only difference and 1 for a lost outcome", () => {
+    const slow = structuredClone(run)
+    slow.bots[0]!.links[0]!.connectMs! += 2500
+    expect(compareRuns(run, slow).timingBlocking.length).toBeGreaterThan(0)
+    expect(compareExitCode(compareRuns(run, slow))).toBe(0)
+    const broken = structuredClone(run)
+    broken.bots[0]!.complete = false
+    expect(compareExitCode(compareRuns(run, broken))).toBe(1)
   })
 
   it("serialises Infinity as null so the JSON file stays valid", () => {

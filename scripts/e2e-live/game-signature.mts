@@ -756,6 +756,11 @@ export interface Io {
 
 const stdio: Io = { out: (t) => process.stdout.write(t), err: (t) => console.error(t) }
 
+/** 1 only when a stable outcome regressed; a timing figure past its floor never sets it. */
+export function compareExitCode(c: Comparison): number {
+  return c.outcomeBlocking.length === 0 ? 0 : 1
+}
+
 export function main(argv: readonly string[], io: Io = stdio): number {
   let args: Args
   try {
@@ -776,7 +781,7 @@ export function main(argv: readonly string[], io: Io = stdio): number {
     const comparison = compareRuns(a, b, args.floors)
     io.out(`${renderComparison(a, b, comparison, args.all)}\n`)
     if (args.json) writeFileSync(args.json, JSON.stringify({ a, b, comparison }, noInfinity, 2))
-    return comparison.outcomeBlocking.length === 0 ? 0 : 1
+    return compareExitCode(comparison)
   } catch (err) {
     io.err((err as Error).message)
     return 2
