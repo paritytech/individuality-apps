@@ -71,7 +71,7 @@ import {
   CAMERA_KEY,
   type GameEngine,
 } from "@jollity/protocol"
-import { gameRegistrationStore, type GameRegistration } from "@individuality/shared-records"
+import { gameRegistrationStore, registrationInFlight, type GameRegistration } from "@individuality/shared-records"
 import {
   ASK_UNDER_WAY_MS,
   askUnderClaim,
@@ -373,6 +373,9 @@ let hostRemindedGame: number | null = null
 // The index of the game a sign-up from the chat is under way for, which the
 // polls take as registered so they keep the reminders the sign-up asked for.
 let joiningGame: number | null = null
+// Set by main() to the chat's sign-up, so a reminder the host held after the
+// deadline of its ask (#74) can send the sign-up the player asked for.
+let signupAfterLateHold: ((gameIndex: number) => void) | null = null
 // A live card drawn before the first chain read would guess its face from the
 // clock alone, so cards wait until the first poll has run, read or not.
 let firstPollDone = false
@@ -2388,7 +2391,7 @@ async function keepReminder(host: WorkerHost, read: ChainRead, retryNow = false,
       if (error instanceof CallDeadlineError) {
         void asked.then(
           (late) => {
-            if (late === "held") void oneAtATime(() => recordLateHold(host, due.gamePlayTime, startsAt))
+            if (late === "held") void oneAtATime(() => recordLateHold(host, read, due.gamePlayTime, startsAt))
           },
           () => {},
         )
@@ -2432,13 +2435,34 @@ function possiblyHeld(record: HostReminder | null | undefined): boolean {
   return record?.outcome === "held" || record?.outcome === "asking" || record?.outcome === "failed"
 }
 
-/** Records a held answer that came after its ask was given up on, unless a newer word stands in the record. */
-async function recordLateHold(host: WorkerHost, gamePlayTime: number, startsAt: number) {
+/**
+ * Records a held answer that came after its ask was given up on, unless a
+ * newer word stands in the record. The host held the call while it asked the
+ * player for the alarm, so on a slow Allow (iOS, #74) the sign-up the tap
+ * started ended blocked at the reminder gate while the host holds the
+ * reminder after all: the sign-up the player asked for goes out now, unless
+ * sign-ups for that game have closed on the chain clock or one is on its way.
+ */
+async function recordLateHold(host: WorkerHost, read: ChainRead, gamePlayTime: number, startsAt: number) {
   const record = await readJSON<HostReminder>(host, HOST_REMINDER_KEY)
-  if (!record || record.gamePlayTime !== gamePlayTime || (record.outcome !== "failed" && record.outcome !== "dropped")) return
+  if (!record || record.gamePlayTime !== gamePlayTime || (record.outcome !== "failed" && record.outcome !== "dropped" && record.outcome !== "asking")) return
   await writeJSON(host, HOST_REMINDER_KEY, { gamePlayTime, startsAt: record.startsAt ?? startsAt, outcome: "held", at: Date.now() } satisfies HostReminder)
   chatCount("chat.reminder.ask", { outcome: "held-late", retry: "false" }, { key: "held-late" })
   void workerLog.append(host, "info", `Game reminder for game at ${gamePlayTime} answered held after its deadline.`)
+  // The read the ask went out on is the one in hand; a fresher poll read only
+  // moves the chain clock and the registration window the guard reads.
+  const running = latest?.running ?? read.running
+  if (!isUpcoming(running) || running.gamePlayTime !== gamePlayTime || running.registered === true) return
+  const chainNowMs = Date.now() + (latest?.clockOffsetMs ?? read.clockOffsetMs)
+  if (chainNowMs >= running.registrationEnds * 1000) return
+  const registration = liveGameRegistration(await readJSON<unknown>(host, GAME_REGISTRATION_KEY), Date.now())
+  // The record of the tap that timed out stands as `failed` while its late
+  // held lands; only an in-flight sign-up for the same game holds the retry.
+  if (registration && registration.gameIndex === running.index && registrationInFlight(registration)) return
+  // Detached: the sign-up's reminder gate joins the same oneAtATime queue this
+  // record was written under, so it must not start before that queue drains.
+  const retry = signupAfterLateHold
+  if (retry) void Promise.resolve().then(() => retry(running.index))
 }
 
 /** The read with the player registered for the game it is about, for a sign-up under way. */
@@ -2785,7 +2809,9 @@ function signupFor(host: WorkerHost): Signup {
     remindersInPlace: (reportBlocked) =>
       remindersInPlace(host, latest, IS_GAME_PRODUCT, reportBlocked, async () => {
         const [people, address] = await Promise.all([within(connect(host)), within(playerAddress(host))])
-        return people ? within(readGame(host, people, address)) : null
+        const fresh = people ? await within(readGame(host, people, address)) : null
+        if (fresh) latest = { ...fresh, nameSet: latest?.nameSet ?? false, nameReady: latest?.nameReady ?? false }
+        return fresh
       }),
     reportInterrupted: () => reportInterruptedSignup(host),
     openApp: () => openGame(host),
@@ -2881,6 +2907,7 @@ export async function main(host: WorkerHost): Promise<void> {
     hostInfoReady = Promise.resolve()
   }
   const signup = signupFor(host)
+  signupAfterLateHold = (gameIndex) => void signup.register(gameIndex)
   const claims = claimsFor(host)
   const autoClaim = autoClaimFor(claims)
   artWellFor(host)
