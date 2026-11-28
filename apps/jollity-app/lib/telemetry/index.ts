@@ -421,6 +421,11 @@ export function previousSessionEnd(data: PreviousSessionDiagnostic): void {
       ...(data.turn !== undefined ? { "previous.session.turn": String(data.turn) } : {}),
       ...(data.liveVideo !== undefined ? { "previous.session.live_video": data.liveVideo } : {}),
       ...(data.heapMb !== undefined ? { "previous.session.heap_mb": data.heapMb } : {}),
+      // from the ended page's own record: the reporting page may be another device or environment
+      "previous.host_relaunched": data.hostRelaunched ?? "unknown",
+      "previous.device.class": data.deviceClass ?? "unknown",
+      ...(data.deviceModel ? { "previous.device.model": data.deviceModel } : {}),
+      ...(data.environment ? { "previous.environment": data.environment } : {}),
       ...(data.openJourneys.length > 0 ? { "previous.session.open_journeys": data.openJourneys.join(",") } : {}),
       ...(data.openJourneySteps.length > 0 ? { "previous.session.open_journey_steps": data.openJourneySteps.join(",") } : {}),
       "previous.session.visibility_changes": data.visibilityChanges,

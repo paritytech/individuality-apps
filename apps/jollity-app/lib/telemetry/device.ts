@@ -237,6 +237,51 @@ export async function collectDevice({ userAgent: ua }: { userAgent: string }): P
   }
 }
 
+export type DeviceClass = "emulator" | "ios" | "android" | "browser" | "unknown"
+
+/** Google's emulator images name themselves sdk_gphone64_x86_64, sdk_gphone_x86,
+ *  sdk_google_phone_x86 or "Android SDK built for x86"; Genymotion-style
+ *  images say "Emulator". A real phone never uses these names. */
+const EMULATOR_MODEL = /^sdk_|^android sdk built for|^emulator/i
+
+/** What kind of device a page ran on: the monitor filters emulators out with it.
+ *  A desktop host or a plain browser is "browser"; no profile yet is "unknown". */
+export function deviceClassOf(profile: Pick<ParsedUserAgent, "os" | "model">): DeviceClass {
+  switch (profile.os) {
+    case "ios":
+      return "ios"
+    case "android":
+      return profile.model && EMULATOR_MODEL.test(profile.model) ? "emulator" : "android"
+    case "macos":
+    case "windows":
+    case "linux":
+      return "browser"
+    default:
+      return "unknown"
+  }
+}
+
+export interface DeviceIdentity {
+  deviceModel?: string
+  deviceClass: DeviceClass
+}
+
+let identity: DeviceIdentity | null = null
+
+/** init.ts hands over the resolved profile. The session record reads it
+ *  synchronously, so the record on disk names the device of the page that ends. */
+export function setDeviceIdentity(profile: Pick<ParsedUserAgent, "os" | "model">): void {
+  identity = { ...(profile.model ? { deviceModel: profile.model } : {}), deviceClass: deviceClassOf(profile) }
+}
+
+export function readDeviceIdentity(): DeviceIdentity | null {
+  return identity
+}
+
+export function resetDeviceIdentityForTests(): void {
+  identity = null
+}
+
 /** The device context we send Sentry ourselves (issue 231), Android only.
  *  Left to itself, Sentry parses the request's User-Agent, and its parser cut a
  *  Motorola's model to "rola edge 30 pro Build/U1SHS34.1-177-6-4; wv". It fills

@@ -105,6 +105,7 @@ describe("masking-safe non-error log attributes", () => {
     "previous.session.turn", "previous.session.live_video", "previous.session.heap_mb",
     "previous.session.open_journeys", "previous.session.open_journey_steps",
     "previous.session.visibility_changes", "failure.open_journeys", "failure.open_journey_steps",
+    "previous.host_relaunched", "previous.device.class", "previous.device.model", "previous.environment",
     "camera.event", "camera.page_ms", "camera.stream_id", "camera.stale",
     "camera.checkpoint", "camera.camera_checkpoint", "camera.age_ms", "camera.reopen_recovered",
     "camera.trigger", "camera.attempt", "camera.deferred", "camera.reason", "camera.open_ms",
