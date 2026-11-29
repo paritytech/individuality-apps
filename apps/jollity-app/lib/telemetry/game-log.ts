@@ -355,8 +355,13 @@ export async function closeExpiredDeliveryHealth(now = Date.now()): Promise<void
  *  first and one at a time. An older game's log stops at the next game's
  *  handover. True when at least one went out. */
 export async function uploadLateGameLog(now = Date.now()): Promise<boolean> {
-  const handovers = await readHandovers()
-  const sent = await readSentGames()
+  // A host-storage read that never answers must not hold the upload (issue 35):
+  // no answer on the handovers means nothing to decide on, no answer on the
+  // sent list keeps every game owed, as the handover sink does.
+  const [handovers, sent] = await Promise.all([
+    withTimeout(readHandovers(), 3_000).then((value) => value ?? []),
+    withTimeout(readSentGames(), 3_000).then((value) => value ?? []),
+  ])
   let any = false
   for (const [position, handover] of handovers.entries()) {
     const decide = (decision: LateDecision): void =>
