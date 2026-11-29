@@ -24,6 +24,7 @@
  */
 import type { StageEvent } from "./funnel"
 import type { GatherEvent, IceErrorEvent } from "./gather"
+import type { GlareIgnoredEvent } from "./glare-ignored"
 import type { HealEpisodeEvent, HealEvent } from "./heal"
 import type { HealCohortEvent, LinkFailure } from "./heal-cohort"
 import type { AwayPeriodEvent } from "./away-period"
@@ -82,6 +83,7 @@ export type RtcEvent =
   | ({ kind: "heal" } & HealEvent)
   | ({ kind: "heal_episode" } & HealEpisodeEvent)
   | ({ kind: "heal_cohort" } & HealCohortEvent)
+  | ({ kind: "glare_ignored" } & GlareIgnoredEvent)
   | ({ kind: "link_failed" } & LinkFailure)
   | ({ kind: "away_period" } & AwayPeriodEvent)
   | ({ kind: "signal_rtt" } & SignalRttEvent)

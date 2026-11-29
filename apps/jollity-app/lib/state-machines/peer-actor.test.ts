@@ -242,6 +242,15 @@ describe("pure WebRTC peer actor", () => {
     expect(lane.commands.map((command) => command.kind)).toEqual(["ignore-offer"])
   })
 
+  it("an ignore-offer names the wire of the glare that caused it, so Mesh never reads which wire spoke last", () => {
+    const away = initial({ link: "connecting", away: "timeout", budgets: { failCount: 3 } as PeerActorState["budgets"] })
+    const wire = (lane: boolean, polite: boolean) =>
+      stepPeerActor(away, event({ type: "glare-observed", remoteCarriesVideo: false, polite, lane })).commands
+    expect(wire(false, false)).toEqual([expect.objectContaining({ kind: "ignore-offer", lane: false })])
+    expect(wire(true, false)).toEqual([expect.objectContaining({ kind: "ignore-offer", lane: true })])
+    expect(wire(false, true)).toEqual([expect.objectContaining({ kind: "ignore-offer", lane: false })])
+  })
+
   it("a held sweep between two frozen ones restarts the stall count, so the sweep after it does not restart ICE (game 1521)", () => {
     const sweep = (state: PeerActorState, readSequence: number, browserConnectionState = "connected") =>
       stepPeerActor(state, event({ type: "stats-observed", readSequence, framesDecoded: 815, browserConnectionState, stallAfter: 2, recoveryDue: true }))
