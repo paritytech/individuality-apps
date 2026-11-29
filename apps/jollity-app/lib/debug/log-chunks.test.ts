@@ -204,6 +204,101 @@ describe("the chunk store", () => {
       expect(writes).toEqual([])
       expect(fresh.ready).toBe(false)
     })
+
+    it("advanceOldest answers false without a single host read", async () => {
+      const { kv, fresh } = await seeded()
+      const reads: string[] = []
+      const counting: ChunkKV = {
+        read: (key) => (reads.push(key), kv.read(key)),
+        write: (key, value) => kv.write(key, value),
+      }
+      const unloaded = createChunkStore<Row>(counting)
+      expect(await unloaded.advanceOldest(3)).toBe(false)
+      expect(reads).toEqual([])
+      expect(fresh.ready).toBe(false)
+    })
+  })
+
+  describe("an unparseable index", () => {
+    const INDEX = "jollity.debug-log.index"
+
+    it("is replaced by an empty one when the user's clear runs, and the store then works", async () => {
+      const { kv, values } = fakeKV()
+      values.set(INDEX, "{trunc")
+      const store = createChunkStore<Row>(kv)
+      expect(await store.load()).toBe(false)
+      await store.clear()
+      expect(JSON.parse(values.get(INDEX)!)).toEqual({ next: 0, oldest: 0 })
+      expect(await store.load()).toBe(true)
+      await store.append(rows(1, 2))
+      expect((await store.read())?.entries.map((entry) => entry.ts)).toEqual([1, 2])
+    })
+
+    it("is left alone by a clear when the index read itself failed", async () => {
+      const { kv, values, faults, writes } = fakeKV()
+      values.set(INDEX, "{trunc")
+      faults.failReads = true
+      const store = createChunkStore<Row>(kv)
+      await store.clear()
+      expect(writes).toEqual([])
+      expect(values.get(INDEX)).toBe("{trunc")
+    })
+
+    it("a clear whose index read hangs holds back neither a later load, append nor read", async () => {
+      const { kv, values } = fakeKV()
+      values.set(INDEX, "{trunc")
+      let indexReads = 0
+      const hanging: ChunkKV = {
+        read: (key) => (key === INDEX && ++indexReads === 1 ? new Promise<ChunkRead>(() => {}) : kv.read(key)),
+        write: (key, value) => kv.write(key, value),
+      }
+      const store = createChunkStore<Row>(hanging)
+      void store.clear()
+      values.set(INDEX, JSON.stringify({ next: 0, oldest: 0 }))
+      expect(await store.load()).toBe(true)
+      await store.append(rows(1, 2))
+      expect((await store.read())?.entries.map((entry) => entry.ts)).toEqual([1, 2])
+    })
+
+    it("a load already in flight when the repair lands does not rewind the index", async () => {
+      const { kv, values } = fakeKV()
+      values.set(INDEX, JSON.stringify({ next: 5, oldest: 5 }))
+      let release!: () => void
+      const gate = new Promise<void>((resolve) => (release = resolve))
+      let first = true
+      const slow: ChunkKV = {
+        read: async (key) => {
+          const answer = await kv.read(key)
+          if (key === INDEX && first) {
+            first = false
+            await gate
+          }
+          return answer
+        },
+        write: (key, value) => kv.write(key, value),
+      }
+      const store = createChunkStore<Row>(slow)
+      const loading = store.load()
+      // the repair path: the index key is garbled by the time clear looks
+      values.set(INDEX, "{trunc")
+      await store.clear()
+      expect(JSON.parse(values.get(INDEX)!)).toEqual({ next: 0, oldest: 0 })
+      release()
+      expect(await loading).toBe(true)
+      await store.append(rows(1, 1))
+      // the append took seq 0 of the repaired index, not seq 5 of the stale read
+      const stored = JSON.parse(values.get(INDEX)!) as { next: number }
+      expect(stored.next).toBe(1)
+    })
+
+    it("is left alone by a flush or an advance, only a clear repairs it", async () => {
+      const { kv, values, writes } = fakeKV()
+      values.set(INDEX, "{trunc")
+      const store = createChunkStore<Row>(kv)
+      await store.append(rows(1, 2))
+      expect(await store.advanceOldest(10)).toBe(false)
+      expect(writes).toEqual([])
+    })
   })
 
   it("advanceOldest answers false when its index write failed, and the index is unchanged", async () => {
@@ -307,6 +402,22 @@ describe("the chunk store", () => {
       await store.append(rows(1, 3, 100))
       await store.clear()
       expect(await store.advanceOldest(2)).toBe(false)
+      expect((await store.read())?.entries).toEqual([])
+    })
+
+    it("answers false when a clear landed between the scan and the write, and writes no second index", async () => {
+      const { kv, writes } = fakeKV()
+      const store = createChunkStore<Row>(kv)
+      await store.load()
+      for (let i = 1; i <= 3; i++) await store.append([{ ts: i, size: 100 }])
+      writes.length = 0
+      const advanced = await store.advanceOldest(10, () => {
+        void store.clear()
+        return true
+      })
+      expect(advanced).toBe(false)
+      // only the clear's own index write
+      expect(writes).toHaveLength(1)
       expect((await store.read())?.entries).toEqual([])
     })
 
