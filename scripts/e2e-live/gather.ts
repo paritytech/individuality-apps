@@ -355,7 +355,14 @@ export function adaptiveUploadProof(results: readonly SlotResult[]): AdaptiveUpl
   const liftTurn = profileForName(UPLINK_LIFT_PROFILE)?.network.timeline?.find((step) => step.profile)?.atTurn
   if (liftTurn === undefined) incomplete.push("uplink lift turn missing from profile")
 
-  const targetGroupAccounts = new Set(target.groups?.flatMap((round) => round.members.map((member) => member.account)) ?? [])
+  // Observers are the members of the round(s) that hold the turns before the lift, the only ones that see the shaped uplink:
+  // a member of a later round shares nothing with the target until the shaping is gone (run 46183699152: bots 4, 6 and 8
+  // shared only round 1 with bot 1 and could not decode its shaped turns). Turn t is in round floor((t - 1) / seat count).
+  const seatCount = Math.max(1, ...(target.groups ?? []).map((round) => Math.max(round.members.length, ...round.members.map((member) => member.index + 1))))
+  const shapedRounds = liftTurn === undefined ? undefined : Math.floor(Math.max(0, liftTurn - 2) / seatCount)
+  const targetGroupAccounts = new Set(
+    (target.groups ?? []).filter((round) => shapedRounds === undefined || round.round <= shapedRounds).flatMap((round) => round.members.map((member) => member.account)),
+  )
   if (!target.groups?.length) incomplete.push("target group roster missing")
   const eligible = results.filter(
     (result) => result.slot !== target.slot

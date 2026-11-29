@@ -992,20 +992,73 @@ export function lanePeerFaultScript(kind: "glare-forcer" | "dropped-answer"): st
       if (result?.rebuilt === true) started = true
     }, () => { starting = false })
   }
+  // The glare needs a lane offer to reach a polite peer that already negotiated video, but a link's first media negotiation is
+  // its first lane offer and its earlier SDP has no m=video (run 46183699152: three offers declined no-video-negotiated). So once
+  // the polite peers decode, this page asks its own mesh to renegotiate every lane: the links it answers get an offer from the
+  // other side, and those offers meet the hook above with video negotiated. One request; a refusal retries up to 3 times.
+  const pcs = new Set()
+  let glareRequests = 0, glareRequesting = false, glareRequested = false, glarePolling = false
+  const maybeRequestGlare = (pc) => {
+    if (${JSON.stringify(kind)} !== "glare-forcer") return
+    if (pc) pcs.add(pc)
+    if (glareRequested || glareRequesting || glarePolling || fired > 0 || glareRequests >= 3) return
+    glarePolling = true
+    const check = () => {
+      glarePolling = false
+      if (glareRequested || glareRequesting || fired > 0 || glareRequests >= 3) return
+      const harness = globalThis.__jollityHarness
+      const mesh = harness?.peerFaultMesh?.()
+      const polite = [...pcs].filter((owner) => owner.__jollityE2EPolite === true && owner.connectionState === "connected")
+      const decoding = polite.some((owner) => {
+        const frames = mesh?.peers?.find((peer) => peer.id === owner.__jollityE2EPeerId)?.frames
+        return typeof frames === "number" && frames > 0
+      })
+      if (typeof harness?.forceLaneRenegotiationOnce !== "function" || !mesh?.peers?.length || !decoding) {
+        glarePolling = true
+        setTimeout(check, 500)
+        return
+      }
+      glareRequesting = true
+      glareRequests += 1
+      const note = (text) => {
+        const message = "[e2e-peer-fault] glare-forcer lane-renegotiation " + text
+        console.log(message)
+        harness?.devLog?.("rtc", message)
+      }
+      Promise.resolve(harness.forceLaneRenegotiationOnce("glare-forcer-" + glareRequests, mesh.peers.length)).then((result) => {
+        glareRequesting = false
+        if (result && result.rejectedPeers?.length === 0) {
+          glareRequested = true
+          note("requested peers=" + (result.requestedPeers?.length ?? 0))
+        } else {
+          note("refused " + JSON.stringify(result?.rejectedPeers ?? "no-hook"))
+          glarePolling = true
+          setTimeout(check, 1000)
+        }
+      }, (error) => {
+        glareRequesting = false
+        note("failed " + (error?.name || "error"))
+        glarePolling = true
+        setTimeout(check, 1000)
+      })
+    }
+    check()
+  }
   class PeerConnection extends NativePC {
     constructor(...args) {
       super(...args)
       this.addEventListener("datachannel", (event) => {
         owners.set(event.channel, this)
       })
-      this.addEventListener("connectionstatechange", () => { maybeStartDroppedAnswer(this); maybeRecovered(this) })
+      this.addEventListener("connectionstatechange", () => { maybeStartDroppedAnswer(this); maybeRecovered(this); maybeRequestGlare(this) })
       this.addEventListener("signalingstatechange", () => { maybeStartDroppedAnswer(this); maybeRecovered(this) })
-      this.addEventListener("track", () => { maybeStartDroppedAnswer(this); maybeRecovered(this) })
+      this.addEventListener("track", () => { maybeStartDroppedAnswer(this); maybeRecovered(this); maybeRequestGlare(this) })
     }
     async setRemoteDescription(...args) {
       const result = await super.setRemoteDescription(...args)
       maybeStartDroppedAnswer(this)
       maybeRecovered(this)
+      maybeRequestGlare(this)
       return result
     }
     createDataChannel(...args) {

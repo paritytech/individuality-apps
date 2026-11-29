@@ -316,34 +316,40 @@ probe_host() { # <label> <host> <has real v6: 0|1>
 }
 # A target is a host, or host:port when only one service on a shared host may go dark (previewnet's TURN relay listens on
 # previewnet.substrate.dev:3478, the host of its chains: cutting the whole host would cut the chains too).
-target_host() { local p="${1##*:}"; if [ "$p" != "$1" ] && [[ "$p" =~ ^[0-9]+$ ]]; then echo "${1%:*}"; else echo "$1"; fi; }
-target_port() { local p="${1##*:}"; if [ "$p" != "$1" ] && [[ "$p" =~ ^[0-9]+$ ]]; then echo "$p"; fi; }
+# The port part may be a comma list (host:3478,5349): the relay answers on plain 3478 and, with UDP blocked, on TLS 5349, and a cut of
+# one leaves the app a working relay (run 46183699152's network-blocked).
+target_host() { local p="${1##*:}"; if [ "$p" != "$1" ] && [[ "$p" =~ ^[0-9]+(,[0-9]+)*$ ]]; then echo "${1%:*}"; else echo "$1"; fi; }
+target_port() { local p="${1##*:}"; if [ "$p" != "$1" ] && [[ "$p" =~ ^[0-9]+(,[0-9]+)*$ ]]; then echo "$p"; fi; }
 # The DROP rules for one address of a target: every packet to and from it, or, for host:port, only TCP and UDP on that port.
-cut_rules() { # <iptables|ip6tables> <chain> <ip> [port]
+cut_rules() { # <iptables|ip6tables> <chain> <ip> [port[,port...]]
   if [ -z "${4:-}" ]; then
     $SUDO "$1" -w -A "$2" -d "$3" -j DROP
     $SUDO "$1" -w -A "$2" -s "$3" -j DROP
     return
   fi
-  local proto
-  for proto in tcp udp; do
-    $SUDO "$1" -w -A "$2" -p "$proto" -d "$3" --dport "$4" -j DROP
-    $SUDO "$1" -w -A "$2" -p "$proto" -s "$3" --sport "$4" -j DROP
+  local proto port
+  for port in ${4//,/ }; do
+    for proto in tcp udp; do
+      $SUDO "$1" -w -A "$2" -p "$proto" -d "$3" --dport "$port" -j DROP
+      $SUDO "$1" -w -A "$2" -p "$proto" -s "$3" --sport "$port" -j DROP
+    done
   done
 }
 # probe_host for a host, or for host:port a TCP connect to that port (curl's time_connect is 0 when no connection was made,
-# whatever the service then answers): REACHED when the handshake completes over either family.
+# whatever the service then answers): REACHED when the handshake completes over either family on ANY listed port.
 probe_target() { # <label> <host[:port]> <has real v6: 0|1>
-  local host port t fam
-  host="$(target_host "$2")"; port="$(target_port "$2")"
-  if [ -z "$port" ]; then probe_host "$@"; return; fi
-  for fam in 4 6; do
-    [ "$fam" = 6 ] && [ "$3" != 1 ] && continue
-    t="$(curl "-$fam" -s -o /dev/null --connect-timeout 4 -m 5 -w '%{time_connect}' "http://$host:$port/" 2>/dev/null || true)"
-    if awk -v t="$t" 'BEGIN { exit !(t + 0 > 0) }'; then
-      say "outage probe ($1): $2 REACHED over IPv$fam (TCP connect)"
-      return 0
-    fi
+  local host port ports t fam
+  host="$(target_host "$2")"; ports="$(target_port "$2")"
+  if [ -z "$ports" ]; then probe_host "$@"; return; fi
+  for port in ${ports//,/ }; do
+    for fam in 4 6; do
+      [ "$fam" = 6 ] && [ "$3" != 1 ] && continue
+      t="$(curl "-$fam" -s -o /dev/null --connect-timeout 4 -m 5 -w '%{time_connect}' "http://$host:$port/" 2>/dev/null || true)"
+      if awk -v t="$t" 'BEGIN { exit !(t + 0 > 0) }'; then
+        say "outage probe ($1): $2 REACHED over IPv$fam (TCP connect, port $port)"
+        return 0
+      fi
+    done
   done
   say "outage probe ($1): $2 UNREACHABLE"
   return 1

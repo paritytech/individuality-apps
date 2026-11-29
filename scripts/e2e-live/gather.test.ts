@@ -281,6 +281,15 @@ describe("adaptive upload proof", () => {
       return result
     })
     expect(adaptiveUploadProof([target, ...observers])).toMatchObject({ status: "pass", decodedObservers: [2, 3, 4, 5, 6] })
+    // run 46183699152: bots in a later round share nothing with the target while it is shaped (turns before the lift), so
+    // they are no observers.
+    const lateRound = [7, 8, 9].map((slot) => {
+      const result = played(slot)
+      result.adaptiveUpload = { page: { ...page, transitions: [], peers: [{ account: target.account!, connected: true, away: false, firstFramesDecoded: 1, lastFramesDecoded: 2, decodedSamples: [{ turn: 8, firstElapsedMs: 1, lastElapsedMs: 2, firstFramesDecoded: 1, lastFramesDecoded: 2 }] }] } }
+      return result
+    })
+    const withLate = { ...target, groups: [...target.groups!, { round: 1, ownIndex: 0, members: [{ index: 0, account: target.account! }, ...lateRound.map((r, i) => ({ index: i + 1, account: r.account! }))] }] }
+    expect(adaptiveUploadProof([withLate, ...observers, ...lateRound])).toMatchObject({ status: "pass", eligibleObservers: [2, 3, 4, 5, 6], decodedObservers: [2, 3, 4, 5, 6] })
     expect(adaptiveUploadProof([target, ...observers])).toMatchObject({
       webRtcTransportBytes: 30_000,
       webRtcProtocolAllowanceBytes: 5_000,

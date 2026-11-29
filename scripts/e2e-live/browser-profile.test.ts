@@ -352,6 +352,51 @@ describe("init scripts", () => {
       "[e2e-peer-fault] one-way-video recovered peer=peer-z connected frames=2",
     ])
   })
+  // Run 46183699152 (bot 9): every lane offer a polite glare-forcer saw was a link's first media negotiation, so all were declined
+  // no-video-negotiated. Once its polite peers decode, it renegotiates the lanes itself so the next offers find video.
+  it("asks its own mesh to renegotiate the lanes once a polite peer decodes, and only once", async () => {
+    const devLog = vi.fn()
+    const logs: string[] = []
+    class RTCDataChannel { send() {} }
+    class RTCPeerConnection {
+      __jollityE2EPeerId = "peer-g"
+      __jollityE2EPolite = true
+      connectionState = "connected"
+      signalingState = "stable"
+      remoteDescription = { sdp: "v=0\r\n" }
+      listeners: Record<string, Array<() => void>> = {}
+      addEventListener(type: string, listener: () => void) { (this.listeners[type] ??= []).push(listener) }
+      createDataChannel() { return new RTCDataChannel() }
+      close() {}
+    }
+    let frames = 0
+    const force = vi.fn(async () => ({ requestedPeers: ["peer-g"], rejectedPeers: [] }))
+    const timers: Array<() => void> = []
+    const ctx = vm.createContext({
+      globalThis: undefined as unknown, RTCPeerConnection, RTCDataChannel, Uint8Array, ArrayBuffer, TextDecoder, Object, Promise, JSON, Set, WeakMap, Math, Date,
+      setTimeout: (callback: () => void) => { timers.push(callback); return timers.length },
+      console: { log: (m: string) => logs.push(m) },
+      __jollityHarness: { devLog, forceLaneRenegotiationOnce: force, peerFaultMesh: () => ({ selfId: "me", at: 1, peers: [{ id: "peer-g", conn: "connected", frames }] }) },
+    })
+    ;(ctx as { globalThis: unknown }).globalThis = ctx
+    vm.runInContext(lanePeerFaultScript("glare-forcer"), ctx)
+    expect(logs).toContain("[e2e-peer-fault] glare-forcer armed")
+    const Wrapped = (ctx as unknown as { RTCPeerConnection: new () => InstanceType<typeof RTCPeerConnection> }).RTCPeerConnection
+    const pc = new Wrapped()
+    pc.listeners.connectionstatechange![0]!()
+    expect(force).not.toHaveBeenCalled()
+    frames = 4
+    timers.shift()?.()
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(force).toHaveBeenCalledTimes(1)
+    expect(force).toHaveBeenCalledWith("glare-forcer-1", 1)
+    pc.listeners.connectionstatechange![0]!()
+    timers.shift()?.()
+    expect(force).toHaveBeenCalledTimes(1)
+    expect(devLog).toHaveBeenCalledWith("rtc", "[e2e-peer-fault] glare-forcer lane-renegotiation requested peers=1")
+    expect(devLog).not.toHaveBeenCalledWith("rtc", expect.stringContaining("glare-forcer fired"))
+  })
   it("forces a local offer only on the polite incoming-channel side with sendrecv video", async () => {
     const devLog = vi.fn()
     class RTCDataChannel {

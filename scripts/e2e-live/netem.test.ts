@@ -292,8 +292,45 @@ esac`)
     ])
     expect(probed).toContain("http://target.example:3478/")
     expect(probed).toContain("%{time_connect}")
-    expect(out).toMatch(/probe \(before\): target.example:3478 REACHED over IPv4 \(TCP connect\)/)
+    expect(out).toMatch(/probe \(before\): target.example:3478 REACHED over IPv4 \(TCP connect, port 3478\)/)
     expect(out).toMatch(/probe \(during\): target.example:3478 UNREACHABLE/)
+    expect(out).toMatch(/proven: answered before, cut during, answered after/)
+    expect(left).toBe(false)
+  })
+
+  it("cuts TCP and UDP on every port of a host:3478,5349 target (the TLS relay too), and probes each", () => {
+    const dir = mkdtempSync(join(tmpdir(), "netem-stub-"))
+    const flag = join(dir, "cut")
+    const rules = join(dir, "rules")
+    const probes = join(dir, "probes")
+    const stub = (name: string, body: string) => writeFileSync(join(dir, name), `#!/bin/bash\n${body}\n`, { mode: 0o755 })
+    stub("uname", "echo Linux")
+    stub("sudo", 'shift; exec "$@"')
+    stub("sleep", "exit 0")
+    stub("getent", 'case "$1" in ahostsv4) echo "203.0.113.5 STREAM host";; esac; exit 0')
+    stub("ip6tables", 'case "$*" in *"-C "*) exit 1;; esac; exit 0')
+    stub("tc", "exit 0")
+    stub("iptables", `echo "$*" >> ${rules}; case "$*" in *"-C OUTPUT"*) [ -f ${flag} ]; exit $?;; *"-C INPUT"*) exit 1;; *"-I OUTPUT"*) touch ${flag};; *"-D OUTPUT"*) rm -f ${flag};; esac; exit 0`)
+    // curl's time_connect: 0 while the port is cut (no handshake), above 0 otherwise
+    stub("curl", `echo "$*" >> ${probes}; [ -f ${flag} ] && { echo -n 0.000000; exit 28; }; echo -n 0.012345; exit 52`)
+    const r = spawnSync("bash", [script, "outage", "target.example:3478,5349", "10"], { encoding: "utf8", env: { ...process.env, PATH: `${dir}:${process.env.PATH}`, NETEM_STATE_FILE: join(dir, "state") } })
+    const out = r.stdout + r.stderr
+    const added = readFileSync(rules, "utf8").split("\n").filter((line) => line.includes(" -A "))
+    const probed = readFileSync(probes, "utf8")
+    const left = existsSync(flag)
+    rmSync(dir, { recursive: true, force: true })
+    expect(r.status, out).toBe(0)
+    expect(added).toEqual(["3478", "5349"].flatMap((p) => [
+      `-w -A E2E_OUTAGE -p tcp -d 203.0.113.5 --dport ${p} -j DROP`,
+      `-w -A E2E_OUTAGE -p tcp -s 203.0.113.5 --sport ${p} -j DROP`,
+      `-w -A E2E_OUTAGE -p udp -d 203.0.113.5 --dport ${p} -j DROP`,
+      `-w -A E2E_OUTAGE -p udp -s 203.0.113.5 --sport ${p} -j DROP`,
+    ]))
+    expect(probed).toContain("http://target.example:3478/")
+    expect(probed).toContain("http://target.example:5349/")
+    expect(probed).toContain("%{time_connect}")
+    expect(out).toMatch(/probe \(before\): target.example:3478,5349 REACHED over IPv4 \(TCP connect, port 3478\)/)
+    expect(out).toMatch(/probe \(during\): target.example:3478,5349 UNREACHABLE/)
     expect(out).toMatch(/proven: answered before, cut during, answered after/)
     expect(left).toBe(false)
   })

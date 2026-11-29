@@ -137,13 +137,14 @@ export interface Expected {
 }
 
 /** Who the bot could vote on in `turn` (1-based): its round's group but itself and the turn's host. Turn t of round r is
- *  hosted by seat t - 1 - r * maxGroupSize of that round's group: the occupied seats ascending by player index, the
- *  vacant ones at the tail (a vacant host seat excludes nobody). */
+ *  hosted by seat (t - 1 - r * maxGroupSize) mod n of that round's group of n: the occupied seats ascending by player
+ *  index. A group smaller than maxGroupSize wraps its hosts around its own seats (apps/jollity-app CONTEXT.md, hostSeat:
+ *  5 players in 6 turns host A B C D E A), so a vacant seat excludes nobody only in a group with no members. */
 export function votableIn(report: FiledReport, maxGroupSize: number, turn: number): string[] {
   const group = report.rounds[Math.floor((turn - 1) / maxGroupSize)]
   if (!group) return []
   const seats = [...group.members].sort((a, b) => a.index - b.index)
-  const host = seats[(turn - 1) % maxGroupSize]
+  const host = seats.length > 0 ? seats[((turn - 1) % maxGroupSize) % seats.length] : undefined
   return seats.filter((m) => m.index !== group.ownIndex && m !== host).map((m) => m.player)
 }
 
