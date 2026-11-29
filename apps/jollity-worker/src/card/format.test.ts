@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { formatClock, formatGameDate, formatGameTime } from "./format"
+import { formatClock, formatGameDate, formatGameTime, formatSpokenTime } from "./format"
 
 describe("game times across a daylight saving switch", () => {
   let previousZone: string | undefined
@@ -145,5 +145,106 @@ describe("the clock of the game card works", () => {
     // Then
     expect([ended, ahead]).toEqual(["Nov 3rd, 15:00", "Nov 3 at 15:00"])
     expect(phone.mock.calls.map(([locale]) => locale)).toEqual([undefined, undefined])
+  })
+})
+
+describe("the spoken time of a game works", () => {
+  let previousZone: string | undefined
+
+  beforeEach(() => {
+    previousZone = process.env.TZ
+    process.env.TZ = "America/New_York"
+  })
+
+  afterEach(() => {
+    if (previousZone === undefined) delete process.env.TZ
+    else process.env.TZ = previousZone
+  })
+
+  const at = (month: number, day: number, hour: number, minute = 0) => new Date(2026, month - 1, day, hour, minute).getTime() / 1000
+
+  it("says today and drops the minutes on the hour", () => {
+    // Given
+    const now = at(10, 7, 15, 10)
+
+    // When
+    const spoken = formatSpokenTime(at(10, 7, 16), now, "en-US")
+
+    // Then
+    expect(spoken).toBe("4 PM today")
+  })
+
+  it("says tomorrow by the calendar day and keeps the minutes off the hour", () => {
+    // Given
+    const now = at(10, 7, 15, 10)
+    const lateNight = at(10, 7, 23, 50)
+
+    // When
+    const nextAfternoon = formatSpokenTime(at(10, 8, 16, 30), now, "en-US")
+    const pastMidnight = formatSpokenTime(at(10, 8, 0, 30), lateNight, "en-US")
+
+    // Then
+    expect(nextAfternoon).toBe("4:30 PM tomorrow")
+    expect(pastMidnight).toBe("12:30 AM tomorrow")
+  })
+
+  it("says the weekday from two days out", () => {
+    // Given
+    const monday = at(10, 5, 9)
+
+    // When
+    const wednesday = formatSpokenTime(at(10, 7, 16), monday, "en-US")
+    const sunday = formatSpokenTime(at(10, 11, 16), monday, "en-US")
+
+    // Then
+    expect(wednesday).toBe("4 PM on Wednesday")
+    expect(sunday).toBe("4 PM on Sunday")
+  })
+
+  it("says the weekday with no date seven days out", () => {
+    // Given
+    const wednesday = at(10, 7, 15, 10)
+
+    // When
+    const spoken = formatSpokenTime(at(10, 14, 16), wednesday, "en-US")
+
+    // Then
+    expect(spoken).toBe("4 PM on Wednesday")
+  })
+
+  it("says noon and midnight on the 12 hour clock", () => {
+    // Given
+    const now = at(10, 7, 9)
+
+    // When
+    const noon = formatSpokenTime(at(10, 7, 12), now, "en-US")
+    const midnight = formatSpokenTime(at(10, 8, 0), now, "en-US")
+
+    // Then
+    expect([noon, midnight]).toEqual(["12 PM today", "12 AM tomorrow"])
+  })
+
+  it("keeps the minutes on a 24 hour phone language", () => {
+    // Given
+    const now = at(10, 7, 15, 10)
+
+    // When
+    const today = formatSpokenTime(at(10, 7, 16), now, "en-US-u-hc-h23")
+    const tomorrow = formatSpokenTime(at(10, 8, 16, 30), now, "en-US-u-hc-h23")
+
+    // Then
+    expect([today, tomorrow]).toEqual(["16:00 today", "16:30 tomorrow"])
+  })
+
+  it("says tomorrow across the 23 and 25 hour days of the Berlin switches", () => {
+    // Given
+    process.env.TZ = "Europe/Berlin"
+
+    // When
+    const fromTheSummerSwitch = formatSpokenTime(at(3, 30, 15), at(3, 29, 20), "en-US")
+    const fromTheWinterSwitch = formatSpokenTime(at(10, 26, 15), at(10, 25, 20), "en-US")
+
+    // Then
+    expect([fromTheSummerSwitch, fromTheWinterSwitch]).toEqual(["3 PM tomorrow", "3 PM tomorrow"])
   })
 })

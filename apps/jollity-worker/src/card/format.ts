@@ -3,12 +3,18 @@
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
 const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
+const WEEKDAY_NAMES = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"]
+const DAY_MS = 24 * 60 * 60 * 1000
 
 function ordinal(day: number): string {
   const rest = day % 100
   if (rest >= 11 && rest <= 13) return `${day}th`
   const last = day % 10
   return `${day}${last === 1 ? "st" : last === 2 ? "nd" : last === 3 ? "rd" : "th"}`
+}
+
+function dayStart(date: Date): number {
+  return new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime()
 }
 
 /** A countdown as m:ss, or h:mm:ss from an hour out, against the clock of the caller. */
@@ -42,6 +48,17 @@ export function formatGameDate(unixSeconds: number, locale?: string): string {
 export function formatGameTime(unixSeconds: number, locale?: string): string {
   const date = new Date(unixSeconds * 1000)
   return `${MONTHS[date.getMonth()]} ${date.getDate()} at ${formatClock(unixSeconds, locale)}`
+}
+
+/** The start of a game as a person says it, such as "4 PM today", "4:30 PM tomorrow" or "4 PM on Wednesday". */
+export function formatSpokenTime(unixSeconds: number, nowUnixSeconds: number, locale?: string): string {
+  const start = new Date(unixSeconds * 1000)
+  const clock = formatClock(unixSeconds, locale).replace(":00 ", " ")
+  // Rounded, since the day of a daylight saving switch is 23 or 25 hours long.
+  const days = Math.round((dayStart(start) - dayStart(new Date(nowUnixSeconds * 1000))) / DAY_MS)
+  if (days === 0) return `${clock} today`
+  if (days === 1) return `${clock} tomorrow`
+  return `${clock} on ${WEEKDAY_NAMES[start.getDay()]}`
 }
 
 /** The day divider of the chat, such as "Wed, 14 Jan". */
