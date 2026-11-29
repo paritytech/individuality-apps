@@ -119,6 +119,28 @@ describe("reload after a long suspension", () => {
     expect(currentReturnCandidateProbe()).toBeNull()
   })
 
+  it("does not count candidates that arrive before the window starts", () => {
+    observeForegroundReturn(returned(LONG_RETURN_OBSERVE_MS, waiting))
+    const probe = takeReturnCandidateProbe("peer-a")
+    probe?.candidate() // a pre-gathered one, ahead of the local description
+    probe?.localDescriptionSet()
+    probe?.candidate()
+    vi.advanceTimersByTime(RETURN_CANDIDATE_WINDOW_MS)
+    expect(recordDistribution).toHaveBeenCalledWith("rtc.return_local_candidates", 1, "none", expect.anything())
+  })
+
+  it("records nothing when the connection that opened the window closed inside it (#175)", () => {
+    observeForegroundReturn(returned(LONG_RETURN_OBSERVE_MS, waiting))
+    const probe = takeReturnCandidateProbe("peer-a")
+    let closed = false
+    probe?.localDescriptionSet(() => closed)
+    vi.advanceTimersByTime(1000)
+    closed = true // rebuildPeer closed it
+    vi.advanceTimersByTime(RETURN_CANDIDATE_WINDOW_MS)
+    expect(recordDistribution).not.toHaveBeenCalledWith("rtc.return_local_candidates", expect.anything(), expect.anything(), expect.anything())
+    expect(currentReturnCandidateProbe()).toBeNull()
+  })
+
   it("drops the probe when the first local description comes after its TTL", () => {
     observeForegroundReturn(returned(LONG_RETURN_OBSERVE_MS, waiting))
     const probe = takeReturnCandidateProbe("peer-a")
