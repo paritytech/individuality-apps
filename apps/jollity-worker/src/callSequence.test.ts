@@ -4083,7 +4083,7 @@ describe("the card works", () => {
     // Then: the tap signs up for the card's game (index 7), not opens the app, and the card shows it.
     expect(host.navigate).not.toHaveBeenCalled()
     expect(host.store.get(GAME_REGISTRATION_KEY)).toMatchObject({ gameIndex: game.index, surface: "chat" })
-    expect(card()).toContain("Left to join")
+    expect(card()).toContain("See you soon - the next game is at")
     teardown?.()
   })
 
@@ -4211,7 +4211,7 @@ describe("the card works", () => {
     teardown?.()
   })
 
-  it("Register signs up from the chat for the game of the card, which says Left to join once the sign-up is on the wire", async () => {
+  it("Register signs up from the chat for the game of the card, which says See you soon once the sign-up is on the wire", async () => {
     // Given
     const game = running()
     await withChain(chainRead({ running: game }))
