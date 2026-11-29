@@ -100,6 +100,7 @@ export class SendAdaptationEvidenceRecorder {
   private encoders = new Map<string, number>()
   private encoderKinds = new Map<string, number>()
   private windows: SendWindowLogEntry[] = []
+  private routes = new Map<string, number>()
 
   constructor(openingRung: SendRungIndex) {
     this.currentRung = openingRung
@@ -195,6 +196,7 @@ export class SendAdaptationEvidenceRecorder {
     for (const encoder of summary.encoderImplementations) this.encoders.set(encoder, (this.encoders.get(encoder) ?? 0) + 1)
     const kind = summary.powerEfficientEncoder === true ? "hardware" : summary.powerEfficientEncoder === false ? "software" : "unsupported"
     this.encoderKinds.set(kind, (this.encoderKinds.get(kind) ?? 0) + 1)
+    this.routes.set(summary.route, (this.routes.get(summary.route) ?? 0) + 1)
   }
 
   /** The controller's healthy-window count after the window just observed. */
@@ -300,6 +302,8 @@ export class SendAdaptationEvidenceRecorder {
       from_rung: String(value.from),
       to_rung: String(value.to),
       route: value.before.route,
+      applied_senders: String(value.applied),
+      refused_senders: String(value.refused),
       network_type: value.before.networkType ?? "unknown",
       encoder: value.before.encoderImplementations.join(",") || "unknown",
       encoder_kind: value.before.powerEfficientEncoder === true ? "hardware" : value.before.powerEfficientEncoder === false ? "software" : "unknown",
@@ -307,11 +311,11 @@ export class SendAdaptationEvidenceRecorder {
     const before = value.before
     const after = value.after
     const endMs = Date.now()
-    captureMeasurementTransaction("rtc.send_adaptation.change", { ...tags, phase: "before", measurement_set: "network" }, networkMeasurements("before", before, value.from, value), {
+    captureMeasurementTransaction("rtc.send_adaptation.change", { ...tags, phase: "before", measurement_set: "network" }, networkMeasurements("before", before, value.from), {
       startMs: endMs - before.durationMs - after.durationMs,
       endMs: endMs - after.durationMs,
     })
-    captureMeasurementTransaction("rtc.send_adaptation.change", { ...tags, phase: "after", measurement_set: "network" }, networkMeasurements("after", after, value.to, value), {
+    captureMeasurementTransaction("rtc.send_adaptation.change", { ...tags, phase: "after", measurement_set: "network" }, networkMeasurements("after", after, value.to), {
       startMs: endMs - after.durationMs,
       endMs,
     })
@@ -328,11 +332,12 @@ export class SendAdaptationEvidenceRecorder {
   private closeRound(): void {
     if (this.round === null || !this.secondsByRung.size) return
     const endMs = Date.now()
+    const route = dominant(this.routes) ?? "unknown"
     const totalSeconds = [...this.secondsByRung.values()].reduce((sum, value) => sum + value, 0)
     const rungMeasurements = Object.fromEntries(VIDEO_RUNGS.map((rung) => [`rung_${rung.name}_s`, { value: this.secondsByRung.get(rung.index) ?? 0, unit: "second" as const }]))
     captureMeasurementTransaction(
       "rtc.send_adaptation.round",
-      { measurement_set: "rungs-network", round: String(this.round + 1), opening_rung: String(this.openingRung), min_rung: String(this.minRung), max_rung: String(this.maxRung), closing_rung: String(this.currentRung) },
+      { measurement_set: "rungs-network", round: String(this.round + 1), opening_rung: String(this.openingRung), min_rung: String(this.minRung), max_rung: String(this.maxRung), closing_rung: String(this.currentRung), route },
       {
         ...Object.fromEntries(Object.entries(rungMeasurements).map(([key, value]) => [`rtc.send.${key}`, value])),
         "rtc.send.bandwidth_limited_s": { value: this.pressureSeconds.get("bandwidth") ?? 0, unit: "second" },
@@ -352,6 +357,7 @@ export class SendAdaptationEvidenceRecorder {
         min_rung: String(this.minRung),
         max_rung: String(this.maxRung),
         closing_rung: String(this.currentRung),
+        route,
         encoder: dominant(this.encoders) ?? "unknown",
         encoder_kind: dominant(this.encoderKinds) ?? "unsupported",
       },
@@ -388,6 +394,7 @@ export class SendAdaptationEvidenceRecorder {
     this.maxRung = this.currentRung
     this.encoders.clear()
     this.encoderKinds.clear()
+    this.routes.clear()
   }
 }
 
@@ -402,7 +409,7 @@ const dominant = (counts: ReadonlyMap<string, number>): string | undefined =>
 const measure = (value: number | undefined, unit: "millisecond") => (value === undefined ? undefined : { value, unit })
 const ratio = (value: number | undefined) => (value === undefined ? undefined : { value, unit: "ratio" as const })
 
-const networkMeasurements = (prefix: "before" | "after", summary: SendWindowSummary, rungIndex: SendRungIndex, transition: SendTransitionEvidence) => ({
+const networkMeasurements = (prefix: "before" | "after", summary: SendWindowSummary, rungIndex: SendRungIndex) => ({
   [`rtc.send.${prefix}.actual_kbps`]: summary.actualKbps === undefined ? undefined : { value: summary.actualKbps, unit: "none" as const },
   [`rtc.send.${prefix}.available_kbps`]: summary.availableKbps === undefined ? undefined : { value: summary.availableKbps, unit: "none" as const },
   [`rtc.send.${prefix}.target_bitrate_coverage`]: { value: summary.targetBitrateCoverage, unit: "ratio" as const },
@@ -412,8 +419,6 @@ const networkMeasurements = (prefix: "before" | "after", summary: SendWindowSumm
   [`rtc.send.${prefix}.rtt_ms`]: measure(summary.rttMs, "millisecond"),
   [`rtc.send.${prefix}.active_senders`]: { value: summary.activeSenders, unit: "none" as const },
   [`rtc.send.${prefix}.total_cap_kbps`]: { value: ((VIDEO_RUNGS.find((rung) => rung.index === rungIndex)?.maxBitrate ?? 0) * summary.activeSenders) / 1_000, unit: "none" as const },
-  [`rtc.send.${prefix}.applied_senders`]: { value: transition.applied, unit: "none" as const },
-  [`rtc.send.${prefix}.refused_senders`]: { value: transition.refused, unit: "none" as const },
 })
 
 const cpuMeasurements = (prefix: "before" | "after", summary: SendWindowSummary) => ({
