@@ -648,22 +648,6 @@ describe("linkName", () => {
       expect(facts).toMatchObject({ "name_link.lookup_reason": "named", "name_link.kept": "host-name-unowned" })
     })
 
-    it("keeps the valid link when the owner read failed and the signature then finds nobody", async () => {
-      // Given: the owner read throws, so the link goes on to the signature, which says nobody owns the name
-      const chains = keptChains({ ownerReadFails: true })
-      const facts: Record<string, string> = {}
-      const signAsRoot = vi.fn(async () => Promise.reject(new Error('No account owns DotNS username "alice.07"')))
-      const { link } = linkWith(chains, { username: "alice.07", signAsRoot, onFacts: (found) => Object.assign(facts, found) })
-
-      // When
-      const outcome = await linkName(link)
-
-      // Then
-      expect(outcome).toBe("already-linked")
-      expect(chains.sent).toEqual([])
-      expect(facts["name_link.kept"]).toBe("host-name-unowned")
-    })
-
     it("still ends unowned for an account with no note at all (#1115)", async () => {
       const chains = fakeChains({ usernameOwners: {} })
       const { link } = linkWith(chains, { username: "alice.07" })
@@ -685,12 +669,22 @@ describe("linkName", () => {
       await expect(linkName(link)).resolves.toBe("unowned")
     })
 
-    it("does not keep a signature refusal that is not about the owner", async () => {
-      // Given: nobody owns the name is not what the signature said
-      const chains = keptChains({ ownerReadFails: true })
-      const { link } = linkWith(chains, { username: "alice.07", signAsRoot: async () => Promise.reject(new Error("Rejected")) })
+    it("keeps the valid link before the funds stage when the owner read failed", async () => {
+      // Given: the owner read throws, and the account cannot pay the deposit
+      const chains = keptChains({ ownerReadFails: true, pgas: 0n })
+      const stages: string[] = []
+      const allowance = vi.fn(async () => "Allocated")
+      const { link, signAsRoot } = linkWith(chains, { username: "alice.07", allowance, onStage: (stage) => stages.push(stage) })
 
-      await expect(linkName(link)).resolves.toBe("not-signed")
+      // When
+      const outcome = await linkName(link)
+
+      // Then: a valid named note never blocks the sign-up, and nothing is asked for
+      expect(outcome).toBe("already-linked")
+      expect(stages).toEqual(["lookup"])
+      expect(allowance).not.toHaveBeenCalled()
+      expect(signAsRoot).not.toHaveBeenCalled()
+      expect(chains.sent).toEqual([])
     })
   })
 
