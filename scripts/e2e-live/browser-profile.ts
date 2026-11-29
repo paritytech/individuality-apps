@@ -1097,6 +1097,10 @@ export function lanePeerFaultScript(kind: "glare-forcer" | "dropped-answer"): st
   // other side, and those offers meet the hook above with video negotiated. One request; a refusal retries up to 3 times.
   const pcs = new Set()
   let glareRequests = 0, glareRequesting = false, glareRequested = false, glarePolling = false
+  // The app counts every link it holds (a later round\'s standby ones too, run 46295375626: "peer count 7, expected 5"), the mesh snapshot
+  // only the active roster. A refusal names the app\'s own count; the next request asks for exactly that, so the forced renegotiation still
+  // covers every lane the app holds.
+  let appPeerCount = null
   const maybeRequestGlare = (pc) => {
     if (${JSON.stringify(kind)} !== "glare-forcer") return
     if (pc) pcs.add(pc)
@@ -1124,13 +1128,15 @@ export function lanePeerFaultScript(kind: "glare-forcer" | "dropped-answer"): st
         console.log(message)
         harness?.devLog?.("rtc", message)
       }
-      Promise.resolve(harness.forceLaneRenegotiationOnce("glare-forcer-" + glareRequests, mesh.peers.length)).then((result) => {
+      Promise.resolve(harness.forceLaneRenegotiationOnce("glare-forcer-" + glareRequests, appPeerCount ?? mesh.peers.length)).then((result) => {
         glareRequesting = false
         if (result && result.rejectedPeers?.length === 0) {
           glareRequested = true
           note("requested peers=" + (result.requestedPeers?.length ?? 0))
         } else {
           note("refused " + JSON.stringify(result?.rejectedPeers ?? "no-hook"))
+          const held = (result?.rejectedPeers ?? []).map((rejected) => /^peer count (\\d+), expected \\d+$/.exec(rejected?.reason ?? "")?.[1]).find((count) => count !== undefined)
+          if (held !== undefined) appPeerCount = Number(held)
           glarePolling = true
           setTimeout(check, 1000)
         }
