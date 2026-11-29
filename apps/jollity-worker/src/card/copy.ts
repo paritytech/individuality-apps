@@ -32,8 +32,10 @@ export const HOW_TO_PLAY = "How to play"
 export const OPENING_SOON = "Opening soon"
 /** Heads the countdown of the last five minutes, on the pill of a host or on the card. */
 export const GAME_STARTING_IN = "Game starting in"
-/** Heads the countdown to the join on the card of a registered player. */
+/** Heads the countdown to the join on the card of a registered player, in the join window. */
 export const LEFT_TO_JOIN = "Left to join"
+/** Heads the start time on the card of a registered player, from the sign-up until the join window. */
+export const SEE_YOU_SOON = "See you soon - the next game is at"
 /** It stands where the date was once registration has shut. */
 export const REGISTRATION_CLOSED = "Registration closed"
 export const GAME_CANCELLED = "Game cancelled"

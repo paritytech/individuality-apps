@@ -4083,7 +4083,7 @@ describe("the card works", () => {
     // Then: the tap signs up for the card's game (index 7), not opens the app, and the card shows it.
     expect(host.navigate).not.toHaveBeenCalled()
     expect(host.store.get(GAME_REGISTRATION_KEY)).toMatchObject({ gameIndex: game.index, surface: "chat" })
-    expect(card()).toContain("Left to join")
+    expect(card()).toContain("See you soon - the next game is at")
     teardown?.()
   })
 
@@ -4211,7 +4211,7 @@ describe("the card works", () => {
     teardown?.()
   })
 
-  it("Register signs up from the chat for the game of the card, which says Left to join once the sign-up is on the wire", async () => {
+  it("Register signs up from the chat for the game of the card, which says See you soon once the sign-up is on the wire", async () => {
     // Given
     const game = running()
     await withChain(chainRead({ running: game }))
@@ -4241,7 +4241,7 @@ describe("the card works", () => {
       expect.anything(),
     )
     expect(host.navigate).not.toHaveBeenCalled()
-    expect(JSON.stringify(send.mock.calls.at(-1)![0])).toContain("Left to join")
+    expect(JSON.stringify(send.mock.calls.at(-1)![0])).toContain("See you soon - the next game is at")
   })
 
   it("Register signs up when the host refuses a past reminder, while preserving the refusal record", async () => {
@@ -4273,7 +4273,7 @@ describe("the card works", () => {
     // Then
     expect(engine.register).toHaveBeenCalled()
     expect(host.store.get("jollity.wg.host-reminder")).toMatchObject({ gamePlayTime: game.gamePlayTime, outcome: "starts-in-past" })
-    expect(JSON.stringify(send.mock.calls.at(-1)![0])).toContain("Left to join")
+    expect(JSON.stringify(send.mock.calls.at(-1)![0])).toContain("See you soon - the next game is at")
     expect(JSON.stringify(send.mock.calls)).not.toContain("You just missed this one")
   })
 
@@ -4304,7 +4304,7 @@ describe("the card works", () => {
     const last = JSON.stringify(send.mock.calls.at(-1)![0])
     expect(last).toContain("Couldn't sign you up")
     expect(last).toContain("I'll be there")
-    expect(last).not.toContain("Left to join")
+    expect(last).not.toContain("See you soon")
   })
 
   it("keeps the host reminder while a sign-up is on its way, though the chain still reads the player as out", async () => {
@@ -5203,7 +5203,7 @@ describe("the card works", () => {
       const { card } = await registeredCard(host)
 
       // Then
-      expect(card()).toContain("Left to join")
+      expect(card()).toContain("See you soon - the next game is at")
       expect(card()).toContain("Camera is off. Turn it on to play.")
       expect(card()).toContain("Turn on")
       expect(card()).toContain("jollity.turn-on-camera")
@@ -5222,7 +5222,7 @@ describe("the card works", () => {
       const { card } = await registeredCard(host)
 
       // Then
-      expect(card()).toContain("Left to join")
+      expect(card()).toContain("See you soon - the next game is at")
       expect(card()).not.toContain("Camera is off")
     })
 
@@ -5240,8 +5240,27 @@ describe("the card works", () => {
       const { card } = await registeredCard(host)
 
       // Then
-      expect(card()).toContain("Left to join")
+      expect(card()).toContain("See you soon - the next game is at")
       expect(card()).not.toContain("Camera is off")
+    })
+
+    it("sends the card once while its face holds no seconds", async () => {
+      vi.useFakeTimers({ now: new Date(2026, 9, 7, 12).getTime(), toFake: ["setInterval", "clearInterval", "Date"] })
+      try {
+        // Given
+        const { send, card } = await registeredCard(welcomedHost())
+        const sentAfterTheFirstDraw = send.mock.calls.length
+
+        // When
+        await vi.advanceTimersByTimeAsync(5_000)
+        await flush()
+
+        // Then
+        expect(card()).toContain("See you soon - the next game is at")
+        expect(send.mock.calls.length).toBe(sentAfterTheFirstDraw)
+      } finally {
+        vi.useRealTimers()
+      }
     })
 
     it("keeps the line it last read when a later sync cannot read storage", async () => {
@@ -5615,7 +5634,7 @@ describe("the card works", () => {
       expect(engine.register).toHaveBeenCalledTimes(1)
       const card = send.mock.calls.at(-1)![0] as DrawnNode
       expect(draws(card, NOTICE)).toBe(false)
-      expect(JSON.stringify(card)).toContain("Left to join")
+      expect(JSON.stringify(card)).toContain("See you soon - the next game is at")
     })
   })
 })
@@ -7032,7 +7051,7 @@ describe("the worker's telemetry is sent", () => {
     // Then
     expect(claimPrize).toHaveBeenCalledTimes(1)
     expect(engine.register).toHaveBeenCalledTimes(2)
-    expect(JSON.stringify(send.mock.calls.at(-1)![0])).toContain("Left to join")
+    expect(JSON.stringify(send.mock.calls.at(-1)![0])).toContain("See you soon - the next game is at")
     expect(events.filter((record) => record.tags["failure.kind"] === "signup-failed")).toEqual([])
   })
 
@@ -7568,7 +7587,7 @@ describe("the worker's telemetry is sent", () => {
   })
 
   describe("while the camera is asked", () => {
-    const BUSY_REGISTER = "Left to join"
+    const BUSY_REGISTER = "See you soon - the next game is at"
 
     async function registerCard() {
       let answer: (granted: boolean | undefined) => void = () => {}
