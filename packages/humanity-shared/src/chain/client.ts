@@ -7,7 +7,7 @@ import type { PolkadotClient, TypedApi } from "polkadot-api";
 
 import { envConfig } from "@humanity/shared/config/env.ts";
 import { withTimeout } from "@humanity/shared/utils/with-timeout.ts";
-import { getOrCreateClient } from "./connection.ts";
+import { evictClient, getOrCreateClient } from "./connection.ts";
 import { resolveNetwork, type NetworkConfig } from "./networks.ts";
 
 // The worker build folds this branch before bundling generated metadata.
@@ -22,6 +22,9 @@ export interface PeopleClient {
   readonly wsUrl: string;
 }
 
+/** The message callers match on to tell a People Chain timeout from other failures. */
+export const PEOPLE_CHAIN_TIMEOUT_MESSAGE = "People Chain did not respond in time.";
+
 /** How long a caller waits for the People client before the connect is given up on. */
 export const PEOPLE_CLIENT_TIMEOUT_MS = 30_000;
 
@@ -32,10 +35,13 @@ export const PEOPLE_CLIENT_TIMEOUT_MS = 30_000;
 export async function getPeopleClient(): Promise<PeopleClient> {
   const network = resolveNetwork(envConfig.chain.network);
   const wsUrl = envConfig.chain.peopleWsUrl ?? network.peopleChain.wsUrl;
+  const genesis = network.peopleChain.genesisHash;
   const client = await withTimeout(
-    getOrCreateClient(network.peopleChain.genesisHash, wsUrl),
+    getOrCreateClient(genesis, wsUrl),
     PEOPLE_CLIENT_TIMEOUT_MS,
-    "the People client did not connect in time",
+    PEOPLE_CHAIN_TIMEOUT_MESSAGE,
+    // A hung connect must not stay cached, or every retry waits on it too.
+    () => evictClient(genesis),
   );
   const usePaseo = typeof __WORKER_PASEO__ === "undefined" ? network.key === "paseo-next-v2" : __WORKER_PASEO__;
   const api = usePaseo
