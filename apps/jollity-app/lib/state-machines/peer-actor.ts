@@ -552,7 +552,8 @@ export type PeerActorCommand = (
   | { kind: "replace-connection"; cause: string; initiate: boolean; answererMayOffer?: true; heal?: number }
   | { kind: "set-remote-description"; lane: boolean }
   | { kind: "rollback"; cause: "glare" | "codec-guard" | "superseded" }
-  | { kind: "ignore-offer" }
+  /** `lane`: which wire the ignored glare came on (Mesh reads no "last wire") */
+  | { kind: "ignore-offer"; lane: boolean }
   | { kind: "create-channel" }
   | { kind: "send-offer"; lane: boolean }
   | { kind: "send-answer"; lane: boolean }
@@ -926,7 +927,7 @@ export function stepPeerActor(previous: PeerActorState, event: PeerActorEvent): 
       else state.stallSamples = 0
       if (event.lane !== false) endFrozenEpisode()
       if (event.polite === false) {
-        emit({ kind: "ignore-offer" })
+        emit({ kind: "ignore-offer", lane: event.lane })
       } else if (event.lane && event.remoteCarriesVideo && state.budgets.glareRebuilds === 0) {
         state.budgets.glareRebuilds = 1
         state.budgets.failCount += 1
@@ -935,7 +936,7 @@ export function stepPeerActor(previous: PeerActorState, event: PeerActorEvent): 
         if (event.lane) {
           emit({ kind: "rollback", cause: "glare" })
           applyRemote(true, true)
-        } else emit({ kind: "ignore-offer" })
+        } else emit({ kind: "ignore-offer", lane: event.lane })
       }
       break
     case "codec-guard-rtx":

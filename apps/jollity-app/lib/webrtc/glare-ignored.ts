@@ -27,12 +27,17 @@
  * end with no episode open is nothing. A page that dies loses its open
  * episodes. Pure: the Mesh passes the clock.
  */
+import type { PeerActorCommand } from "../state-machines/peer-actor"
+
+/** the causes a replace-connection command carries, so a rename in the actor breaks the build here */
+export type ReplaceCause = Extract<PeerActorCommand, { kind: "replace-connection" }>["cause"]
+
 export type GlareExit = "answer_received" | "connect_by" | "answer_timeout" | "rebuild" | "peer_left" | "mesh_closed"
 
 /** how a replace-connection's cause ends an open ignored glare: the connect-by
  *  deadline and the answer-wait yield have their own exits, every other cause
  *  is "rebuild" */
-export function glareExitOfRebuild(cause: string): GlareExit {
+export function glareExitOfRebuild(cause: ReplaceCause): GlareExit {
   return cause === "connect-by-deadline" ? "connect_by" : cause === "answer-timeout-yield" ? "answer_timeout" : "rebuild"
 }
 

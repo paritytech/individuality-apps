@@ -2240,6 +2240,7 @@ export class Mesh {
       await pc.setRemoteDescription({ type: "answer", sdp })
       this.e2e?.negotiation(peerId, conn, "answer-received")
       this.answered(peerId, conn)
+      this.glare.ended(peerId, "answer_received", monoNow())
       this.markStage(peerId, "answer")
       rtcLog(`[jollity-rtc] lane answer from ${peerId} (video-dir ${videoDir(sdp)}, rtx ${rtxIn(sdp)})`)
       return { outcome: "resolved" }
@@ -3727,7 +3728,8 @@ export class Mesh {
       case "ignore-offer": {
         const lane = this.lastWire.get(peerId) === "lane"
         conn.ignoreOffer = true
-        if (!lane) this.glare.ignored(peerId, monoNow())
+        // an episode is a wait on OUR offer: only a statement glare, while this side holds one
+        if (!command.lane && (conn.makingOffer || conn.pc.signalingState === "have-local-offer")) this.glare.ignored(peerId, monoNow())
         rtcLog(lane ? "[jollity-rtc] glare on lane: ignoring offer from" : "[jollity-rtc] glare: ignoring offer from", peerId)
         return
       }
@@ -3848,7 +3850,7 @@ export class Mesh {
     // the attempt time Mesh stamped on the fact the actor decided on
     const now = command.at ?? monoNow()
     // the wait of an ignored statement glare ends in this rebuild (telemetry only)
-    this.glare.ended(peerId, glareExitOfRebuild(cause), now)
+    this.glare.ended(peerId, glareExitOfRebuild(cause), monoNow())
     const attempt = command.attempt ?? 0
     let rejoin = false
     let stranded = false

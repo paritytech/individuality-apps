@@ -30,6 +30,19 @@ async function impolite() {
   return { ...made, glares }
 }
 
+/** the parts of Mesh the commands below reach */
+interface Inside {
+  conns: Map<string, { decisionConnectionEpoch: number; pc: FakePC }>
+  lastWire: Map<string, "statement" | "lane">
+  glare: { ignored(peerId: string, now: number): void }
+  executePeerCommand(peerId: string, command: unknown): unknown
+  applyLaneAnswer(peerId: string, conn: unknown, sdp: string, generation: number): Promise<unknown>
+}
+const inside = (mesh: unknown) => mesh as Inside
+/** the actor's ignore-offer, as the runner hands it to Mesh */
+const ignoreOffer = (mesh: unknown, lane: boolean) =>
+  inside(mesh).executePeerCommand("b", { kind: "ignore-offer", lane, connectionEpoch: inside(mesh).conns.get("b")!.decisionConnectionEpoch })
+
 describe("the ignored statement glare, by how its wait ended", () => {
   beforeEach(() => {
     vi.useFakeTimers()
@@ -120,5 +133,54 @@ describe("the ignored statement glare, by how its wait ended", () => {
     await vi.advanceTimersByTimeAsync(5000)
     mesh.close()
     expect(glares).toEqual([])
+  })
+
+  it("answer_received: the answer to a lane-sent offer ends it too, so it is never left open to a later rebuild", async () => {
+    const { mesh, glares } = await impolite()
+    inside(mesh).glare.ignored("b", performance.now())
+    await vi.advanceTimersByTimeAsync(2000)
+    const conn = inside(mesh).conns.get("b")!
+    await inside(mesh).applyLaneAnswer("b", conn, sdp("113"), 1)
+    expect(glares).toEqual([{ exit: "answer_received", ms: expect.any(Number) }])
+    expect(glares[0]!.ms).toBeGreaterThanOrEqual(2000) // the test stamps the start with performance.now, Mesh with monoNow
+    expect(glares[0]!.ms).toBeLessThan(2100)
+    mesh.close()
+    expect(glares).toHaveLength(1)
+  })
+
+  it("an ignore while this side holds no offer of its own (have-remote-offer, mid-answer) opens no episode", async () => {
+    const { mesh, glares } = await impolite()
+    inside(mesh).conns.get("b")!.pc.signalingState = "have-remote-offer"
+    ignoreOffer(mesh, false)
+    await vi.advanceTimersByTimeAsync(3000)
+    mesh.close()
+    expect(glares).toEqual([])
+  })
+
+  it("an ignore while this side holds its offer (have-local-offer) opens one", async () => {
+    const { mesh, glares } = await impolite()
+    expect(inside(mesh).conns.get("b")!.pc.signalingState).toBe("have-local-offer")
+    ignoreOffer(mesh, false)
+    await vi.advanceTimersByTimeAsync(3000)
+    mesh.close()
+    expect(glares).toEqual([{ exit: "mesh_closed", ms: 3000 }])
+  })
+
+  it("the wire is the command's, not whichever wire spoke last: a statement glare counts after a lane description, a lane glare never does", async () => {
+    const { mesh, glares } = await impolite()
+    inside(mesh).lastWire.set("b", "lane") // the lane spoke last
+    ignoreOffer(mesh, false) // but the glare the actor ignored was a statement one
+    await vi.advanceTimersByTimeAsync(1000)
+    mesh.close()
+    expect(glares).toEqual([{ exit: "mesh_closed", ms: 1000 }])
+
+    glares.length = 0
+    const second = await impolite()
+    second.glares.length = 0
+    inside(second.mesh).lastWire.set("b", "statement") // the statement wire spoke last
+    ignoreOffer(second.mesh, true) // but the glare was a lane one
+    await vi.advanceTimersByTimeAsync(1000)
+    second.mesh.close()
+    expect(second.glares).toEqual([])
   })
 })
