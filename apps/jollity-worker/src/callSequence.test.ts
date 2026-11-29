@@ -4018,7 +4018,7 @@ describe("the card works", () => {
     teardown?.()
   })
 
-  it("Register signs up from the chat for the game of the card, which says See you soon once the sign-up is on the wire", async () => {
+  it("Register signs up from the chat for the game of the card, which says Left to join once the sign-up is on the wire", async () => {
     // Given
     const game = running()
     await withChain(chainRead({ running: game }))
