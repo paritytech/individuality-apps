@@ -38,6 +38,7 @@ import { pairAttrs } from "./rtc-pair"
 import { spsTapAttrs } from "./rtc-sps"
 import { recordSignalRtt, recordStoreCalibration, recordStoreClockEvent, recordSubmitEvent, submitFailureAttrs, recordStoreInterrupted, recordStoreResubscribe } from "./rtc-signal"
 import { recordStall, recoveredVia, stallStartAttrs } from "./rtc-stall"
+import { recordGlareIgnored } from "./rtc-glare"
 import { healAttrs, recordHeal } from "./rtc-heal"
 import { recordGather } from "./rtc-gather"
 import { watchNetwork, type NetChange } from "./net-changes"
@@ -458,6 +459,9 @@ export function recordMeshEvent(peerId: string, event: RtcEvent): void {
     }
     case "heal_cohort":
       reportHealCohort(event)
+      return
+    case "glare_ignored":
+      recordGlareIgnored(event, link)
       return
     case "link_failed":
       // the event's own `kind` is the mesh's discriminator: linkFailedAttributes reads failKind

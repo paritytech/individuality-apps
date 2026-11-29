@@ -202,6 +202,9 @@ const LANE_WORDS = [
   "rtc.heal_ms", "rtc.heal", "rtc.heal_trigger", "rtc.heal_action", "rtc.heal_detail", "rtc.heal_attempt", "rtc.healed", "rtc.heal_end",
   "disconnected", "never_connected", "media_stall", "rejoin_offer", "ice_restart", "rebuild", "answer",
   "next_attempt", "peer_left", "mesh_closed", "media_flowing", "network_change", "answer_timeout",
+  // an ignored statement glare and how its wait ended (archive#1798's class)
+  "rtc.statement_glare_ignored", "rtc.statement_glare_ignored_ms", "rtc.glare_exit",
+  "answer_received", "connect_by", "answer_timeout", "rebuild", "peer_left", "mesh_closed",
   // one terminal row for all attempts in a heal episode (Q14/Q15)
   "rtc.heal_episode", "rtc.heal_ladder", "rtc.heal_steps", "rtc.heal_steps_dropped", "rtc.heal_episode_healed", "rtc.heal_episode_result", "rtc.heal_episode_ms",
   "disconnected", "failed", "never_connected", "media_stall", "rejoin_offer", "peer_no_video", "negotiation_error", "network_change", "answer_timeout", "glare_rebuild",

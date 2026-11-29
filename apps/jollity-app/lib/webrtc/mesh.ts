@@ -63,6 +63,7 @@ import { describeError } from "../host/error-detail"
 import { pageHidden } from "../telemetry/util"
 import { keyFramesEncoded, readStats, resolvedRelay, type RtcSample } from "./rtc-stats"
 import { sdpVideoFeatures, type SdpVideo } from "./sdp-video"
+import { GlareTracker } from "./glare-ignored"
 import { HealTracker, type HealTrigger } from "./heal"
 import { HealCohortTracker, linkFailKind, type HealCohortPath, type LinkFailure } from "./heal-cohort"
 import { AwayPeriods, offererOfLocal, offererOfReceived, type AwayOfferer, type AwayReturn } from "./away-period"
@@ -867,6 +868,8 @@ export class Mesh {
   /** the funnel stages each peer has reached. Kept per mesh, not per conn, so a
    *  rebuilt peer does not stamp them again: the funnel is the FIRST time. */
   private reached = new Map<string, Set<FunnelStage>>()
+  /** the statement offers this side ignored as glare, and how each wait ended (glare-ignored.ts; telemetry only) */
+  private glare = new GlareTracker((peerId, event) => this.emit(peerId, { kind: "glare_ignored", ...event }))
   /** the self-heal attempts, per peer, across rebuilds (heal.ts) */
   private heal = new HealTracker(
     (peerId, event) => this.emit(peerId, { kind: "heal", ...event }),
@@ -3360,6 +3363,7 @@ export class Mesh {
     this.opts.onLinkChange?.(peerId)
     this.notifyActiveVideoSendersChanged()
     this.heal.leave(peerId, monoNow())
+    this.glare.ended(peerId, "peer_left", monoNow())
     this.healCohort.left(peerId)
   }
 
@@ -3721,6 +3725,7 @@ export class Mesh {
       case "ignore-offer": {
         const lane = this.lastWire.get(peerId) === "lane"
         conn.ignoreOffer = true
+        if (!lane) this.glare.ignored(peerId, monoNow())
         rtcLog(lane ? "[jollity-rtc] glare on lane: ignoring offer from" : "[jollity-rtc] glare: ignoring offer from", peerId)
         return
       }
@@ -3840,6 +3845,8 @@ export class Mesh {
     const old: Conn | undefined = current
     // the attempt time Mesh stamped on the fact the actor decided on
     const now = command.at ?? monoNow()
+    // the wait of an ignored statement glare ends in this rebuild (telemetry only)
+    this.glare.ended(peerId, cause === "connect-by-deadline" ? "connect_by" : cause === "answer-timeout-yield" ? "answer_timeout" : "rebuild", now)
     const attempt = command.attempt ?? 0
     let rejoin = false
     let stranded = false
@@ -4026,6 +4033,7 @@ export class Mesh {
     }
     if (this.conns.get(from) !== conn) return { outcome: "stale" }
     this.answered(from, conn)
+    this.glare.ended(from, "answer_received", monoNow())
     this.markStage(from, "answer")
     rtcLog(`[jollity-rtc] remote answer video-dir ${from}: ${videoDir(desc.sdp)}`)
     await this.flushPendingCands(from, conn)
@@ -4160,6 +4168,7 @@ export class Mesh {
       this.actorSummary.write(inFlight)
     } catch { /* telemetry cannot abort teardown */ }
     this.heal.closeAll(monoNow(), (peerId) => this.conns.get(peerId)?.pc.connectionState === "connected")
+    this.glare.closeAll(monoNow())
     this.awayPeriods.closeAll(monoNow())
     this.awayReturns.clear()
     this.healCohort.close()

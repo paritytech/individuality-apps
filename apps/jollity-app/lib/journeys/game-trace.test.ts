@@ -1619,6 +1619,16 @@ describe("restart and rebuild detail (#261)", () => {
     ])
   })
 
+  it("sends an ignored statement glare as a counter of 1 and a time, by exit, with the pair and the round", () => {
+    join()
+    trace.recordMeshEvent("amy", { kind: "glare_ignored", exit: "connect_by", ms: 30_500 })
+    const link = { "rtc.pair": "g5:r1:6fc008fbdd24", "rtc.peer": "0", round: "1" }
+    expect(recorded.metrics.filter((point) => point.name.startsWith("rtc.statement_glare_ignored"))).toEqual([
+      { type: "count", name: "rtc.statement_glare_ignored", value: 1, attrs: { "rtc.glare_exit": "connect_by", ...link } },
+      { type: "distribution", name: "rtc.statement_glare_ignored_ms", value: 30_500, unit: "millisecond", attrs: { "rtc.glare_exit": "connect_by", ...link } },
+    ])
+  })
+
   it("carries unseen detail with string attempt attributes on both attempt outputs", () => {
     join()
     trace.recordMeshEvent("amy", { ...healed, trigger: "negotiation_error", action: "rebuild", detail: "unseen" })
