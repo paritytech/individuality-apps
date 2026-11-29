@@ -31,6 +31,7 @@
  *
  * Pure of storage and time: the key-value store is injected.
  */
+import { withTimeout } from "../with-timeout"
 
 /** the part of a log entry the ring needs; the rest rides along untouched */
 export interface ChunkEntry {
@@ -49,6 +50,8 @@ export interface ChunkKV {
 }
 
 const CHUNK_BYTES = 8 * 1024
+/** how long a clear waits to learn whether the index is garbled */
+const GARBLED_READ_MS = 5_000
 export const RING_SLOTS = 32
 export const KEY_PREFIX = "jollity.debug-log"
 
@@ -202,7 +205,8 @@ export function createChunkStore<E extends ChunkEntry>(
   async function load(): Promise<boolean> {
     const loaded = await readIndex()
     if (!loaded) return false
-    index = loaded
+    // an index set while this read was in flight (a clear's repair) is newer
+    if (!index) index = loaded
     return true
   }
 
@@ -257,14 +261,17 @@ export function createChunkStore<E extends ChunkEntry>(
       }
       return { entries, complete }
     },
-    clear() {
+    async clear() {
+      // the garbled-index check is a host read: it runs OFF the write chain and
+      // is bounded, so a hung read can never hold back an append or a read
+      const garbled = index ? false : await withTimeout(indexIsGarbled(), GARBLED_READ_MS).catch(() => null)
       return onChain(async () => {
         // a store that was never loaded writes nothing (see the module header),
         // except for an index that was read and is garbled: nothing else can
         // ever repair it, so the user's clear starts a fresh empty one
         const current = index
         if (!current) {
-          if (!(await indexIsGarbled())) return
+          if (!garbled) return
           const fresh: Index = { next: 0, oldest: 0 }
           await kv.write(indexKey(prefix), JSON.stringify(fresh))
           index = fresh

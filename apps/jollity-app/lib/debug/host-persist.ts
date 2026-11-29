@@ -67,8 +67,9 @@ export function createHostPersist<E extends ChunkEntry & { sessionId: string }>(
   let active = false
   /** flushes, releases and clears run one at a time. A release that times out
    *  frees the lane while its scan keeps reading, so later flushes run beside
-   *  that scan; its late answer is refused by the release's `timedOut` flag in
-   *  the commit guard, not by the lane. */
+   *  that scan; the release's `timedOut` flag in the commit guard refuses the
+   *  late answer, but an index write already queued on the store's chain may
+   *  still land (clamped, so it can never rewind the index). */
   let serial: Promise<void> = Promise.resolve()
   /** bumped by every clear: a release that scanned before it must not advance
    *  the pointer */
