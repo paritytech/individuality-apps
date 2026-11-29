@@ -674,6 +674,7 @@ export function observeMesh(observation: MeshObservation): void {
       trace.firstLinkAt ??= Date.now()
       trace.reconnects.get(id)?.end({ "rtc.outcome": "reconnected", "rtc.path": path })
       trace.reconnects.delete(id)
+      if (!trace.aways.has(id)) trace.awayReasons.delete(id)
       if (trace.peerFirst && !trace.peerFirst.ended) trace.peerFirst.end({ "rtc.peer": String(rtcPeerIndex(id)) })
     } else if (state === "failed" && trace.peers.has(id)) {
       const path = rtcPath(report?.pair)
@@ -718,6 +719,7 @@ function endReconnect(id: string, outcome: "retired" | "unrecovered"): void {
     "rtc.turn_servers": trace.turnServers,
   })
   trace.reconnects.delete(id)
+  if (!trace.aways.has(id)) trace.awayReasons.delete(id)
 }
 
 /** the mesh closed (its room did): every reconnect still open is unrecovered */
@@ -1044,7 +1046,9 @@ export function peerAway(peerId: string, reason: "said" | "timeout"): void {
 export function peerBack(peerId: string): void {
   trace.aways.get(peerId)?.end()
   trace.aways.delete(peerId)
-  trace.awayReasons.delete(peerId)
+  // an open reconnect span still needs the reason: the mesh clears the away
+  // state as it drops the peer, before the span ends retired
+  if (!trace.reconnects.has(peerId)) trace.awayReasons.delete(peerId)
 }
 
 /** every away period ends: a room closed, or the game did */

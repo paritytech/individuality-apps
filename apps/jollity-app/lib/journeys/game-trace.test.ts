@@ -708,6 +708,7 @@ describe("journey.game", () => {
     observe({ a: "connected", b: "connected" }, ["a", "b"])
     observe({ a: "disconnected", b: "connected" }, ["a", "b"])
     trace.peerAway("a", "said")
+    trace.peerBack("a") // the mesh clears the away state as it drops the peer, before the next tick
     observe({ b: "connected" }, ["b"]) // the round boundary retired the link to a
     const reconnect = journeysNamed("game")[0].steps.find((step) => step.name === "rtc.reconnect")
     expect(reconnect).toMatchObject({
