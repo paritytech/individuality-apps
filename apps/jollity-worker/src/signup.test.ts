@@ -1237,7 +1237,7 @@ describe("a sign-up that fails after the broadcast reads the chain before it is 
       expect.objectContaining({ name: "signup-failed: window-closed", contexts: { failure: expect.objectContaining({ error: expect.stringContaining(code) }) } }),
     ])
 
-  it.each(["NoRegistration", "GameOngoing", "NoGame"])(
+  it.each(["NoRegistration", "GameOngoing", "NoGame", "InvalidState", "InvalidGameState", "RegistrationClosed"])(
     "leaves %s after the broadcast whose re-read fails to the poll, never closed: no window-closed event, the record stays sent (closed-unverified, #95)",
     async (code) => {
       const { signup, engine, host } = await run(refusedAfterBroadcast(code), null)
@@ -1275,7 +1275,7 @@ describe("a sign-up that fails after the broadcast reads the chain before it is 
     expect(host.store.get(GAME_REGISTRATION_KEY)).toMatchObject({ phase: "sent", gameIndex: 7 })
   })
 
-  it.each(["NoRegistration", "GameOngoing", "NoGame"])(
+  it.each(["NoRegistration", "GameOngoing", "NoGame", "InvalidState", "InvalidGameState", "RegistrationClosed"])(
     "files %s after the broadcast as window-closed when the re-read answers not-in (#95)",
     async (code) => {
       const { signup, engine } = await run(refusedAfterBroadcast(code), facts(["AlreadyPlaying"]), "not-in")
@@ -1287,7 +1287,7 @@ describe("a sign-up that fails after the broadcast reads the chain before it is 
     },
   )
 
-  it.each(["NoRegistration", "GameOngoing", "NoGame"])(
+  it.each(["NoRegistration", "GameOngoing", "NoGame", "InvalidState", "InvalidGameState", "RegistrationClosed"])(
     "ends %s after the broadcast as sent without linking the name when the re-read finds the player registered (#95 review: closed refused this tap's own transaction)",
     async (code) => {
       const { signup, linkName } = await run(refusedAfterBroadcast(code), facts(["AlreadyPlaying", "AlreadyRegistered"]))
@@ -1301,7 +1301,7 @@ describe("a sign-up that fails after the broadcast reads the chain before it is 
     },
   )
 
-  it.each(["NoRegistration", "GameOngoing", "NoGame"])(
+  it.each(["NoRegistration", "GameOngoing", "NoGame", "InvalidState", "InvalidGameState", "RegistrationClosed"])(
     "files %s before the broadcast as window-closed without reading the chain again (#95)",
     async (code) => {
       const { signup, engine } = await run(async () => ({ ok: false, error: code, code }), null)

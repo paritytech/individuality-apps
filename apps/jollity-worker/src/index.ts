@@ -1148,7 +1148,7 @@ export async function tick(host: WorkerHost, autoClaim?: AutoClaim): Promise<voi
     await oneAtATime(async () => {
       const current = latest!
       const { view, sentPastItsLifetime } = await signUpView(host, current, joiningGame !== null && current.running?.index === joiningGame)
-      const hostReminds = await keepReminder(host, view, false, latestObservation)
+      const hostReminds = await keepReminder(host, view, false, latestObservation, current)
       hostRemindedGame = hostReminds ? (view.running?.gamePlayTime ?? null) : null
       await bookReminders(host, view, hostReminds, false, sentPastItsLifetime)
     })
@@ -2376,7 +2376,7 @@ export function keepHostReminder(host: WorkerHost, read: ChainRead, retryNow = f
 
 type ObservedHostReminder = HostReminder & { outSeenObservation?: number }
 
-async function keepReminder(host: WorkerHost, read: ChainRead, retryNow = false, observation?: number): Promise<boolean> {
+async function keepReminder(host: WorkerHost, read: ChainRead, retryNow = false, observation?: number, beforeJoining: ChainRead = read): Promise<boolean> {
   const stored = await readJSON<ObservedHostReminder>(host, HOST_REMINDER_KEY)
   // Without the record the worker would ask the host again on every poll.
   if (stored === undefined) return false
@@ -2439,7 +2439,7 @@ async function keepReminder(host: WorkerHost, read: ChainRead, retryNow = false,
       if (error instanceof CallDeadlineError) {
         void asked.then(
           (late) => {
-            if (late === "held") void oneAtATime(() => recordLateHold(host, read, due.gamePlayTime, startsAt))
+            if (late === "held") void oneAtATime(() => recordLateHold(host, beforeJoining, due.gamePlayTime, startsAt))
           },
           () => {},
         )
@@ -2491,7 +2491,7 @@ function possiblyHeld(record: HostReminder | null | undefined): boolean {
  * reminder after all: the sign-up the player asked for goes out now, unless
  * sign-ups for that game have closed on the chain clock or one is on its way.
  */
-async function recordLateHold(host: WorkerHost, read: ChainRead, gamePlayTime: number, startsAt: number) {
+async function recordLateHold(host: WorkerHost, beforeJoining: ChainRead, gamePlayTime: number, startsAt: number) {
   const record = await readJSON<HostReminder>(host, HOST_REMINDER_KEY)
   // A `failed`/`dropped` record of this ask is the one the late answer answers;
   // an `asking` claim of another ask (the app's, a later one) is a newer word
@@ -2500,8 +2500,11 @@ async function recordLateHold(host: WorkerHost, read: ChainRead, gamePlayTime: n
   await writeJSON(host, HOST_REMINDER_KEY, { gamePlayTime, startsAt: record.startsAt ?? startsAt, outcome: "held", at: Date.now() } satisfies HostReminder)
   chatCount("chat.reminder.ask", { outcome: "held-late", retry: "false" }, { key: "held-late" })
   void workerLog.append(host, "info", `Game reminder for game at ${gamePlayTime} answered held after its deadline.`)
-  // The poll's latest read when there is one, else the read the ask went out on.
-  const base = latest ?? read
+  // Whichever read names this game: the poll's latest, else the ask's read from
+  // before asJoining forced its player registered (#198).
+  const names = (candidate: ChainRead | null) => candidate !== null && isUpcoming(candidate.running) && candidate.running.gamePlayTime === gamePlayTime
+  const base = [latest, beforeJoining].find(names)
+  if (!base) return
   const running = base.running
   // An unread registration (null) is not evidence the player is out, so it
   // must not start a sign-up the player never asked for.
@@ -2618,11 +2621,13 @@ async function reminderGate(
     return notice
   }
   const needsNotifications = (reason: string) => blocked(reason, cardCopy.NOTIFICATIONS_REQUIRED, "notifications")
+  let before = read
   let joining = read && asJoining(read)
   let due = joining && registeredStart(joining)
   if (!joining || !due) {
     const fresh = await refreshRead()
     if (fresh) {
+      before = fresh
       joining = asJoining(fresh)
       due = registeredStart(joining)
     }
@@ -2630,11 +2635,11 @@ async function reminderGate(
   if (!joining) return blocked("chain-unread", cardCopy.SIGN_UP_FAILED)
   if (!due) return blocked("no-game-to-join", cardCopy.SIGN_UP_FAILED)
   await answerUnderWay(host, due.gamePlayTime)
-  if (await keepReminder(host, joining, true)) return null
+  if (await keepReminder(host, joining, true, undefined, before!)) return null
   let record = await readJSON<HostReminder>(host, HOST_REMINDER_KEY)
   if (record?.gamePlayTime === due.gamePlayTime && (record.outcome === "failed" || record.outcome === "denied" || record.outcome === "dropped")) {
     retried = true
-    if (await keepReminder(host, joining, true)) return null
+    if (await keepReminder(host, joining, true, undefined, before!)) return null
     record = await readJSON<HostReminder>(host, HOST_REMINDER_KEY)
   }
   const otherGame = record && record.gamePlayTime !== due.gamePlayTime
@@ -2645,7 +2650,7 @@ async function reminderGate(
     if (notificationPermissionState !== "granted") return blocked(`permission-${notificationPermissionState}`, cardCopy.SIGN_UP_FAILED)
   }
   if (otherGame || !record || record.outcome === "asking") {
-    if (await keepReminder(host, joining, true)) return null
+    if (await keepReminder(host, joining, true, undefined, before!)) return null
     record = await readJSON<HostReminder>(host, HOST_REMINDER_KEY)
     if (!record || record.outcome === "asking" || record.gamePlayTime !== due.gamePlayTime) return blocked("reminder-unanswered", cardCopy.SIGN_UP_FAILED)
   }

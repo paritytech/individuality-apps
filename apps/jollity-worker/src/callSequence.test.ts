@@ -4590,6 +4590,44 @@ describe("the card works", () => {
     }
   }, 20_000)
 
+  it("sends the sign-up a late held dropped even when the poll has no read of the game, using the read from before the sign-up marked it joining (#198)", async () => {
+    // Given: the first poll read fails (latest is null), so the tap's gate takes a
+    // fresh read, and only the first two reads (the tap's, the retry's) answer
+    const game = running({ registered: false })
+    const chain = await withChain()
+    vi.mocked(chain.readGame).mockResolvedValueOnce(null as never).mockResolvedValueOnce(chainRead({ running: game })).mockResolvedValueOnce(chainRead({ running: game })).mockResolvedValueOnce(chainRead({ running: game }))
+    const engine = await signupEngineWith(async () => ({ ok: true }))
+    const host = welcomedHost({ accounts: signingAccounts(), entropy: vi.fn().mockResolvedValue(new Uint8Array(32).fill(3)) })
+    vi.mocked(host.game.remindNextGame).mockImplementation(
+      () => new Promise((resolve) => setTimeout(() => resolve("held"), 80_000)),
+    )
+    vi.mocked(host.game.cancelNextGame).mockResolvedValue("dropped")
+    const handler = await renderHandler(host)
+    let press: ActionListener | undefined
+    handler({ messageId: "m198", messageType: "jollity.gamecard", payload: encPayload({ gamePlayTime: game.gamePlayTime }) }, vi.fn(), (listener) => {
+      press = listener
+      return () => {}
+    })
+    await flush()
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] })
+
+    try {
+      // When: the tap's ask times out and the host answers held after the deadline
+      press!("jollity.register", undefined)
+      await vi.advanceTimersByTimeAsync(50_000)
+      expect(engine.register).not.toHaveBeenCalled()
+      await vi.advanceTimersByTimeAsync(40_000)
+      for (let step = 0; step < 8; step++) await vi.advanceTimersByTimeAsync(1_000)
+      await vi.advanceTimersByTimeAsync(200_000)
+
+      // Then: the re-run still happens
+      expect(workerLogTexts(host).some((t) => t.includes("held after its deadline"))).toBe(true)
+      expect(engine.register).toHaveBeenCalledTimes(1)
+    } finally {
+      vi.useRealTimers()
+    }
+  }, 20_000)
+
   it("sends no sign-up after a late held once registration has closed on the chain clock (#74)", async () => {
     // Given: the same slow Allow, on a game whose registration ends before the late answer
     const now = nowSeconds()
