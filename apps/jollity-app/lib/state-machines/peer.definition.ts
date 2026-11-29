@@ -4,7 +4,7 @@
 import fc from "fast-check"
 import { createPeerActorState, stepPeerActor, type PeerActorCommand, type PeerActorEvent, type PeerActorState, type PeerLink } from "./peer-actor"
 import { clockOf, snapshotOf, tickOf as tickFrom, timesOf, withTimes, type SupervisorTickFacts } from "./peer-actor.test-helper"
-import { nextAttemptWaitMs, SUPERVISOR_TIMING } from "../webrtc/supervisor-timing"
+import { nextAttemptWaitMs } from "../webrtc/supervisor-timing"
 import { createModelPeerState, stepModelPeer, type ModelPeerEvent, type ModelPeerState } from "./peer.model"
 import { defineTransitionTable, type MachineDefinition, type NamedInvariant, type NamedSequence } from "./framework"
 
@@ -171,6 +171,7 @@ export type PeerEventKey =
   | "tick-restart-rebuild-early"
   | "tick-down-again-backoff"
   | "tick-after-early-rebuild"
+  | "tick-network-restart-backoff"
   | "tick-backoff-cap"
   | "tick-said"
   | "tick-away"
@@ -258,6 +259,7 @@ export interface PeerObservation {
     rejoinAnswer: boolean
     lastSignalAt: number | null
     lastAttemptAt: number | null
+    restartAt: number | null
     upAt: number | null
     connectingSince: number | null
     disconnectedAt: number | null
@@ -312,6 +314,7 @@ function observeActor(result: ReturnType<typeof stepPeerActor>): PeerObservation
       rejoinAnswer: state.rejoinAnswer,
       lastSignalAt: state.lastSignalAt,
       lastAttemptAt: state.lastAttemptAt,
+      restartAt: state.restartAt,
       upAt: state.upAt,
       connectingSince: state.connectingSince,
       disconnectedAt: state.disconnectedAt,
@@ -354,6 +357,7 @@ function observeModel(result: ReturnType<typeof stepModelPeer>): PeerObservation
       rejoinAnswer: state.rejoinAnswer,
       lastSignalAt: state.lastSignalAt,
       lastAttemptAt: state.lastAttemptAt,
+      restartAt: state.restartAt,
       upAt: state.upAt,
       connectingSince: state.connectingSince,
       disconnectedAt: state.disconnectedAt,
@@ -410,6 +414,7 @@ function modelFrom(real: PeerActorState): ModelPeerState {
     rejoinAnswer: real.rejoinAnswer,
     lastSignalAt: real.lastSignalAt,
     lastAttemptAt: real.lastAttemptAt,
+    restartAt: real.restartAt,
     upAt: real.upAt,
     connectingSince: real.connectingSince,
     disconnectedAt: real.disconnectedAt,
@@ -679,11 +684,12 @@ const baseWitnesses: readonly NamedSequence<PeerTestEvent, PeerActorState, Model
   sequence("#1951 a rolled-back local offer of ours is forgotten: the next local description starts the clock", [current("rollback-clears-local-description", { type: "local-offer-superseded", haveLocalOffer: true })], { ...describedAt(97_000), laneOpen: true }),
   sequence("#1951 a new round gives the peer its early rebuild back", [current("round-change-gather", { type: "round-changed", roundGeneration: 1 })], { ...describedAt(95_000), budgets: { gatherStallRebuilds: 1 } as PeerActorState["budgets"] }),
   // #48: the one ICE restart of a link still down is followed by a rebuild at the next sweep (3 s less a 500 ms margin)
-  sequence("#48 a restart that did not connect is rebuilt at a sweep 2998 ms later", [tick("tick-restart-rebuild-jitter", { disconnectedAt: 90_000 })], { lastAttemptAt: 97_002, budgets: { failCount: 1 } as PeerActorState["budgets"] }),
-  sequence("#48 a restart that did not connect is rebuilt at exactly 2500 ms", [tick("tick-restart-rebuild-exact", { disconnectedAt: 90_000 })], { lastAttemptAt: 97_500, budgets: { failCount: 1 } as PeerActorState["budgets"] }),
-  sequence("#48 a restart waits until 2500 ms before its rebuild", [tick("tick-restart-rebuild-early", { disconnectedAt: 90_000 })], { lastAttemptAt: 97_501, budgets: { failCount: 1 } as PeerActorState["budgets"] }),
-  sequence("#48 a link that went down again after the last attempt keeps the full backoff", [tick("tick-down-again-backoff", { disconnectedAt: 98_000, downAt: 98_000 })], { lastAttemptAt: 97_002, budgets: { failCount: 1 } as PeerActorState["budgets"] }),
-  sequence("#48 after the early rebuild the next attempt waits 12 s", [tick("tick-after-early-rebuild", { browserConnectionState: "failed", disconnectedAt: 0 })], { lastAttemptAt: 97_002, budgets: { failCount: 2 } as PeerActorState["budgets"] }),
+  sequence("#48 a restart that did not connect is rebuilt at a sweep 2998 ms later", [tick("tick-restart-rebuild-jitter", { disconnectedAt: 90_000 })], { restartAt: 97_002, lastAttemptAt: 97_002, budgets: { failCount: 1 } as PeerActorState["budgets"] }),
+  sequence("#48 a restart that did not connect is rebuilt at exactly 2500 ms", [tick("tick-restart-rebuild-exact", { disconnectedAt: 90_000 })], { restartAt: 97_500, lastAttemptAt: 97_500, budgets: { failCount: 1 } as PeerActorState["budgets"] }),
+  sequence("#48 a restart waits until 2500 ms before its rebuild", [tick("tick-restart-rebuild-early", { disconnectedAt: 90_000 })], { restartAt: 97_501, lastAttemptAt: 97_501, budgets: { failCount: 1 } as PeerActorState["budgets"] }),
+  sequence("#48 a link that went down again after the last attempt keeps the full backoff", [tick("tick-down-again-backoff", { disconnectedAt: 98_000, downAt: 98_000 })], { restartAt: 97_002, lastAttemptAt: 97_002, budgets: { failCount: 1 } as PeerActorState["budgets"] }),
+  sequence("#48 a network change's restart after the supervisor's keeps the full backoff", [tick("tick-network-restart-backoff", { disconnectedAt: 90_000 })], { restartAt: 94_000, lastAttemptAt: 97_002, budgets: { failCount: 1 } as PeerActorState["budgets"] }),
+  sequence("#48 after the early rebuild the next attempt waits 12 s", [tick("tick-after-early-rebuild", { browserConnectionState: "failed", disconnectedAt: 0 })], { restartAt: 97_002, lastAttemptAt: 97_002, budgets: { failCount: 2 } as PeerActorState["budgets"] }),
   sequence("a due link past its backoff is attempted", [tick("tick-backoff-over", { browserConnectionState: "failed", disconnectedAt: 0 })], { lastAttemptAt: 94_000, budgets: { failCount: 1 } as PeerActorState["budgets"] }),
   sequence("the backoff stops doubling at twenty seconds", [tick("tick-backoff-cap", { browserConnectionState: "failed" })], { lastAttemptAt: 80_000, budgets: { failCount: 5 } as PeerActorState["budgets"] }),
   sequence("a peer who said it left is not healed", [tick("tick-said", { browserConnectionState: "failed", away: "said" })]),
@@ -1073,6 +1079,8 @@ export const peerMutationProbes = [
     stepPeerActor(withTimes({ ...state, lastAttemptAt: (state.lastAttemptAt ?? 0) + 1 }), event)),
   executableMutation("shorten the backoff of a link that went down again", "tick-down-again-backoff", (state, event) =>
     stepPeerActor(withTimes({ ...state, disconnectedAt: 90_000 }), event)),
+  executableMutation("cut a network change's restart to the early rebuild", "tick-network-restart-backoff", (state, event) =>
+    stepPeerActor(withTimes({ ...state, restartAt: state.lastAttemptAt }), event)),
   executableMutation("double the backoff past twenty seconds", "tick-backoff-cap", (state, event) =>
     stepPeerActor(withTimes({ ...state, lastAttemptAt: (state.lastAttemptAt ?? 0) + 1 }), event)),
   executableMutation("heal a peer who said it left", "tick-said", (state, event) =>
@@ -1272,6 +1280,7 @@ const NO_OP_EVENT_KEYS = new Set<PeerEventKey>([
   "tick-restart-rebuild-early",
   "tick-down-again-backoff",
   "tick-after-early-rebuild",
+  "tick-network-restart-backoff",
   "tick-gather-stall-early",
   "tick-gather-srflx",
   "tick-gather-no-turn",
@@ -1446,7 +1455,7 @@ const invariants: readonly NamedInvariant<PeerActorState, ModelPeerState, PeerTe
       // the sweep as the actor took it: a generated one is moved past the backoff
       const tick = factFor(event, previousReal.scope.roomEpoch, previousReal.connectionEpoch, previousReal.lastAttemptAt).event
       if (tick.type !== "clock" || previousReal.lastAttemptAt === null) return
-      const restartedStillDown = previousReal.disconnectedAt !== null && previousReal.lastAttemptAt >= previousReal.disconnectedAt + SUPERVISOR_TIMING.disconnectGraceMs
+      const restartedStillDown = previousReal.disconnectedAt !== null && previousReal.disconnectedAt <= previousReal.lastAttemptAt && previousReal.lastAttemptAt === previousReal.restartAt
       const backoff = nextAttemptWaitMs(previousReal.budgets.failCount, restartedStillDown)
       const ungated = (command: string) => command.startsWith("mark-away") || command.startsWith("replace-connection:stranded-yield-unanswered") || command.startsWith("create-channel")
       const acted = realObservation.commands.some((command) => !ungated(command))

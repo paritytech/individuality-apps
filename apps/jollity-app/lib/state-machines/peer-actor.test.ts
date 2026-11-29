@@ -1207,6 +1207,16 @@ describe("#48: a failed ICE restart is followed by a rebuild at the next sweep, 
     expect(kinds(next)).toEqual([])
   })
 
+  it("keeps the backoff of a network change's ICE restart that lands after the supervisor's own (review of #172)", () => {
+    const afterSupervisor = restarted() // supervisor restart at 100 000, failCount 1
+    const network = stepPeerActor(afterSupervisor, event({ type: "network-changed", now: 101_500 }))
+    expect(network.commands.map((command) => command.kind)).toEqual(["restart-ice"])
+    // 2998 ms after the network change's restart: still inside its 6 s backoff
+    const acts = (now: number) => kinds(sweep(network.state, clockAt(down(now)))).filter((kind) => kind !== "mark-away")
+    expect(acts(104_498)).toEqual([])
+    expect(acts(107_500)).toEqual(["replace-connection:soft-disconnect"])
+  })
+
   it("still waits backoffMs(2) = 12 s after the rebuild, and backoffMs(1) after a first attempt that was no restart", () => {
     const rebuilt = sweep(restarted(), clockAt(down(102_998)))
     expect(kinds(rebuilt)).toEqual(["replace-connection:soft-disconnect"])

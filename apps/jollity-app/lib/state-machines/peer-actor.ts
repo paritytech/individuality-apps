@@ -115,6 +115,11 @@ export interface PeerActorState {
   /** When recovery was last attempted on this peer, by Mesh's clock (null:
    *  never). With failCount it is the supervisor's backoff. */
   lastAttemptAt: number | null
+  /** #48: the lastAttemptAt of the supervisor's own ICE restart (recover with
+   *  restart). A later attempt, a network change's restart for one, stamps a
+   *  different lastAttemptAt: the early rebuild applies only while the two are
+   *  the same instant. */
+  restartAt: number | null
   /** The recovery times the supervisor decides from, each
    *  stamped from the fact that moves it, by Mesh's clock (null: never).
    *  This connection's: */
@@ -180,7 +185,7 @@ void everyBudgetScoped
 /** The peer's own state besides its budgets, kept across its connections
  *  (rebuildPeer carries presence over) and forgotten with them when it
  *  leaves (removePeer). */
-const PEER_LIFETIME_FIELDS = ["lastAttemptAt", "away", "lastSignalAt", "downAt", "everConnected", "firstHeardAt"] as const satisfies readonly (keyof PeerActorState)[]
+const PEER_LIFETIME_FIELDS = ["lastAttemptAt", "restartAt", "away", "lastSignalAt", "downAt", "everConnected", "firstHeardAt"] as const satisfies readonly (keyof PeerActorState)[]
 
 /** The times that belong to one connection: a replace starts them over. */
 export const CONNECTION_TIMES = ["upAt", "connectingSince", "disconnectedAt", "lastRecvDescAt", "offerSentAt", "yieldedAt", "localDescribedAt", "remoteDescribedAt"] as const satisfies readonly (keyof PeerActorState)[]
@@ -298,17 +303,16 @@ export type SupervisorDecision = {
   | { act: "rebuild"; cause: "failed" | "soft-disconnect" | "connect-by-deadline" | "gathering-stalled" }
 )
 
-/** #48: the last attempt was the supervisor's ICE restart on this very
+/** #48: the last attempt was the supervisor's own ICE restart on this very
  *  connection, which has not come back since. A rebuild replaces the
- *  connection and clears disconnectedAt, and the supervisor restarts only past
- *  the disconnect grace, so a link still disconnected whose last attempt came
- *  at least a grace after its disconnect was restarted by the supervisor. (A
- *  network change's restart comes sooner after the drop: it keeps its backoff.) */
-const restartedStillDown = (state: Pick<PeerActorState, "disconnectedAt" | "lastAttemptAt">): boolean =>
-  state.disconnectedAt !== null && state.lastAttemptAt !== null && state.lastAttemptAt >= state.disconnectedAt + SUPERVISOR_TIMING.disconnectGraceMs
+ *  connection and clears disconnectedAt; a later attempt (a network change's
+ *  restart) stamps another lastAttemptAt than the one the supervisor's restart
+ *  remembered, and keeps its backoff. */
+const restartedStillDown = (state: Pick<PeerActorState, "disconnectedAt" | "lastAttemptAt" | "restartAt">): boolean =>
+  state.disconnectedAt !== null && state.lastAttemptAt !== null && state.disconnectedAt <= state.lastAttemptAt && state.lastAttemptAt === state.restartAt
 
 /** The deadlines of a state, from its times and failures. */
-export function armDeadlines(state: Pick<PeerActorState, "disconnectedAt" | "downAt" | "lastSignalAt" | "offerSentAt" | "yieldedAt" | "upAt" | "lastAttemptAt" | "firstHeardAt" | "connectingSince" | "lastRecvDescAt"> & Partial<Pick<PeerActorState, "link" | "localDescribedAt" | "remoteDescribedAt" | "gatherHiddenMs">> & { budgets: Pick<PeerBudgets, "failCount"> & Partial<Pick<PeerBudgets, "gatherStallRebuilds">> }): PeerDeadlines {
+export function armDeadlines(state: Pick<PeerActorState, "disconnectedAt" | "downAt" | "lastSignalAt" | "offerSentAt" | "yieldedAt" | "upAt" | "lastAttemptAt" | "restartAt" | "firstHeardAt" | "connectingSince" | "lastRecvDescAt"> & Partial<Pick<PeerActorState, "link" | "localDescribedAt" | "remoteDescribedAt" | "gatherHiddenMs">> & { budgets: Pick<PeerBudgets, "failCount"> & Partial<Pick<PeerBudgets, "gatherStallRebuilds">> }): PeerDeadlines {
   const t = SUPERVISOR_TIMING
   const after = (at: number | null, ms: number) => (at === null ? null : at + ms)
   return {
@@ -608,6 +612,7 @@ export function createPeerActorState(scope: PeerActorScope, options: Partial<Pic
     rejoinAnswer: false,
     lastSignalAt: null,
     lastAttemptAt: null,
+    restartAt: null,
     upAt: null,
     connectingSince: options.connectingSince ?? null,
     disconnectedAt: null,
@@ -696,6 +701,7 @@ export function stepPeerActor(previous: PeerActorState, event: PeerActorEvent): 
   const forgive = () => {
     state.budgets.failCount = 0
     state.lastAttemptAt = null
+    state.restartAt = null
   }
   /** The away mark goes back to here (Mesh's markBack): the failures are
    *  forgiven, and a link still down gets a fresh budget before it reads
@@ -779,6 +785,7 @@ export function stepPeerActor(previous: PeerActorState, event: PeerActorEvent): 
     state.budgets.failCount += 1
     if (restart) {
       attempted()
+      state.restartAt = state.lastAttemptAt
       emit({ kind: "restart-ice", cause })
     } else replace(cause, true, false, heal)
   }
