@@ -434,6 +434,33 @@ describe("synchronous evidence", () => {
     expect(lifecycleRecord.mock.calls.every(([data]) => typeof data.monoMs === "number")).toBe(true)
   })
 
+  it("logs the window gaining and losing focus as lifecycle edges, because the page stays visible behind a covering screen", async () => {
+    await start()
+
+    listeners.get("window:blur")?.()
+    listeners.get("window:focus")?.()
+
+    expect(lifecycleRecord.mock.calls.map(([data]) => [data.event, data.state])).toEqual([
+      ["blur", "visible"],
+      ["focus", "visible"],
+    ])
+  })
+
+  it("carries the age of the last touch in the in-game heartbeat sample", async () => {
+    const sample = vi.fn()
+    pathname = "/game"
+    setSessionProbe(() => ({ inGame: true, gameIndex: 248, turn: 1, liveVideo: 1 }))
+    await startSessionRecord({ record, sample })
+
+    vi.stubGlobal("performance", { timeOrigin: NOW - 1000, now: () => 5_000, getEntriesByType: () => [] })
+    listeners.get("document:pointerdown")?.()
+    vi.stubGlobal("performance", { timeOrigin: NOW - 1000, now: () => 17_000, getEntriesByType: () => [] })
+    vi.setSystemTime(NOW + HEARTBEAT_MS)
+    await vi.advanceTimersByTimeAsync(HEARTBEAT_MS)
+
+    expect(sample).toHaveBeenCalledWith(expect.objectContaining({ inputAgeMs: 12_000, inputSeen: true }))
+  })
+
   it("logs resume and pageshow as hidden while the document stays hidden", async () => {
     // Given
     await start()

@@ -164,7 +164,7 @@ describe("the player and the game", () => {
         phase: "draw",
         visibility: "visible",
         chainTimeMs: 1_800_000_000_000,
-        sampledAtMs: 1_800_000_000_100,
+        sampledAtMs: 1_800_000_000_100, inputAgeMs: 0, inputSeen: true,
         counters: {
           installed: true, peerConnections: 3, glContexts: 2, glLive: 2, glLost: 0,
           videos: 4, videosWithStream: 3, videoMaxWidth: 1280, videoMaxHeight: 720,
@@ -246,7 +246,7 @@ describe("the player and the game", () => {
       phase: "chest",
       visibility: "visible",
       chainTimeMs: 1_800_000_000_000,
-      sampledAtMs: 1_800_000_000_100,
+      sampledAtMs: 1_800_000_000_100, inputAgeMs: 0, inputSeen: true,
       counters: {
         installed: true, peerConnections: 3, glContexts: 2, glLive: 1, glLost: 1,
         videos: 4, videosWithStream: 3, videoMaxWidth: 1280, videoMaxHeight: 720,
@@ -283,7 +283,7 @@ describe("the player and the game", () => {
         gameIndex: 248,
         phase: "game.round",
         visibility: "visible",
-        sampledAtMs: 1_800_000_000_100,
+        sampledAtMs: 1_800_000_000_100, inputAgeMs: 0, inputSeen: true,
         counters: {
           installed: true, peerConnections: 3, glContexts: 2, glLive: 2, glLost: 0,
           videos: 4, videosWithStream: 3, videoMaxWidth: 1280, videoMaxHeight: 720,
@@ -440,6 +440,36 @@ describe("the player and the game", () => {
       { body: "camera.no_frames", attrs: expect.objectContaining({ "camera.checkpoint": "join", "camera.camera_checkpoint": "join", "camera.age_ms": 9_000, "camera.reopen_recovered": true }) },
     ]))
     expect(logRecords(sink)).toHaveLength(2)
+  })
+
+  it("marks every camera trail with whether the page was visible, and a mute with the age of the last touch", async () => {
+    const sink = recordingTransport()
+    startTelemetryWith(testConfig({ makeTransport: sink.factory }))
+    cameraTrail("track.muted", { page_ms: 5, stream_id: "c1" })
+    await Sentry.flush(1000)
+    expect(logRecords(sink).map((record) => attributeValues(record))).toEqual([
+      expect.objectContaining({ "camera.event": "track.muted", "camera.page_visible": true, "camera.input_age_ms": expect.any(Number) }),
+    ])
+  })
+
+  it("sends the last-touch age of a page resource sample as numbers, with a seen flag", async () => {
+    const sink = recordingTransport()
+    startTelemetryWith(testConfig({ makeTransport: sink.factory }))
+    pageResourceSample({
+      gameIndex: 248,
+      phase: "game.round",
+      visibility: "visible",
+      sampledAtMs: 1_800_000_000_100,
+      inputAgeMs: 61_000,
+      inputSeen: false,
+      counters: {
+        installed: true, peerConnections: 3, glContexts: 2, glLive: 1, glLost: 1,
+        videos: 4, videosWithStream: 3, videoMaxWidth: 1280, videoMaxHeight: 720,
+        videoPixels: 2_764_800, videoResolutions: "1280x720", canvases: 2,
+      },
+    })
+    await Sentry.flush(1000)
+    expect(attributeValues(logRecords(sink)[0])).toMatchObject({ "page.input_age_ms": 61_000, "page.input_seen": false })
   })
 
   it("masks host chain errors in the log attribute and sends its counter with no Error", async () => {

@@ -38,6 +38,8 @@ import { setScopeTags } from "./scope-tags"
 import type { GameStateRecord, PreviousSessionDiagnostic } from "./session-record"
 import { logEvent } from "./log-event"
 import { flushMetrics, recordCount, recordDistribution } from "./metrics"
+import { inputAgeMs } from "./input-age"
+import { pageHidden } from "./util"
 import { APP_VERSION } from "../debug/flag"
 import { observeWorkerHeartbeat, type WorkerHeartbeatObservation } from "./worker-heartbeat"
 import type { HealCohortEvent, LinkFailure } from "../webrtc/heal-cohort"
@@ -494,9 +496,17 @@ export function pageResourceSample(state: GameStateRecord): void {
       "page.phase": state.phase,
       "page.visibility": state.visibility,
       "page.sampled_at_ms": state.sampledAtMs,
+      "page.input_age_ms": state.inputAgeMs,
+      "page.input_seen": state.inputSeen,
       ...(state.gameIndex === undefined ? {} : { "page.game_index": String(state.gameIndex) }),
       ...(state.chainTimeMs === undefined ? {} : { "page.chain_time_ms": state.chainTimeMs }),
       ...resourceAttrs("page.resource", state),
+    })
+    // The number a dashboard aggregates goes through the metrics doorway
+    // (the log attribute above is for display). ONE unit: millisecond.
+    recordDistribution("ui.input_age_ms", state.inputAgeMs, "millisecond", {
+      "page.phase": state.phase,
+      "page.visibility": state.visibility,
     })
   } catch {
     /* diagnostics never break the game */
@@ -525,7 +535,14 @@ export function cameraTrail(event: string, data: Record<string, string | number 
     if (!CAMERA_SENTRY_TRANSITIONS.has(event) && !(event === "self.attach" && data.stale === true)) return
     if (!telemetryLive()) return
     applyScope()
-    logEvent("camera-trail", "info", { "camera.event": event, ...prefixed("camera", data) })
+    logEvent("camera-trail", "info", {
+      "camera.event": event,
+      // a mute with the page showing is a call or another app taking the
+      // camera; one with the page hidden is the page going away
+      "camera.page_visible": !pageHidden(),
+      ...(event === "track.muted" ? { "camera.input_age_ms": inputAgeMs() } : {}),
+      ...prefixed("camera", data),
+    })
   } catch {
     /* diagnostics never break capture */
   }
@@ -561,7 +578,7 @@ export function storageSlowRecord(data: { op: string; key: string; ms: number })
   }
 }
 
-export type PageLifecycleEvent = "visibilitychange" | "pagehide" | "pageshow" | "freeze" | "resume"
+export type PageLifecycleEvent = "visibilitychange" | "pagehide" | "pageshow" | "freeze" | "resume" | "blur" | "focus"
 
 /** One page lifecycle edge, sent as it happens so it lines up with the host retries it causes. */
 export function pageLifecycleRecord(data: {
