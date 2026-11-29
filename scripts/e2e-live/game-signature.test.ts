@@ -436,7 +436,7 @@ describe("review round 1", () => {
     })
   })
 
-  describe("4: the heal budget is a hard rule", () => {
+  describe("4: the heal budget is diagnostic, never part of the verdict", () => {
     const pair = () => {
       const base = { runId: "1", wave: "w", bots: [sign(1357, 1), sign(1357, 3)].map((b) => ({ ...b, groupSizes: [2, 2] })) }
       return { base, other: structuredClone(base) }
@@ -455,6 +455,8 @@ describe("review round 1", () => {
       const heals = pair()
       heals.other.bots[1]!.links[0]!.maxHeal = 1
       expect(compareRuns(heals.base, heals.other).blocking.map((r) => r.metric)).toContain("heal")
+      // diagnostic only: a heal-budget overrun never decides the verdict
+      expect(compareRuns(heals.base, heals.other).outcomeBlocking).toEqual([])
       const last = pair()
       last.other.bots[1]!.links[0]!.lastHeal = true
       expect(compareRuns(last.base, last.other).blocking.map((r) => r.metric)).toContain("healHeadroom")
