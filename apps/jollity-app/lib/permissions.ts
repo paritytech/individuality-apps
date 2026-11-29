@@ -48,7 +48,7 @@
  */
 import { devLog } from "./debug/log-store"
 import { describeError } from "./host/error-detail"
-import { readStoredJSON, tryReadStoredString, writeStoredJSON, writeStoredString } from "./host/storage"
+import { tryReadStoredString, writeStoredJSON, writeStoredString } from "./host/storage"
 import { CAMERA_KEY, deviceUniquenessBackendUrl, productAccount } from "@jollity/protocol"
 import { classifyHostFailure } from "@individuality/people-chain"
 import { fetchIceServers } from "./webrtc/ice"
@@ -455,8 +455,16 @@ export async function markCameraAnswer(answer: "on" | "off"): Promise<void> {
  * the read failed (a failed read must not masquerade as a refusal).
  */
 export async function readStoredCameraAnswer(): Promise<"on" | "off" | undefined> {
-  const stored = await withTimeout(readStoredJSON(`${CAMERA_KEY}:${productAccount()}`), GRANTED_FLAG_READ_TIMEOUT_MS)
-  return stored === "on" || stored === "off" ? stored : undefined
+  // tryReadStoredString, not readStoredJSON: that one falls back to localStorage
+  // when host storage errors, and a stale "off" there would read as a refusal (#151)
+  const read = await withTimeout(tryReadStoredString(`${CAMERA_KEY}:${productAccount()}`), GRANTED_FLAG_READ_TIMEOUT_MS)
+  if (read === null || !read.ok || !read.value) return undefined
+  try {
+    const stored: unknown = JSON.parse(read.value)
+    return stored === "on" || stored === "off" ? stored : undefined
+  } catch {
+    return undefined
+  }
 }
 
 /**
