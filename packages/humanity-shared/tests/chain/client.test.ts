@@ -4,11 +4,12 @@
 import { readFile } from "node:fs/promises";
 import type { people } from "@polkadot-api/descriptors";
 import { afterEach, expect, it, vi } from "vitest";
-import { getPeopleClient } from "@humanity/shared/chain/client.ts";
+import { getPeopleClient, PEOPLE_CLIENT_TIMEOUT_MS } from "@humanity/shared/chain/client.ts";
 import { NETWORKS, type NetworkKey } from "@humanity/shared/chain/networks.ts";
 
 const mock = vi.hoisted(() => ({
   network: "paseo-next-v2" as NetworkKey,
+  hang: false,
   getTypedApi: vi.fn<(descriptor: Pick<typeof people, "genesis" | "getMetadata">) => void>(),
 }));
 vi.mock("@humanity/shared/config/env.ts", () => ({
@@ -21,10 +22,23 @@ vi.mock("@humanity/shared/config/env.ts", () => ({
   },
 }));
 vi.mock("@humanity/shared/chain/connection.ts", () => ({
-  getOrCreateClient: async () => ({ getTypedApi: mock.getTypedApi }),
+  getOrCreateClient: () =>
+    mock.hang ? new Promise(() => undefined) : Promise.resolve({ getTypedApi: mock.getTypedApi }),
 }));
 
-afterEach(() => vi.clearAllMocks());
+afterEach(() => {
+  vi.clearAllMocks();
+  vi.useRealTimers();
+  mock.hang = false;
+});
+
+it("rejects when the client never connects, instead of hanging", async () => {
+  vi.useFakeTimers();
+  mock.hang = true;
+  const outcome = expect(getPeopleClient()).rejects.toThrow(/did not connect in time/);
+  await vi.advanceTimersByTimeAsync(PEOPLE_CLIENT_TIMEOUT_MS);
+  await outcome;
+});
 
 it.each([
   ["paseo-next-v2", "paseo.scale"],
