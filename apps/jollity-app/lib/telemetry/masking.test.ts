@@ -83,7 +83,8 @@ describe("masking-safe session-record vocabulary", () => {
 describe("masking-safe page lifecycle and host retry vocabulary", () => {
   const words = [
     "page-lifecycle", "lifecycle.event", "lifecycle.state", "lifecycle.mono_ms", "lifecycle.persisted",
-    ...["visibilitychange", "pagehide", "pageshow", "freeze", "resume", "hidden", "visible"],
+    ...["visibilitychange", "pagehide", "pageshow", "freeze", "resume", "hidden", "visible", "blur", "focus"],
+    ...["page.input_age_ms", "page.input_seen", "ui.input_age_ms", "camera.page_visible", "camera.input_age_ms", "track.muted", "age"],
     "host.retry", "host.retry.operation", "host.retry.attempt", "host.retry.reason", "host.retry.waited_ms",
     ...["host-interrupted", "block-not-pinned", "read-timeout", "read-failed", "turn"],
     ...["host-read", "storage.read", "storage.open", "identity.user-id", "host.system-info", "sdk.accounts", "sdk.truapi", "chain-read.settle", "chain-read.collectables", "turn.ice-servers"],

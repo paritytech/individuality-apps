@@ -46,7 +46,7 @@ const RETRY_MAX_MS = 5 * 60_000
 const SETTLED_KEEP = 20
 const HOST_BOOKKEEPING_MS = 3_000
 
-export type GameLogCheckpoint = "handover" | "rolling" | "round-1" | "report" | "payoff" | "late" | "flush" | "draw" | "chest" | "hidden" | "pagehide"
+export type GameLogCheckpoint = "handover" | "rolling" | "age" | "round-1" | "report" | "payoff" | "late" | "flush" | "draw" | "chest" | "hidden" | "pagehide"
 
 export interface GameLogChunkLine {
   ts: number
@@ -250,6 +250,12 @@ const ROLLING_SEND_MS = 3_000
  * One packed-record worth of lines is a small, deterministic persistence
  * boundary and keeps live delivery bounded. */
 export const ROLLING_CHECKPOINT_LINES = 50
+/** The age rule: a tail whose OLDEST line is this old is sealed whatever its
+ * length. A page that slows down (or a quiet phase) writes fewer than
+ * ROLLING_CHECKPOINT_LINES and, without hidden/pagehide, would keep its last
+ * seconds only in the live tail until the next open. One rule for every phase;
+ * a busy page reaches the line threshold first and never uses it. */
+export const AGE_CHECKPOINT_MS = 10_000
 let account: string | null = null
 const draining = new Set<string>()
 const drainWaiters = new Map<string, { promise: Promise<void>; resolve: () => void }>()
@@ -1174,7 +1180,9 @@ function captureLine(entry: SinkEntry): void {
   activeFlushTimer = setTimeout(() => {
     activeFlushTimer = null
     persistActive()
-    if (active && active.lines.length >= ROLLING_CHECKPOINT_LINES) checkpointGameLog("rolling")
+    if (!active) return
+    if (active.lines.length >= ROLLING_CHECKPOINT_LINES) checkpointGameLog("rolling")
+    else if (active.lines.length > 0 && Date.now() - active.lines[0]!.ts >= AGE_CHECKPOINT_MS) checkpointGameLog("age")
   }, ACTIVE_FLUSH_MS)
 }
 
@@ -1218,7 +1226,7 @@ export function checkpointGameLog(checkpoint: GameLogCheckpoint, capturedAt = Da
   // until persistence or acceptance retires their owning chunks.
   persistActive(game)
   if (chunks.length > 0) {
-    if (checkpoint === "rolling") scheduleRollingSend()
+    if (checkpoint === "rolling" || checkpoint === "age") scheduleRollingSend()
     else {
       if (rollingSendTimer) clearTimeout(rollingSendTimer)
       rollingSendTimer = null

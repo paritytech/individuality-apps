@@ -1260,6 +1260,47 @@ describe("the durable game-log outbox", () => {
     }
   })
 
+  it("seals an age chunk when the oldest pending line is 10 s old, below the line threshold", async () => {
+    vi.useFakeTimers()
+    try {
+      const stop = installGameLogOutbox()
+      beginGameLogOutbox(848)
+      await vi.advanceTimersByTimeAsync(0)
+      devLog("role", "age-first")
+      await vi.advanceTimersByTimeAsync(5_000)
+      devLog("role", "age-second")
+      await vi.advanceTimersByTimeAsync(1_000)
+      // the oldest line is 6 s old: a fresh tail seals nothing
+      expect(gameLogManifest(848).chunks).toHaveLength(0)
+      await vi.advanceTimersByTimeAsync(4_500)
+      devLog("role", "age-third")
+      await vi.advanceTimersByTimeAsync(300)
+      const chunks = gameLogManifest(848).chunks
+      expect(chunks).toHaveLength(1)
+      expect(chunks[0]!.checkpoint).toBe("age")
+      stop()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it("a fresh tail under the line threshold seals nothing", async () => {
+    vi.useFakeTimers()
+    try {
+      const stop = installGameLogOutbox()
+      beginGameLogOutbox(849)
+      await vi.advanceTimersByTimeAsync(0)
+      devLog("role", "fresh-first")
+      await vi.advanceTimersByTimeAsync(9_000)
+      devLog("role", "fresh-second")
+      await vi.advanceTimersByTimeAsync(300)
+      expect(gameLogManifest(849).chunks).toHaveLength(0)
+      stop()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it("protects a recovered tail when installation precedes beginning the game", async () => {
     const stopSeed = installGameLogOutbox()
     beginGameLogOutbox(900)

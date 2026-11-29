@@ -26,6 +26,7 @@ import { readLaunchSource } from "./launch-source"
 import { chainNowMs } from "../chain-clock"
 import { readPageResourceCounters, type PageResourceCounters } from "./resource-counters"
 import { pageLifecycleRecord, type PageLifecycleEvent } from "./index"
+import { inputAgeMs, inputSeen, resetInputAgeForTests, watchInput } from "./input-age"
 
 export const LAST_SESSION_KEY = "jollity.telemetry.last-session"
 export const SESSION_LINEAGE_KEY = "jollity.telemetry.session-lineage"
@@ -87,6 +88,10 @@ export interface GameStateRecord {
   hiddenSinceMs?: number
   chainTimeMs?: number
   sampledAtMs: number
+  /** ms since the player's last touch (since the page start before any) */
+  inputAgeMs: number
+  /** false: no touch yet on this page, so inputAgeMs counts from its start */
+  inputSeen: boolean
   counters: PageResourceCounters
 }
 
@@ -246,6 +251,8 @@ function refresh(over: Partial<SessionRecord> = {}, sample = false): boolean {
           ...(hidden ? { hiddenSinceMs: current.gameState?.visibility === "hidden" ? current.gameState.hiddenSinceMs ?? Date.now() : Date.now() } : {}),
           ...(chainTimeMs === null ? {} : { chainTimeMs }),
           sampledAtMs: Date.now(),
+          inputAgeMs: inputAgeMs(),
+          inputSeen: inputSeen(),
           counters: counters as PageResourceCounters,
         }
       : undefined
@@ -381,8 +388,13 @@ function install(): void {
     window.addEventListener("pageshow", (event) => {
       logLifecycle("pageshow", !!(event as PageTransitionEvent | undefined)?.persisted)
     })
+    // The page can stay "visible" while another screen of the host covers it:
+    // focus and blur are the edges of that, which visibilitychange never fires.
+    window.addEventListener("blur", () => logLifecycle("blur"))
+    window.addEventListener("focus", () => logLifecycle("focus"))
   }
   if (typeof document !== "undefined" && typeof document.addEventListener === "function") {
+    watchInput(document)
     document.addEventListener("visibilitychange", () => {
       const visibilityChanges = (current?.visibilityChanges ?? 0) + 1
       refresh(
@@ -559,6 +571,7 @@ export function resetSessionRecordForTests(): void {
   payoffSamplePhase = undefined
   payoffSampleCount = 0
   cappedPayoffPhase = undefined
+  resetInputAgeForTests()
   if (timer) clearInterval(timer)
   timer = undefined
   setSceneListener(null)
