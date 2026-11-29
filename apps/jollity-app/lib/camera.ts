@@ -274,7 +274,7 @@ export function cameraRecoveryStep(
       return { state: { ...state, deferred: true, scheduledAttempt: null }, commands: [] }
     return {
       state: { ...state, scheduledAttempt: null },
-      commands: [{ kind: "recover", reason: `retry ${state.retries}`, trigger: "retry" }],
+      commands: [{ kind: "recover", reason: `retry ${event.attempt}`, trigger: "retry" }],
     }
   }
   if (event.kind !== "shown" || !event.held || event.hidden || (!state.deferred && !event.unavailable)) return stay
@@ -342,8 +342,11 @@ let noFrameIncident: {
 } | null = null
 const noFrameReopens: number[] = []
 let terminalNoFrameGeneration = -1
-/** recovery has given up on a camera that sends no frames (#1338): the player
- *  must restart the Polkadot app. Cleared when any frame is presented. */
+/** recovery has given up on the camera (#1338): the player must restart the
+ *  Polkadot app. Two paths raise it, both through markNoFramesTerminal: a
+ *  camera that sends no frames, and a tap whose open fails (the one retry
+ *  that follows a non-denied error runs under the notice, #97). Cleared when
+ *  any frame is presented. */
 let cameraGaveUp = false
 let pageWasSuspended = false
 let pageActivityPaused = false
