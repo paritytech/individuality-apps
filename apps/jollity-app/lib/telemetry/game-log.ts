@@ -300,13 +300,21 @@ async function send(request: GameLogRequest): Promise<boolean> {
     ])
     const known = handovers.find((handover) => handover.gameIndex === request.gameIndex)
     const since = known ? Math.min(request.since, known.at) : request.since
-    const { json, filename } = await buildLogsExport(
-      { since, ...(request.until === undefined ? {} : { until: request.until }) },
+    const { json, filename, count } = await buildLogsExport(
+      {
+        since,
+        ...(request.until === undefined ? {} : { until: request.until }),
+        ...(request.stage === "late" ? { excludeCurrentSession: true } : {}),
+      },
       {
         ...(health ? { telemetryHealth: { ...deliveryHealthFields(health.game), session: deliveryHealthFields(health.session) } } : {}),
         gameLogManifest: gameLogManifest(request.gameIndex),
       },
     )
+    // A late copy leaves this session out, so an export with no lines is the
+    // ring unread or empty: nothing of the game to send. Not sent and not
+    // marked, so the next open tries again (the decision reads not-delivered).
+    if (request.stage === "late" && count === 0) return false
     return enqueueFullGameLog({
       gameIndex: request.gameIndex,
       stage: request.stage,

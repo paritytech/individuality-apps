@@ -129,6 +129,30 @@ describe("the debug log across a restart in a host", () => {
     }
   })
 
+  it("a late export for a game keeps that game's ring lines and leaves out the uploading session's own memory", async () => {
+    vi.useFakeTimers()
+    try {
+      vi.setSystemTime(1_000_000)
+      const first = await boot()
+      first.devLog("telemetry", "game 7 handover", { at: 1_000_000 })
+      vi.setSystemTime(1_500_000)
+      first.devLog("t", "game 7 line")
+      vi.setSystemTime(3_000_000)
+      first.devLog("telemetry", "game 8 handover", { at: 3_000_000 })
+      await vi.advanceTimersByTimeAsync(FLUSH)
+      // the next open: a home page that only sees the next game's slot
+      vi.setSystemTime(2_000_000) // a clock step back puts the new page's lines inside the window
+      const second = await boot()
+      second.devLog("status", "status", { game: 9, registered: true })
+      const late = { since: 1_000_000, until: 3_000_000, excludeCurrentSession: true }
+      const parsed = JSON.parse((await second.buildLogsExport(late)).json) as Exported
+      expect(parsed.entries.map((entry) => entry.message)).toEqual(["game 7 handover", "game 7 line"])
+      expect(parsed.entries.every((entry) => entry.sessionId === first.SESSION_ID)).toBe(true)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it("keeps the persisted lines after the game's log is sent, until the next game's handover releases them", async () => {
     vi.useFakeTimers()
     try {
