@@ -54,7 +54,7 @@ import { pageHidden } from "../telemetry/util"
 import { observeCameraOutbound } from "../camera-diagnostics"
 import { setHealthSnapshot } from "../health/snapshot"
 import { deviceNowMs } from "../device-clock"
-import { meshOpened, observeMesh, observeRtcReport, peerAway, peerBack, peersBack, recordMeshEvent, setRtcStandby, stallChanged } from "../journeys/game-trace"
+import { meshOpened, observeMesh, observeRtcReport, peerAway, meshClosed, peerBack, peersBack, recordMeshEvent, setRtcStandby, stallChanged } from "../journeys/game-trace"
 import { createSpsTap, noteSessionTap, sessionSpsTap, sessionTapTag, spsTapEngine, untappedEvent, type SpsTap, type SpsTapEngine } from "./sps-tap"
 import { setSpsTapTag } from "../telemetry"
 import { configFromEnvironment } from "../telemetry/init"
@@ -773,6 +773,7 @@ export function useMesh({ roomKey, selfId, peers, standby, createTransport, self
       setSaidAway(new Set())
       awayReasonRef.current = new Map()
       setPeerReturnEpoch(0)
+      meshClosed() // an open reconnect span ends unrecovered, before the away reasons go
       peersBack() // a closed room ends its away spans
       // A room is one game. Its gestures are filed by the sender's round, and
       // belong to nothing after it.

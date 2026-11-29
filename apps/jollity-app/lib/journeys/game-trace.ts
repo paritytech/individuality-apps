@@ -117,6 +117,10 @@ interface Trace {
   reconnects: Map<string, Step>
   /** one open span per peer that is away right now */
   aways: Map<string, Step>
+  /** why each away peer is away (`said` or `timeout`), for its reconnect span's end */
+  awayReasons: Map<string, string>
+  /** TURN servers of the last observation, for a reconnect span closed without one */
+  turnServers: number
   stopIce: (() => void) | null
   /** the network watcher (net-changes.ts): it outlives the join, which ends
    *  before the game does, so it is stopped by the game's end, not the join's */
@@ -187,6 +191,8 @@ function fresh(): Trace {
     connectedNow: 0,
     reconnects: new Map(),
     aways: new Map(),
+    awayReasons: new Map(),
+    turnServers: 0,
     stopIce: null,
     stopNet: null,
     round: null,
@@ -648,6 +654,7 @@ function observePaths(rows: readonly RtcReading[]): void {
 
 export function observeMesh(observation: MeshObservation): void {
   trace.reports = observation.reports
+  trace.turnServers = observation.turnServers
   const join = live(trace.join)
   const game = live(trace.game)
   const pairOf = (id: string) => observation.reports.find((report) => report.id === id)
@@ -685,6 +692,8 @@ export function observeMesh(observation: MeshObservation): void {
       game.markSad("peer-reconnect")
     }
   }
+  // the roster dropped the peer (a link retired at the round boundary): its reconnect is over
+  for (const id of [...trace.reconnects.keys()]) if (!observation.states.has(id)) endReconnect(id, "retired")
   // a pair that arrived after its peer connected (whatever the peer's state now)
   for (const report of observation.reports) if (report.pair && trace.awaitingPath.has(report.id)) endAwaiting(report.id, report.pair)
   trace.connectedNow = connectedNow
@@ -697,6 +706,23 @@ export function observeMesh(observation: MeshObservation): void {
     }
     if (trace.fullPending && trace.awaitingPath.size === 0) finishJoin(fullOutcome())
   }
+}
+
+/** An open reconnect span ends without the link coming back: `retired` (the
+ *  roster dropped the peer) or `unrecovered` (the mesh closed). It says why the
+ *  far phone was away, if it was, and how many TURN servers this phone had. */
+function endReconnect(id: string, outcome: "retired" | "unrecovered"): void {
+  trace.reconnects.get(id)?.end({
+    "rtc.outcome": outcome,
+    "away.reason": trace.awayReasons.get(id) ?? "none",
+    "rtc.turn_servers": trace.turnServers,
+  })
+  trace.reconnects.delete(id)
+}
+
+/** the mesh closed (its room did): every reconnect still open is unrecovered */
+export function meshClosed(): void {
+  for (const id of [...trace.reconnects.keys()]) endReconnect(id, "unrecovered")
 }
 
 /** where a join that reached full lands: a late join stays "late" */
@@ -921,7 +947,7 @@ function endGame(outcome: "completed" | "abandoned" | "isolated"): void {
   leaveScene("game.round")
   trace.stall = null
   trace.cameraRecover = null
-  trace.reconnects.clear()
+  meshClosed()
   peersBack()
   stopWatchingNetwork()
   game.end(outcome)
@@ -1010,6 +1036,7 @@ export function stallChanged(event: { kind: "connection_stalled" | "connection_r
 export function peerAway(peerId: string, reason: "said" | "timeout"): void {
   const game = live(trace.game)
   if (!game || trace.aways.has(peerId)) return
+  trace.awayReasons.set(peerId, reason)
   trace.aways.set(peerId, game.step("game.peer.away", peerStepAttrs(peerId, { "away.reason": reason })))
 }
 
@@ -1017,12 +1044,14 @@ export function peerAway(peerId: string, reason: "said" | "timeout"): void {
 export function peerBack(peerId: string): void {
   trace.aways.get(peerId)?.end()
   trace.aways.delete(peerId)
+  trace.awayReasons.delete(peerId)
 }
 
 /** every away period ends: a room closed, or the game did */
 export function peersBack(): void {
   for (const step of trace.aways.values()) step.end()
   trace.aways.clear()
+  trace.awayReasons.clear()
 }
 
 /** lib/camera.ts reopens a camera that had been live */

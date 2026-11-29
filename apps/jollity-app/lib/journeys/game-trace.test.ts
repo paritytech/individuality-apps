@@ -702,6 +702,33 @@ describe("journey.game", () => {
     expect(recorded.failures).toHaveLength(0)
   })
 
+  it("ends a reconnect span as retired when the roster drops the peer, with the away reason and TURN count", () => {
+    joinWith(true)
+    trace.roundChanged(0)
+    observe({ a: "connected", b: "connected" }, ["a", "b"])
+    observe({ a: "disconnected", b: "connected" }, ["a", "b"])
+    trace.peerAway("a", "said")
+    observe({ b: "connected" }, ["b"]) // the round boundary retired the link to a
+    const reconnect = journeysNamed("game")[0].steps.find((step) => step.name === "rtc.reconnect")
+    expect(reconnect).toMatchObject({
+      ended: true,
+      endAttrs: { "rtc.outcome": "retired", "away.reason": "said", "rtc.turn_servers": 2 },
+    })
+  })
+
+  it("ends a reconnect span as unrecovered when the mesh closes, saying none when the far phone was not away", () => {
+    joinWith(true)
+    trace.roundChanged(0)
+    observe({ a: "connected" }, ["a"])
+    observe({ a: "failed" }, ["a"])
+    trace.meshClosed()
+    const reconnect = journeysNamed("game")[0].steps.find((step) => step.name === "rtc.reconnect")
+    expect(reconnect).toMatchObject({
+      ended: true,
+      endAttrs: { "rtc.outcome": "unrecovered", "away.reason": "none", "rtc.turn_servers": 2 },
+    })
+  })
+
   it("spans each period a peer is away, with who and why", () => {
     joinWith(true)
     trace.roundChanged(0)

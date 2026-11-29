@@ -175,7 +175,7 @@ const LANE_WORDS = [
   "camera.warm", "camera.state", "camera.reason", "ready", "unavailable", "denied", "no-camera", "busy", "timeout", "unknown",
   "turn.ok", "turn.cached", "rtc.path", "rtc.outcome", "rtc.ice", "direct", "stun", "relay", "connected",
   "failed", "pending", "join.connected", "game.index", "peer.all",
-  "round.1", "round.2", "round.3", "game.late", "rtc.layer", "rtc.from", "game.peer.away", "away.reason", "said", "reconnected", "peer-reconnect", "camera-recover",
+  "round.1", "round.2", "round.3", "game.late", "rtc.layer", "rtc.from", "game.peer.away", "away.reason", "said", "reconnected", "retired", "unrecovered", "rtc.turn_servers", "peer-reconnect", "camera-recover",
   "track-ended", "still-muted", "ended-while-away", "report.outcome", "report-retry", "store-write", "turn-issue",
   "game-log", "game_log.late", "render", "render-crash", "clock-drift", "span-clock", "drift_ms", "journey", "component_stack",
   "ui.moment_frame_ms", "moment", "avg", "max", ...MOMENTS, "rtc.quality_limited_s",
