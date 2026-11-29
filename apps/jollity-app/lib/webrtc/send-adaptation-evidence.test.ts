@@ -182,7 +182,7 @@ describe("SendAdaptationEvidenceRecorder", () => {
     expect(Object.keys(windows[0]).sort()).toEqual(
       [
         "activeSenders", "atMs", "baselineOnly", "baselineRttMs", "bandwidthShare", "healthyRun", "hidden", "noneShare", "pressure", "queueMsPerPacket",
-        "relativeRttCeilingMs", "route", "rttMs", "rung", "targetBitrateCoverage", "targetNearCapShare", "validSenders", "wallMs",
+        "relativeRttCeilingMs", "route", "rttMs", "rttWaived", "rung", "targetBitrateCoverage", "targetNearCapShare", "validSenders", "wallMs",
       ].sort(),
     )
     expect(windows[0]).toMatchObject({ rung: 0, route: "relay", rttMs: 90, baselineRttMs: 100, relativeRttCeilingMs: 200, queueMsPerPacket: 12, pressure: "healthy" })

@@ -9,7 +9,7 @@ import {
   type SendAdaptationEvent,
   type SendAdaptationMachineState,
 } from "./send-adaptation"
-import { type SendWindowSummary, type VideoRungApplyResult } from "./send-adaptation-classifier"
+import { classifySendWindow, type SendWindowSummary, type VideoRungApplyResult } from "./send-adaptation-classifier"
 
 const summary = (atMs: number, fields: Partial<SendWindowSummary> = {}): SendWindowSummary => ({
   atMs,
@@ -123,6 +123,18 @@ describe("SendAdaptationController", () => {
     c.accepted(applied(down.to), 3_000)
     for (const at of [6_000, 9_000, 12_000]) expect(c.observe(summary(at, { pressure: "healthy" }))).toBeNull()
     expect(c.observe(summary(15_000, { pressure: "healthy" }))).toMatchObject({ from: 4, to: 3, direction: "up", probe: "start" })
+  })
+
+  it("steps up after four classified windows at 278 ms RTT with queue 0 and near-cap targets (#227)", () => {
+    const c = new SendAdaptationController()
+    const down = c.observe(summary(3_000, { availableKbps: 60 }))!
+    c.accepted(applied(down.to), 3_000)
+    const highRtt = (atMs: number): SendWindowSummary => {
+      const raw = summary(atMs, { noneShare: 1, queueMsPerPacket: 0, rttMs: 278.5, targetBitrateCoverage: 1, targetNearCapShare: 1 })
+      return { ...raw, ...classifySendWindow(raw) }
+    }
+    for (const at of [6_000, 9_000, 12_000]) expect(c.observe(highRtt(at))).toBeNull()
+    expect(c.observe(highRtt(15_000))).toMatchObject({ from: 4, to: 3, direction: "up", probe: "start" })
   })
 
   it("does not start clocks for all-pending application", () => {

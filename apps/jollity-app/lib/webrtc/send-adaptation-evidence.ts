@@ -30,7 +30,7 @@ export interface SendWindowLogEntry {
   validSenders: number
   rttMs?: number
   baselineRttMs?: number
-  /** The baseline-relative ceiling; the absolute healthy limit is 250 ms. */
+  /** The baseline-relative ceiling; the absolute healthy limit is 250 ms unless the classifier waives it (#227). */
   relativeRttCeilingMs?: number
   queueMsPerPacket?: number
   targetBitrateCoverage: number
@@ -38,6 +38,8 @@ export interface SendWindowLogEntry {
   bandwidthShare: number
   noneShare: number
   pressure: SendWindowSummary["pressure"]
+  /** Healthy only because the 250 ms RTT bar was waived; it never taught the baseline. */
+  rttWaived: boolean
   /** The controller's consecutive healthy windows after this one (0 until the driver reports it). */
   healthyRun: number
 }
@@ -224,6 +226,7 @@ export class SendAdaptationEvidenceRecorder {
       bandwidthShare: summary.bandwidthShare,
       noneShare: summary.noneShare,
       pressure: summary.pressure,
+      rttWaived: summary.rttWaived === true,
       healthyRun: 0,
     })
     if (this.windows.length > SEND_WINDOW_LOG_CAP) this.windows.shift()
