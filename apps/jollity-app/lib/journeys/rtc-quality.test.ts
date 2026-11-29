@@ -325,12 +325,12 @@ describe("the measured span of a round's readings (archive#829)", () => {
 
   it("opens the span at the first counted reading when the previous reading has no timestamp", () => {
     startRtcGame()
+    // the untimestamped reading is the only `prev` any counted reading has: one counted reading
     feed({ alice: { ...sample(3), at: undefined } })
     openRtcRound(0)
     feed({ alice: sample(4) })
-    feed({ alice: sample(5) })
     closeRtcRound()
-    expect(metric("rtc.in_fps", { stat: "p50" })[0].attrs).toMatchObject({ "rtc.span_first_ms": "12000", "rtc.span_last_ms": "15000", "rtc.span_readings": "2" })
+    expect(metric("rtc.in_fps", { stat: "p50" })[0].attrs).toMatchObject({ "rtc.span_first_ms": "12000", "rtc.span_last_ms": "12000", "rtc.span_readings": "1" })
   })
 
   it("sends no span for a link the round never measured, and records nothing outside a round", () => {
