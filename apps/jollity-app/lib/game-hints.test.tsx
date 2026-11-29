@@ -22,7 +22,17 @@ describe("the no-host pill", () => {
     render(<GameHints cue="no-host" gestureLabel="Copy gesture" shadow={false} onDismiss={() => {}} />)
 
     // Then the pill names the task the seal enforces: an untapped co-player is rejected
-    expect(screen.getByText("No host – tap who's human")).toBeTruthy()
+    const pill = screen.getByText("No host – tap who's human")
+    expect(pill.closest("[aria-hidden]")?.getAttribute("aria-hidden")).toBe("false")
     expect(screen.queryByText(/copy other players/i)).toBeNull()
+  })
+
+  it("does not show the pill on any other cue", () => {
+    for (const cue of [null, "show-gesture", "tap-to-identify", "no-tap-bot"] as const) {
+      render(<GameHints cue={cue} gestureLabel="Copy gesture" shadow={false} onDismiss={() => {}} />)
+      const pill = screen.getByText("No host – tap who's human")
+      expect(pill.closest("[aria-hidden]")?.getAttribute("aria-hidden")).toBe("true")
+      cleanup()
+    }
   })
 })
