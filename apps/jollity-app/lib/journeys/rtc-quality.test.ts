@@ -312,6 +312,27 @@ describe("the measured span of a round's readings (archive#829)", () => {
     expect(metric("rtc.in_fps", { stat: "p50" })[0].attrs).toMatchObject({ "rtc.span_first_ms": "3000", "rtc.span_readings": "2" })
   })
 
+  it("opens the span at the first counted reading when the previous reading is later (the clock stepped back)", () => {
+    startRtcGame()
+    // same link, but the previous reading carries a LATER stamp: gap <= 0, no window
+    feed({ alice: sample(5) })
+    openRtcRound(0)
+    feed({ alice: sample(4) })
+    feed({ alice: sample(5) })
+    closeRtcRound()
+    expect(metric("rtc.in_fps", { stat: "p50" })[0].attrs).toMatchObject({ "rtc.span_first_ms": "12000", "rtc.span_last_ms": "15000", "rtc.span_readings": "2" })
+  })
+
+  it("opens the span at the first counted reading when the previous reading has no timestamp", () => {
+    startRtcGame()
+    feed({ alice: { ...sample(3), at: undefined } })
+    openRtcRound(0)
+    feed({ alice: sample(4) })
+    feed({ alice: sample(5) })
+    closeRtcRound()
+    expect(metric("rtc.in_fps", { stat: "p50" })[0].attrs).toMatchObject({ "rtc.span_first_ms": "12000", "rtc.span_last_ms": "15000", "rtc.span_readings": "2" })
+  })
+
   it("sends no span for a link the round never measured, and records nothing outside a round", () => {
     startRtcGame()
     openRtcRound(0)
