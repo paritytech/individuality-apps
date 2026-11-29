@@ -222,6 +222,14 @@ describe("the draw rule (#167)", () => {
     expect(registered().caps.signVrf).toBe(signVrf)
   })
 
+  it("signs up a first-time player (no Score row, no alias binding) without a ticket, as the draw rule always did", async () => {
+    const onDraws = vi.fn()
+    await signUpFlowChain(client(undefined), { tld: "paseo" }).register(capabilities(), new Uint8Array(65), { onDraws })
+    expect(registered().caps.signVrf).toBeUndefined()
+    registered().options.onDraws?.({ entered: 0, scheduled: 2, skipped: "no VRF signer", kind: "signature", waitedMs: 0, retries: 0 })
+    expect(onDraws).toHaveBeenCalledWith(expect.objectContaining({ kind: "not-member-yet", skipped: "this game cannot make the player a member (4 games to go)" }))
+  })
+
   it("reads a Person(alias)-keyed participant through the score-context alias binding, so an externally recognized member keeps their ticket", async () => {
     // Given: no Account-keyed row, a score-context binding, and an ExternallyRecognized Person(alias) row
     const onDraws = vi.fn()
@@ -235,7 +243,7 @@ describe("the draw rule (#167)", () => {
     expect(drawKinds(onDraws)).toEqual(["signature"])
   })
 
-  it("ignores an alias binding in another context, and leaves the tickets to the SDK as an unreadable standing", async () => {
+  it("ignores an alias binding in another context: the standing reads as no row, and the player gets no ticket", async () => {
     // Given: no Account-keyed row, a binding under a foreign context, and a Person(alias) row behind it
     const onDraws = vi.fn()
 
@@ -243,9 +251,9 @@ describe("the draw rule (#167)", () => {
     await signUpFlowChain(client(undefined, { alias: ALIAS, context: OTHER_CONTEXT }, externallyRecognized), { tld: "paseo" }).register(capabilities(), new Uint8Array(65), { onDraws })
     registered().options.onDraws?.({ entered: 0, scheduled: 2, skipped: "no VRF signer", kind: "signature", waitedMs: 0, retries: 0 })
 
-    // Then: the foreign-context binding is not followed, so the standing reads as no row and the SDK keeps the ticket decision
-    expect(registered().caps.signVrf).toBe(signVrf)
-    expect(drawKinds(onDraws)).toEqual(["signature"])
+    // Then: the foreign-context binding is not followed, so the read standing has no row, and a player with no row is a candidate
+    expect(registered().caps.signVrf).toBeUndefined()
+    expect(drawKinds(onDraws)).toEqual(["not-member-yet"])
   })
 
   it("reads no alias binding when the Account-keyed row is already there", async () => {

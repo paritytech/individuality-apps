@@ -125,12 +125,12 @@ export function signUpFlowChain(client: PeopleClient, options: { tld: string }):
       // THE DRAW RULE (#167): a ticket this game can never pay goes nowhere.
       // A standing that cannot be read leaves the tickets to the SDK.
       const standing = await readStanding(client, capabilities.account.address).catch(() => undefined)
-      const row = standing?.row
-      // no row at all (a read that failed, or a person only the alias names and
-      // the alias reads could not follow) leaves the tickets to the SDK, exactly
-      // as an unreadable standing always did
-      const memberYet = !row || drawTicketCanPay(row, standing!.threshold)
-      const games = !memberYet ? gamesToMembership(row, standing!.threshold) : 0
+      // Only a standing that could not be READ (`standing` undefined) leaves the
+      // tickets to the SDK. A standing that was read and has no row (a first-time
+      // player: no Score row, no alias binding the guard follows) is judged like
+      // any candidate, five games from the threshold, and gets no ticket.
+      const memberYet = !standing || drawTicketCanPay(standing.row, standing.threshold)
+      const games = standing && !memberYet ? gamesToMembership(standing.row, standing.threshold) : 0
       // without the ticket signer the SDK enters no account ticket, and says "signature"
       const { signVrf, ...unsigned } = capabilities
       const signUpCapabilities: GameRegistrationCapabilities = {
