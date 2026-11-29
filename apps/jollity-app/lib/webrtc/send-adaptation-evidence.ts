@@ -30,7 +30,7 @@ export interface SendWindowLogEntry {
   validSenders: number
   rttMs?: number
   baselineRttMs?: number
-  /** The baseline-relative ceiling; the absolute healthy limit is 250 ms. */
+  /** The baseline-relative ceiling; the absolute healthy limit is 250 ms unless the classifier waives it (#227). */
   relativeRttCeilingMs?: number
   queueMsPerPacket?: number
   targetBitrateCoverage: number

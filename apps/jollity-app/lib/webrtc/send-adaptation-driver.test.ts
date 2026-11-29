@@ -221,9 +221,15 @@ describe("SendAdaptationDriver", () => {
     const attached = mesh()
     driver.startGame(17)
     driver.attachMesh(attached)
+    // A 400 ms window with an empty queue and near-cap targets now reads healthy
+    // (#227), so the windows after the congested ones keep a 10 ms queue to stay
+    // "still congested".
     const highRtt = (at: number, available: number, reason: "none" | "bandwidth") => {
       const rows = reports(at, available, reason)
-      for (const row of rows) row.quality!.rttMs = 400
+      for (const row of rows) {
+        row.quality!.rttMs = 400
+        if (reason === "none") row.quality!.outbound!.totalPacketSendDelay = at / 1_000
+      }
       return rows
     }
     setNow(1_000)

@@ -252,9 +252,11 @@ export function summarizeSendWindow(window: SendAdaptationWindow, baselines: Rea
   return { ...summary, ...classifySendWindow(summary) }
 }
 
-/** The RTT a window must stay under to read as healthy: the absolute 250 ms
- * floor, tightened by the baseline-relative ceiling once a baseline is learnt.
- * One definition for the classifier and the per-window log. */
+/** The baseline-relative RTT ceiling a window must stay under to read as
+ * healthy, once a baseline is learnt. The absolute 250 ms bar applies too,
+ * except where complete near-cap targets, an empty queue and no bandwidth
+ * share waive it (#227). One definition for the classifier and the per-window
+ * log. */
 export const relativeRttCeilingMs = (baselineRttMs: number | undefined): number | undefined =>
   baselineRttMs === undefined ? undefined : Math.max(200, 1.25 * baselineRttMs)
 
@@ -288,7 +290,11 @@ export function classifySendWindow(summary: SendWindowSummary): Pick<SendWindowS
 
   const queueValuesHealthy = summary.queueMsPerPacket !== undefined && summary.queueMsPerPacket < 10
   const relativeRttHealthy = relativeRttCeiling === undefined || summary.rttMs! < relativeRttCeiling
-  const rttValuesHealthy = summary.rttMs !== undefined && summary.rttMs < 250 && relativeRttHealthy
+  // The absolute 250 ms bar is symmetric with the pressure side: where complete
+  // near-cap targets and an empty queue stop it proving pressure, they also
+  // stop it blocking recovery, or a relayed path never steps back up (#227).
+  const highRttNotPressure = targetsCompleteAndNearCap && queueValuesHealthy && summary.bandwidthShare === 0
+  const rttValuesHealthy = summary.rttMs !== undefined && (summary.rttMs < 250 || highRttNotPressure) && relativeRttHealthy
   const targetsHealthy = targetsCompleteAndNearCap
   const targetlessHealthy =
     summary.targetBitrateCoverage === 0
