@@ -5,7 +5,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, describe, expect, it } from "vitest"
-import { compareRuns, main, NotComparable, parseArgs, readRun, renderComparison, renderSignature, signBot, type BotSignature, type DevLog, type RunSignature } from "./game-signature.mts"
+import { compareExitCode, compareRuns, isOutcomeRow, main, NotComparable, parseArgs, readRun, renderComparison, renderSignature, signBot, type BotSignature, type DevLog, type RunSignature } from "./game-signature.mts"
 
 // Every fixture is an excerpt of a REAL record from the six-bot wave specialist-03: game 1357
 // (a live run) and game 1431 (a live run). Bot 1 is game259-dropped-lane-rebuild (the
@@ -289,12 +289,77 @@ describe("render", () => {
 
   it("prints the verdict, the evidence lines and the blocking list for a comparison", () => {
     const slow = structuredClone(run)
-    slow.bots[0]!.links[0]!.connectMs! += 2500
+    slow.bots[0]!.links[0]!.vote = { ...slow.bots[0]!.links[0]!.vote!, verdict: "not-person" }
     const text = renderComparison(run, slow, compareRuns(run, slow))
     expect(text).toContain("BLOCKS")
-    expect(text).toMatch(/connect .*beyond-floor/)
+    expect(text).toMatch(/vote .*beyond-floor/)
     const clean = renderComparison(run, run, compareRuns(run, run))
     expect(clean).toContain("PASSES")
+  })
+
+  it("leads with the stable outcomes and keeps timing out of the verdict", () => {
+    const slow = structuredClone(run)
+    slow.bots[0]!.links[0]!.connectMs! += 2500
+    slow.bots[0]!.links[0]!.firstVideoMs! += 900
+    const c = compareRuns(run, slow)
+    expect(c.outcomeBlocking).toEqual([])
+    expect(c.timingBlocking.map((r) => r.metric)).toEqual(expect.arrayContaining(["connect", "firstVideo"]))
+    const text = renderComparison(run, slow, c)
+    expect(text).not.toContain("BLOCKS")
+    expect(text).toContain("OUTCOMES: PASSES")
+    expect(text).toContain("diagnostic: investigate if repeated")
+    expect(text.indexOf("## Outcome metrics")).toBeLessThan(text.indexOf("diagnostic: investigate if repeated"))
+    expect(text).toMatch(/connect .*beyond-floor/)
+  })
+
+  it("still blocks on a lost outcome and lists it before the timing", () => {
+    const broken = structuredClone(run)
+    broken.bots[0]!.links[0]!.videoRounds = 0
+    broken.bots[0]!.links[0]!.connectMs! += 2500
+    const c = compareRuns(run, broken)
+    expect(c.outcomeBlocking.map((r) => r.metric)).toEqual(["videoRounds"])
+    const text = renderComparison(run, broken, c)
+    expect(text).toContain("OUTCOMES: BLOCKS (1 blocking")
+    expect(text.indexOf("## Outcome metrics")).toBeLessThan(text.indexOf("## Timing"))
+  })
+
+  it("keeps a hard failure (a link that never connects, shows video or recovers) in the verdict", () => {
+    for (const change of [
+      (l: BotSignature["links"][number]) => { l.connectMs = Infinity },
+      (l: BotSignature["links"][number]) => { l.firstVideoMs = Infinity },
+      (l: BotSignature["links"][number]) => { l.recoveries = [Infinity] },
+    ]) {
+      const bot = run.bots[0]!
+      const never = structuredClone(run)
+      change(never.bots[0]!.links.find((l) => l.recoveries.length > 0) ?? never.bots[0]!.links[0]!)
+      const c = compareRuns(run, never)
+      expect(c.outcomeBlocking.length, String(bot.persona)).toBeGreaterThan(0)
+      expect(compareExitCode(c)).toBe(1)
+      expect(renderComparison(run, never, c)).toContain("OUTCOMES: BLOCKS")
+    }
+  })
+
+  it("keeps connectedBeforeTurn0 in the verdict", () => {
+    const late = structuredClone(run)
+    late.bots[0]!.links[0]!.connectedBeforeTurn0 = false
+    const c = compareRuns(run, late)
+    expect(c.outcomeBlocking.map((r) => r.metric)).toContain("connectedBeforeTurn0")
+    expect(compareExitCode(c)).toBe(1)
+  })
+
+  it("fails closed: a metric nobody classified is an outcome", () => {
+    expect(isOutcomeRow({ metric: "somethingNew", key: "k", a: true, b: false, delta: null, verdict: "beyond-floor" })).toBe(true)
+    expect(isOutcomeRow({ metric: "connect", key: "k", a: 1, b: 9000, delta: 8999, verdict: "beyond-floor" })).toBe(false)
+  })
+
+  it("exits 0 for a timing-only difference and 1 for a lost outcome", () => {
+    const slow = structuredClone(run)
+    slow.bots[0]!.links[0]!.connectMs! += 2500
+    expect(compareRuns(run, slow).timingBlocking.length).toBeGreaterThan(0)
+    expect(compareExitCode(compareRuns(run, slow))).toBe(0)
+    const broken = structuredClone(run)
+    broken.bots[0]!.complete = false
+    expect(compareExitCode(compareRuns(run, broken))).toBe(1)
   })
 
   it("serialises Infinity as null so the JSON file stays valid", () => {
