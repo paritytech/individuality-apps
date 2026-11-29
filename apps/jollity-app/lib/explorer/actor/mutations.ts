@@ -54,6 +54,9 @@ export const ACTOR_MUTATIONS = [
     stepPeerActor(state, { ...event, peerSeesUs: undefined } as PeerActorEvent)),
   probe("restart ICE for an unseen peer while our offer is unanswered", "unseen-offer-pending", (state, event) =>
     stepPeerActor(state, { ...event, haveLocalOffer: undefined } as PeerActorEvent)),
+  // Overlaps "unseen-offer-pending": both strip haveLocalOffer from a stats-observed
+  // event, so a world that kills one kills the other, and this kill alone does not
+  // show the explorer reaches a stall with our offer unanswered (recoveryDue/stallAfter set).
   probe("restart ICE for a stall while our offer is unanswered", "stall-offer-pending", (state, event) =>
     stepPeerActor(state, { ...event, haveLocalOffer: undefined } as PeerActorEvent)),
   probe("keep away failure budget across session change", "peer-session-changed", (state, event) => {

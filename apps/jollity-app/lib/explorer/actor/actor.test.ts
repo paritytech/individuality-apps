@@ -369,12 +369,18 @@ describe("slice 3: the pure peer-actor search", () => {
 
   it("kills every peerMutationProbes mutation", () => {
     expect(ACTOR_MUTATIONS.map((probe) => probe.mutation), "keeps the probe list in step").toEqual(peerMutationProbes.map((probe) => probe.mutation))
+    expect(ACTOR_MUTATIONS.map((probe) => [probe.mutation, probe.witness]), "keeps every probe's witness in step").toEqual(peerMutationProbes.map((probe) => [probe.mutation, probe.witness]))
     const worlds = [
       ...bfs({ depth: 5, maxStates: 15_000, faults: 2 }, { keepWorlds: true, check: false }).worlds!,
       ...bfs({ depth: 4, maxStates: 25_000, faults: 2 }, { initial: fairWorlds(2), keepWorlds: true, check: false }).worlds!,
       ...bfs({ depth: 4, maxStates: 25_000, faults: 2 }, { initial: seedWorlds(2), keepWorlds: true, check: false }).worlds!,
     ]
-    const witnessType = (key: string) => peerScenarios.find((scenario) => scenario.events[0]!.key === key)!.events[0]!.event.type
+    // a witness key may open several scenarios, but they must agree on the event type
+    const witnessType = (key: string) => {
+      const types = new Set(peerScenarios.filter((scenario) => scenario.events[0]!.key === key).map((scenario) => scenario.events[0]!.event.type))
+      if (types.size !== 1) throw new Error(`witness ${key} opens scenarios of ${types.size} event types: ${[...types].join(", ") || "none"}`)
+      return [...types][0]!
+    }
     // each probe mutates the step for its witness's event type only, as it is written
     const scoped = (type: PeerActorEvent["type"], mutate: Stepper): Stepper => (state, event) => (event.type === type ? mutate(state, event) : stepPeerActor(state, event))
     const mutants: [name: string, [type: PeerActorEvent["type"], step: Stepper]][] = [
