@@ -269,6 +269,14 @@ describe("the draw rule (#167)", () => {
     expect(drawKinds(onDraws)).toContain("not-member-yet")
   })
 
+  it("treats a failed alias read, with no Account row, as an unreadable standing: an externally recognized member keeps the ticket", async () => {
+    const onDraws = vi.fn()
+    await signUpFlowChain(client(undefined, { alias: ALIAS, context: SCORE_CONTEXT }, externallyRecognized, true), { tld: "paseo" }).register(capabilities(), new Uint8Array(65), { onDraws })
+    registered().options.onDraws?.({ entered: 0, scheduled: 2, skipped: "no VRF signer", kind: "signature", waitedMs: 0, retries: 0 })
+    expect(registered().caps.signVrf).toBe(signVrf)
+    expect(drawKinds(onDraws)).toEqual(["signature"])
+  })
+
   it("withholds the ticket of a non-member when the alias reads fail, rather than handing one out", async () => {
     // Given: a candidate Account-keyed row, and the alias binding and score_context reads reject
     const onDraws = vi.fn()
