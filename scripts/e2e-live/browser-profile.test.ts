@@ -352,6 +352,7 @@ describe("init scripts", () => {
     const plainBundle = (from: string, target: string, gen: string) => new TextEncoder().encode(JSON.stringify({ t: "b", from, f: { [`d:${target}`]: { t: "d", from, gen } } }))
     const setup = (peers: Array<{ id: string; conn: string }>) => {
       const logs: string[] = []
+      const uncaught: unknown[] = []
       const devLog = vi.fn()
       const timers: Array<() => void> = []
       const forceStatementGenerationsOnce = vi.fn().mockResolvedValue({ requestId: "late-signal-two-generations", peerId: "peer-a", replacements: 2, rejectedReason: null, duplicate: false })
@@ -360,7 +361,8 @@ describe("init scripts", () => {
         globalThis: undefined as unknown,
         MessagePort, Uint8Array, ArrayBuffer, TextDecoder, Object, Promise, Blob, Response, DecompressionStream, Error,
         setTimeout: (callback: () => void) => { timers.push(callback); return timers.length },
-        queueMicrotask,
+        // what the page would report as an uncaught error is collected here
+        queueMicrotask: (callback: () => void) => queueMicrotask(() => { try { callback() } catch (error) { uncaught.push(error) } }),
         console: { log: (line: string) => logs.push(line) },
         __jollityHarness: { forceStatementGenerationsOnce, devLog, peerFaultMesh: () => ({ selfId: "me", at: at++, peers: peers.map((peer) => ({ ...peer, frames: 5, statsLink: 1 })) }) },
       })
@@ -371,7 +373,7 @@ describe("init scripts", () => {
       port.onmessage = ({ data }) => delivered.push(data.at(-1)!)
       const facts = () => vm.runInContext("globalThis.__e2ePeerFault.facts()", ctx) as Record<string, unknown>
       const runTimers = () => { for (let run = 0; timers.length > 0; run += 1) { if (run >= 200) throw new Error("timers keep re-queuing"); timers.shift()?.() } }
-      return { port, delivered, logs, devLog, forceStatementGenerationsOnce, facts, runTimers }
+      return { port, delivered, logs, uncaught, devLog, forceStatementGenerationsOnce, facts, runTimers }
     }
     it("picks the connected sender from a deflated bundle and forces its generations", async () => {
       const t = setup([{ id: "peer-a", conn: "connected" }])
@@ -380,6 +382,19 @@ describe("init scripts", () => {
       expect(t.facts()).toMatchObject({ deflatedSeen: 1, plainBundlesSeen: 0, inflateFailed: 0, generationPeer: "peer-a", observedKeys: ["peer-a>me"] })
       t.runTimers()
       expect(t.forceStatementGenerationsOnce).toHaveBeenCalledWith("late-signal-two-generations", "peer-a")
+    })
+    it("lets an exception of the app's handler on the inflate path reach the page, as on the plain path, and keeps going", async () => {
+      const t = setup([{ id: "peer-a", conn: "connected" }])
+      const seen: number[] = []
+      t.port.onmessage = ({ data }) => {
+        seen.push(data.at(-1)!)
+        if (data.at(-1) === 1) throw new Error("handler failed")
+      }
+      t.port.deliver(received(1, deflatedBundle("peer-a", "me", "g1")))
+      t.port.deliver(received(2, plainBundle("peer-a", "me", "g1")))
+      await vi.waitFor(() => expect(seen).toEqual([1, 2]))
+      await vi.waitFor(() => expect(t.uncaught).toHaveLength(1))
+      expect((t.uncaught[0] as Error).message).toBe("handler failed")
     })
     it("keeps the wire order when a plain frame follows a deflated one", async () => {
       const t = setup([{ id: "peer-a", conn: "connected" }])

@@ -956,7 +956,10 @@ export function lateStatementSignalScript(): string {
               inflateFailed += 1
             }
           }
-          try { route(event, descs) } finally { inflating -= 1 }
+          // The app's own handler may throw. The plain path lets that reach the
+          // page as an uncaught error, so rethrow it outside the chain (which
+          // must keep going) the same way, never swallow it.
+          try { route(event, descs) } catch (error) { queueMicrotask(() => { throw error }) } finally { inflating -= 1 }
         }).catch(() => {})
       }
       const route = (event, descs) => {
