@@ -32,7 +32,11 @@ When a DSN is set:
   events of one kind per page session. There is no switch to leave the player's identity out while
   telemetry is on; Humanity has one (`VITE_SENTRY_SEND_IDENTITY`).
 - **Journeys** (sign-up, joining a game, the game itself, the payoff) as transactions with their
-  timings.
+  timings. A game's `rtc.reconnect` span (a link that dropped after it had connected) always
+  ends, with `rtc.outcome` `reconnected` (the link came back), `retired` (the roster dropped the
+  peer, as at a round boundary) or `unrecovered` (the mesh closed first). The last two carry
+  `away.reason` (`said`, `timeout` or `none`: why the far phone was away) and `rtc.turn_servers`
+  (this phone's TURN server count). Both are for filtering only.
 - **Metrics**: video link quality per round, frame smoothness and connection funnel steps. A link
   is named by `rtc.pair`, a short hash of the game, the round and the two players' accounts, and a
   peer by `rtc.peer`, its index in the game; neither carries another player's account. Anyone who
