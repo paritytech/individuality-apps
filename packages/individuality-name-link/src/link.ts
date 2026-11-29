@@ -308,6 +308,14 @@ export async function linkName(link: NameLink): Promise<LinkOutcome> {
       log("no account owns the username on the People chain", undefined, "warn")
       return "unowned"
     }
+    // A failed owner read: a valid named note never blocks the sign-up (#176),
+    // so the link stands before the allowance, the signature and the deposit.
+    // Relinking to a newer name is best effort and waits for a later link.
+    if (ownerRead && "error" in ownerRead && keepsValidLink()) {
+      log("kept the existing link: the owner read failed", { detail: messageOf(ownerRead.error) })
+      facts({ "name_link.kept": "owner-read-failed" })
+      return "already-linked"
+    }
 
     await checkpoint()
     stage("funds")
