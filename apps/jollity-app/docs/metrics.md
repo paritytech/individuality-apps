@@ -145,7 +145,7 @@ transport's submit hook, which carries no frame contents.
 
 | Name | Kind | Unit | Attributes | Meaning | Source |
 | :-- | :-- | :-- | :-- | :-- | :-- |
-| `rtc.return_local_candidates` | distribution | none | `app.screen`, `game.stage`, `app.reloaded` | Local ICE candidates gathered in the 5 s after a long return from the background. | `lib/resume-reload.ts` |
+| `rtc.return_local_candidates` | distribution | none | `app.screen`, `game.stage`, `app.reloaded` | Local ICE candidates gathered in the 5 s after the first local description of the first connection made after a long return from the background (before the #165 release the 5 s ran from the connection's creation, so earlier points read lower and are not comparable). A sample whose connection closed or was rebuilt inside the window is dropped. | `lib/resume-reload.ts` |
 | `turn.durable_wait_ms` | distribution | millisecond | `turn.durable_result` hit, miss, error, timeout, none | Time spent waiting for TURN credentials stored by an earlier page before asking for new ones. | `lib/webrtc/ice.ts` |
 | `net.changes` | counter | | `net.event`, `net.type` | The page went online or offline, or its connection changed. | `lib/journeys/game-trace.ts` |
 

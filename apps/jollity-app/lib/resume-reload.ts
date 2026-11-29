@@ -126,9 +126,15 @@ export function watchLongSuspensionReload(): () => void {
  * Claimed once by the first RTCPeerConnection created after a long return.
  * The window opens at `localDescriptionSet`, the first local description: an
  * answerer still waiting for an offer cannot gather yet, so a zero read from
- * it would say nothing (#1029).
+ * it would say nothing (#1029). Candidates before that moment are not
+ * counted, whatever order the engine fires its events in. `ownerClosed` is how
+ * the connection that opened the window tells it was closed or rebuilt since:
+ * its sample is then dropped, not recorded as a low count (#175).
  */
-export type ReturnCandidateProbe = { candidate: () => void; localDescriptionSet: () => void }
+export type ReturnCandidateProbe = {
+  candidate: () => void
+  localDescriptionSet: (ownerClosed?: () => boolean) => void
+}
 
 /** The probe a connection claimed after the return, shared by every connection until its window ends. */
 let claimed: ReturnCandidateProbe | null = null
@@ -147,8 +153,9 @@ export function takeReturnCandidateProbe(peer: string): ReturnCandidateProbe | n
   if (!value || Date.now() - value.armedAt > RETURN_CANDIDATE_TTL_MS) return null
   let candidates = 0
   let started = false
-  const start = () => setTimeout(() => {
+  const start = (ownerClosed: () => boolean) => setTimeout(() => {
     claimed = null
+    if (ownerClosed()) return
     const attrs = {
       "app.screen": value.screen,
       "game.stage": value.stage,
@@ -164,8 +171,8 @@ export function takeReturnCandidateProbe(peer: string): ReturnCandidateProbe | n
     recordDistribution("rtc.return_local_candidates", candidates, "none", attrs)
   }, RETURN_CANDIDATE_WINDOW_MS)
   const probe: ReturnCandidateProbe = {
-    candidate: () => { candidates += 1 },
-    localDescriptionSet: () => {
+    candidate: () => { if (started) candidates += 1 },
+    localDescriptionSet: (ownerClosed = () => false) => {
       if (started) return
       started = true
       // a description this long after the return says nothing about it
@@ -173,7 +180,7 @@ export function takeReturnCandidateProbe(peer: string): ReturnCandidateProbe | n
         if (claimed === probe) claimed = null
         return
       }
-      start()
+      start(ownerClosed)
     },
   }
   claimed = probe

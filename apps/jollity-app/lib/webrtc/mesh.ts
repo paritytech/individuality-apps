@@ -1419,7 +1419,7 @@ export class Mesh {
     // keeps the first, so one it dropped (an older connection) is told again
     pc.onsignalingstatechange = () => {
       if (!pc.localDescription || pc.signalingState === "closed") return
-      returnCandidateProbe?.localDescriptionSet()
+      returnCandidateProbe?.localDescriptionSet(() => pc.signalingState === "closed")
       this.observePeerInput(peerId, "local-description-set", conn, (roomEpoch, connectionEpoch) => ({ type: "local-description-set", roomEpoch, connectionEpoch }))
     }
     pc.onicecandidate = ({ candidate }) => {
