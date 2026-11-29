@@ -39,6 +39,10 @@ const E2E_ELIGIBILITY_POLL_MS = 100
 const E2E_GENERATION_TIMEOUT_MS = 20_000
 
 /** The round and request a bot-requested lane offer belongs to. */
+/** The refusal reason when the mesh holds a different number of links than the request expected. The e2e glare forcer
+ *  (scripts/e2e-live/browser-profile.ts) reads the held count back out of it; the test there feeds it this function's output. */
+export const lanePeerCountReason = (held: number, expected: number): string => `peer count ${held}, expected ${expected}`
+
 export interface LaneOfferExpectation { generation: number; round: number | null; requestId?: string }
 
 /** What these seams read of a Mesh connection. */
@@ -411,7 +415,7 @@ export class MeshE2E {
     if (!E2E_REQUEST_ID.test(requestId)) rejectedPeers.push({ peerId: "*", reason: "invalid request id" })
     if (!Number.isInteger(expectedPeers) || expectedPeers < 1 || expectedPeers > 12) rejectedPeers.push({ peerId: "*", reason: "invalid expected peer count" })
     if (host?.closed()) rejectedPeers.push({ peerId: "*", reason: "mesh closed" })
-    if (host && peerCount !== expectedPeers) rejectedPeers.push({ peerId: "*", reason: `peer count ${peerCount}, expected ${expectedPeers}` })
+    if (host && peerCount !== expectedPeers) rejectedPeers.push({ peerId: "*", reason: lanePeerCountReason(peerCount, expectedPeers) })
     const eligibilityDeadline = now() + E2E_ELIGIBILITY_TIMEOUT_MS
     while (host && rejectedPeers.length === 0) {
       if (!this.sameRound(generation, round)) {
@@ -419,7 +423,7 @@ export class MeshE2E {
         break
       }
       if (host.conns.size !== expectedPeers) {
-        rejectedPeers.push({ peerId: "*", reason: `peer count ${host.conns.size}, expected ${expectedPeers}` })
+        rejectedPeers.push({ peerId: "*", reason: lanePeerCountReason(host.conns.size, expectedPeers) })
         break
       }
       const waiting = [...host.conns].flatMap(([peerId, conn]) => {
