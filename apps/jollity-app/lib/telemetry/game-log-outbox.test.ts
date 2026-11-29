@@ -60,6 +60,8 @@ import {
   GAME_LOG_ACTIVE_KEY,
   GAME_LOG_OUTBOX_MAX_BYTES,
   GAME_LOG_OUTBOX_KEY,
+  AGE_CHECKPOINT_MS,
+  nextAgeSealAt,
   ROLLING_CHECKPOINT_LINES,
   beginGameLogOutbox,
   checkpointGameLog,
@@ -1299,6 +1301,66 @@ describe("the durable game-log outbox", () => {
     } finally {
       vi.useRealTimers()
     }
+  })
+
+  it("counts the age from the first line of this game, not from the startup link copied in with an old stamp", async () => {
+    vi.useFakeTimers()
+    try {
+      const stop = installGameLogOutbox()
+      devLog("replay", "session.link", { schemaVersion: 1, sessionId: SESSION_ID, sequence: 1 })
+      await vi.advanceTimersByTimeAsync(120_000)
+      beginGameLogOutbox(850)
+      await vi.advanceTimersByTimeAsync(0)
+      devLog("role", "first-line-of-the-game")
+      await vi.advanceTimersByTimeAsync(2_000)
+      expect(gameLogManifest(850).chunks).toHaveLength(0)
+      await vi.advanceTimersByTimeAsync(9_000)
+      expect(gameLogManifest(850).chunks.map((chunk) => chunk.checkpoint)).toEqual(["age"])
+      stop()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it("seals a quiet tail by age with no further line to wake the flush", async () => {
+    vi.useFakeTimers()
+    try {
+      const stop = installGameLogOutbox()
+      beginGameLogOutbox(851)
+      await vi.advanceTimersByTimeAsync(0)
+      for (let index = 0; index < 8; index += 1) devLog("role", `burst-${index}`)
+      await vi.advanceTimersByTimeAsync(3_000)
+      expect(gameLogManifest(851).chunks).toHaveLength(0)
+      await vi.advanceTimersByTimeAsync(8_000)
+      expect(gameLogManifest(851).chunks.map((chunk) => chunk.checkpoint)).toEqual(["age"])
+      stop()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it("does not age-seal the outbox's own delivery notes, which would feed themselves", async () => {
+    vi.useFakeTimers()
+    try {
+      const stop = installGameLogOutbox()
+      beginGameLogOutbox(852)
+      await vi.advanceTimersByTimeAsync(0)
+      devLog("telemetry", "Sentry rate limit (limited_2xx): organization::attachment")
+      await vi.advanceTimersByTimeAsync(60_000)
+      expect(gameLogManifest(852).chunks).toHaveLength(0)
+      stop()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it("plans the age seal at the oldest captured line, backs off after a failed seal and leaves a full tail to the rolling rule", () => {
+    expect(nextAgeSealAt(null, 0, 3)).toBeNull()
+    expect(nextAgeSealAt(1_000, 0, 0)).toBeNull()
+    expect(nextAgeSealAt(1_000, 0, ROLLING_CHECKPOINT_LINES)).toBeNull()
+    expect(nextAgeSealAt(1_000, 0, 3)).toBe(1_000 + AGE_CHECKPOINT_MS)
+    // an attempt that sealed nothing at 11_000 waits a window, it is not due again at once
+    expect(nextAgeSealAt(1_000, 11_000 + AGE_CHECKPOINT_MS, 3)).toBe(21_000)
   })
 
   it("protects a recovered tail when installation precedes beginning the game", async () => {

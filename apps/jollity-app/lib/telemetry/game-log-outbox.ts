@@ -256,6 +256,44 @@ export const ROLLING_CHECKPOINT_LINES = 50
  * seconds only in the live tail until the next open. One rule for every phase;
  * a busy page reaches the line threshold first and never uses it. */
 export const AGE_CHECKPOINT_MS = 10_000
+
+/** When the age rule next fires, or null when it has nothing to do. `pendingSince`
+ * is the wall time the OLDEST CAPTURED pending line arrived (null while the tail
+ * holds only the startup link the game copied in, whose own timestamp is the page
+ * open's: counting from it would seal an empty chunk at every game start).
+ * `backoffUntil` follows an attempt that left the lines unsealed (the outbox is
+ * full), so a tail that cannot be sealed is tried once per window, not on every
+ * flush. A tail of the rolling threshold is the rolling rule's, not this one's. */
+export function nextAgeSealAt(pendingSince: number | null, backoffUntil: number, lineCount: number): number | null {
+  if (pendingSince === null || lineCount === 0 || lineCount >= ROLLING_CHECKPOINT_LINES) return null
+  return Math.max(pendingSince + AGE_CHECKPOINT_MS, backoffUntil)
+}
+let pendingSince: number | null = null
+let ageBackoffUntil = 0
+let ageTimer: ReturnType<typeof setTimeout> | null = null
+
+function clearAgeTimer(): void {
+  if (ageTimer) clearTimeout(ageTimer)
+  ageTimer = null
+}
+
+/** Arm ONE timer at the age deadline, so a tail that goes quiet is still sealed. */
+function armAgeTimer(): void {
+  if (ageTimer || !active) return
+  const at = nextAgeSealAt(pendingSince, ageBackoffUntil, active.lines.length)
+  if (at === null) return
+  ageTimer = setTimeout(() => {
+    ageTimer = null
+    if (!active) return
+    const due = nextAgeSealAt(pendingSince, ageBackoffUntil, active.lines.length)
+    if (due === null) return
+    if (Date.now() < due) return armAgeTimer()
+    checkpointGameLog("age")
+    // lines left behind: nothing sealed them, wait a window before the next try
+    if (active.lines.length > 0) ageBackoffUntil = Date.now() + AGE_CHECKPOINT_MS
+    armAgeTimer()
+  }, Math.max(0, at - Date.now()))
+}
 let account: string | null = null
 const draining = new Set<string>()
 const drainWaiters = new Map<string, { promise: Promise<void>; resolve: () => void }>()
@@ -1152,6 +1190,9 @@ export function beginGameLogOutbox(gameIndex: number): void {
   }
   next.seq = nextSeq(next)
   active = next
+  pendingSince = null
+  ageBackoffUntil = 0
+  clearAgeTimer()
   activeStorageKeys.set(active, activeKey(active))
   if (link) persistActive()
   void drainGameLogOutbox()
@@ -1174,6 +1215,10 @@ function captureLine(entry: SinkEntry): void {
   retainSessionLink(entry)
   if (!active) return
   active.lines.push(lineFrom(entry))
+  // The outbox's own delivery notes (tag "telemetry") never start the age
+  // clock: sealing them would make a chunk whose failed delivery writes the
+  // next note, one chunk per window for as long as Sentry refuses.
+  if (pendingSince === null && entry.tag !== "telemetry") pendingSince = Date.now()
   // devLog runs on game-tick paths. Capture is O(1); serialisation and storage
   // run in a later task, never the tick's microtask checkpoint.
   if (activeFlushTimer) return
@@ -1182,7 +1227,7 @@ function captureLine(entry: SinkEntry): void {
     persistActive()
     if (!active) return
     if (active.lines.length >= ROLLING_CHECKPOINT_LINES) checkpointGameLog("rolling")
-    else if (active.lines.length > 0 && Date.now() - active.lines[0]!.ts >= AGE_CHECKPOINT_MS) checkpointGameLog("age")
+    else armAgeTimer()
   }, ACTIVE_FLUSH_MS)
 }
 
@@ -1196,6 +1241,7 @@ export function checkpointGameLog(checkpoint: GameLogCheckpoint, capturedAt = Da
     clearTimeout(activeFlushTimer)
     activeFlushTimer = null
   }
+  clearAgeTimer()
   const chunks: GameLogChunk[] = []
   for (const partLines of splitGameLogLines([...game.lines])) {
     const result = sealLines(game, partLines, checkpoint, capturedAt)
@@ -1225,6 +1271,7 @@ export function checkpointGameLog(checkpoint: GameLogCheckpoint, capturedAt = Da
   // The final write covers volatile prefixes too, with the advanced seq,
   // until persistence or acceptance retires their owning chunks.
   persistActive(game)
+  if (game.lines.length === 0) pendingSince = null
   if (chunks.length > 0) {
     if (checkpoint === "rolling" || checkpoint === "age") scheduleRollingSend()
     else {
@@ -1771,6 +1818,9 @@ export function resetGameLogOutboxForTests(): void {
   active = null
   if (activeFlushTimer) clearTimeout(activeFlushTimer)
   activeFlushTimer = null
+  clearAgeTimer()
+  pendingSince = null
+  ageBackoffUntil = 0
   draining.clear()
   for (const waiter of drainWaiters.values()) waiter.resolve()
   drainWaiters.clear()
