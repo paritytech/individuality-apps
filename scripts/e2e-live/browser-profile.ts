@@ -757,6 +757,12 @@ const wireScriptPrelude = `
     return values
   }`
 
+/** The app's deflated bundle, copied from packages/jollity-statement-core/src/statementTransport.ts (DEFLATED,
+ *  DEFLATE_FROM_BYTES, MAX_BUNDLE_INFLATED_BYTES): the page script runs before the app boots and imports nothing. */
+const DEFLATED_BUNDLE_BYTE = 0x01
+const DEFLATE_BUNDLE_FROM_BYTES = 1_024
+const MAX_BUNDLE_INFLATED_BYTES = 256 * 1024
+
 /** Deliver an older SDP page after a newer SDP page for the same directed
  * peer link. Trait 14/method 0/type 1 is the generated statement-store
  * Receive frame; every other host message passes through synchronously. */
@@ -773,9 +779,57 @@ export function lateStatementSignalScript(): string {
     const header = wireHeader(value)
     return header?.trait === 14 && header.method === 0 && header.type === 1
   }
-  const descriptions = (value) => {
+  // The app sends a bundle of ${DEFLATE_BUNDLE_FROM_BYTES} bytes or more deflated: the statement's data is the byte
+  // ${DEFLATED_BUNDLE_BYTE}, then deflate-raw of the JSON (statementTransport.ts DEFLATED, sendBundle). Any bundle that
+  // carries an offer is that long, so the JSON is not in the wire frame as text and must be inflated first.
+  // This reads the Receive item: V1 tag, the statements, each SignedStatement in the generated field order
+  // (proof, decryptionKey, expiry, channel, topics, data), and returns the data of those that start deflated.
+  const deflatedDatas = (value) => {
+    const header = wireHeader(value)
+    if (!header) return []
+    const b = header.bytes
+    let at = header.valueAt
     const found = []
-    for (const payload of jsonPayloads(value)) {
+    const option = (size) => {
+      if (at >= b.length || b[at] > 1) return false
+      const some = b[at++] === 1
+      if (some) at += size
+      return true
+    }
+    if (b[at++] !== 0) return []
+    const count = compact(b, at)
+    if (!count) return []
+    at += count.prefix
+    for (let index = 0; index < count.length; index += 1) {
+      const proof = b[at++]
+      const proofSize = proof === 0 || proof === 1 ? 96 : proof === 2 ? 98 : proof === 3 ? 72 : -1
+      if (proofSize < 0) return found
+      at += proofSize
+      if (!option(32) || !option(8) || !option(32)) return found
+      const topics = compact(b, at)
+      if (!topics) return found
+      at += topics.prefix + 32 * topics.length
+      if (at >= b.length || b[at] > 1) return found
+      if (b[at++] === 1) {
+        const size = compact(b, at)
+        if (!size) return found
+        at += size.prefix
+        if (at + size.length > b.length) return found
+        if (size.length > 0 && b[at] === ${DEFLATED_BUNDLE_BYTE}) found.push(b.subarray(at + 1, at + size.length))
+        at += size.length
+      }
+    }
+    return found
+  }
+  const inflateBundle = async (data) => {
+    const stream = new Blob([data]).stream().pipeThrough(new DecompressionStream("deflate-raw"))
+    const out = new Uint8Array(await new Response(stream).arrayBuffer())
+    if (out.length > ${MAX_BUNDLE_INFLATED_BYTES}) throw new Error("bundle inflates too far")
+    return out
+  }
+  const descriptionsIn = (payloads) => {
+    const found = []
+    for (const payload of payloads) {
       // jsonPayloads deliberately scans every opening brace to recover JSON
       // from an opaque wire frame. Only the outer bundle owns directed slots;
       // nested description objects have no target and must never become the
@@ -801,6 +855,20 @@ export function lateStatementSignalScript(): string {
   let completedPeer = null
   let replayEvidence = null
   let reported = false
+  let inflating = 0
+  let inflateChain = Promise.resolve()
+  let receives = 0
+  let deflatedSeen = 0
+  let plainBundlesSeen = 0
+  let inflateFailed = 0
+  // One line, counts only and no ids, when the persona still has no target after
+  // 8, 32 and 128 statement Receives: it tells a page that reads no bundle at
+  // all from one whose bundles name nobody connected. It is not the fire marker.
+  const observe = () => {
+    const message = "[e2e-peer-fault] late-signal observed receives=" + receives + " deflated=" + deflatedSeen + " plain-bundles=" + plainBundlesSeen + " inflate-failed=" + inflateFailed + " keys=" + descriptionsByKey.size + " selected=0"
+    console.log(message)
+    globalThis.__jollityHarness?.devLog?.("rtc", message)
+  }
   const maybeReport = () => {
     if (reported || completedPeer !== generationPeer || !replayEvidence || replayEvidence.key !== generationKey || !localId || !replayEvidence.key.endsWith(">" + localId)) return
     reported = true
@@ -864,9 +932,37 @@ export function lateStatementSignalScript(): string {
     get() { return descriptor.get.call(this) },
     set(handler) {
       if (typeof handler !== "function") return descriptor.set.call(this, handler)
+      // A deflated bundle can only be inflated asynchronously, so a Receive
+      // that needs it, and every Receive behind it, goes through one ordered
+      // chain: delivery order stays the wire order. A page with this persona
+      // is a test page, so the few milliseconds of delay are acceptable, and
+      // a frame with no deflated bundle still goes straight through while the
+      // chain is empty. A bundle that fails to inflate is delivered unread.
       const wrapped = (event) => {
-        if (reordered > 0 || !isStatementReceive(event.data)) return handler.call(this, event)
-        const descs = descriptions(event.data)
+        if (!isStatementReceive(event.data)) return handler.call(this, event)
+        if (reordered > 0 && inflating === 0) return handler.call(this, event)
+        const deflated = deflatedDatas(event.data)
+        const plain = jsonPayloads(event.data)
+        plainBundlesSeen += plain.filter((payload) => payload?.t === "b").length
+        if (deflated.length === 0 && inflating === 0) return route(event, descriptionsIn(plain))
+        inflating += 1
+        inflateChain = inflateChain.then(async () => {
+          const descs = descriptionsIn(plain)
+          for (const data of deflated) {
+            try {
+              descs.push(...descriptionsIn(jsonPayloads(await inflateBundle(data))))
+              deflatedSeen += 1
+            } catch {
+              inflateFailed += 1
+            }
+          }
+          try { route(event, descs) } finally { inflating -= 1 }
+        }).catch(() => {})
+      }
+      const route = (event, descs) => {
+        receives += 1
+        if (!generationPeer && (receives === 8 || receives === 32 || receives === 128)) observe()
+        if (reordered > 0) return handler.call(this, event)
         for (const description of descs) descriptionsByKey.set(description.key, description)
         selectDirectedPeer()
         if (!held) {
@@ -901,7 +997,7 @@ export function lateStatementSignalScript(): string {
       descriptor.set.call(this, wrapped)
     },
   })
-  globalThis.__e2ePeerFault = { facts: () => ({ kind: "late-signal", held: held !== null, reordered, generationRequest, generationPeer, observedKeys: [...descriptionsByKey.keys()] }) }
+  globalThis.__e2ePeerFault = { facts: () => ({ kind: "late-signal", held: held !== null, reordered, generationRequest, generationPeer, deflatedSeen, plainBundlesSeen, inflateFailed, observedKeys: [...descriptionsByKey.keys()] }) }
 })()`
 }
 

@@ -2,9 +2,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import vm from "node:vm"
-import { mkdtempSync, writeFileSync } from "node:fs"
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { deflateRawSync } from "node:zlib"
 import { describe, expect, it, vi } from "vitest"
 import { encodeChannelMessage, encodePeerConnectionSignal } from "@jollity/statement-core"
 import {
@@ -232,7 +233,11 @@ describe("init scripts", () => {
     }
     const flushTimers = async () => {
       for (let pass = 0; pass < 4; pass += 1) {
-        while (timers.length > 0) timers.shift()?.()
+        // Bounded: a poller that queues itself again would otherwise hang the test.
+        for (let run = 0; timers.length > 0; run += 1) {
+          if (run >= 200) throw new Error("flushTimers: timers keep re-queuing")
+          timers.shift()?.()
+        }
         await Promise.resolve()
       }
     }
@@ -299,12 +304,116 @@ describe("init scripts", () => {
       reordered: 1,
       generationRequest: "complete",
       generationPeer: "peer-a",
+      deflatedSeen: 0,
+      plainBundlesSeen: 10,
+      inflateFailed: 0,
       observedKeys: ["me>peer-a", "peer-outside-mesh>me", "peer-a>someone-else", "peer-a>me", "peer-b>me"],
     })
     expect(logs).toEqual([
       "[e2e-peer-fault] late-signal fired fault=store-sdp-order-1 peer=peer-a link=peer-a>me newer=g3 older=g2",
       "[e2e-peer-fault] late-signal recovered peer=peer-a connected frames=8",
     ])
+  })
+  describe("late-signal reads the app's deflated bundles", () => {
+    class MessagePort {
+      private handler: ((event: { data: Uint8Array }) => void) | null = null
+      get onmessage() { return this.handler }
+      set onmessage(value) { this.handler = value }
+      postMessage(data: Uint8Array) { void data }
+      deliver(data: Uint8Array) { this.handler?.({ data }) }
+    }
+    const wire = (value: Uint8Array) => encodeWireMessage({
+      requestId: "subscribe",
+      payload: { traitId: 14, methodId: 0, messageType: MESSAGE_TYPE_RECEIVE, value },
+    })._unsafeUnwrap()
+    const received = (marker: number, ...datas: Uint8Array[]) => new Uint8Array([
+      ...wire(VersionedRemoteStatementStoreSubscribeItem.enc({
+        tag: "V1",
+        value: {
+          statements: datas.map((data): SignedStatement => ({
+            proof: { tag: "OnChain", value: { who: `0x${"11".repeat(32)}`, blockHash: `0x${"22".repeat(32)}`, event: 1n } },
+            topics: [],
+            data: `0x${Buffer.from(data).toString("hex")}`,
+          })),
+          isComplete: true,
+        },
+      })),
+      marker,
+    ])
+    /** A bundle as sendBundle of statementTransport.ts sends it at 1,024 bytes or more: the DEFLATED byte, then deflate-raw of the JSON. Ids are made up. */
+    const deflatedBundle = (from: string, target: string, gen: string) => {
+      const json = JSON.stringify({ t: "b", from, sid: "s", f: {
+        p: { t: "hello", from, sid: "s", name: "x".repeat(1_100) },
+        [`d:${target}`]: { t: "d", from, gen },
+      } })
+      expect(json.length).toBeGreaterThanOrEqual(1_024)
+      return new Uint8Array([0x01, ...deflateRawSync(Buffer.from(json))])
+    }
+    const plainBundle = (from: string, target: string, gen: string) => new TextEncoder().encode(JSON.stringify({ t: "b", from, f: { [`d:${target}`]: { t: "d", from, gen } } }))
+    const setup = (peers: Array<{ id: string; conn: string }>) => {
+      const logs: string[] = []
+      const devLog = vi.fn()
+      const timers: Array<() => void> = []
+      const forceStatementGenerationsOnce = vi.fn().mockResolvedValue({ requestId: "late-signal-two-generations", peerId: "peer-a", replacements: 2, rejectedReason: null, duplicate: false })
+      let at = 1
+      const ctx = vm.createContext({
+        globalThis: undefined as unknown,
+        MessagePort, Uint8Array, ArrayBuffer, TextDecoder, Object, Promise, Blob, Response, DecompressionStream, Error,
+        setTimeout: (callback: () => void) => { timers.push(callback); return timers.length },
+        queueMicrotask,
+        console: { log: (line: string) => logs.push(line) },
+        __jollityHarness: { forceStatementGenerationsOnce, devLog, peerFaultMesh: () => ({ selfId: "me", at: at++, peers: peers.map((peer) => ({ ...peer, frames: 5, statsLink: 1 })) }) },
+      })
+      ;(ctx as { globalThis: unknown }).globalThis = ctx
+      vm.runInContext(lateStatementSignalScript(), ctx)
+      const port = new MessagePort()
+      const delivered: number[] = []
+      port.onmessage = ({ data }) => delivered.push(data.at(-1)!)
+      const facts = () => vm.runInContext("globalThis.__e2ePeerFault.facts()", ctx) as Record<string, unknown>
+      const runTimers = () => { for (let run = 0; timers.length > 0; run += 1) { if (run >= 200) throw new Error("timers keep re-queuing"); timers.shift()?.() } }
+      return { port, delivered, logs, devLog, forceStatementGenerationsOnce, facts, runTimers }
+    }
+    it("picks the connected sender from a deflated bundle and forces its generations", async () => {
+      const t = setup([{ id: "peer-a", conn: "connected" }])
+      t.port.deliver(received(1, deflatedBundle("peer-a", "me", "g1")))
+      await vi.waitFor(() => expect(t.delivered).toEqual([1]))
+      expect(t.facts()).toMatchObject({ deflatedSeen: 1, plainBundlesSeen: 0, inflateFailed: 0, generationPeer: "peer-a", observedKeys: ["peer-a>me"] })
+      t.runTimers()
+      expect(t.forceStatementGenerationsOnce).toHaveBeenCalledWith("late-signal-two-generations", "peer-a")
+    })
+    it("keeps the wire order when a plain frame follows a deflated one", async () => {
+      const t = setup([{ id: "peer-a", conn: "connected" }])
+      t.port.deliver(received(1, deflatedBundle("peer-a", "me", "g1")))
+      t.port.deliver(received(2, plainBundle("peer-a", "me", "g1")))
+      t.port.deliver(received(3, deflatedBundle("peer-a", "me", "g1")))
+      await vi.waitFor(() => expect(t.delivered).toEqual([1, 2, 3]))
+    })
+    it("still reads a plain bundle, and delivers a bundle that will not inflate unread", async () => {
+      const t = setup([{ id: "peer-a", conn: "connected" }])
+      t.port.deliver(received(1, plainBundle("peer-a", "me", "g1")))
+      expect(t.delivered).toEqual([1])
+      expect(t.facts()).toMatchObject({ plainBundlesSeen: 1, deflatedSeen: 0, generationPeer: "peer-a" })
+      const broken = setup([{ id: "peer-a", conn: "connected" }])
+      broken.port.deliver(received(1, new Uint8Array([0x01, 0xff, 0xff, 0xff])))
+      await vi.waitFor(() => expect(broken.delivered).toEqual([1]))
+      expect(broken.facts()).toMatchObject({ inflateFailed: 1, generationPeer: null })
+    })
+    it("tells with counts alone, at 8, 32 and 128 Receives, that it still has no target", async () => {
+      const t = setup([])
+      for (let marker = 1; marker <= 128; marker += 1) t.port.deliver(received(marker % 256, plainBundle("peer-a", "me", "g1")))
+      expect(t.logs).toEqual([
+        "[e2e-peer-fault] late-signal observed receives=8 deflated=0 plain-bundles=8 inflate-failed=0 keys=1 selected=0",
+        "[e2e-peer-fault] late-signal observed receives=32 deflated=0 plain-bundles=32 inflate-failed=0 keys=1 selected=0",
+        "[e2e-peer-fault] late-signal observed receives=128 deflated=0 plain-bundles=128 inflate-failed=0 keys=1 selected=0",
+      ])
+      expect(t.devLog).toHaveBeenCalledTimes(3)
+    })
+    it("matches the deflate constants of the transport", () => {
+      const source = readFileSync(new URL("../../packages/jollity-statement-core/src/statementTransport.ts", import.meta.url), "utf8")
+      expect(source).toMatch(/const DEFLATED = 0x01\b/)
+      expect(source).toMatch(/const DEFLATE_FROM_BYTES = 1_024\b/)
+      expect(source).toMatch(/const MAX_BUNDLE_INFLATED_BYTES = 256 \* 1024\b/)
+    })
   })
   it("blocks only outgoing video and proves a real video sender was suppressed across direct sender replacements", async () => {
     const audioSender = { track: { kind: "audio" } }
