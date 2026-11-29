@@ -24,7 +24,27 @@ const stepWithTick = (state: PeerActorState, event: PeerActorEvent, facts: Parti
   return stepPeerActor(withTimes(state, times), { ...clock, snapshot })
 }
 
-export type ActorMutation = (state: PeerActorState, event: PeerActorEvent) => ReturnType<typeof stepPeerActor>
+/**
+ * What the world's actor must hold before a probe's edge for its witness to
+ * be reached (#172's restart backoff). These five probes only rewrite the
+ * times a sweep reads, so on a world that never restarted they still change
+ * the key and issue the same commands: the search counts one as killed only
+ * where the actor is in the witness's state AND the commands differ. Added by
+ * this explorer, not in peer.definition.ts: each witness there sets the state up.
+ */
+const restartedStillDown = (actor: PeerActorState): boolean =>
+  actor.disconnectedAt !== null && actor.lastAttemptAt !== null && actor.disconnectedAt <= actor.lastAttemptAt && actor.lastAttemptAt === actor.restartAt
+export const ACTOR_REQUIRES: Readonly<Record<string, (actor: PeerActorState) => boolean>> = {
+  "wait the full backoff after a restart that did not connect": restartedStillDown,
+  "rebuild one millisecond before the restart's deadline": restartedStillDown,
+  "wait one more millisecond at the restart's deadline": restartedStillDown,
+  "shorten the backoff of a link that went down again": (actor) =>
+    actor.lastAttemptAt !== null && actor.lastAttemptAt === actor.restartAt && actor.disconnectedAt !== null && actor.disconnectedAt > actor.lastAttemptAt,
+  "cut a network change's restart to the early rebuild": (actor) =>
+    actor.restartAt !== null && actor.lastAttemptAt !== null && actor.restartAt !== actor.lastAttemptAt,
+}
+
+export type ActorMutation =(state: PeerActorState, event: PeerActorEvent) => ReturnType<typeof stepPeerActor>
 
 const probe = (mutation: string, witness: PeerEventKey, mutate: ActorMutation) => ({ mutation, witness, mutate })
 
