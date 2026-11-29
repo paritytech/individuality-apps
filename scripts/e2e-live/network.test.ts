@@ -127,7 +127,7 @@ describe("the chaos outage profiles", () => {
     const perms = readFileSync(join(__dirname, "../../apps/jollity-app/lib/permissions.ts"), "utf8")
     expect(perms).toContain(`"${OUTAGE_TARGETS["paseo-next-v2"]["turn-relay"]}", // TURN relay`)
     // previewnet's issuer hands out its own relay on the TURN-credentials host, which the list names; only its port is cut
-    expect(OUTAGE_TARGETS.previewnet["turn-relay"]).toBe(`${OUTAGE_TARGETS.previewnet["people-rpc"]}:3478`)
+    expect(OUTAGE_TARGETS.previewnet["turn-relay"]).toBe(`${OUTAGE_TARGETS.previewnet["people-rpc"]}:3478,5349`)
     expect(perms).toContain("new URL(deviceUniquenessBackendUrl()).hostname, // TURN credentials")
   })
   it("chain-outage cuts the People RPC (statement store, chain reads) for 10 s at a turn, on the run's network", () => {
@@ -146,7 +146,7 @@ describe("the chaos outage profiles", () => {
     const p = profileByName("relay-outage")
     const plan = networkPlan(p)
     expect(plan.start).toContainEqual(["block-udp"])
-    expect(plan.timeline).toEqual([{ atTurn: 4, calls: [["outage", "previewnet.substrate.dev:3478", "10"]] }])
+    expect(plan.timeline).toEqual([{ atTurn: 4, calls: [["outage", "previewnet.substrate.dev:3478,5349", "10"]] }])
   })
   it("pins #724/#757's registered-player personas to their pre-game outage and recovery edges", () => {
     const returning = profileByName("turn-warm-returning")
@@ -733,6 +733,42 @@ describe("NetworkController", () => {
       status: "fail",
       detail: expect.stringContaining("NOT PROVEN"),
     })
+  })
+
+  // Run 46183699152: bot 10 (one-way-video) sent no video, so bot 7's forced renegotiation could never reach fresh video on it
+  // and the 5/5 failed. A peer with no video anywhere in the log, while the others had it, needs request/offer/answer only.
+  it("leaves a sender with no video out of the fresh-video count, and still requires its request, offer and answer", () => {
+    const peers = ["A", "B", "C", "D", "E"]
+    const lines: Array<{ tag: string; message: string; ts: number }> = []
+    for (const [i, peer] of peers.entries()) {
+      lines.push({ tag: "rtc", message: `[jollity-rtc] round-link stage=channel-open round=1 peer=${peer}`, ts: 1_000 + i })
+      if (peer !== "E") lines.push({ tag: "rtc", message: `[jollity-rtc] round-link stage=first-video round=1 peer=${peer}`, ts: 1_100 + i })
+    }
+    const runs = [
+      { step: 1, call: ["swap", "game259-lossy"] as NetemCall, startMs: 1_600, endMs: 1_610, ok: true, inconclusive: false },
+      { step: 1, call: ["custom", "100", "40", "65", "2"] as NetemCall, startMs: 1_610, endMs: 1_620, ok: true, inconclusive: false },
+      { step: 1, call: ["swap", "game259-lossy"] as NetemCall, startMs: 16_620, endMs: 16_630, ok: true, inconclusive: false },
+    ]
+    const proof = (peer: string, stages: string[], base: number) => stages.map((stage, k) => ({
+      tag: "rtc", message: `[jollity-rtc] e2e-renegotiation stage=${stage} request=game259-round-1-burst round=1 generation=2 peer=${peer}`, ts: base + k,
+    }))
+    for (const [i, peer] of peers.entries())
+      lines.push(...proof(peer, peer === "E" ? ["requested", "offer-sent", "answer-received"] : ["requested", "offer-sent", "answer-received", "fresh-video"], 1_700 + i * 10))
+    const opts = { round: 1, count: 5, baseProfile: "game259-lossy", burstS: 15, requestId: "game259-round-1-burst" }
+    expect(postOpenBurstChecks(7, lines, runs, opts)[2]).toMatchObject({ status: "pass", detail: expect.stringContaining("only for E") })
+    // a video peer that never reached fresh video still fails
+    const missing = lines.filter((l) => !(l.message.includes("stage=fresh-video") && l.message.includes("peer=B")))
+    expect(postOpenBurstChecks(7, missing, runs, opts)[2]).toMatchObject({ status: "fail" })
+    // the video-less peer is still held to its request, offer and answer
+    const noAnswer = lines.filter((l) => !(l.message.includes("stage=answer-received") && l.message.includes("peer=E")))
+    expect(postOpenBurstChecks(7, noAnswer, runs, opts)[2]).toMatchObject({ status: "fail" })
+    // a peer whose first video only arrives after the burst (still decoding under loss) is not excused
+    const late = [...lines, { tag: "rtc", message: "[jollity-rtc] round-link stage=first-video round=1 peer=E", ts: 1_900 }]
+    const lateNoFresh = late
+    expect(postOpenBurstChecks(7, lateNoFresh, runs, opts)[2]).toMatchObject({ status: "fail" })
+    // no first-video line at all: nobody is excused
+    const noFirst = lines.filter((l) => !l.message.includes("stage=first-video"))
+    expect(postOpenBurstChecks(7, noFirst, runs, opts)[2]).toMatchObject({ status: "fail" })
   })
 
   it("filters the 27 October standby union to the finalized five-peer group", () => {
