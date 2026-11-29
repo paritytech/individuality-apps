@@ -375,6 +375,21 @@ describe("the remembered permission pass", () => {
     await expect(permissions.readStoredCameraAnswer()).resolves.toBeUndefined()
   })
 
+  it("does not read a failed host-storage read as a refusal from a stale localStorage off (#151)", async () => {
+    // Given: the host store errors, and the browser still holds an old "off"
+    stubCamera("", "denied")
+    store.set(CAMERA_ANSWER, '"off"')
+    host.storage = {
+      readString: vi.fn(() => Promise.reject(new Error("storage down"))),
+      writeString: vi.fn(async () => undefined),
+    }
+    const permissions = await load()
+
+    // When / Then: a storage error is no answer, so it is neither "off" nor a refusal
+    await expect(permissions.readStoredCameraAnswer()).resolves.toBeUndefined()
+    await expect(permissions.cameraRefusedFromStorage()).resolves.toBe(false)
+  })
+
   it("does not let a hung host-storage read block a player whose camera and host grants prove the prior setup", async () => {
     vi.useFakeTimers()
     try {
