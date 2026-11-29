@@ -128,14 +128,6 @@ export interface Signup {
 }
 
 /**
- * The dispatch errors of a sign-up that came after registration closed, by the
- * names of the Game pallet's own errors, which is what `engine.register`
- * reports. The SDK's seat blocker tags (NotInRegistration and the like) never
- * come back from a dispatch.
- */
-const CLOSED_CODES: ReadonlySet<string> = new Set(["NoRegistration", "NoGame", "GameOngoing"])
-
-/**
  * How long one host or chain call of a sign-up may take before the sign-up
  * ends failed. product-sdk-host drops its answer for a call truapi rejects,
  * and a call that never answers would hold the sign-up (busy, the card
@@ -687,7 +679,7 @@ export function createSignup(dependencies: SignupDependencies): Signup {
       const settled = await settledAfterFailure(trace, gameIndex, result.error, permanent, route)
       if (settled) return settled
       dependencies.log?.("error", `The ${route} sign-up from the chat failed: ${result.error}`)
-      const closed = CLOSED_CODES.has(result.code ?? result.error)
+      const closed = permanent === "closed"
       const reason = closed ? "window-closed" : signupFailureReason(result.error, "register")
       reportSignupFailure(reason, route, result.error)
       const notice = closed ? cardCopy.REGISTRATION_CLOSED_NOTICE : cardCopy.SIGN_UP_FAILED
