@@ -88,6 +88,7 @@ import { storeClock, storeClockBase } from "./store-clock"
 import { storeCalibrator, type Calibrate } from "./store-calibration"
 import { deviceNowMs, sharedDeviceClock, type DeviceClock } from "./device-clock"
 import { setClockSnapshot } from "./debug/clock"
+import { registerClockWatchFault } from "./telemetry/clock-fault"
 import {
   advance,
   betterSample,
@@ -1005,6 +1006,7 @@ export function makeSource(
   let clockWatchRetry: ReturnType<typeof setTimeout> | undefined
   let staleClockRecoveryRetry: ReturnType<typeof setTimeout> | undefined
   let stopClockWatch: Unsubscribe = () => {}
+  let unregisterClockWatchFault: Unsubscribe = () => {}
   let clockWatchGeneration = 0
   let clockWatchStartedAtMs = device.nowMs()
   let clockWatchRetryMs = CLOCK_WATCH_RETRY_MIN_MS
@@ -1017,6 +1019,8 @@ export function makeSource(
   const subscribeClock = () => {
     clearTimeout(clockWatchRetry)
     clockWatchRetry = undefined
+    unregisterClockWatchFault()
+    unregisterClockWatchFault = () => {}
     stopClockWatch()
     stopClockWatch = () => {}
     const generation = ++clockWatchGeneration
@@ -1041,6 +1045,8 @@ export function makeSource(
       if (!active || generation !== clockWatchGeneration) return
       active = false
       clockWatchNeedsRecoveryAnchor = true
+      unregisterClockWatchFault()
+      unregisterClockWatchFault = () => {}
       const retryMs = clockWatchRetryMs
       clockWatchRetryMs = Math.min(clockWatchRetryMs * 2, CLOCK_WATCH_RETRY_MAX_MS)
       warnThrottled(
@@ -1058,6 +1064,14 @@ export function makeSource(
       const stop = engine.watchNow(anchored, failed)
       if (active && generation === clockWatchGeneration) {
         stopClockWatch = stop
+        // the live E2E's clock-watch-fault proof fails this watch once
+        // (telemetry/clock-fault.ts); every other build has none of it
+        if (process.env.NEXT_PUBLIC_E2E_HARNESS === "1" || process.env.NODE_ENV === "development") {
+          unregisterClockWatchFault = registerClockWatchFault(() => {
+            failed(new Error("E2E forced clock subscription failure"))
+            return true
+          })
+        }
       } else stop()
     } catch (error) {
       failed(error)

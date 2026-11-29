@@ -123,6 +123,7 @@ vi.mock("@/lib/journeys/game-trace", () => ({
   collectablesOpened: () => h.rec.note("collectablesOpened"),
   collectablesShown: (facts: object) => h.rec.note(`collectablesShown ${JSON.stringify(facts)}`),
   collectablesReadRecovered: (ms: number) => h.rec.note(`collectablesReadRecovered ${ms}`),
+  payoffSettled: () => h.rec.note("payoffSettled"),
   payoffHandedOff: () => h.rec.note("payoffHandedOff"),
   payoffStalled: (stage: string) => h.rec.note(`payoffStalled ${stage}`),
 }))

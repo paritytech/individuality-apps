@@ -94,6 +94,31 @@ export function setGameLogOutboxStorageFallbackDelivery(next: StorageFallbackDel
   storageFallbackDelivery = next
 }
 
+/** One diagnostic log event through the same doorway as the storage fallback.
+ *  Never throws: evidence must not break capture. Attributes are text in Sentry:
+ *  filter and count on them, never aggregate. Game indexes only, no account ids. */
+export function emitGameLogDiagnostic(
+  name: string,
+  attributes: Record<string, string | number | boolean | undefined>,
+): void {
+  try {
+    storageFallbackDelivery?.logEvent(name, "info", attributes)
+  } catch {
+    /* evidence reporting must not break capture */
+  }
+}
+
+/** What the outbox holds for full copies right now (issue 35, H3): the pending
+ *  part count and the games and stages they belong to. */
+export function pendingFullCopySummary(): { parts: number; games: number[]; stages: string[] } {
+  const store = readStore()
+  return {
+    parts: store.chunks.filter(isFullPart).length,
+    games: store.fullCopies.map((copy) => copy.gameIndex),
+    stages: store.fullCopies.map((copy) => copy.stage),
+  }
+}
+
 export interface GameLogFullPart {
   schema: 1
   kind: "full"
@@ -913,6 +938,25 @@ export function gameLogTailDurable(): boolean {
       && JSON.stringify(saved.lines) === JSON.stringify(game.lines)
   } catch {
     return false
+  }
+}
+
+export interface GameLogTailState {
+  durable: boolean
+  pendingLines: number
+  /** Measured on the page's own clock, so a reader never compares it with
+   * another machine's. */
+  newestLineAgeMs: number | null
+}
+
+/** The active tail's durability, size and age. Read-only, like
+ * gameLogTailDurable. */
+export function gameLogTailState(now = Date.now()): GameLogTailState {
+  const newest = active?.lines.at(-1)
+  return {
+    durable: gameLogTailDurable(),
+    pendingLines: active?.lines.length ?? 0,
+    newestLineAgeMs: newest ? Math.max(0, now - newest.ts) : null,
   }
 }
 

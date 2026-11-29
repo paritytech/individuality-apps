@@ -217,6 +217,10 @@ export function sendAdaptationStep(
     if (!sendAdaptationAcceptsResult(previous, event.result) || !previous.requested) return unchanged
     const allPending = event.result.senders.length > 0 && event.result.senders.every((sender) => sender.status === "pending" || sender.status === "missing")
     if (allPending) {
+      // A repeated pending result changes nothing: the first accept already
+      // set the rung, and it must not restart the park count or push the
+      // recovery hold back (rung === requested.to is set by that accept alone).
+      if (previous.value.rung === previous.requested.to) return unchanged
       return {
         state: {
           ...previous,
@@ -226,11 +230,10 @@ export function sendAdaptationStep(
             mode: "awaiting-apply",
             lastGoodRung: settledGoodRung(previous, previous.requested.direction, event.result.requested),
           },
-          // F3: a pending-only accept still happened at atMs, so the recovery
-          // hold after the request parks is measured from here, not from an
-          // older apply.
+          // F3: the first pending-only accept still happened at atMs, so the
+          // hold on the reject and up-regroup paths is measured from there,
+          // not from an older apply (the park branch re-anchors on parking).
           lastAppliedAt: event.atMs,
-          parkedWindows: 0,
         },
         commands: [],
       }

@@ -97,3 +97,13 @@ export async function runAlone(flag: { current: boolean }, run: () => Promise<vo
     flag.current = false
   }
 }
+
+/**
+ * The items an automatic pass asks. Until the player has tapped a pass, only
+ * the camera: the host's consent modals (network, telemetry, webrtc,
+ * statements, the allocation) wait for a tap, so opening onto a refused
+ * camera and coming back to the front never pops them up unasked.
+ */
+export function itemsForPass(items: readonly PermissionId[], automatic: boolean, tapped: boolean): readonly PermissionId[] {
+  return automatic && !tapped ? items.filter((id) => id === "camera") : items
+}

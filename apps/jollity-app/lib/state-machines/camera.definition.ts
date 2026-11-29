@@ -113,7 +113,8 @@ function modelStep(before: ModelState, event: TestEvent): { state: ModelState; o
     // stays terminal (#1539 Q3)
     if (event === "tap-error") {
       const attempt = before.failures + 1
-      return { state: { ...after, failures: attempt, alarm: attempt }, output: [`episode-end:${reason}`, `schedule:busy:${attempt}:12000:force`] }
+      // it runs as a retry and does not count against the backoff (#97)
+      return { state: { ...after, alarm: attempt }, output: [`episode-end:${reason}`, `schedule:busy:${attempt}:12000:retry`] }
     }
     return { state: after, output: [`episode-end:${reason}`] }
   }
@@ -237,7 +238,7 @@ const invariants: Inv[] = [
     realObservation.commands.filter((word) => word.startsWith("schedule:")).forEach((word) => {
       const [, reason, , wait, trigger] = word.split(":")
       // the one retry after a non-denied tap error waits the 12 s cap (#1539 Q3)
-      if (event === "tap-error") { assert(wait === "12000" && trigger === "force", `tap-error retry ${word}`); return }
+      if (event === "tap-error") { assert(wait === "12000" && trigger === "retry", `tap-error retry ${word}`); return }
       assert(Number(wait) <= 10_000, `unbounded ${word}`)
       if (reason === "busy") assert(wait === "2000", `busy cadence ${word}`)
     })

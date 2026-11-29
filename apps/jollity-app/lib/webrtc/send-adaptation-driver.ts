@@ -88,6 +88,7 @@ let latestSnapshot: SendAdaptationSnapshot = {
   roundTransportCoveredSenderSecondsByRung: {},
   roundTransportExpectedSenderSecondsByRung: {},
   droppedChangeTransactions: 0,
+  windows: [],
   peers: [],
 }
 
@@ -354,6 +355,7 @@ export class SendAdaptationDriver {
       this.rttSamples.set(link.id, samples)
     }
     const transition = this.controller.observe(actionable)
+    this.evidence.noteHealthyWindows(this.controller.state().healthyWindows)
     if (transition) await this.applyTransition(transition)
     else this.reapplyCurrentRung()
     this.publish()

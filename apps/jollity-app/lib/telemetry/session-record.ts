@@ -20,6 +20,9 @@ import { isOpenJourneyRecord, openJourneyRecoveryRecords, setOpenJourneyListener
 import { currentScene, heapMbNow, setSceneListener } from "./smoothness"
 import { pageHidden } from "./util"
 import { readHostTelemetryContext } from "./host-context"
+import { readDeviceIdentity, type DeviceClass } from "./device"
+import { environmentFor } from "./environment"
+import { readLaunchSource } from "./launch-source"
 import { chainNowMs } from "../chain-clock"
 import { readPageResourceCounters, type PageResourceCounters } from "./resource-counters"
 import { pageLifecycleRecord, type PageLifecycleEvent } from "./index"
@@ -29,6 +32,11 @@ export const SESSION_LINEAGE_KEY = "jollity.telemetry.session-lineage"
 export const HEARTBEAT_MS = 20_000
 export const HOST_RELOAD_MAX_GAP_MS = 2_000
 export const STALE_AFTER_MS = 30 * 60_000
+/** A previous page that ended without a clean exit and was seen this recently
+ *  means a second copy was opened alongside it (archive#1882): the double-open
+ *  signature. A clean close, own reload or host reload updates lastSeenAt just
+ *  before unload, so a quick reload of one page is not a concurrent page. */
+export const CONCURRENT_PAGE_MAX_GAP_MS = 5_000
 export const MAX_PAYOFF_SAMPLES_PER_PHASE = 15
 
 type PreviousExit =
@@ -61,6 +69,13 @@ interface SessionRecord {
   visibilityChanges?: number
   ownReload?: boolean
   hostChannelLost?: boolean
+  /** The native host's launch id (host-context.ts). Older stored records lack the four
+   *  fields below, and then report "unknown". */
+  hostSessionId?: string
+  deviceModel?: string
+  deviceClass?: DeviceClass
+  /** The Sentry environment this page ran in (dim2.paseo, dim2.testnet, local ...) */
+  environment?: string
   openJourneys?: OpenJourneyRecord[]
   gameState?: GameStateRecord
 }
@@ -73,6 +88,16 @@ export interface GameStateRecord {
   chainTimeMs?: number
   sampledAtMs: number
   counters: PageResourceCounters
+}
+
+/** Did the whole host app start again between the ended page and this one?
+ *  "unknown" when either side has no host session id (older record, a browser). */
+export type HostRelaunched = "true" | "false" | "unknown"
+
+export function hostRelaunchedOf(previousHostSessionId: string | undefined, currentHostSessionId: string | undefined): HostRelaunched {
+  if (typeof previousHostSessionId !== "string" || !previousHostSessionId) return "unknown"
+  if (typeof currentHostSessionId !== "string" || !currentHostSessionId) return "unknown"
+  return previousHostSessionId === currentHostSessionId ? "false" : "true"
 }
 
 export interface PreviousSessionDiagnostic {
@@ -93,6 +118,11 @@ export interface PreviousSessionDiagnostic {
   openJourneys: string[]
   openJourneySteps: string[]
   gameState?: GameStateRecord
+  /** All four come from the ended page's own record, never from the reporting page. */
+  hostRelaunched?: HostRelaunched
+  deviceClass?: DeviceClass
+  deviceModel?: string
+  environment?: string
 }
 
 export interface GameFacts {
@@ -229,6 +259,7 @@ function refresh(over: Partial<SessionRecord> = {}, sample = false): boolean {
       liveVideo: facts.liveVideo,
       heapMb: roundedHeap(),
       openJourneys: openJourneyRecoveryRecords(),
+      ...deviceFields(),
       ...(gameState ? { gameState } : {}),
       ...over,
     }
@@ -248,6 +279,21 @@ function refresh(over: Partial<SessionRecord> = {}, sample = false): boolean {
     return written
   } catch {
     return false
+  }
+}
+
+/** The device the page runs on, once init.ts has resolved it (a refresh before that omits it). */
+function deviceFields(): Pick<SessionRecord, "deviceModel" | "deviceClass"> {
+  const identity = readDeviceIdentity()
+  return identity ? { deviceClass: identity.deviceClass, ...(identity.deviceModel ? { deviceModel: identity.deviceModel } : {}) } : {}
+}
+
+function pageEnvironment(): string | undefined {
+  try {
+    if (typeof location === "undefined") return undefined
+    return environmentFor({ hostname: location.hostname, protocol: location.protocol }).environment
+  } catch {
+    return undefined
   }
 }
 
@@ -365,7 +411,7 @@ function recoverable(previous: SessionRecord): OpenJourneyRecord[] {
   return Array.isArray(previous.openJourneys) ? previous.openJourneys.filter(isOpenJourneyRecord) : []
 }
 
-function classify(previous: SessionRecord | null, now: number, currentLineage: string): PreviousSessionDiagnostic {
+function classify(previous: SessionRecord | null, now: number, currentLineage: string, currentHostSessionId?: string): PreviousSessionDiagnostic {
   if (!previous)
     return {
       classification: "unknown",
@@ -407,6 +453,10 @@ function classify(previous: SessionRecord | null, now: number, currentLineage: s
     openJourneys: openJourneys.map((journey) => journey.name),
     openJourneySteps: openJourneys.map((journey) => `${journey.name}:${journey.lastStep}`),
     ...(previous.gameState ? { gameState: previous.gameState } : {}),
+    hostRelaunched: hostRelaunchedOf(previous.hostSessionId, currentHostSessionId),
+    deviceClass: previous.deviceClass ?? "unknown",
+    ...(previous.deviceModel ? { deviceModel: previous.deviceModel } : {}),
+    ...(previous.environment ? { environment: previous.environment } : {}),
   }
 }
 
@@ -430,7 +480,8 @@ export async function startSessionRecord(options: StartOptions): Promise<Previou
     const now = Date.now()
     const previous = readPrevious()
     const currentLineage = lineage()
-    const diagnostic = classify(previous, now, currentLineage)
+    const hostTelemetry = readHostTelemetryContext()
+    const diagnostic = classify(previous, now, currentLineage, hostTelemetry?.hostSessionId)
     sampleSink = options.sample
     const openJourneys = previous && diagnostic.classification !== "clean-close" && diagnostic.classification !== "unknown" ? recoverable(previous) : []
     current = {
@@ -446,10 +497,19 @@ export async function startSessionRecord(options: StartOptions): Promise<Previou
       visibilityChanges: 0,
       ownReload: false,
       hostChannelLost: false,
+      ...(hostTelemetry?.hostSessionId ? { hostSessionId: hostTelemetry.hostSessionId } : {}),
+      ...(pageEnvironment() ? { environment: pageEnvironment() } : {}),
       openJourneys: [],
     }
     const established = refresh()
-    const hostTelemetry = readHostTelemetryContext()
+    // the launch URL is the one captured at module load, before FrontDoor's
+    // redirect; the navigation type decides whether a query is a deep link
+    const launch = readLaunchSource({ now })
+    // only an end that was not clean (a crash or a kill) counts: a clean close,
+    // own reload or host reload updated lastSeenAt just before unload, so a
+    // quick reload of one page is not a second concurrent page
+    const uncleanEnd = diagnostic.classification === "crash-or-kill-foreground" || diagnostic.classification === "killed-background"
+    const concurrentPage = uncleanEnd && diagnostic.gapMs !== undefined && diagnostic.gapMs < CONCURRENT_PAGE_MAX_GAP_MS
     captureReplayObservation("session.link", {
       heartbeatSessionId: current.sessionId,
       logSessionId: SESSION_ID,
@@ -464,6 +524,10 @@ export async function startSessionRecord(options: StartOptions): Promise<Previou
       sameLineage: previous ? previous.lineageId === currentLineage : null,
       previousExitClassification: diagnostic.classification,
       previousLastSeenWallMs: previous?.lastSeenAt ?? null,
+      // string attributes: Sentry span attributes are string-typed (archive#1882)
+      "app.launch_source": launch.source,
+      "app.launch_detail": launch.detail,
+      "app.concurrent_page": concurrentPage ? "true" : "false",
       persisted: established,
     })
     if (established && previous && openJourneys.length > 0) {

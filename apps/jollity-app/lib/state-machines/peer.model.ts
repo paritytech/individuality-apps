@@ -33,6 +33,8 @@ export interface ModelPeerState {
   lastSignalAt: number | null
   /** when recovery was last attempted on this peer, by Mesh's clock (null: never) */
   lastAttemptAt: number | null
+  /** #48: the lastAttemptAt of the supervisor's own ICE restart */
+  restartAt: number | null
   /** The times the supervisor's rules read, each written as Mesh writes its
    *  own, by the clock on the fact (null: never). The
    *  connection's, which a new connection starts without: */
@@ -91,6 +93,7 @@ export function createModelPeerState(overrides: Partial<ModelPeerState> = {}): M
     rejoinAnswer: false,
     lastSignalAt: null,
     lastAttemptAt: null,
+    restartAt: null,
     upAt: null,
     connectingSince: null,
     disconnectedAt: null,
@@ -154,7 +157,10 @@ function supervisorRule(clock: Record<string, unknown>, peer: ModelPeerState): {
   // The failures, the last attempt and the round's no-video rebuild are this
   // peer's own: the tick's copies of them are Mesh's, and are not read.
   const failures = peer.budgets.failCount!
-  const backoffMs = Math.min(20_000, 3_000 * Math.pow(2, failures))
+  // #48: the one ICE restart of a link still down is followed by a rebuild at the next
+  // sweep (3 s less a 500 ms margin), not after 6 s. A rebuild clears disconnectedAt; a network change's restart stamps another attempt time than the supervisor's remembered one and keeps the backoff.
+  const restartedStillDown = peer.disconnectedAt !== null && peer.lastAttemptAt !== null && peer.disconnectedAt <= peer.lastAttemptAt && peer.lastAttemptAt === peer.restartAt
+  const backoffMs = failures === 1 && restartedStillDown ? 2_500 : Math.min(20_000, 3_000 * Math.pow(2, failures))
   const attemptAllowed = (peer.lastAttemptAt === null ? Number.POSITIVE_INFINITY : now - peer.lastAttemptAt) >= backoffMs
   const upAt = peer.upAt, downAt = peer.downAt, disconnectedAt = peer.disconnectedAt
   if (tick.browserConnectionState === "connected") {
@@ -184,7 +190,7 @@ function supervisorRule(clock: Record<string, unknown>, peer: ModelPeerState): {
     const waited = now - bothIn - peer.gatherHiddenMs
     gatherStuck = waited >= 5_000 && tick.turnConfigured === true && tick.relayOnly === false && tick.srflxOrRelaySeen === false && tick.gatheringComplete === false
   }
-  const due = connection === "failed" || (connection === "disconnected" && disconnectedAt !== null && now - disconnectedAt > 4_000) || connectByDue || gatherStuck
+  const due = connection === "failed" || (connection === "disconnected" && disconnectedAt !== null && now - disconnectedAt > 2_000) || connectByDue || gatherStuck
   const offerSentAt = at("offerSentAt")
   const unanswered = !due && peer.everConnected && !tick.laneOpen && Boolean(tick.haveLocalOffer) && offerSentAt !== null && now - offerSentAt >= 30_000
   if (!attemptAllowed || (!due && !unanswered)) return result("none")
@@ -220,7 +226,7 @@ export function stepModelPeer(previous: ModelPeerState, event: ModelPeerEvent): 
   const attempted = () => { if (now !== null) state.lastAttemptAt = now }
   // The peer is back (setAway(null), kick): its failures and its last attempt
   // were counted against a phone that was not there, and both are dropped.
-  const forgive = () => { state.budgets.failCount = 0; state.lastAttemptAt = null }
+  const forgive = () => { state.budgets.failCount = 0; state.lastAttemptAt = null; state.restartAt = null }
   // Mesh's markBack: a peer shown away is shown here again; it is forgiven,
   // and a link that is still down starts its 8 s to "away" over from now.
   const shownBack = () => {
@@ -343,7 +349,7 @@ export function stepModelPeer(previous: ModelPeerState, event: ModelPeerEvent): 
       const recover = (cause: string, restart: boolean) => {
         state.budgets.failCount += 1
         attempted()
-        if (restart) emit(`restart-ice:${cause}`); else replace(cause, true)
+        if (restart) { state.restartAt = state.lastAttemptAt; emit(`restart-ice:${cause}`) } else replace(cause, true)
       }
       if (rule.act === "channel-never-opened") { state.budgets.noVideoRebuilds = 1; recover("channel-never-opened", false) }
       else if (rule.act === "stranded") { replace("stranded-yield-unanswered", false); if (now !== null) state.lastSignalAt = now; emit("create-channel") }

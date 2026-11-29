@@ -553,7 +553,7 @@ describe("the turn books' contract", () => {
           }
         }
         for (const turn of opened) checkTurn(turn, true)
-        if (event.kind === "tick" && life.stage === "ran" && active >= 0 && active !== before.prevTurn) checkTurn(active, false)
+        if (event.kind === "tick" && life.stage === "ran" && active >= 0 && active !== before.prevTurn && active === after.prevTurn) checkTurn(active, false)
       },
     ])
   })
@@ -700,6 +700,35 @@ describe("the turn books' contract", () => {
     step(life, { kind: "frame", id: B }, [], null)
     step(life, { kind: "tick", dt: 9, frozeAway: false }, [], null)
     expect(life.books.turnVotes[0] ?? {}).toEqual({})
+  })
+
+  it("#98 (clause 3): a late joiner loaded in the round gap does not open a turn from a step back below the load", () => {
+    // Loaded in the gap (turns 0..3 ended before the load), the chain clock
+    // steps back into turn 2, then on into turn 4. The step back must not set
+    // the first-opened floor, or the forward tick files defaults in 2 and 3.
+    const life = newLife("late", G + 50)
+    life.restored = true
+    life.clock = () => ({ ready: true, coldStartedAt: G + 50 })
+    step(life, { kind: "tick", dt: 0, frozeAway: false }, [], null)
+    step(life, { kind: "tick", dt: -20, frozeAway: false }, [], null)
+    step(life, { kind: "tick", dt: 30, frozeAway: false }, [], null)
+    expect(life.books.firstOpenedTurn === undefined || life.books.firstOpenedTurn >= 4).toBe(true)
+    for (const turn of [0, 1, 2, 3]) {
+      expect(life.books.sealed.has(turn)).toBe(false)
+      expect(life.books.turnVotes[turn] ?? {}).toEqual({})
+    }
+  })
+
+  it("#98 (ban): a step back below a late join records no ban reject for a turn before the join", () => {
+    const life = newLife("late", G + 13)
+    life.restored = true
+    life.clock = () => ({ ready: true, coldStartedAt: G + 13 })
+    life.books = { ...life.books, videoRoleHistory: { [C]: { fromTurn: 0 } } }
+    step(life, { kind: "tick", dt: 0, frozeAway: false }, [], null)
+    step(life, { kind: "ban", id: C }, [], null)
+    step(life, { kind: "tick", dt: -8, frozeAway: false }, [], null)
+    expect(life.books.turnVotes[0] ?? {}).toEqual({})
+    expect(life.books.banVotes[0] ?? []).toEqual([])
   })
 
   it("#1178 (clause 2): a relaunch ready before coldStartedAt still seals its missed turns", () => {

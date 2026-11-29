@@ -224,12 +224,14 @@ export function cameraRecoveryStep(
     if (event.kind === "tap-error" && event.reason === "denied")
       return { state: { ...state, mutedStreak: 0, mutedChecks, tap }, commands: [{ kind: "episode-end", reason }] }
     if (event.kind === "tap-error") {
+      // it runs as a retry, so it is logged as one, and it does not count
+      // against the backoff of the next failure (#97)
       const attempt = state.retries + 1
       return {
-        state: { ...state, mutedStreak: 0, mutedChecks, tap, retries: attempt, scheduledAttempt: attempt },
+        state: { ...state, mutedStreak: 0, mutedChecks, tap, scheduledAttempt: attempt },
         commands: [
           { kind: "episode-end", reason },
-          { kind: "schedule", reason: event.reason, trigger: "force", attempt, waitMs: MUTED_GRACE_BACKOFF_MS[MUTED_GRACE_BACKOFF_MS.length - 1]! },
+          { kind: "schedule", reason: event.reason, trigger: "retry", attempt, waitMs: MUTED_GRACE_BACKOFF_MS[MUTED_GRACE_BACKOFF_MS.length - 1]! },
         ],
       }
     }
@@ -495,6 +497,9 @@ function freshAttempt(
       // a refusal waits for the player: a timed retry would prompt again
       if (options.tapped) {
         markNoFramesTerminal()
+        // the notice goes when a frame is presented (onFirstFrame), not when
+        // the 12 s retry merely opens an unmuted track: a stuck camera
+        // reopens unmuted and mutes again (#97)
         stepRecovery({ kind: "tap-error", reason })
       }
       if (options.retryFailure !== false && reason !== "denied") scheduleRetry(reason)

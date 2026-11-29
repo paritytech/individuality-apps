@@ -1158,10 +1158,16 @@ describe("TURN credentials across reloads and network changes (#724)", () => {
       page.show() // the foreground retry starts a fresh fetch…
       await new Promise((resolve) => setTimeout(resolve, 0)) // …now in flight
       const reconnect = ice.retryIceServersAfterHostReconnect() // …and the host reconnect on the same resume joins it
+      await new Promise((resolve) => setTimeout(resolve, 0))
+      // ordering: both callers wait on the one fetch, which has made a single
+      // proof and has recorded nothing yet
+      expect(proofCalls).toBe(2)
+      expect(outcomes).toHaveLength(1)
       releaseProof({ body: BODY })
       await reconnect
       await new Promise((resolve) => setTimeout(resolve, 20))
 
+      expect(proofCalls).toBe(2) // the interrupted one and the shared one: the reconnect made none
       expect(fetchSpy).toHaveBeenCalledOnce()
       expect(hostRetryRecordMock).toHaveBeenCalledOnce()
       // one acquisition, one recorded outcome — not one per source
@@ -1239,6 +1245,55 @@ describe("TURN credentials across reloads and network changes (#724)", () => {
         expect.objectContaining({ username: "storage-only" }),
       )
       stop()
+    })
+
+    it("waits for the host-storage read before a host reconnect fetches on a fresh page (#91)", async () => {
+      vi.useFakeTimers()
+      const seed = await load(vi.fn(async () => issued("storage-only")))
+      await seed.fetchIceServers()
+      await vi.advanceTimersByTimeAsync(0)
+      const [key, pass] = [...durable.entries()][0]!
+      durable.clear()
+      stored.clear()
+      durable.set(key, pass)
+
+      durableReadMs = 300
+      const fetchSpy = vi.fn(async () => issued("refetched"))
+      const ice = await load(fetchSpy, async () => {
+        throw new Error("the storage pass should have been used")
+      })
+      const outcomes: import("./ice").TurnOutcome[] = []
+      ice.observeTurnOutcome((outcome) => outcomes.push(outcome))
+      turnProofMock.mockClear()
+
+      const reconnect = ice.retryIceServersAfterHostReconnect()
+      await vi.advanceTimersByTimeAsync(100)
+      expect(turnProofMock).not.toHaveBeenCalled() // no proof while the read is in flight
+      await vi.advanceTimersByTimeAsync(500)
+      const servers = await reconnect
+
+      expect(turnProofMock).not.toHaveBeenCalled()
+      expect(fetchSpy).not.toHaveBeenCalled()
+      expect(servers).toContainEqual(expect.objectContaining({ username: "storage-only" }))
+      expect(outcomes).toHaveLength(1) // one outcome for the one resume: the stored pass
+      expect(outcomes[0]).toMatchObject({ received: "cached", source: "cache-hit" })
+    })
+
+    it("waits out a stuck host-storage read only once per page (#91)", async () => {
+      vi.useFakeTimers()
+      durableReadMs = -1 // the read never answers
+      const fetchSpy = vi.fn(async () => issued("after-stuck"))
+      const ice = await load(fetchSpy, async () => ({ body: BODY }))
+
+      const first = ice.retryIceServersAfterHostReconnect()
+      await vi.advanceTimersByTimeAsync(1_000)
+      expect(fetchSpy).not.toHaveBeenCalled() // still inside the bounded wait
+      await vi.advanceTimersByTimeAsync(600)
+      await first
+      expect(fetchSpy).toHaveBeenCalledOnce()
+
+      // the next resume has no second 1.5 s wait: it settles with the clock frozen
+      await ice.retryIceServersAfterHostReconnect()
     })
   })
 })

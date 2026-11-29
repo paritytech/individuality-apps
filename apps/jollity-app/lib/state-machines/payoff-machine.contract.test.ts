@@ -60,7 +60,9 @@ class Journey {
           ? [`end:${c.outcome}:${c.cause}:${c.sendGameLog ? "log" : "nolog"}`]
           : c.kind === "hand-off"
             ? ["hand-off"]
-            : [],
+            : c.kind === "send-game-log"
+              ? ["send-game-log"]
+              : [],
     )
   }
   ends(): Extract<PayoffCommand, { kind: "end-payoff" }>[] {
@@ -179,7 +181,7 @@ describe("step 0 contract — stale async answers never change state", () => {
     const before = j.state
     expect(j.send({ type: "collectables-result" }, first)).toEqual([])
     expect(j.state).toEqual(before)
-    expect(j.send({ type: "collectables-result" })).toEqual([{ kind: "telemetry", fact: "collectablesShown" }])
+    expect(j.send({ type: "collectables-result" })).toEqual([{ kind: "telemetry", fact: "collectablesShown" }, { kind: "send-game-log" }])
   })
 
   it("an answer for another game is ignored, every event type", () => {
@@ -348,7 +350,7 @@ describe("step 0 gates", () => {
   it("gate 1: the normal path's facts in order", () => {
     const j = new Journey()
     normalPath(j)
-    expect(j.facts()).toEqual(["drawShown", "collectablesOpened", "collectablesShown", "end:shown:handed-off:log", "hand-off"])
+    expect(j.facts()).toEqual(["drawShown", "collectablesOpened", "collectablesShown", "send-game-log", "end:shown:handed-off:log", "hand-off"])
   })
 
   it("gate 1: the 60 s idle advance's facts in order", () => {
@@ -358,7 +360,7 @@ describe("step 0 gates", () => {
     j.send({ type: "collectables-opened" })
     j.send({ type: "collectables-result" })
     j.send({ type: "collectables-continue" })
-    expect(j.facts()).toEqual(["drawShown", "collectablesOpened", "collectablesShown", "end:shown:handed-off:log", "hand-off"])
+    expect(j.facts()).toEqual(["drawShown", "collectablesOpened", "collectablesShown", "send-game-log", "end:shown:handed-off:log", "hand-off"])
   })
 
   it("gate 1: a collectables screen stall's facts in order, the stall reported once", () => {
@@ -372,7 +374,7 @@ describe("step 0 gates", () => {
     j.send({ type: "payoff-stalled", stage: "chest.load" })
     j.send({ type: "collectables-result" })
     j.send({ type: "collectables-continue" })
-    expect(j.facts()).toEqual(["drawShown", "collectablesOpened", "payoffStalled", "collectablesShown", "end:stalled:handed-off:log", "hand-off"])
+    expect(j.facts()).toEqual(["drawShown", "collectablesOpened", "payoffStalled", "collectablesShown", "send-game-log", "end:stalled:handed-off:log", "hand-off"])
   })
 
   it("gate 1: a game with no draw", () => {
@@ -381,7 +383,7 @@ describe("step 0 gates", () => {
     j.send({ type: "collectables-opened" })
     j.send({ type: "collectables-result" })
     j.send({ type: "collectables-continue" })
-    expect(j.facts()).toEqual(["drawShown", "collectablesOpened", "collectablesShown", "end:shown:handed-off:log", "hand-off"])
+    expect(j.facts()).toEqual(["drawShown", "collectablesOpened", "collectablesShown", "send-game-log", "end:shown:handed-off:log", "hand-off"])
   })
 
   it("gate 2: a reload bootstrap emits nothing, on every route", () => {
@@ -409,6 +411,7 @@ describe("step 0 gates", () => {
       replaceCollectables: vi.fn(),
       collectablesOpened: vi.fn(),
       collectablesShown: vi.fn(),
+      payoffSettled: vi.fn(),
       payoffStalled: vi.fn(),
       payoffEnded: vi.fn(),
       handOff: vi.fn(),
@@ -420,7 +423,7 @@ describe("step 0 gates", () => {
     normalPath(j)
     executePrizeDrawCommands(j.commands, handlers)
     executeCollectablesCommands(j.commands, handlers)
-    for (const fact of ["drawShown", "markDrawSeen", "collectablesOpened", "collectablesShown", "payoffEnded", "handOff", "cancelIdle"] as const)
+    for (const fact of ["drawShown", "markDrawSeen", "collectablesOpened", "collectablesShown", "payoffSettled", "payoffEnded", "handOff", "cancelIdle"] as const)
       expect(handlers[fact], fact).toHaveBeenCalledTimes(1)
   })
 
@@ -466,7 +469,7 @@ describe("adversarial — the page runners", () => {
     const runner = createPayoffScreenRunner(GAME, "/collectables")
     const oldRead = runner.capture()
     runner.send({ type: "collectables-reread-due" })
-    expect(sendCollectablesPageResult(runner, oldRead, true)).toEqual([{ kind: "telemetry", fact: "collectablesShown" }])
+    expect(sendCollectablesPageResult(runner, oldRead, true)).toEqual([{ kind: "telemetry", fact: "collectablesShown" }, { kind: "send-game-log" }])
   })
 
   it("a normal collectables result from a superseded read is dropped", () => {

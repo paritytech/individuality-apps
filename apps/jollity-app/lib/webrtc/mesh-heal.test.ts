@@ -56,10 +56,10 @@ describe("the self-heal record", () => {
     pc.channels[0].readyState = "open"
     state(pc, "connected")
     state(pc, "disconnected")
-    await vi.advanceTimersByTimeAsync(9000) // past the grace, onto a supervisor sweep
+    await vi.advanceTimersByTimeAsync(3100) // past the grace, onto the first supervisor sweep
     expect(pc.restartIce).toHaveBeenCalledTimes(1)
     expect(heals).toEqual([])
-    await vi.advanceTimersByTimeAsync(2000)
+    await vi.advanceTimersByTimeAsync(2000) // inside the restart's 2500 ms before its rebuild
     state(pc, "connected")
     expect(heals).toHaveLength(1)
     expect(heals[0][0]).toBe("b")
