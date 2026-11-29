@@ -28,6 +28,7 @@ import {
   closeExpiredDeliveryHealth,
   markGameLogSent,
   LATE_AFTER_MS,
+  EMPTY_LATE_GIVE_UP_MS,
   installHandoverSink,
   readHandovers,
   readLastHandover,
@@ -300,6 +301,16 @@ describe("the late log", () => {
     await expect(uploadLateGameLog(now)).resolves.toBe(true)
     expect(sink.items("event")).toHaveLength(1)
     expect(await readSentGames()).toContain(4)
+  })
+
+  it("gives up on a late export that stays empty once its game is a few days old, and settles the game", async () => {
+    await markHandover(4, now - EMPTY_LATE_GIVE_UP_MS - 1000)
+    const empty = { json: JSON.stringify({ meta: {}, entries: [] }), count: 0, filename: "empty.json" }
+    vi.mocked(buildLogsExport).mockResolvedValueOnce(empty)
+    await expect(uploadLateGameLog(now)).resolves.toBe(false)
+    expect(sink.items("event")).toHaveLength(0)
+    expect(await readSentGames()).toContain(4)
+    expect(vi.mocked(stopPersistingLog)).toHaveBeenCalled()
   })
 
   it("drains a killed game on the first reopen after its chain end, before the legacy age fallback", async () => {
