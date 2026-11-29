@@ -202,7 +202,7 @@ const settle = async () => {
   for (let i = 0; i < 40; i++) await tick()
 }
 /** Poll until `cond` holds. Bounded by process.hrtime, since these tests fake Date AND performance. */
-const until = async (cond: () => boolean, what: string, maxMs = 15_000) => {
+const until = async (cond: () => boolean, what: string, maxMs = 4_000) => {
   const t0 = process.hrtime.bigint()
   while (!cond()) {
     if (process.hrtime.bigint() - t0 > BigInt(maxMs) * 1_000_000n) throw new Error(`timed out waiting for ${what}`)

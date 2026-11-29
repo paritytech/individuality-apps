@@ -627,10 +627,13 @@ describe("per-channel order: one submit in flight per channel", () => {
     transport.send("p2", { rtc: { desc: { type: "offer", sdp: "to-p2" } } })
     // wait for the store's own answer on p2's channel: its digest is real threadpool work (same race as #78)
     await landed(submits, () => fake.accepted.includes("to-p2"), '"to-p2" to be accepted')
+    expect(fake.accepted).toContain("to-p2")
     expect(fake.accepted).not.toContain("to-p1")
     release()
     // the held p1 submit finishes and is accepted: wait for the store's answer
     await landed(submits, () => fake.accepted.includes("to-p1"), '"to-p1" to be accepted')
+    expect(fake.accepted).toContain("to-p1")
+    expect(submits.filter((e) => e.kind === "failed")).toEqual([])
     transport.close()
   })
 
