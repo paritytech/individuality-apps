@@ -736,7 +736,7 @@ describe("NetworkController", () => {
   })
 
   // Run 46183699152: bot 10 (one-way-video) sent no video, so bot 7's forced renegotiation could never reach fresh video on it
-  // and the 5/5 failed. A peer with no video before the burst, while the others had it, needs request/offer/answer only.
+  // and the 5/5 failed. A peer with no video anywhere in the log, while the others had it, needs request/offer/answer only.
   it("leaves a sender with no video out of the fresh-video count, and still requires its request, offer and answer", () => {
     const peers = ["A", "B", "C", "D", "E"]
     const lines: Array<{ tag: string; message: string; ts: number }> = []
@@ -762,6 +762,10 @@ describe("NetworkController", () => {
     // the video-less peer is still held to its request, offer and answer
     const noAnswer = lines.filter((l) => !(l.message.includes("stage=answer-received") && l.message.includes("peer=E")))
     expect(postOpenBurstChecks(7, noAnswer, runs, opts)[2]).toMatchObject({ status: "fail" })
+    // a peer whose first video only arrives after the burst (still decoding under loss) is not excused
+    const late = [...lines, { tag: "rtc", message: "[jollity-rtc] round-link stage=first-video round=1 peer=E", ts: 1_900 }]
+    const lateNoFresh = late
+    expect(postOpenBurstChecks(7, lateNoFresh, runs, opts)[2]).toMatchObject({ status: "fail" })
     // no first-video line at all: nobody is excused
     const noFirst = lines.filter((l) => !l.message.includes("stage=first-video"))
     expect(postOpenBurstChecks(7, noFirst, runs, opts)[2]).toMatchObject({ status: "fail" })

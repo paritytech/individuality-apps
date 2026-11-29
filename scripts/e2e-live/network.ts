@@ -377,15 +377,15 @@ export function postOpenBurstChecks(
   const expectedPeers = [...peers.keys()].slice(0, expected.count)
   // A sender with no video at all (the one-way-video persona removed its video sender) can never send fresh video, so it
   // is no proof of recovery: run 46183699152's bot 10 failed bot 7's 5/5. It is told apart only by its absence of video
-  // before the burst while the other peers had it: some peer reached first-video, this one never did (a log with no
+  // anywhere in the log (not just before the burst: a peer still decoding under loss is not excused) while the other peers had it: some peer reached first-video, this one never did (a log with no
   // first-video line at all leaves every peer required, so a missing log still fails closed).
-  const firstVideoBefore = new Set<string>()
+  const firstVideoSeen = new Set<string>()
   for (const line of lines) {
-    if (line.tag !== "rtc" || !line.message.includes("[jollity-rtc] round-link") || line.ts >= burst.startMs) continue
+    if (line.tag !== "rtc" || !line.message.includes("[jollity-rtc] round-link")) continue
     const fields = Object.fromEntries([...line.message.matchAll(/(?:^|\s)([a-zA-Z][\w-]*)=([^\s]+)/g)].map((match) => [match[1], match[2]]))
-    if (fields.stage === "first-video" && fields.peer) firstVideoBefore.add(fields.peer)
+    if (fields.stage === "first-video" && fields.peer) firstVideoSeen.add(fields.peer)
   }
-  const noVideoPeers = new Set(firstVideoBefore.size > 0 && expectedPeers.some((peerId) => firstVideoBefore.has(peerId)) ? expectedPeers.filter((peerId) => !firstVideoBefore.has(peerId)) : [])
+  const noVideoPeers = new Set(firstVideoSeen.size > 0 && expectedPeers.some((peerId) => firstVideoSeen.has(peerId)) ? expectedPeers.filter((peerId) => !firstVideoSeen.has(peerId)) : [])
   const recoveryDeadline = restored.endMs + 20_000
   const offerDeadline = restored.endMs + 5_000
   const bad = expectedPeers.flatMap((peerId) => {
@@ -408,7 +408,7 @@ export function postOpenBurstChecks(
     name: proofName,
     status: bad.length === 0 && proofByPeer.size === expected.count ? "pass" : "fail",
     detail: bad.length === 0 && proofByPeer.size === expected.count
-      ? `exactly one request, offer, answer, and post-answer fresh-video proof for peers ${expectedPeers.filter((peerId) => !noVideoPeers.has(peerId)).join(", ")}${noVideoPeers.size ? `; request, offer and answer only for ${[...noVideoPeers].join(", ")}, which sent no video before the burst` : ""}`
+      ? `exactly one request, offer, answer, and post-answer fresh-video proof for peers ${expectedPeers.filter((peerId) => !noVideoPeers.has(peerId)).join(", ")}${noVideoPeers.size ? `; request, offer and answer only for ${[...noVideoPeers].join(", ")}, which sent no video at any point in the log` : ""}`
       : `NOT PROVEN: missing, duplicate, or late forced renegotiation evidence for ${bad.join(", ") || "unexpected peers"}`,
   }]
 }
