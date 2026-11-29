@@ -6,6 +6,7 @@ import { mkdtempSync, readFileSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { deflateRawSync } from "node:zlib"
+import { lanePeerCountReason } from "../../apps/jollity-app/lib/webrtc/mesh-e2e"
 import { describe, expect, it, vi } from "vitest"
 import { encodeChannelMessage, encodePeerConnectionSignal } from "@jollity/statement-core"
 import {
@@ -538,7 +539,7 @@ describe("init scripts", () => {
     }
     let frames = 0
     const force = vi.fn()
-      .mockResolvedValueOnce({ requestedPeers: [], rejectedPeers: [{ peerId: "*", reason: "peer count 3, expected 1" }] })
+      .mockResolvedValueOnce({ requestedPeers: [], rejectedPeers: [{ peerId: "*", reason: lanePeerCountReason(3, 1) }] })
       .mockResolvedValue({ requestedPeers: ["peer-g"], rejectedPeers: [] })
     const timers: Array<() => void> = []
     const ctx = vm.createContext({
