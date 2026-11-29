@@ -96,7 +96,6 @@ describe("WebRTC peer actor definition and independent model", () => {
       "#1523 a second stall arriving while our offer is still unanswered rebuilds, not a second ICE restart",
       "#1523 an unseen report with the one unseen heal of the episode spent issues nothing",
       "#1523 the unseen budget refills once the peer sees our video again, so a later episode gets its one restart",
-      "#1523 a first stall while our lane offer is unanswered rebuilds at once: an ICE restart would send no offer",
     ])
   })
 

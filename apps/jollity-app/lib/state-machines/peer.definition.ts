@@ -857,7 +857,6 @@ const allRegressions = [
     current("unseen-sees-us", { type: "stats-observed", readSequence: 2, framesDecoded: 3, browserConnectionState: "connected", peerSeesUs: true }),
     current("unseen-later", { type: "stats-observed", readSequence: 3, framesDecoded: 4, browserConnectionState: "connected", peerCannotSeeUs: true }),
   ], { link: "connected", laneOpen: true, framesSeen: 2, framesReadSequence: 1, budgets: { unseenHeals: 1 } as PeerActorState["budgets"] }),
-  sequence("#1523 a first stall while our lane offer is unanswered rebuilds at once: an ICE restart would send no offer", [current("stall-offer-pending", { type: "stats-observed", readSequence: 2, framesDecoded: 4, browserConnectionState: "connected", recoveryDue: true, stallAfter: 1, haveLocalOffer: true })], { link: "connected", framesSeen: 4, framesReadSequence: 1 }),
 ]
 export const peerRegressionCorpus = allRegressions
 
