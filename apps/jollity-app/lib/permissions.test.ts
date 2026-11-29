@@ -307,7 +307,10 @@ describe("the remembered permission pass", () => {
   it("answers a stored off from storage, asking nothing, when the Permissions API says denied for certain", async () => {
     // Given: the refusal is stored (issue #88) and the browser agrees it is final
     stubCamera("", "denied")
-    store.set(CAMERA_ANSWER, '"off"')
+    host.storage = {
+      readString: vi.fn(async () => '"off"'),
+      writeString: vi.fn(async () => undefined),
+    }
     const permissions = await load()
 
     // When
@@ -350,6 +353,7 @@ describe("the remembered permission pass", () => {
   })
 
   it("calls the camera refused from storage only for a stored off with a definite denied", async () => {
+    host.inside = false // outside the container the answer is in localStorage
     stubCamera("", "denied")
     const permissions = await load()
     await expect(permissions.cameraRefusedFromStorage()).resolves.toBe(false)
@@ -360,7 +364,8 @@ describe("the remembered permission pass", () => {
   })
 
   it("reads the stored camera answer, with no stored answer when the read fails", async () => {
-    // Given
+    // Given: outside the container first, where the answer is in localStorage
+    host.inside = false
     store.set(CAMERA_ANSWER, '"off"')
     const permissions = await load()
 
@@ -368,6 +373,7 @@ describe("the remembered permission pass", () => {
     await expect(permissions.readStoredCameraAnswer()).resolves.toBe("off")
     store.clear()
     await expect(permissions.readStoredCameraAnswer()).resolves.toBeUndefined()
+    host.inside = true
     host.storage = {
       readString: vi.fn(() => Promise.reject(new Error("storage down"))),
       writeString: vi.fn(async () => undefined),
@@ -388,6 +394,21 @@ describe("the remembered permission pass", () => {
     // When / Then: a storage error is no answer, so it is neither "off" nor a refusal
     await expect(permissions.readStoredCameraAnswer()).resolves.toBeUndefined()
     await expect(permissions.cameraRefusedFromStorage()).resolves.toBe(false)
+    expect(host.storage?.readString).toHaveBeenCalled()
+  })
+
+  it("never reads the camera answer from localStorage inside the container when the host store is null (#151)", async () => {
+    // Given: in the container, no host store, a stale "off" in the browser, the browser says denied
+    stubCamera("", "denied")
+    store.set(CAMERA_ANSWER, '"off"')
+    host.storage = null
+    const permissions = await load()
+
+    // When / Then: no answer, so the host is asked
+    await expect(permissions.readStoredCameraAnswer()).resolves.toBeUndefined()
+    await expect(permissions.cameraRefusedFromStorage()).resolves.toBe(false)
+    await expect(permissions.requestPermissionItem("camera")).resolves.toEqual({ ok: true })
+    expect(host.requestDevicePermission).toHaveBeenCalledWith("Camera")
   })
 
   it("does not let a hung host-storage read block a player whose camera and host grants prove the prior setup", async () => {

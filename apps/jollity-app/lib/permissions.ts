@@ -48,7 +48,8 @@
  */
 import { devLog } from "./debug/log-store"
 import { describeError } from "./host/error-detail"
-import { tryReadStoredString, writeStoredJSON, writeStoredString } from "./host/storage"
+import { insideContainer } from "./host/container"
+import { hostStorage, tryReadStoredString, writeStoredJSON, writeStoredString } from "./host/storage"
 import { CAMERA_KEY, deviceUniquenessBackendUrl, productAccount } from "@jollity/protocol"
 import { classifyHostFailure } from "@individuality/people-chain"
 import { fetchIceServers } from "./webrtc/ice"
@@ -457,7 +458,23 @@ export async function markCameraAnswer(answer: "on" | "off"): Promise<void> {
 export async function readStoredCameraAnswer(): Promise<"on" | "off" | undefined> {
   // tryReadStoredString, not readStoredJSON: that one falls back to localStorage
   // when host storage errors, and a stale "off" there would read as a refusal (#151)
-  const read = await withTimeout(tryReadStoredString(`${CAMERA_KEY}:${productAccount()}`), GRANTED_FLAG_READ_TIMEOUT_MS)
+  const key = `${CAMERA_KEY}:${productAccount()}`
+  const read = await withTimeout(
+    (async () => {
+      // Inside the container the answer lives in host storage alone: a null
+      // store is no answer, never a read of a stale localStorage value (#151)
+      if (await insideContainer()) {
+        try {
+          const hostStore = await hostStorage()
+          return hostStore ? { ok: true as const, value: (await hostStore.readString(key)) ?? null } : { ok: false as const }
+        } catch {
+          return { ok: false as const }
+        }
+      }
+      return tryReadStoredString(key)
+    })(),
+    GRANTED_FLAG_READ_TIMEOUT_MS,
+  )
   if (read === null || !read.ok || !read.value) return undefined
   try {
     const stored: unknown = JSON.parse(read.value)
