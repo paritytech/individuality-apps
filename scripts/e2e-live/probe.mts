@@ -25,6 +25,7 @@ import { liteAliasBinding } from "../lib/lite-chain.mts"
 import { NETWORKS } from "../lib/host-slot.mjs"
 import { decide, type DecideInput, type Verdict } from "./decide"
 import { LOCAL_APP, requirePrPreview, resolveCid, runTarget } from "./deployed-app"
+import { selectAppPin } from "./app-pin"
 import { loadProfiles, matrixNeedsDevlogHarness, needsTelemetryOracle } from "./profile"
 import { personaSchedule, profileForName } from "./profiles"
 import { botMatrix, coldSuiteCandidateMinLeftS, planTiming, reportEndsFor } from "./timing"
@@ -128,7 +129,9 @@ async function main(): Promise<void> {
   // Resolve immediately after the play verdict, before unrelated bot/fresh
   // planning can make an external People RPC. A skip still performs no dotNS
   // lookup, and the resolved CID is reused below.
-  const previewCid = verdict.decision === "play"
+  // An explicit app_cid (pinnedCid) needs no lookup: the runners load it verbatim.
+  const pinInput = process.env.E2E_APP_CID_INPUT?.trim() ? process.env.E2E_APP_CID_INPUT : undefined
+  const previewCid = verdict.decision === "play" && !pinInput
     ? await requirePrPreview(APP, NETWORK)
     : null
   // the matrix: BOTS (the dispatch's `bots`, default: see the workflow) is the one knob
@@ -194,7 +197,11 @@ async function main(): Promise<void> {
     if (!plan.ok) throw new Error(plan.reason)
     jobMinutes = String(plan.jobMinutes)
     // ONE build per game: the CID is resolved here, once, and every runner loads exactly it (E2E_APP_CID)
-    if (APP !== LOCAL_APP) {
+    if (pinInput) {
+      // validated (and refused for app=local) without touching dotNS; the log names the CID the runners load
+      appCid = (await selectAppPin(APP, pinInput, resolveCid)).cid
+      console.log(`app ${APP} -> ${appCid} (input, pinned for every runner)`)
+    } else if (APP !== LOCAL_APP) {
       appCid = previewCid ?? await resolveCid(APP)
       console.log(`app ${APP} -> ${appCid} (pinned for every runner)`)
     }

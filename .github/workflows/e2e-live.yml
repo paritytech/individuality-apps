@@ -422,6 +422,8 @@ jobs:
           E2E_ROTATION_RUN: ${{ steps.rotation.outputs.rotation_run }}
           E2E_ROTATION_HALF: ${{ steps.rotation.outputs.rotation_half }}
           E2E_APP: ${{ inputs.app }}
+          # an explicit pin is validated here and never resolved through dotNS: the runners load it verbatim (E2E_APP_CID below)
+          E2E_APP_CID_INPUT: ${{ inputs.app_cid }}
           E2E_SHARE: ${{ inputs.share || 'off' }}
           E2E_SOLO_RUNNER: ${{ inputs.runner || 'ubuntu-latest' }}
           # a bigger runner label for shared groups (up to three bots on one machine); empty = ubuntu-latest

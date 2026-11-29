@@ -33,6 +33,12 @@ export async function selectAppPin(
   return { cid: await resolve(app), source: "resolved" }
 }
 
+/** An input pin names a deployed build, so a local app has nothing to pin:
+ * fail at boot, before next dev starts, with the real mistake. */
+export function refuseLocalPin(app: string, source: string | undefined): void {
+  if (source === "input" && app === LOCAL_APP) throw new Error("app_cid cannot be used with app=local")
+}
+
 export interface PinnedReleaseDocument {
   product: string
   version: string
