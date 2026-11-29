@@ -692,7 +692,7 @@ export function introHeadlineStyle(place: "above" | "below", showing: boolean, s
 //   "Show gesture"          — anchored over the HOST tile, with a tail
 //   "Tap to Identify Humans" — centred, no tail
 //   "No tap means it's a bot" — centred, no tail
-//   "No host - copy other players" — centred, with the white glow
+//   "No host – tap who's human" — centred, with the white glow
 //
 // Every pill rests just above the grid's top edge and leaves through the
 // FRAME's top edge, so the four read as one family. The grid's top, the host
