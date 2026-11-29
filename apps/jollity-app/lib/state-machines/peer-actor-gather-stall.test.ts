@@ -9,7 +9,7 @@
  * existing recover path, once per peer per round.
  */
 import { describe, expect, it } from "vitest"
-import { createPeerActorState, deadlineInstants, nextDeadline, stepPeerActor, type PeerActorEvent, type PeerActorState } from "./peer-actor"
+import { armDeadlines, createPeerActorState, deadlineInstants, nextDeadline, stepPeerActor, type PeerActorEvent, type PeerActorState } from "./peer-actor"
 import { clockOf, type SupervisorTickFacts } from "./peer-actor.test-helper"
 import { tickFacts } from "./peer.definition"
 
@@ -253,5 +253,80 @@ describe("the gathering-stall deadline (#1951)", () => {
   it("leaves a peer who said it left, or one no longer heard, to presence", () => {
     expect(sweep(described(), stalled(STALL_AT, { away: "said" })).commands).toEqual([])
     expect(sweep(described(), stalled(T0 + 46_000)).commands).toEqual([])
+  })
+})
+
+describe("the gathering-stall deadline, mutation survivors (#1956)", () => {
+  it("reads a sweep that lacks any one gather fact as no stall", () => {
+    const state = described()
+    for (const fact of ["srflxOrRelaySeen", "gatheringComplete", "turnConfigured", "relayOnly"] as const) {
+      expect(sweep(state, stalled(STALL_AT, { [fact]: undefined })).commands, fact).toEqual([])
+    }
+  })
+
+  it("arms from partial state: no spent-budget field is unspent, no hidden time is none", () => {
+    const state = described()
+    const partial = { ...state, budgets: { failCount: 0 } }
+    expect(armDeadlines(partial).gatherStallBy).toBe(STALL_AT)
+    const { gatherHiddenMs: _h, ...noHidden } = state
+    void _h
+    expect(armDeadlines(noHidden).gatherStallBy).toBe(STALL_AT)
+  })
+
+  it("marks a peer away on the same sweep that rebuilds its stalled gathering", () => {
+    const state = described({ everConnected: true })
+    const down = { ...state, downAt: 0 }
+    const armed = { ...down, deadlines: armDeadlines(down) }
+    const due = sweep(armed, stalled(STALL_AT, { everConnected: true, away: null }))
+    expect(replaces(due)).toEqual(["gathering-stalled"])
+    expect(due.commands.map((command) => command.kind)).toContain("mark-away")
+  })
+
+  it("ignores a local description that carries no time", () => {
+    const state = createPeerActorState({ game: 1, roomEpoch: 1, peer: "peer" }, { connectingSince: T0 })
+    const result = stepPeerActor(state, at({ type: "local-description-set" }))
+    expect(result.state).toBe(state)
+    expect(result.commands).toEqual([])
+  })
+
+  it("adds up the hidden time of several episodes before the deadline", () => {
+    let state = described()
+    state = step(state, at({ type: "visibility-changed", hidden: true, now: T0 + 2_000 }))
+    state = step(state, at({ type: "visibility-changed", hidden: false, hiddenForMs: 1_000, now: T0 + 3_000 }))
+    state = step(state, at({ type: "visibility-changed", hidden: true, now: T0 + 3_500 }))
+    state = step(state, at({ type: "visibility-changed", hidden: false, hiddenForMs: 1_500, now: T0 + 5_000 }))
+    expect(state.gatherHiddenMs).toBe(2_500)
+    expect(state.deadlines.gatherStallBy).toBe(STALL_AT + 2_500)
+  })
+
+  it("keeps the hidden time at zero when the page comes back without a hidden duration, or without a clock", () => {
+    const state = described()
+    const noDuration = step(state, at({ type: "visibility-changed", hidden: false, now: T0 + 5_000 }))
+    expect(noDuration.gatherHiddenMs).toBe(0)
+    const zero = step(state, at({ type: "visibility-changed", hidden: false, hiddenForMs: 0, now: T0 + 5_000 }))
+    expect(zero.gatherHiddenMs).toBe(0)
+    const noClock = step(state, at({ type: "visibility-changed", hidden: false, hiddenForMs: 3_000 }))
+    expect(noClock.gatherHiddenMs).toBe(0)
+  })
+
+  it("keeps the hidden time at zero before both descriptions are in, and when no deadline is armed", () => {
+    // no descriptions yet: from is null, so the hide counts nothing even though a deadline is not yet armed
+    const bare = createPeerActorState({ game: 1, roomEpoch: 1, peer: "peer" }, { connectingSince: T0 })
+    expect(step(bare, at({ type: "visibility-changed", hidden: false, hiddenForMs: 3_000, now: T0 + 5_000 })).gatherHiddenMs).toBe(0)
+    // only one description in
+    const half = step(bare, at({ type: "local-description-set", now: T0 }))
+    expect(step(half, at({ type: "visibility-changed", hidden: false, hiddenForMs: 3_000, now: T0 + 5_000 })).gatherHiddenMs).toBe(0)
+    // descriptions in but the link is not connecting: no deadline armed
+    const up = step(described(), at({ type: "connection-observed", state: "connected", now: T0 + 2_000 }))
+    expect(up.deadlines.gatherStallBy).toBeNull()
+    expect(step(up, at({ type: "visibility-changed", hidden: false, hiddenForMs: 2_000, now: T0 + 5_000 })).gatherHiddenMs).toBe(0)
+  })
+
+  it("counts a hide that began exactly at the deadline as after it", () => {
+    const state = described()
+    // hidden from STALL_AT (the deadline itself) to STALL_AT + 2 s
+    const back = step(state, at({ type: "visibility-changed", hidden: false, hiddenForMs: 2_000, now: STALL_AT + 2_000 }))
+    expect(back.gatherHiddenMs).toBe(0)
+    expect(back.deadlines.gatherStallBy).toBe(STALL_AT)
   })
 })
