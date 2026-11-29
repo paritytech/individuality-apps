@@ -61,6 +61,16 @@ it("reports the outbox boot state before the late game log decides (issue 35)", 
   expect(order).toEqual(["boot", "late"])
 })
 
+it("starts the late game log even when the boot report's storage reads never answer (issue 35)", async () => {
+  calls.reportGameLogBoot.mockImplementationOnce(() => new Promise<void>(() => {}))
+  const { startTelemetry } = await import("./boot")
+  startTelemetry()
+  await vi.advanceTimersByTimeAsync(15_000)
+  expect(calls.uploadLateGameLog).not.toHaveBeenCalled()
+  await vi.advanceTimersByTimeAsync(3_000)
+  expect(calls.uploadLateGameLog).toHaveBeenCalledOnce()
+})
+
 it("still runs the late game log when the boot report fails", async () => {
   calls.reportGameLogBoot.mockRejectedValueOnce(new Error("storage"))
   const { startTelemetry } = await import("./boot")

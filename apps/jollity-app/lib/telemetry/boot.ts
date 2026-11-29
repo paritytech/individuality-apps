@@ -28,6 +28,19 @@ async function refineHostKind(config: TelemetryConfig): Promise<void> {
   }
 }
 
+/** How long the late upload waits for the boot report's host-storage reads. */
+export const BOOT_REPORT_WAIT_MS = 3_000
+
+/** The boot report, but never longer than BOOT_REPORT_WAIT_MS: a host-storage
+ *  read that hangs must not hold back the late upload (issue 35). */
+function boundedBootReport(): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const wait = new Promise<void>((resolve) => {
+    timer = setTimeout(resolve, BOOT_REPORT_WAIT_MS)
+  })
+  return Promise.race([reportGameLogBoot(), wait]).finally(() => clearTimeout(timer))
+}
+
 /** Start Sentry once. A no-op without a DSN. */
 export function startTelemetry(): void {
   if (booted) return
@@ -54,7 +67,7 @@ export function startTelemetry(): void {
       // The game log is primary evidence and must never wait behind health-
       // store recovery or the health event's idle/delivery path.
       if (DEBUG_LOGS)
-        void reportGameLogBoot()
+        void boundedBootReport()
           .catch(() => undefined)
           .then(() => uploadLateGameLog())
           .catch((error: unknown) => {
