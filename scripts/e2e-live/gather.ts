@@ -12,6 +12,7 @@
 // have, not a failed player: #350 lists it apart and evaluates the bots left.
 import { identitySecretName } from "./players"
 import { tally, type GuardResult } from "./guards"
+import { postLiftWindowSummary } from "./post-lift-windows"
 import { artifactName, attemptArtifactName, parseResultArtifactIdentity, validateExecutionKey, normalizeSlotResult, playedAndSettled, type AdaptiveUploadResult, type SlotResult } from "./result"
 import { buildRefreshNote } from "./build-refresh"
 import { profileForName, videoRoleProofPlan, type PersonaSchedule } from "./profiles"
@@ -343,6 +344,8 @@ export function adaptiveUploadProof(results: readonly SlotResult[]): AdaptiveUpl
   if (down && down.before.activeSenders < 1) reasons.push("downshift had no active video sender")
   const upward = retainedRecoveryUps(transitions)
   if (upward.length < 2) reasons.push(`only ${upward.length} completed post-lift upward probes; need 2`)
+  const liftRun = evidence?.network?.runs.find((run) => run.call[0] === "swap" && run.call[1] === "lte-good")
+  if (upward.length < 2 && page?.windows && liftRun) reasons.push(postLiftWindowSummary(page.windows, liftRun.startMs))
   const unrepairedProbe = transitions.findIndex((transition, index) => transition.probe === "failed" && !repairedRecoveryFailure(transitions, index))
   if (unrepairedProbe >= 0) reasons.push("a recovery probe failed without an applied return to its prior rung")
   if (page && (page.lowPower || page.lowPowerReason === "encode-cpu") && !DEVICE_PROBE_ECONOMY_REASONS.has(page.lowPowerReason))

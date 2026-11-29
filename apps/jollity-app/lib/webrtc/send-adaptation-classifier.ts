@@ -252,6 +252,12 @@ export function summarizeSendWindow(window: SendAdaptationWindow, baselines: Rea
   return { ...summary, ...classifySendWindow(summary) }
 }
 
+/** The RTT a window must stay under to read as healthy: the absolute 250 ms
+ * floor, tightened by the baseline-relative ceiling once a baseline is learnt.
+ * One definition for the classifier and the per-window log. */
+export const relativeRttCeilingMs = (baselineRttMs: number | undefined): number | undefined =>
+  baselineRttMs === undefined ? undefined : Math.max(200, 1.25 * baselineRttMs)
+
 export function classifySendWindow(summary: SendWindowSummary): Pick<SendWindowSummary, "pressure" | "severe"> {
   if (summary.hidden || summary.validSenders === 0) return { pressure: "unknown", severe: false }
   const queuePressure = (summary.queueMsPerPacket ?? -Infinity) >= 10
@@ -259,7 +265,7 @@ export function classifySendWindow(summary: SendWindowSummary): Pick<SendWindowS
   // Path changes can legitimately move a very low Wi-Fi RTT to a higher
   // cellular RTT. Keep the historical absolute floor so that a frozen 21 ms
   // baseline does not make an otherwise healthy 65 ms route look congested.
-  const relativeRttCeiling = summary.baselineRttMs === undefined ? undefined : Math.max(200, 1.25 * summary.baselineRttMs)
+  const relativeRttCeiling = relativeRttCeilingMs(summary.baselineRttMs)
   const relativeRttPressure = relativeRttCeiling !== undefined && (summary.rttMs ?? -Infinity) >= relativeRttCeiling
   const targetsCompleteAndNearCap = summary.targetBitrateCoverage === 1 && summary.targetNearCapShare === 1
   // A complete near-cap target says congestion control is still asking the
