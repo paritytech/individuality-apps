@@ -55,7 +55,7 @@ const settle = async (rounds = 20, minMs = 5) => {
   const t0 = performance.now()
   for (let i = 0; i < rounds || performance.now() - t0 < minMs; i++) await tick()
 }
-const until = async (cond: () => boolean, what: string, maxMs = 15_000) => {
+const until = async (cond: () => boolean, what: string, maxMs = 4_000) => {
   const t0 = performance.now()
   while (!cond()) {
     if (performance.now() - t0 > maxMs) throw new Error(`timed out waiting for ${what}`)
