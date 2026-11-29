@@ -525,7 +525,8 @@ export function isOutcomeRow(r: MetricRow): boolean {
 
 export interface Comparison {
   rows: MetricRow[]
-  /** every row beyond its floor, outcome and timing alike */
+  /** every row beyond its floor, outcome and timing alike. NOT the verdict: a script reading the `--json`
+   *  output must gate on `outcomeBlocking`, as the CLI does; a timing-only difference lands here and still passes */
   blocking: MetricRow[]
   /** the blocking rows of the stable outcome metrics: the only ones that decide the verdict and the exit code */
   outcomeBlocking: MetricRow[]
@@ -618,7 +619,8 @@ export function compareRuns(a: RunSignature, b: RunSignature, overrides: Partial
       if (la.awayMs !== null && lb.awayMs !== null && (la.awayMs > 0 || lb.awayMs > 0)) number("away", key, la.awayMs, lb.awayMs, floors.away, "lower")
       number("videoRounds", key, la.videoRounds, lb.videoRounds, 0, "higher")
       if (la.coveredTurns !== null && lb.coveredTurns !== null) number("coverage", key, la.coveredTurns, lb.coveredTurns, floors.coverage, "higher")
-      // H3, the heal budget: spending more of it than A did for the link is a hard regression; A's sequence is not
+      // H3, the heal budget: spending more of it than A did for the link is diagnostic only (timing metrics never
+      // decide the verdict or the exit code); A's exact sequence is not compared
       number("attempt", key, la.maxAttempt, lb.maxAttempt, 0, "lower")
       number("heal", key, la.maxHeal, lb.maxHeal, 0, "lower")
       flag("healHeadroom", key, !la.lastHeal, !lb.lastHeal)
