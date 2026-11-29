@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { describe, expect, it } from "vitest"
-import { GlareTracker, type GlareExit, type GlareIgnoredEvent } from "./glare-ignored"
+import { GlareTracker, glareExitOfRebuild, type GlareExit, type GlareIgnoredEvent } from "./glare-ignored"
 
 function tracker() {
   const events: Array<[string, GlareIgnoredEvent]> = []
@@ -75,5 +75,13 @@ describe("GlareTracker: one record per ignored statement glare, by how the wait 
     glare.ignored("p", 500)
     glare.ended("p", "rebuild", 400)
     expect(events[0]?.[1].ms).toBe(0)
+  })
+
+  it("a rebuild's cause picks the exit: connect-by, the answer-wait yield, and every other cause", () => {
+    expect(glareExitOfRebuild("connect-by-deadline")).toBe("connect_by")
+    expect(glareExitOfRebuild("answer-timeout-yield")).toBe("answer_timeout")
+    for (const cause of ["failed", "soft-disconnect", "offer-refused-rejoin", "network-change", "stranded-yield-unanswered", "media-stall"]) {
+      expect(glareExitOfRebuild(cause)).toBe("rebuild")
+    }
   })
 })

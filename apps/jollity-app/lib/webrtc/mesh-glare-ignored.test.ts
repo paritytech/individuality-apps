@@ -85,6 +85,16 @@ describe("the ignored statement glare, by how its wait ended", () => {
     expect(glares).toHaveLength(1)
   })
 
+  it("rebuild: a rebuild Mesh makes outside the actor (rebuildAll) ends it too, so no wait is hidden by one", async () => {
+    const { mesh, glares } = await impolite()
+    await mesh.onRtc("b", offer(sdp("111")))
+    await vi.advanceTimersByTimeAsync(1200)
+    mesh.rebuildAll()
+    expect(glares).toEqual([{ exit: "rebuild", ms: 1200 }])
+    mesh.close()
+    expect(glares).toHaveLength(1)
+  })
+
   it("mesh_closed: closing the mesh ends an open one", async () => {
     const { mesh, glares } = await impolite()
     await mesh.onRtc("b", offer(sdp("111")))

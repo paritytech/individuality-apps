@@ -63,7 +63,7 @@ import { describeError } from "../host/error-detail"
 import { pageHidden } from "../telemetry/util"
 import { keyFramesEncoded, readStats, resolvedRelay, type RtcSample } from "./rtc-stats"
 import { sdpVideoFeatures, type SdpVideo } from "./sdp-video"
-import { GlareTracker } from "./glare-ignored"
+import { GlareTracker, glareExitOfRebuild } from "./glare-ignored"
 import { HealTracker, type HealTrigger } from "./heal"
 import { HealCohortTracker, linkFailKind, type HealCohortPath, type LinkFailure } from "./heal-cohort"
 import { AwayPeriods, offererOfLocal, offererOfReceived, type AwayOfferer, type AwayReturn } from "./away-period"
@@ -2677,6 +2677,8 @@ export class Mesh {
    *  actor is told with connection-replaced-externally. */
   private rebuildPeer(peerId: string, initiate = true, external = false) {
     this.endAnswering(peerId) // nothing waits on the connection this replaces
+    // an ignored glare's wait ends in any rebuild; the actor's own ended it with its cause already (telemetry only)
+    this.glare.ended(peerId, "rebuild", monoNow())
     const old = this.conns.get(peerId)
     // the fault personas' offer fault on the channel this replaces names the
     // replacement's round-link line, whichever end won the rebuild race
@@ -3846,7 +3848,7 @@ export class Mesh {
     // the attempt time Mesh stamped on the fact the actor decided on
     const now = command.at ?? monoNow()
     // the wait of an ignored statement glare ends in this rebuild (telemetry only)
-    this.glare.ended(peerId, cause === "connect-by-deadline" ? "connect_by" : cause === "answer-timeout-yield" ? "answer_timeout" : "rebuild", now)
+    this.glare.ended(peerId, glareExitOfRebuild(cause), now)
     const attempt = command.attempt ?? 0
     let rejoin = false
     let stranded = false
