@@ -114,8 +114,8 @@ describe("an offer left unanswered on a link that had connected", () => {
     expect(pc.restartIce).toHaveBeenCalledTimes(1)
     pc.signalingState = "have-local-offer" // the restart's offer, out over the lane
     state(pc, "disconnected")
-    // past the restart's backoff and onto a sweep
-    await vi.advanceTimersByTimeAsync(6100)
+    // one sweep on, inside the supervisor's grace (#48: 2 s): its own restart waits for it
+    await vi.advanceTimersByTimeAsync(3100)
     // no second recovery on top of the network change's: the restart keeps its chance
     expect(FakePC.last).toHaveLength(1)
     expect(pc.restartIce).toHaveBeenCalledTimes(1)

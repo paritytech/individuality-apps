@@ -15,7 +15,7 @@ import {
 } from "./peer.definition"
 
 const REGIONS = [...peerConnectionInitialStates, "closed"]
-const SCENARIOS = 202
+const SCENARIOS = 208
 const declaredCells = (table: Record<string, Record<string, string>>) =>
   Object.entries(table).flatMap(([state, row]) => Object.entries(row).filter(([, declaration]) => declaration !== "impossible").map(([event, declaration]) => `${state}::${event}::${declaration}`))
 
@@ -335,6 +335,11 @@ describe("WebRTC peer actor definition and independent model", () => {
       "restart ICE without restartIce",
       "ignore the backoff",
       "wait one more millisecond of backoff",
+      "wait the full backoff after a restart that did not connect",
+      "rebuild one millisecond before the restart's deadline",
+      "wait one more millisecond at the restart's deadline",
+      "shorten the backoff of a link that went down again",
+      "cut a network change's restart to the early rebuild",
       "double the backoff past twenty seconds",
       "heal a peer who said it left",
       "never mark a peer away",

@@ -235,7 +235,8 @@ export type AwayReason = "said" | "timeout"
 
 /** How long a link that was up may stay down before the peer reads as away.
  *  The supervisor lets a drop mend by itself for its disconnect grace and then
- *  tries a restart; 8 s covers that first try and the next backoff step, so a
+ *  tries a restart; 8 s covers that first try and the rebuild a sweep after it
+ *  (#48), so a
  *  blip that ICE mends never flashes "Away", while a backgrounded phone (game
  *  160: gone for 100 s) shows within a few seconds of the link dropping. The
  *  supervisor sweeps every 3 s, so the mark lands between 8 and 11 s. */
