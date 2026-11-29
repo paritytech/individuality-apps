@@ -245,6 +245,31 @@ describe("SendAdaptationDriver", () => {
     expect(sendAdaptationSnapshot().state.mode).not.toBe("probing-up")
   })
 
+  it("steps up on 400 ms windows with an empty queue after congestion, without learning them as the baseline (#227)", async () => {
+    const { driver, setNow } = setup()
+    const attached = mesh()
+    driver.startGame(17)
+    driver.attachMesh(attached)
+    const highRtt = (at: number, available: number, reason: "none" | "bandwidth") => {
+      const rows = reports(at, available, reason)
+      for (const row of rows) row.quality!.rttMs = 400
+      return rows
+    }
+    setNow(1_000)
+    await driver.observeReports(highRtt(1_000, 60, "bandwidth"))
+    setNow(4_000)
+    await driver.observeReports(highRtt(4_000, 60, "bandwidth"))
+    expect(driver.videoRung()).toBe(4)
+    for (const at of [7_000, 10_000, 13_000, 16_000]) {
+      setNow(at)
+      await driver.observeReports(highRtt(at, 3_000, "none"))
+    }
+    expect(driver.videoRung()).toBeLessThan(4)
+    const last = sendAdaptationSnapshot().lastWindow
+    expect(last).toMatchObject({ pressure: "healthy", rttWaived: true })
+    expect(last?.baselineRttMs).toBeUndefined()
+  })
+
   it("clears stale capacity windows whenever the mesh is replaced", async () => {
     const { driver, setNow } = setup()
     const first = mesh()

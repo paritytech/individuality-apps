@@ -157,6 +157,10 @@ export interface SendWindowSummary {
   route: SendRoute
   pressure: SendPressure
   severe: boolean
+  /** The window reads healthy only because the absolute 250 ms RTT bar was
+   * waived (#227). It counts towards stepping up but never teaches the RTT
+   * baseline. Set only when true. */
+  rttWaived?: boolean
   baselineOnly?: boolean
 }
 
@@ -260,7 +264,11 @@ export function summarizeSendWindow(window: SendAdaptationWindow, baselines: Rea
 export const relativeRttCeilingMs = (baselineRttMs: number | undefined): number | undefined =>
   baselineRttMs === undefined ? undefined : Math.max(200, 1.25 * baselineRttMs)
 
-export function classifySendWindow(summary: SendWindowSummary): Pick<SendWindowSummary, "pressure" | "severe"> {
+/** The highest RTT the waiver accepts when no baseline exists yet: without a
+ * baseline nothing else bounds it, and a path this slow is not a healthy one. */
+export const WAIVED_RTT_NO_BASELINE_CAP_MS = 600
+
+export function classifySendWindow(summary: SendWindowSummary): Pick<SendWindowSummary, "pressure" | "severe" | "rttWaived"> {
   if (summary.hidden || summary.validSenders === 0) return { pressure: "unknown", severe: false }
   const queuePressure = (summary.queueMsPerPacket ?? -Infinity) >= 10
   const absoluteRttPressure = (summary.rttMs ?? -Infinity) >= 250
@@ -290,18 +298,25 @@ export function classifySendWindow(summary: SendWindowSummary): Pick<SendWindowS
 
   const queueValuesHealthy = summary.queueMsPerPacket !== undefined && summary.queueMsPerPacket < 10
   const relativeRttHealthy = relativeRttCeiling === undefined || summary.rttMs! < relativeRttCeiling
-  // The absolute 250 ms bar is symmetric with the pressure side: where complete
-  // near-cap targets and an empty queue stop it proving pressure, they also
-  // stop it blocking recovery, or a relayed path never steps back up (#227).
-  const highRttNotPressure = targetsCompleteAndNearCap && queueValuesHealthy && summary.bandwidthShare === 0
-  const rttValuesHealthy = summary.rttMs !== undefined && (summary.rttMs < 250 || highRttNotPressure) && relativeRttHealthy
+  // The absolute 250 ms bar is waived only when all of these hold: complete
+  // near-cap targets, an empty queue and no bandwidth share, and either the
+  // RTT is within the baseline-relative ceiling or, with no baseline yet, it is
+  // under WAIVED_RTT_NO_BASELINE_CAP_MS (#227).
+  const highRttWaived =
+    targetsCompleteAndNearCap
+    && queueValuesHealthy
+    && summary.bandwidthShare === 0
+    && (relativeRttCeiling !== undefined || (summary.rttMs ?? Infinity) < WAIVED_RTT_NO_BASELINE_CAP_MS)
+  const rttValuesHealthy = summary.rttMs !== undefined && (summary.rttMs < 250 || highRttWaived) && relativeRttHealthy
   const targetsHealthy = targetsCompleteAndNearCap
   const targetlessHealthy =
     summary.targetBitrateCoverage === 0
     && summary.noneShare > 0.5
     && summary.bandwidthShare < 0.5
   if (((summary.noneShare >= 0.5 || summary.bandwidthShare >= 0.5) && targetsHealthy || targetlessHealthy) && queueValuesHealthy && rttValuesHealthy)
-    return { pressure: "healthy", severe: false }
+    return summary.rttMs! >= 250
+      ? { pressure: "healthy", severe: false, rttWaived: true }
+      : { pressure: "healthy", severe: false }
   if (summary.bandwidthShare > 0 && summary.cpuShare > 0) return { pressure: "mixed", severe: false }
   return { pressure: "unknown", severe: false }
 }
