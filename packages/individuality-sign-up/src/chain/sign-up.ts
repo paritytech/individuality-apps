@@ -49,9 +49,12 @@ const messageOf = (error: unknown) => (error instanceof Error ? error.message : 
  *  reuse the SDK read. A binding under another context (Resources, airdrops)
  *  is never followed.
  *
- *  The alias reads run only when the Account-keyed row is missing, and fail on
- *  their own: an RPC hiccup there must fall back to the Account row alone, so a
- *  non-member never gets a ticket because an auxiliary read failed (#167). */
+ *  The alias reads run only when the Account-keyed row is missing. A failed
+ *  alias read rejects, so the caller reads the standing as unreadable and the
+ *  SDK keeps the ticket: with no Account row, a failed read cannot tell a
+ *  first-time player from an externally recognized member, and the member
+ *  must not lose their ticket to an RPC hiccup. No binding, or a binding under
+ *  another context, is a read that succeeded: no row. */
 async function readStanding(client: PeopleClient, address: string): Promise<{ row: ScoreStanding | undefined; threshold: number }> {
   const api = client.api
   const at = { at: "best" } as const
@@ -63,12 +66,13 @@ async function readStanding(client: PeopleClient, address: string): Promise<{ ro
   const aliasParticipant = async (): Promise<typeof participant> => {
     if (participant !== undefined) return undefined
     const [binding, scoreContext] = await Promise.all([
-      api.query.People.AccountToAlias.getValue(address, at).catch(() => undefined),
-      api.constants.Score.score_context().catch(() => undefined),
+      api.query.People.AccountToAlias.getValue(address, at),
+      api.constants.Score.score_context(),
     ])
-    if (binding === undefined || scoreContext === undefined) return undefined
+    // no binding (read fine, nothing there) is a first-time player: no row
+    if (binding === undefined) return undefined
     if (binding.ca.context.toLowerCase() !== scoreContext.toLowerCase()) return undefined
-    return api.query.Score.Participants.getValue(personKey(binding.ca.alias), at).catch(() => undefined)
+    return api.query.Score.Participants.getValue(personKey(binding.ca.alias), at)
   }
   const raw = participant ?? (await aliasParticipant())
   const row =
@@ -125,12 +129,12 @@ export function signUpFlowChain(client: PeopleClient, options: { tld: string }):
       // THE DRAW RULE (#167): a ticket this game can never pay goes nowhere.
       // A standing that cannot be read leaves the tickets to the SDK.
       const standing = await readStanding(client, capabilities.account.address).catch(() => undefined)
-      const row = standing?.row
-      // no row at all (a read that failed, or a person only the alias names and
-      // the alias reads could not follow) leaves the tickets to the SDK, exactly
-      // as an unreadable standing always did
-      const memberYet = !row || drawTicketCanPay(row, standing!.threshold)
-      const games = !memberYet ? gamesToMembership(row, standing!.threshold) : 0
+      // Only a standing that could not be READ (`standing` undefined) leaves the
+      // tickets to the SDK. A standing that was read and has no row (a first-time
+      // player: no Score row, no alias binding the guard follows) is judged like
+      // any candidate, five games from the threshold, and gets no ticket.
+      const memberYet = !standing || drawTicketCanPay(standing.row, standing.threshold)
+      const games = standing && !memberYet ? gamesToMembership(standing.row, standing.threshold) : 0
       // without the ticket signer the SDK enters no account ticket, and says "signature"
       const { signVrf, ...unsigned } = capabilities
       const signUpCapabilities: GameRegistrationCapabilities = {
