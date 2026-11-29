@@ -203,6 +203,16 @@ export const ACTOR_MUTATIONS = [
     stepPeerActor(withTimes({ ...state, lastAttemptAt: null }), event)),
   probe("wait one more millisecond of backoff", "tick-backoff-over", (state, event) =>
     stepPeerActor(withTimes({ ...state, lastAttemptAt: (state.lastAttemptAt ?? 0) + 1 }), event)),
+  probe("wait the full backoff after a restart that did not connect", "tick-restart-rebuild-jitter", (state, event) =>
+    stepPeerActor(withTimes({ ...state, disconnectedAt: null }), event)),
+  probe("rebuild one millisecond before the restart's deadline", "tick-restart-rebuild-early", (state, event) =>
+    stepPeerActor(withTimes({ ...state, lastAttemptAt: (state.lastAttemptAt ?? 0) - 2 }), event)),
+  probe("wait one more millisecond at the restart's deadline", "tick-restart-rebuild-exact", (state, event) =>
+    stepPeerActor(withTimes({ ...state, lastAttemptAt: (state.lastAttemptAt ?? 0) + 1 }), event)),
+  probe("shorten the backoff of a link that went down again", "tick-down-again-backoff", (state, event) =>
+    stepPeerActor(withTimes({ ...state, disconnectedAt: 90_000 }), event)),
+  probe("cut a network change's restart to the early rebuild", "tick-network-restart-backoff", (state, event) =>
+    stepPeerActor(withTimes({ ...state, restartAt: state.lastAttemptAt }), event)),
   probe("double the backoff past twenty seconds", "tick-backoff-cap", (state, event) =>
     stepPeerActor(withTimes({ ...state, lastAttemptAt: (state.lastAttemptAt ?? 0) + 1 }), event)),
   probe("heal a peer who said it left", "tick-said", (state, event) =>
