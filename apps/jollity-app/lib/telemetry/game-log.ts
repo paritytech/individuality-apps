@@ -292,6 +292,11 @@ export async function flushCurrentGameLog(): Promise<GameLogFlush> {
   return { gameIndex, sent, note: sent ? "sent" : `not delivered within ${DELIVERY_TIMEOUT_MS / 1000} s` }
 }
 
+/** games whose last late export held no lines (read by uploadLateGameLog) */
+const emptyLateExports = new Set<number>()
+/** a game this old whose late export is still empty has lost its lines for good */
+export const EMPTY_LATE_GIVE_UP_MS = 3 * 24 * 60 * 60_000
+
 async function send(request: GameLogRequest): Promise<boolean> {
   return (async () => {
     const [handovers, health] = await Promise.all([
@@ -300,13 +305,24 @@ async function send(request: GameLogRequest): Promise<boolean> {
     ])
     const known = handovers.find((handover) => handover.gameIndex === request.gameIndex)
     const since = known ? Math.min(request.since, known.at) : request.since
-    const { json, filename } = await buildLogsExport(
-      { since, ...(request.until === undefined ? {} : { until: request.until }) },
+    const { json, filename, count } = await buildLogsExport(
+      {
+        since,
+        ...(request.until === undefined ? {} : { until: request.until }),
+        ...(request.stage === "late" ? { excludeCurrentSession: true } : {}),
+      },
       {
         ...(health ? { telemetryHealth: { ...deliveryHealthFields(health.game), session: deliveryHealthFields(health.session) } } : {}),
         gameLogManifest: gameLogManifest(request.gameIndex),
       },
     )
+    // A late copy leaves this session out, so an export with no lines is the
+    // ring unread or empty: nothing of the game to send. Not sent and not
+    // marked, so the next open tries again (the decision reads not-delivered).
+    if (request.stage === "late" && count === 0) {
+      emptyLateExports.add(request.gameIndex)
+      return false
+    }
     return enqueueFullGameLog({
       gameIndex: request.gameIndex,
       stage: request.stage,
@@ -369,7 +385,16 @@ export async function uploadLateGameLog(now = Date.now()): Promise<boolean> {
       decide("empty-window")
       continue
     }
+    emptyLateExports.delete(handover.gameIndex)
     const delivered = await uploadGameLog({ gameIndex: handover.gameIndex, since: handover.at, ...(until === undefined ? {} : { until }), stage: "late", trace: null })
+    if (!delivered && emptyLateExports.has(handover.gameIndex) && now - handover.at >= EMPTY_LATE_GIVE_UP_MS) {
+      // the lines are gone (a wiped or released ring): settle the game, so the
+      // ring release, the persisting stop and the health mark stop waiting on it
+      await markGameLogSent(handover.gameIndex).catch(() => {})
+      await markDeliveryHealthLogSent(handover.gameIndex).catch(() => {})
+      decide("empty-export")
+      continue
+    }
     decide(delivered ? "uploaded" : "not-delivered")
     if (delivered) any = true
   }
@@ -377,7 +402,7 @@ export async function uploadLateGameLog(now = Date.now()): Promise<boolean> {
 }
 
 /** Why a remembered game's late upload did or did not go (issue 35, H3). */
-export type LateDecision = "in-flight" | "sent" | "pending-drained" | "not-ended" | "empty-window" | "uploaded" | "not-delivered"
+export type LateDecision = "in-flight" | "sent" | "pending-drained" | "not-ended" | "empty-window" | "uploaded" | "not-delivered" | "empty-export"
 
 /** One event at boot, before the late upload decides: what the outbox holds and
  *  which games the handover and sent lists remember. It names which of H3's

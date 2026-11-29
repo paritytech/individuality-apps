@@ -7,7 +7,7 @@ import * as Sentry from "@sentry/react"
 vi.mock("../debug/telemetry", () => ({
   buildLogsExport: vi.fn(async (range?: { since?: number; until?: number }, extra: Record<string, unknown> = {}) => ({
     json: JSON.stringify({ meta: { since: range?.since ?? null, until: range?.until ?? null }, entries: [], ...extra }),
-    count: 0,
+    count: 1,
     filename: "jollity-logs-2026-09-30-g5-anon-vtest.json",
   })),
   stopPersistingLog: vi.fn(),
@@ -28,6 +28,7 @@ import {
   closeExpiredDeliveryHealth,
   markGameLogSent,
   LATE_AFTER_MS,
+  EMPTY_LATE_GIVE_UP_MS,
   installHandoverSink,
   readHandovers,
   readLastHandover,
@@ -277,6 +278,39 @@ describe("the late log", () => {
     expect(sink.items("event")[0].payload.tags).toMatchObject({ "game.index": "4", "game_log.late": "true" })
     await expect(uploadLateGameLog(now)).resolves.toBe(false)
     expect(sink.items("event")).toHaveLength(1)
+  })
+
+  it("asks the export to leave out this session's own lines, for the late copy only", async () => {
+    await markHandover(4, now - LATE_AFTER_MS - 1000)
+    vi.mocked(buildLogsExport).mockClear()
+    await expect(uploadLateGameLog(now)).resolves.toBe(true)
+    expect(vi.mocked(buildLogsExport).mock.calls[0][0]).toMatchObject({ excludeCurrentSession: true })
+
+    vi.mocked(buildLogsExport).mockClear()
+    await uploadGameLog({ gameIndex: 5, since: now, stage: "payoff", trace: null })
+    expect(vi.mocked(buildLogsExport).mock.calls[0][0]).not.toHaveProperty("excludeCurrentSession")
+  })
+
+  it("does not send or settle a late copy whose export holds no lines, and tries again on the next open", async () => {
+    await markHandover(4, now - LATE_AFTER_MS - 1000)
+    vi.mocked(buildLogsExport).mockResolvedValueOnce({ json: JSON.stringify({ meta: {}, entries: [] }), count: 0, filename: "empty.json" })
+    await expect(uploadLateGameLog(now)).resolves.toBe(false)
+    expect(sink.items("event")).toHaveLength(0)
+    expect(await readSentGames()).not.toContain(4)
+
+    await expect(uploadLateGameLog(now)).resolves.toBe(true)
+    expect(sink.items("event")).toHaveLength(1)
+    expect(await readSentGames()).toContain(4)
+  })
+
+  it("gives up on a late export that stays empty once its game is a few days old, and settles the game", async () => {
+    await markHandover(4, now - EMPTY_LATE_GIVE_UP_MS - 1000)
+    const empty = { json: JSON.stringify({ meta: {}, entries: [] }), count: 0, filename: "empty.json" }
+    vi.mocked(buildLogsExport).mockResolvedValueOnce(empty)
+    await expect(uploadLateGameLog(now)).resolves.toBe(false)
+    expect(sink.items("event")).toHaveLength(0)
+    expect(await readSentGames()).toContain(4)
+    expect(vi.mocked(stopPersistingLog)).toHaveBeenCalled()
   })
 
   it("drains a killed game on the first reopen after its chain end, before the legacy age fallback", async () => {
