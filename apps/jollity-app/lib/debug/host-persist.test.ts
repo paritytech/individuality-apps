@@ -153,6 +153,19 @@ describe("the host persister", () => {
     expect((await persist.readEarlier(undefined, undefined, "x"))?.map((entry) => entry.ts)).toEqual([3, 4])
   })
 
+  it("the user's clear recovers a garbled index, so lines are stored again", async () => {
+    const { kv, values } = fakeKV()
+    values.set(`${KEY_PREFIX}.index`, "{trunc")
+    const persist = createHostPersist<Row>(kv)
+    expect(await persist.start()).toBe(false)
+    await persist.clear()
+    expect(await persist.start()).toBe(true)
+    persist.activate()
+    persist.enqueue(row(7))
+    await persist.flushNow()
+    expect((await persist.readEarlier(undefined, undefined, "x"))?.map((entry) => entry.ts)).toEqual([7])
+  })
+
   it("loses no batch flushed while a release runs", async () => {
     const { kv } = fakeKV()
     const persist = createHostPersist<Row>(kv)

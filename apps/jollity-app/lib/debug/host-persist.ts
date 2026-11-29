@@ -65,8 +65,10 @@ export function createHostPersist<E extends ChunkEntry & { sessionId: string }>(
   let timer: ReturnType<typeof setTimeout> | undefined
   let loading: Promise<boolean> | null = null
   let active = false
-  /** flushes, releases and clears run one at a time, so a release's scan and
-   *  its commit guard see a settled store */
+  /** flushes, releases and clears run one at a time. A release that times out
+   *  frees the lane while its scan keeps reading, so later flushes run beside
+   *  that scan; its late answer is refused by the release's `timedOut` flag in
+   *  the commit guard, not by the lane. */
   let serial: Promise<void> = Promise.resolve()
   /** bumped by every clear: a release that scanned before it must not advance
    *  the pointer */
@@ -146,7 +148,10 @@ export function createHostPersist<E extends ChunkEntry & { sessionId: string }>(
       // on the same serial lane as flush and release: a release in flight
       // sees the bumped generation and gives up, then this clear runs
       return serially(async () => {
-        if (await load()) await store.clear()
+        // a failed load still reaches the store's clear: it repairs a garbled
+        // index and writes nothing for a read that merely failed
+        await load()
+        await store.clear()
       }).catch(() => {})
     },
     release(before) {

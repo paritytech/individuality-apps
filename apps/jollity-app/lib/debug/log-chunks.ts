@@ -84,7 +84,9 @@ export interface ChunkStore<E extends ChunkEntry> {
    *  index could not be read. */
   read(since?: number, until?: number): Promise<ChunkReadResult<E> | null>
   /** Forgets every entry (the index is emptied; chunks are overwritten in time).
-   *  Does nothing before a successful `load`. */
+   *  Does nothing before a successful `load`, except that an index which was
+   *  read and is unparseable is replaced by a fresh empty one (the only way
+   *  out of a store that `load` would refuse for good). */
   clear(): Promise<void>
   /** Advances the index's `oldest` past every whole chunk whose last entry is
    *  older than `before`, with ONE index write and no chunk rewrite: the dropped
@@ -96,8 +98,10 @@ export interface ChunkStore<E extends ChunkEntry> {
    *  The scan runs outside the write chain so it never holds back an append;
    *  only the index write rides the chain, landing after every append that
    *  started before it and clamping against the then-current index, so a late
-   *  answer can never rewind it. Answers true only when the index write landed;
-   *  false for a refused, vetoed, unloaded or failed write. Never rejects. */
+   *  answer can never rewind it. Answers true only when an index write landed
+   *  that moved `oldest` forward (something was dropped); false for a refused,
+   *  vetoed, unloaded or failed write, or one a clear made redundant. Never
+   *  rejects. */
   advanceOldest(before: number, commit?: () => boolean): Promise<boolean>
 }
 
@@ -143,6 +147,15 @@ export function createChunkStore<E extends ChunkEntry>(
     return parsed.ok ? asIndex(parsed.value) : null
   }
 
+  /** true only when the index key was READ and is garbled (a failed read is not
+   *  that: it says nothing about what is stored) */
+  async function indexIsGarbled(): Promise<boolean> {
+    const read = await kv.read(indexKey(prefix))
+    if (!read.ok) return false
+    const parsed = parse(read.value)
+    return !parsed.ok || asIndex(parsed.value) === null
+  }
+
   async function readChunk(seq: number): Promise<Chunk<E> | null> {
     const read = await kv.read(chunkKey(prefix, seq))
     if (!read.ok) return null
@@ -177,6 +190,8 @@ export function createChunkStore<E extends ChunkEntry>(
       const fresh = index
       if (!fresh) return
       const written: Index = { next: fresh.next, oldest: clampOldest(fresh.next, Math.max(oldestCandidate, fresh.oldest)) }
+      // nothing advances (a clear ran since the scan): no write, nothing dropped
+      if (written.oldest <= fresh.oldest) return
       await kv.write(indexKey(prefix), JSON.stringify(written))
       index = written
       landed = true
@@ -244,9 +259,17 @@ export function createChunkStore<E extends ChunkEntry>(
     },
     clear() {
       return onChain(async () => {
-        // a store that was never loaded writes nothing (see the module header)
+        // a store that was never loaded writes nothing (see the module header),
+        // except for an index that was read and is garbled: nothing else can
+        // ever repair it, so the user's clear starts a fresh empty one
         const current = index
-        if (!current) return
+        if (!current) {
+          if (!(await indexIsGarbled())) return
+          const fresh: Index = { next: 0, oldest: 0 }
+          await kv.write(indexKey(prefix), JSON.stringify(fresh))
+          index = fresh
+          return
+        }
         const emptied: Index = { next: current.next, oldest: current.next }
         await kv.write(indexKey(prefix), JSON.stringify(emptied))
         index = emptied
@@ -256,8 +279,10 @@ export function createChunkStore<E extends ChunkEntry>(
       // the scan runs OUTSIDE the write chain (see the interface doc): it may
       // take long (up to RING_SLOTS host reads) and must never hold back an
       // append. It returns the target `oldest`, or null when it must not write.
+      // an unloaded store answers at once: the write would be refused anyway
+      if (!index) return false
       const scan = async (): Promise<number | null> => {
-        const current = await currentIndex()
+        const current = index
         if (!current) return null
         // scan oldest-first and stop at the first chunk that reaches `before`:
         // the chunks before it are wholly older and drop, that one stays whole

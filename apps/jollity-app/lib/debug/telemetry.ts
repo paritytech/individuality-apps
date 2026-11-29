@@ -174,8 +174,11 @@ export function stopPersistingLog(sent: readonly number[]): void {
 
 /** The next game's handover (lib/telemetry/game-log.ts): let go of the stored
  *  lines older than `before`. The cut is per chunk (a chunk holding any line at
- *  or after `before` stays whole), so up to one flush interval of the earlier
- *  game's lines can survive it. Never rejects. */
+ *  or after `before` stays whole), so up to one chunk of earlier lines can
+ *  survive it: a chunk is cut by bytes, not time, so after an unreadable store
+ *  one straddling chunk can hold up to HOLD_MAX queued lines (a minute or more).
+ *  The scan also stops at the first chunk that reaches `before`, so older
+ *  chunks written after a backward clock step survive too. Never rejects. */
 export function releasePersistedLogBefore(before: number): Promise<void> {
   return hostPersist.release(before)
 }
