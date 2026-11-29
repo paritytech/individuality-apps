@@ -45,16 +45,17 @@ describe("the room with the frozen page clock off", () => {
 // statement-answer outcomes and #1797's distinct displaced key; the key pins and the search
 // re-taken for #1951 (the actor's description stamps and gather facts join the key, and
 // local-description-set is a step of its own; key pins re-taken again for the stall clock keyed as its shifted start)
-// and for #1917 (the frozen-episode fields and frozenRebuilds budget on the actor);
+// and for #1917 (the frozen-episode fields and frozenRebuilds budget on the actor),
+// and for #172 (restartAt on the actor joins the key);
 // the labels and the anchors' labels are unchanged
 const PIN = {
   labels2: [121, "3844cde08d225469"],
   labels3: [348, "b6c2e05ffa4d61e5"],
-  steady2: [22, "c3a36d79dbdb1dcb", "0fa4920304563972"],
-  steady3: [66, "48f755a68141da74", "46e88618b13552c2"],
-  reload3: [67, "07ac3eb2e51b2ca6", "24ee2e42e4fe20da", "b6c2e05ffa4d61e5"],
-  search: { states: 918, layers: [17, 151, 918], findings: {} },
-  beat: [25, "b69982da0cbdb098", "f26dd5c247a812d7", 228, [3, 32, 228], {}],
+  steady2: [22, "c3a36d79dbdb1dcb", "8b0b90081afe509c"],
+  steady3: [66, "48f755a68141da74", "0e8433314e5b873c"],
+  reload3: [67, "07ac3eb2e51b2ca6", "b95a9b205661f0ed", "b6c2e05ffa4d61e5"],
+  search: { states: 916, layers: [17, 151, 916], findings: {} },
+  beat: [25, "b69982da0cbdb098", "38cacfd5f88a0948", 228, [3, 32, 228], {}],
 }
 
 describe("the room with the frozen page clock on (ROOM_FROZEN)", () => {

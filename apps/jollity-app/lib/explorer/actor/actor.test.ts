@@ -65,7 +65,7 @@ function shiftTime(world: ActorWorld, by: number): ActorWorld {
   const move = (at: number | null) => (at === null ? null : at + by)
   const moveSentinel = (at: number) => (at === 0 ? 0 : at + by)
   next.now += by
-  next.actor = { ...world.actor, lastSignalAt: move(world.actor.lastSignalAt), lastAttemptAt: move(world.actor.lastAttemptAt) }
+  next.actor = { ...world.actor, lastSignalAt: move(world.actor.lastSignalAt), lastAttemptAt: move(world.actor.lastAttemptAt), restartAt: move(world.actor.restartAt) }
   for (const field of ACTOR_TIMES) next.actor[field] = move(world.actor[field])
   next.actor.deadlines = armDeadlines(next.actor)
   for (const field of ["lastSignalAt", "firstHeardAt", "lastRecvDescAt", "offerSentAt", "yieldedAt"] as const) next.facts[field] = move(world.facts[field] ?? null)
@@ -88,7 +88,12 @@ function perturbAboveSat(world: ActorWorld, rand: () => number): ActorWorld {
   const back = (at: number, floor: number) => Math.max(floor, at - 1 - Math.floor(rand() * 60_000))
   const actor = { ...world.actor }
   if (old(actor.lastSignalAt)) actor.lastSignalAt = back(actor.lastSignalAt!, -1e9)
-  if (old(actor.lastAttemptAt)) actor.lastAttemptAt = back(actor.lastAttemptAt!, -1e9)
+  if (old(actor.lastAttemptAt)) {
+    const moved = back(actor.lastAttemptAt!, -1e9)
+    // restartAt is read only as equal to lastAttemptAt: it moves with it
+    if (actor.restartAt === actor.lastAttemptAt) actor.restartAt = moved
+    actor.lastAttemptAt = moved
+  }
   // the actor's own copies move with Mesh's (they stay equal: design B, B1)
   next.actor = actor
   for (const field of ["lastSignalAt", "firstHeardAt", "lastRecvDescAt", "offerSentAt", "yieldedAt"] as const) {
