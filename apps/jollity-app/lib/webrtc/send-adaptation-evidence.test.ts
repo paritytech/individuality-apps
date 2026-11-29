@@ -172,6 +172,40 @@ describe("SendAdaptationEvidenceRecorder", () => {
     expect(calls[1][1]).toMatchObject({ opening_rung: "0", closing_rung: "0", encoder: "VideoToolbox", encoder_kind: "hardware" })
   })
 
+  it("keeps the last 64 windows with the pressure fields and no ids", () => {
+    const evidence = new SendAdaptationEvidenceRecorder(0)
+    evidence.startRound(0)
+    for (let index = 0; index < 70; index++) evidence.observe({ ...summary(3_000 * (index + 1)), baselineRttMs: 100, route: "relay" })
+    const windows = evidence.snapshot().windows
+    expect(windows).toHaveLength(64)
+    expect(windows[0].atMs).toBe(3_000 * 7)
+    expect(Object.keys(windows[0]).sort()).toEqual(
+      [
+        "activeSenders", "atMs", "baselineOnly", "baselineRttMs", "bandwidthShare", "healthyRun", "hidden", "noneShare", "pressure", "queueMsPerPacket",
+        "relativeRttCeilingMs", "route", "rttMs", "rung", "targetBitrateCoverage", "targetNearCapShare", "validSenders", "wallMs",
+      ].sort(),
+    )
+    expect(windows[0]).toMatchObject({ rung: 0, route: "relay", rttMs: 90, baselineRttMs: 100, relativeRttCeilingMs: 200, queueMsPerPacket: 12, pressure: "healthy" })
+  })
+
+  it("records the controller's healthy run on the window just observed and clears the log per game", () => {
+    const evidence = new SendAdaptationEvidenceRecorder(0)
+    evidence.observe(summary(3_000))
+    evidence.noteHealthyWindows(3)
+    evidence.observe(summary(6_000, "bandwidth"))
+    evidence.noteHealthyWindows(0)
+    expect(evidence.snapshot().windows.map((window) => window.healthyRun)).toEqual([3, 0])
+    evidence.reset(0)
+    expect(evidence.snapshot().windows).toEqual([])
+  })
+
+  it("logs hidden and baseline-only windows too, flagged", () => {
+    const evidence = new SendAdaptationEvidenceRecorder(0)
+    evidence.observe({ ...summary(3_000), hidden: true })
+    evidence.observe({ ...summary(6_000), baselineOnly: true })
+    expect(evidence.snapshot().windows.map((window) => [window.hidden, window.baselineOnly])).toEqual([[true, false], [false, true]])
+  })
+
   it("tags both round sets with the dominant route", () => {
     const evidence = new SendAdaptationEvidenceRecorder(0)
     evidence.startRound(0)

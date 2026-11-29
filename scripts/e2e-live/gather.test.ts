@@ -407,6 +407,16 @@ describe("adaptive upload proof", () => {
       status: "fail",
       reasons: expect.arrayContaining(["only 0 completed post-lift upward probes; need 2", "closing rung did not recover above Survival"]),
     })
+    // The per-window log explains a missing probe: synthetic windows around the lift at 1 ms.
+    page.windows = [
+      { wallMs: 0, hidden: false, baselineOnly: false, rttMs: 4_000, queueMsPerPacket: 30, targetNearCapShare: 0, pressure: "bandwidth", healthyRun: 0 },
+      { wallMs: 5, hidden: false, baselineOnly: false, rttMs: 280, queueMsPerPacket: 0, targetNearCapShare: 1, pressure: "unknown", healthyRun: 0 },
+      { wallMs: 9, hidden: false, baselineOnly: false, rttMs: 240, queueMsPerPacket: 0, targetNearCapShare: 1, pressure: "healthy", healthyRun: 1 },
+    ]
+    expect(adaptiveUploadProof([target, ...observers]).reasons).toContain(
+      "post-lift windows: 2 (unknown 1, healthy 1); rtt p50 260 ms; queue p50 0 ms; near-cap share p50 1; longest healthy run 1",
+    )
+    delete page.windows
     page.transitions = [...stagedDown, ...recoveries]
     page.rung = 2
     page.currentRung = 2

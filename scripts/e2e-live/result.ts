@@ -45,6 +45,8 @@ export interface AdaptiveUploadResult {
     roundTransportCoveredSenderSecondsByRung?: Record<string, number>
     roundTransportExpectedSenderSecondsByRung?: Record<string, number>
     droppedChangeTransactions: number
+    /** The sender's last windows (64) as the controller saw them, newest last; absent on evidence written before the log existed. */
+    windows?: { wallMs: number; hidden: boolean; baselineOnly: boolean; rttMs?: number; queueMsPerPacket?: number; targetNearCapShare: number; pressure: string; healthyRun: number }[]
     /** The latest RTC observation at a qdisc boundary. The acceptance proof
      * uses the sender count to budget a Survival interval whose mesh can grow
      * after the transition that first reached the floor. */

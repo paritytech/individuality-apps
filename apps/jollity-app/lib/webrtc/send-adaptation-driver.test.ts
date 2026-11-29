@@ -95,6 +95,20 @@ describe("SendAdaptationDriver", () => {
     expect(driver.videoRung()).toBe(0)
   })
 
+  it("logs every window with the controller's healthy run and no ids", async () => {
+    const { driver, setNow } = setup()
+    driver.startGame(17)
+    driver.attachMesh(mesh())
+    for (const at of [1_000, 4_000, 7_000, 10_000]) {
+      setNow(at)
+      await driver.observeReports(reports(at, 240))
+    }
+    const snapshot = sendAdaptationSnapshot()
+    expect(snapshot.windows.length).toBeGreaterThan(0)
+    expect(snapshot.windows.at(-1)!.healthyRun).toBe(snapshot.state.healthyWindows)
+    expect(JSON.stringify(snapshot.windows)).not.toMatch(/"id"|p[0-4]/)
+  })
+
   it("keeps the rung across an in-game room rebuild", async () => {
     const { driver, setNow } = setup()
     driver.startGame(17)

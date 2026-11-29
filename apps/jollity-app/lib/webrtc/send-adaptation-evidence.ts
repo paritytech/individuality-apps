@@ -4,12 +4,42 @@
 import { captureMeasurementTransaction } from "../telemetry/measurements"
 import { percentile } from "../telemetry/util"
 import type { SendTransition } from "./send-adaptation"
-import { VIDEO_RUNGS, type SendRungIndex, type SendWindowSummary, type VideoRungApplyResult } from "./send-adaptation-classifier"
+import { VIDEO_RUNGS, relativeRttCeilingMs, type SendRungIndex, type SendWindowSummary, type VideoRungApplyResult } from "./send-adaptation-classifier"
 
 export interface SendTransitionEvidence extends SendTransition {
   applied: number
   refused: number
   after?: SendWindowSummary
+}
+
+/** The windows kept per game: 64 at 3 s is 192 s, a whole game. */
+export const SEND_WINDOW_LOG_CAP = 64
+
+/** One observed window as the controller saw it, for confirming why a route
+ * never reads healthy. Numbers only: no link, peer or account ids. Debug and
+ * harness evidence, never sent to Sentry. */
+export interface SendWindowLogEntry {
+  /** Device wall clock at the window, to line it up with a qdisc swap. */
+  wallMs: number
+  atMs: number
+  rung: SendRungIndex
+  route: SendWindowSummary["route"]
+  hidden: boolean
+  baselineOnly: boolean
+  activeSenders: number
+  validSenders: number
+  rttMs?: number
+  baselineRttMs?: number
+  /** The baseline-relative ceiling; the absolute healthy limit is 250 ms. */
+  relativeRttCeilingMs?: number
+  queueMsPerPacket?: number
+  targetBitrateCoverage: number
+  targetNearCapShare: number
+  bandwidthShare: number
+  noneShare: number
+  pressure: SendWindowSummary["pressure"]
+  /** The controller's consecutive healthy windows after this one (0 until the driver reports it). */
+  healthyRun: number
 }
 
 export interface SendAdaptationEvidenceSnapshot {
@@ -27,6 +57,7 @@ export interface SendAdaptationEvidenceSnapshot {
   roundTransportCoveredSenderSecondsByRung: Record<string, number>
   roundTransportExpectedSenderSecondsByRung: Record<string, number>
   droppedChangeTransactions: number
+  windows: SendWindowLogEntry[]
 }
 
 /** Bounded, game-local evidence. It records CPU/effects observations but never
@@ -68,6 +99,7 @@ export class SendAdaptationEvidenceRecorder {
   private maxRung: SendRungIndex
   private encoders = new Map<string, number>()
   private encoderKinds = new Map<string, number>()
+  private windows: SendWindowLogEntry[] = []
   private routes = new Map<string, number>()
 
   constructor(openingRung: SendRungIndex) {
@@ -85,6 +117,7 @@ export class SendAdaptationEvidenceRecorder {
     this.minRung = openingRung
     this.maxRung = openingRung
     this.transitions = []
+    this.windows = []
     this.pending = undefined
     this.pendingApplied = false
     this.emittedChanges = 0
@@ -110,6 +143,7 @@ export class SendAdaptationEvidenceRecorder {
   }
 
   observe(summary: SendWindowSummary): void {
+    this.logWindow(summary)
     if (this.pending && this.pendingApplied && !this.pending.after && !summary.hidden && !summary.baselineOnly && summary.validSenders > 0) {
       this.pending.after = summary
       this.emitChange(this.pending)
@@ -165,6 +199,36 @@ export class SendAdaptationEvidenceRecorder {
     this.routes.set(summary.route, (this.routes.get(summary.route) ?? 0) + 1)
   }
 
+  /** The controller's healthy-window count after the window just observed. */
+  noteHealthyWindows(healthyWindows: number): void {
+    const last = this.windows.at(-1)
+    if (last) last.healthyRun = healthyWindows
+  }
+
+  private logWindow(summary: SendWindowSummary): void {
+    this.windows.push({
+      wallMs: Date.now(),
+      atMs: summary.atMs,
+      rung: this.currentRung,
+      route: summary.route,
+      hidden: summary.hidden,
+      baselineOnly: summary.baselineOnly === true,
+      activeSenders: summary.activeSenders,
+      validSenders: summary.validSenders,
+      rttMs: summary.rttMs,
+      baselineRttMs: summary.baselineRttMs,
+      relativeRttCeilingMs: relativeRttCeilingMs(summary.baselineRttMs),
+      queueMsPerPacket: summary.queueMsPerPacket,
+      targetBitrateCoverage: summary.targetBitrateCoverage,
+      targetNearCapShare: summary.targetNearCapShare,
+      bandwidthShare: summary.bandwidthShare,
+      noneShare: summary.noneShare,
+      pressure: summary.pressure,
+      healthyRun: 0,
+    })
+    if (this.windows.length > SEND_WINDOW_LOG_CAP) this.windows.shift()
+  }
+
   transition(value: SendTransition): void {
     const evidence: SendTransitionEvidence = { ...value, applied: 0, refused: 0 }
     this.transitions.push(evidence)
@@ -215,6 +279,7 @@ export class SendAdaptationEvidenceRecorder {
       roundTransportCoveredSenderSecondsByRung: Object.fromEntries(VIDEO_RUNGS.map((rung) => [rung.name, this.gameTransportCoveredSenderSecondsByRung.get(rung.index) ?? 0])),
       roundTransportExpectedSenderSecondsByRung: Object.fromEntries(VIDEO_RUNGS.map((rung) => [rung.name, this.gameTransportExpectedSenderSecondsByRung.get(rung.index) ?? 0])),
       droppedChangeTransactions: this.droppedChanges,
+      windows: structuredClone(this.windows),
     }
   }
 
