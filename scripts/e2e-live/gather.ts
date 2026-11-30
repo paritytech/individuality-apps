@@ -320,7 +320,7 @@ const MAX_QDISC_SNAPSHOT_LATENCY_MS = 5 * SEND_ADAPTATION_OBSERVE_MS
 /** A persona that cannot be a clean observer of the shaped uplink: it changes the network mid-game, or the bot itself
  * disturbs the page or link (the shared unmeasuredStress class: role act, peer fault, data-channel fault, telemetry torture,
  * camera delay, clock; run 46322180716: bot 10 one-way-video). A name that is not in profiles.json fails closed; the reserved baseline is clean. */
-const isUnfitObserver = (name: string | undefined): boolean => {
+export const isUnfitObserver = (name: string | undefined): boolean => {
   let profile: ReturnType<typeof profileForName>
   try { profile = profileForName(name) } catch { return true }
   // null is the reserved "baseline": nothing applied, a clean observer.

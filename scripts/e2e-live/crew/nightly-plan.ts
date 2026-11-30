@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import type { Profile } from "../profile"
-import { identityFor, loadProfiles } from "../profile"
+import { identityFor, loadProfiles, UPLINK_LIFT_PROFILE } from "../profile"
+import { isUnfitObserver } from "../gather"
 import { profileIsolationGap } from "../network"
 import { allRoles } from "../profiles"
 
@@ -60,6 +61,9 @@ export const NIGHTLY_SUPPORT_PROFILES = [
   "tap-storm-pixel7",
 ] as const
 
+/** The uplink-lift proof needs this many clean observers (gather.ts adaptiveUploadProof floors its quorum at two). */
+const UPLINK_LIFT_CLEAN_OBSERVERS = 2
+
 export function buildNightlyPlan(options: BuildNightlyPlanOptions): NightlyPlan {
   const profiles = options.profiles ?? loadProfiles()
   const pool = options.identities ?? {}
@@ -100,8 +104,12 @@ export function buildNightlyPlan(options: BuildNightlyPlanOptions): NightlyPlan 
       ? 0
       : Math.max(1, ...availableProfiles.map((profile) => profile.minPlayers ?? 1))
     const supportProfiles: Profile[] = []
+    // the uplink-lift game must hold clean observers besides its disruptive companions, so top up past the player minimum
+    const cleanCount = () => [...availableProfiles, ...supportProfiles].filter(({ name }) => !isUnfitObserver(name)).length
+    const wantsObservers = availableProfiles.some(({ name }) => name === UPLINK_LIFT_PROFILE)
     for (const profile of supportPool) {
-      if (available.length >= requiredPlayers) break
+      if (available.length >= requiredPlayers && (!wantsObservers || cleanCount() >= UPLINK_LIFT_CLEAN_OBSERVERS)) break
+      if (available.length >= requiredPlayers && isUnfitObserver(profile.name)) continue
       const identity = identityFor(profile, "previewnet")
       if (!identity || plannedIdentities.has(identity) || !Object.hasOwn(pool, identity)) continue
       plannedIdentities.add(identity)

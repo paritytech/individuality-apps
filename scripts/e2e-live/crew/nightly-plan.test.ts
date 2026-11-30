@@ -11,6 +11,7 @@ import { botMatrix } from "../timing"
 import { runNightlyPlanCli } from "./nightly-plan-cli.mts"
 import { invocationFor, isZurichNightlyWindow } from "./nightly-schedule"
 import { buildNightlyPlan } from "./nightly-plan"
+import { isUnfitObserver } from "../gather"
 
 const profiles = loadProfiles()
 const pool = Object.fromEntries(profiles.flatMap((profile) => {
@@ -74,6 +75,11 @@ describe("PreviewNet complete-suite plan", () => {
       supportProfiles: ["baseline-iphone14-wifi", "locale-la-enus", "locale-tokyo-jajp"],
     })
     expect(new Set(dropped.identities).size).toBe(6)
+  })
+
+  it("keeps at least two clean observers beside the uplink-lift target", () => {
+    const wave = plan().waves.find(({ coverageProfiles }) => coverageProfiles.includes("uplink-lift-pixel6a"))!
+    expect(wave.profiles.filter((name) => name !== "uplink-lift-pixel6a" && !isUnfitObserver(name)).length).toBeGreaterThanOrEqual(2)
   })
 
   it("keeps every playable wave identity-unique and botMatrix-compatible", () => {
