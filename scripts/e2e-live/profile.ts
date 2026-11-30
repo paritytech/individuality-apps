@@ -847,3 +847,32 @@ export function describeGuard(g: Guard): string {
 
 /** Guards the app has no signal for yet: the evaluator reports them as skipped, never as passed. */
 export const pendingGuards = (p: Profile): Guard[] => p.expect.filter((g) => g.pending)
+
+/** Stressed by what the bot DOES rather than by what the netem applied:
+ *  freezing the page, killing the host, storming taps, stepping the clock, a
+ *  delayed camera. The journey's own guards judge these; this reader cannot, so
+ *  it must not score them as "no impact" either (lane S2: 15 such personas were
+ *  being called controls while their journey.log proved the act fired).
+ *
+ *  The clock is the case that hid behind `role.kind: baseline`: `clock-jumps`,
+ *  `clock-wrong-then-corrected` and `clock-ahead-then-corrected` carry their fault
+ *  in `clockOffsetS` / `clockJumps`, which nothing here looked at, so they were
+ *  printed as plain controls ("nothing was applied that should change the app")
+ *  while their journey logged `ROLE ACT … page clock set to +30 s, read back +30 s`.
+ *  They were also counted in the run's control reference, which shifted it. */
+export const unmeasuredStress = (profile: Profile): string[] => {
+  const reasons: string[] = []
+  if (profile.role.kind !== "baseline") reasons.push(`role ${profile.role.kind}`)
+  // Faults injected INSIDE the peer connection rather than on the link: the page drops
+  // offers, replaces a video track, or serves a telemetry torture. None of them moves
+  // the network record this reader reads, and all of them were being scored as plain
+  // "no impact" controls — feeding the run's own rtt/loss/frame reference.
+  if (profile.peerFault) reasons.push(`peer fault ${profile.peerFault.kind}`)
+  if (profile.dataChannelFault) reasons.push(`data-channel fault: ${profile.dataChannelFault.dropRenegotiationOffers} dropped offer(s)`)
+  if (profile.telemetryTorture) reasons.push("telemetry torture")
+  if ((profile.camera?.delayMs ?? 0) > 0) reasons.push(`camera delay ${profile.camera.delayMs}ms`)
+  const clock = profile.clockOffsetS ?? 0
+  if (clock !== 0) reasons.push(`clock ${clock > 0 ? "+" : ""}${clock} s from boot`)
+  if (profile.clockJumps?.length) reasons.push(`clock jumps at turns ${profile.clockJumps.map((j) => j.atTurn).join(", ")}`)
+  return reasons
+}

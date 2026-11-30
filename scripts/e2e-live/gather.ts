@@ -16,7 +16,7 @@ import { postLiftWindowSummary } from "./post-lift-windows"
 import { artifactName, attemptArtifactName, parseResultArtifactIdentity, validateExecutionKey, normalizeSlotResult, playedAndSettled, type AdaptiveUploadResult, type SlotResult } from "./result"
 import { buildRefreshNote } from "./build-refresh"
 import { profileForName, videoRoleProofPlan, type PersonaSchedule } from "./profiles"
-import { UPLINK_LIFT_PROFILE } from "./profile"
+import { UPLINK_LIFT_PROFILE, unmeasuredStress } from "./profile"
 import { verifyVideoRoleProof } from "./role-proof"
 import type { RunnerGroupManifestEntry } from "./runner-group"
 import { FULL_VIDEO_RUNG, SEND_ADAPTATION_OBSERVE_MS, VIDEO_RUNGS } from "../../apps/jollity-app/lib/webrtc/send-adaptation-classifier"
@@ -317,9 +317,17 @@ const MIN_TRANSPORT_COVERAGE_RATIO = 0.75
  * normal observation windows is too stale to prove the boundary. */
 const MAX_QDISC_SNAPSHOT_LATENCY_MS = 5 * SEND_ADAPTATION_OBSERVE_MS
 
-const hasInGameNetworkPlan = (profile: ReturnType<typeof profileForName>): boolean => Boolean(
-  profile?.network.switchAtTurn !== undefined || profile?.network.timeline?.length,
-)
+/** A persona that cannot be a clean observer of the shaped uplink: it changes the network mid-game, or the bot itself
+ * disturbs the page or link (the shared unmeasuredStress class: role act, peer fault, data-channel fault, telemetry torture,
+ * camera delay, clock; run 46322180716: bot 10 one-way-video). A name that is not in profiles.json fails closed; the reserved baseline is clean. */
+const isUnfitObserver = (name: string | undefined): boolean => {
+  let profile: ReturnType<typeof profileForName>
+  try { profile = profileForName(name) } catch { return true }
+  // null is the reserved "baseline": nothing applied, a clean observer.
+  return profile !== null && (profile.network.switchAtTurn !== undefined
+    || Boolean(profile.network.timeline?.length)
+    || unmeasuredStress(profile).length > 0)
+}
 
 /** Fail-closed proof for the explicit uplink-lift run. Missing account-keyed
  * receiver or chain evidence is inconclusive, never silently accepted. */
@@ -372,16 +380,16 @@ export function adaptiveUploadProof(results: readonly SlotResult[]): AdaptiveUpl
       && result.game?.index === target.game?.index
       && typeof result.account === "string"
       && targetGroupAccounts.has(result.account)
-      && !hasInGameNetworkPlan(profileForName(result.profile)),
+      && !isUnfitObserver(result.profile),
   )
   const eligibleObservers = eligible.map((result) => result.slot)
   const networkPersonaAccounts = new Set(results.filter(
     (result) => result.slot !== target.slot
       && typeof result.account === "string"
       && targetGroupAccounts.has(result.account)
-      && hasInGameNetworkPlan(profileForName(result.profile)),
+      && isUnfitObserver(result.profile),
   ).map((result) => result.account!))
-  // Reviewed formula: target group minus target minus known network personas,
+  // Reviewed formula: target group minus target minus personas that are unfit observers,
   // capped at three and floored at two. Missing result evidence therefore
   // cannot silently lower an ordinary game's observer quorum.
   const requiredObserverCount = Math.max(2, Math.min(3, targetGroupAccounts.size - 1 - networkPersonaAccounts.size))
