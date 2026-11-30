@@ -1,0 +1,207 @@
+{
+  "version": 1,
+  "key": "r-46381797497-a-1-artifact-1-257317d956dd6085-9636506c5908271a-aec7e78a4e188768-6156fdcaa56a9ae7",
+  "runId": 46381797497,
+  "attempt": 1,
+  "artifactAttempt": 1,
+  "executionKey": "manual",
+  "suiteId": null,
+  "wave": null,
+  "classification": "manual",
+  "repository": "paritytech/individuality-apps",
+  "ref": "refs/heads/main",
+  "commit": "69fcc2f93a45f72a72b0b835700eb791b447115a",
+  "actor": "EnderOfWorlds007",
+  "source": {
+    "workflowPath": ".github/workflows/e2e-live.yml",
+    "event": "workflow_dispatch",
+    "defaultBranch": "main",
+    "artifactId": 15359553689,
+    "jobId": 141723479165
+  },
+  "network": "previewnet",
+  "app": "local",
+  "game": 259,
+  "appCid": null,
+  "bot": 8,
+  "identity": {
+    "key": "relay-rita",
+    "username": "jollitypv.34",
+    "displayName": "Relay Rita",
+    "portraitFile": "relay-rita.webp",
+    "portraitSha256": "cc8eed3ca886dd220d1b6c9c9cf0c0247998ad91f36abcf917d71ed6eea8d4ff",
+    "portraitPath": "assets/portraits/by-sha256/cc8eed3ca886dd220d1b6c9c9cf0c0247998ad91f36abcf917d71ed6eea8d4ff.webp",
+    "tagline": "Knows exactly when the relay lights go dark.",
+    "backstory": "Rita interrupts the relay path and waits for evidence of the consequence. Her beacon records both the outage and the return.",
+    "speciality": "TURN relay outages",
+    "palette": {
+      "primary": "#2B1353",
+      "secondary": "#E755C3",
+      "ink": "#FFFFFF"
+    }
+  },
+  "scenario": {
+    "profile": "glare-forcer",
+    "title": "Glare Forcer",
+    "purpose": "Relay Rita: force simultaneous local and remote offers on the polite side after sendrecv video is negotiated, and at turn 4 stall RTP video for 30 seconds while ICE consent stays live. Test setup: iPhone SE on wifi.",
+    "expected": "Evidence for Glare Forcer must show devLog [rtc] line containing \"[e2e-peer-fault] glare-forcer fired\" >= 1 and <= 1 times, devLog [rtc] line containing \"glare on lane with video negotiated: rebuild instead of rolling back\" >= 1 times, devLog [rtc] line containing \"[e2e-peer-fault] glare-forcer recovered\" with peer present and frames present >= 1 and <= 1 times, page never shows \"Voting has closed\", page never shows \"Restart the Polkadot app\", page never shows \"Your Polkadot app is stuck, restart it\", and page never shows \"We couldn't connect you to anyone.\"; absent evidence remains a failure and pending guards stay visibly pending.",
+    "criteria": [
+      "devLog [rtc] line containing \"[e2e-peer-fault] glare-forcer fired\" >= 1 and <= 1 times",
+      "devLog [rtc] line containing \"glare on lane with video negotiated: rebuild instead of rolling back\" >= 1 times",
+      "devLog [rtc] line containing \"[e2e-peer-fault] glare-forcer recovered\" with peer present and frames present >= 1 and <= 1 times",
+      "page never shows \"Voting has closed\"",
+      "page never shows \"Restart the Polkadot app\"",
+      "page never shows \"Your Polkadot app is stuck, restart it\"",
+      "page never shows \"We couldn't connect you to anyone.\""
+    ],
+    "parameters": {
+      "device": "iPhone SE",
+      "cpuThrottle": 1,
+      "cameraResolution": "360p",
+      "cameraDelayMs": 0,
+      "cameraMode": "ok",
+      "clockOffsetS": 0,
+      "networkProfile": "wifi",
+      "relayOnly": false,
+      "role": "baseline",
+      "acceptanceOnly": true,
+      "peerFault": "glare-forcer",
+      "network1AtTurn": 4,
+      "network1VideoStallS": 30
+    },
+    "phases": {
+      "preparing": "Relay Rita is preparing Glare Forcer on iPhone SE on wifi.",
+      "verifying": "Relay Rita finished the actions; the run is checking 7 evidence requirements.",
+      "passed": "Glare Forcer recorded every required observation.",
+      "failed": "Glare Forcer is missing or contradicted by required evidence."
+    },
+    "actions": {
+      "network.1": {
+        "active": "at turn 4, Relay Rita will stall RTP video for 30 seconds while ICE consent stays live.",
+        "recovered": "Relay Rita's network phase has ended (stall RTP video for 30 seconds while ICE consent stays live); recovery evidence is now being checked.",
+        "failed": "The run could not prove Relay Rita's network phase: at turn 4, stall RTP video for 30 seconds while ICE consent stays live."
+      }
+    }
+  },
+  "startedAt": "2026-11-30T08:29:21.000Z",
+  "finishedAt": "2026-11-30T08:43:38.000Z",
+  "result": "passed",
+  "productResult": "passed",
+  "infrastructure": "complete",
+  "supersededBy": null,
+  "expected": [
+    "Evidence for Glare Forcer must show devLog [rtc] line containing \"[e2e-peer-fault] glare-forcer fired\" >= 1 and <= 1 times, devLog [rtc] line containing \"glare on lane with video negotiated: rebuild instead of rolling back\" >= 1 times, devLog [rtc] line containing \"[e2e-peer-fault] glare-forcer recovered\" with peer present and frames present >= 1 and <= 1 times, page never shows \"Voting has closed\", page never shows \"Restart the Polkadot app\", page never shows \"Your Polkadot app is stuck, restart it\", and page never shows \"We couldn't connect you to anyone.\"; absent evidence remains a failure and pending guards stay visibly pending."
+  ],
+  "diagnostics": [
+    {
+      "criterion": "devLog [rtc] line containing \"[e2e-peer-fault] glare-forcer fired\" >= 1 and <= 1 times",
+      "status": "met",
+      "detail": "Observed 1 matching log line among 1041 captured lines."
+    },
+    {
+      "criterion": "devLog [rtc] line containing \"glare on lane with video negotiated: rebuild instead of rolling back\" >= 1 times",
+      "status": "met",
+      "detail": "Observed 1 matching log line among 1041 captured lines."
+    },
+    {
+      "criterion": "devLog [rtc] line containing \"[e2e-peer-fault] glare-forcer recovered\" with peer present and frames present >= 1 and <= 1 times",
+      "status": "met",
+      "detail": "Observed 1 matching log line among 1041 captured lines."
+    },
+    {
+      "criterion": "page never shows \"Voting has closed\"",
+      "status": "met",
+      "detail": "The prohibited text did not appear during page observation."
+    },
+    {
+      "criterion": "page never shows \"Restart the Polkadot app\"",
+      "status": "met",
+      "detail": "The prohibited text did not appear during page observation."
+    },
+    {
+      "criterion": "page never shows \"Your Polkadot app is stuck, restart it\"",
+      "status": "met",
+      "detail": "The prohibited text did not appear during page observation."
+    },
+    {
+      "criterion": "page never shows \"We couldn't connect you to anyone.\"",
+      "status": "met",
+      "detail": "The prohibited text did not appear during page observation."
+    }
+  ],
+  "timeline": [
+    {
+      "at": "2026-11-30T08:31:30.191Z",
+      "state": "preparing",
+      "source": "journey",
+      "action": null,
+      "text": "Relay Rita is preparing Glare Forcer on iPhone SE on wifi."
+    },
+    {
+      "at": "2026-11-30T08:31:31.143Z",
+      "state": "active",
+      "source": "journey",
+      "action": null,
+      "text": "Relay Rita: force simultaneous local and remote offers on the polite side after sendrecv video is negotiated, and at turn 4 stall RTP video for 30 seconds while ICE consent stays live. Test setup: iPhone SE on wifi."
+    },
+    {
+      "at": "2026-11-30T08:40:36.258Z",
+      "state": "preparing",
+      "source": "network",
+      "action": "network.1",
+      "text": "Relay Rita is preparing Glare Forcer on iPhone SE on wifi."
+    },
+    {
+      "at": "2026-11-30T08:40:36.461Z",
+      "state": "active",
+      "source": "network",
+      "action": "network.1",
+      "text": "at turn 4, Relay Rita will stall RTP video for 30 seconds while ICE consent stays live."
+    },
+    {
+      "at": "2026-11-30T08:41:06.620Z",
+      "state": "recovered",
+      "source": "network",
+      "action": "network.1",
+      "text": "Relay Rita's network phase has ended (stall RTP video for 30 seconds while ICE consent stays live); recovery evidence is now being checked."
+    },
+    {
+      "at": "2026-11-30T08:42:45.669Z",
+      "state": "verifying",
+      "source": "outcome",
+      "action": null,
+      "text": "Relay Rita finished the actions; the run is checking 7 evidence requirements."
+    },
+    {
+      "at": "2026-11-30T08:43:27.885Z",
+      "state": "passed",
+      "source": "outcome",
+      "action": null,
+      "text": "Glare Forcer recorded every required observation."
+    }
+  ],
+  "recovery": [],
+  "failures": [],
+  "links": [
+    {
+      "label": "Workflow run attempt 1",
+      "url": "https://github.com/paritytech/individuality-apps/actions/runs/46381797497/attempts/1",
+      "visibility": "organization"
+    },
+    {
+      "label": "Bot 8 job",
+      "url": "https://github.com/paritytech/individuality-apps/actions/runs/46381797497/job/141723479165",
+      "visibility": "organization"
+    }
+  ],
+  "recording": {
+    "state": "available",
+    "artifactUrl": "https://github.com/paritytech/jollity-tests/releases/download/crew-run-46381797497-a1/run-46381797497-a1-bot08-relay-rita.mp4",
+    "artifactUrls": [
+      "https://github.com/paritytech/jollity-tests/releases/download/crew-run-46381797497-a1/run-46381797497-a1-bot08-relay-rita.mp4"
+    ],
+    "visibility": "public",
+    "uploadedAt": "2026-11-30T08:52:34.000Z",
+    "expiresAt": "2026-12-14T08:52:34.000Z"
+  }
+}

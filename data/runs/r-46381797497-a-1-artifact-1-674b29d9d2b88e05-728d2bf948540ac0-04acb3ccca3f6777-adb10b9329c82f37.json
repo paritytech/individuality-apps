@@ -1,0 +1,178 @@
+{
+  "version": 1,
+  "key": "r-46381797497-a-1-artifact-1-674b29d9d2b88e05-728d2bf948540ac0-04acb3ccca3f6777-adb10b9329c82f37",
+  "runId": 46381797497,
+  "attempt": 1,
+  "artifactAttempt": 1,
+  "executionKey": "manual",
+  "suiteId": null,
+  "wave": null,
+  "classification": "manual",
+  "repository": "paritytech/individuality-apps",
+  "ref": "refs/heads/main",
+  "commit": "69fcc2f93a45f72a72b0b835700eb791b447115a",
+  "actor": "EnderOfWorlds007",
+  "source": {
+    "workflowPath": ".github/workflows/e2e-live.yml",
+    "event": "workflow_dispatch",
+    "defaultBranch": "main",
+    "artifactId": 15359847431,
+    "jobId": 141723479081
+  },
+  "network": "previewnet",
+  "app": "local",
+  "game": 259,
+  "appCid": null,
+  "bot": 9,
+  "identity": {
+    "key": "null-nancy",
+    "username": "jollyvideonever.97",
+    "displayName": "NULL Nancy",
+    "portraitFile": "null-nancy.webp",
+    "portraitSha256": "2bb1fbf9c3f7e7d3e1ba102cea4b2ee0e935e4bb6855244ef5760ac8a4587a46",
+    "portraitPath": "assets/portraits/by-sha256/2bb1fbf9c3f7e7d3e1ba102cea4b2ee0e935e4bb6855244ef5760ac8a4587a46.webp",
+    "tagline": "Broadcasts exactly nothing and makes that useful.",
+    "backstory": "Nancy joins while outbound video remains absent. The blank monitor reflection lets viewers identify the intentional void.",
+    "speciality": "peers that never provide video",
+    "palette": {
+      "primary": "#1B5313",
+      "secondary": "#55E7C2",
+      "ink": "#FFFFFF"
+    }
+  },
+  "scenario": {
+    "profile": "one-way-video",
+    "title": "One Way Video",
+    "purpose": "NULL Nancy: suppress only this bot's outbound video. Test setup: Pixel 7 on wifi.",
+    "expected": "Evidence for One Way Video must show devLog [rtc] line containing \"[e2e-peer-fault] one-way-video fired\" with initiator-peer present >= 1 times, devLog [rtc] line containing \"unseen: signalingState=\" >= 1 times, devLog [rtc] line containing \"[e2e-peer-fault] one-way-video recovered\" with peer present and frames present >= 1 times, page never shows \"Voting has closed\", page never shows \"Restart the Polkadot app\", page never shows \"Your Polkadot app is stuck, restart it\", and page never shows \"We couldn't connect you to anyone.\"; absent evidence remains a failure and pending guards stay visibly pending.",
+    "criteria": [
+      "devLog [rtc] line containing \"[e2e-peer-fault] one-way-video fired\" with initiator-peer present >= 1 times",
+      "devLog [rtc] line containing \"unseen: signalingState=\" >= 1 times",
+      "devLog [rtc] line containing \"[e2e-peer-fault] one-way-video recovered\" with peer present and frames present >= 1 times",
+      "page never shows \"Voting has closed\"",
+      "page never shows \"Restart the Polkadot app\"",
+      "page never shows \"Your Polkadot app is stuck, restart it\"",
+      "page never shows \"We couldn't connect you to anyone.\""
+    ],
+    "parameters": {
+      "device": "Pixel 7",
+      "cpuThrottle": 1,
+      "cameraResolution": "360p",
+      "cameraDelayMs": 0,
+      "cameraMode": "ok",
+      "clockOffsetS": 0,
+      "networkProfile": "wifi",
+      "relayOnly": false,
+      "role": "baseline",
+      "acceptanceOnly": true,
+      "peerFault": "one-way-video"
+    },
+    "phases": {
+      "preparing": "NULL Nancy is preparing One Way Video on Pixel 7 on wifi.",
+      "verifying": "NULL Nancy finished the actions; the run is checking 7 evidence requirements.",
+      "passed": "One Way Video recorded every required observation.",
+      "failed": "One Way Video is missing or contradicted by required evidence."
+    },
+    "actions": {}
+  },
+  "startedAt": "2026-11-30T08:29:21.000Z",
+  "finishedAt": "2026-11-30T08:43:36.000Z",
+  "result": "passed",
+  "productResult": "passed",
+  "infrastructure": "complete",
+  "supersededBy": null,
+  "expected": [
+    "Evidence for One Way Video must show devLog [rtc] line containing \"[e2e-peer-fault] one-way-video fired\" with initiator-peer present >= 1 times, devLog [rtc] line containing \"unseen: signalingState=\" >= 1 times, devLog [rtc] line containing \"[e2e-peer-fault] one-way-video recovered\" with peer present and frames present >= 1 times, page never shows \"Voting has closed\", page never shows \"Restart the Polkadot app\", page never shows \"Your Polkadot app is stuck, restart it\", and page never shows \"We couldn't connect you to anyone.\"; absent evidence remains a failure and pending guards stay visibly pending."
+  ],
+  "diagnostics": [
+    {
+      "criterion": "devLog [rtc] line containing \"[e2e-peer-fault] one-way-video fired\" with initiator-peer present >= 1 times",
+      "status": "met",
+      "detail": "Observed 9 matching log lines among 1051 captured lines."
+    },
+    {
+      "criterion": "devLog [rtc] line containing \"unseen: signalingState=\" >= 1 times",
+      "status": "met",
+      "detail": "Observed 3 matching log lines among 1051 captured lines."
+    },
+    {
+      "criterion": "devLog [rtc] line containing \"[e2e-peer-fault] one-way-video recovered\" with peer present and frames present >= 1 times",
+      "status": "met",
+      "detail": "Observed 2 matching log lines among 1051 captured lines."
+    },
+    {
+      "criterion": "page never shows \"Voting has closed\"",
+      "status": "met",
+      "detail": "The prohibited text did not appear during page observation."
+    },
+    {
+      "criterion": "page never shows \"Restart the Polkadot app\"",
+      "status": "met",
+      "detail": "The prohibited text did not appear during page observation."
+    },
+    {
+      "criterion": "page never shows \"Your Polkadot app is stuck, restart it\"",
+      "status": "met",
+      "detail": "The prohibited text did not appear during page observation."
+    },
+    {
+      "criterion": "page never shows \"We couldn't connect you to anyone.\"",
+      "status": "met",
+      "detail": "The prohibited text did not appear during page observation."
+    }
+  ],
+  "timeline": [
+    {
+      "at": "2026-11-30T08:31:23.578Z",
+      "state": "preparing",
+      "source": "journey",
+      "action": null,
+      "text": "NULL Nancy is preparing One Way Video on Pixel 7 on wifi."
+    },
+    {
+      "at": "2026-11-30T08:31:24.564Z",
+      "state": "active",
+      "source": "journey",
+      "action": null,
+      "text": "NULL Nancy: suppress only this bot's outbound video. Test setup: Pixel 7 on wifi."
+    },
+    {
+      "at": "2026-11-30T08:42:46.465Z",
+      "state": "verifying",
+      "source": "outcome",
+      "action": null,
+      "text": "NULL Nancy finished the actions; the run is checking 7 evidence requirements."
+    },
+    {
+      "at": "2026-11-30T08:43:25.681Z",
+      "state": "passed",
+      "source": "outcome",
+      "action": null,
+      "text": "One Way Video recorded every required observation."
+    }
+  ],
+  "recovery": [],
+  "failures": [],
+  "links": [
+    {
+      "label": "Workflow run attempt 1",
+      "url": "https://github.com/paritytech/individuality-apps/actions/runs/46381797497/attempts/1",
+      "visibility": "organization"
+    },
+    {
+      "label": "Bot 9 job",
+      "url": "https://github.com/paritytech/individuality-apps/actions/runs/46381797497/job/141723479081",
+      "visibility": "organization"
+    }
+  ],
+  "recording": {
+    "state": "available",
+    "artifactUrl": "https://github.com/paritytech/jollity-tests/releases/download/crew-run-46381797497-a1/run-46381797497-a1-bot09-null-nancy.mp4",
+    "artifactUrls": [
+      "https://github.com/paritytech/jollity-tests/releases/download/crew-run-46381797497-a1/run-46381797497-a1-bot09-null-nancy.mp4"
+    ],
+    "visibility": "public",
+    "uploadedAt": "2026-11-30T08:52:34.000Z",
+    "expiresAt": "2026-12-14T08:52:34.000Z"
+  }
+}

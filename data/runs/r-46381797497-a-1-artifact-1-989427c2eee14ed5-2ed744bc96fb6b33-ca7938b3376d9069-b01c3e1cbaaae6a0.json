@@ -1,0 +1,184 @@
+{
+  "version": 1,
+  "key": "r-46381797497-a-1-artifact-1-989427c2eee14ed5-2ed744bc96fb6b33-ca7938b3376d9069-b01c3e1cbaaae6a0",
+  "runId": 46381797497,
+  "attempt": 1,
+  "artifactAttempt": 1,
+  "executionKey": "manual",
+  "suiteId": null,
+  "wave": null,
+  "classification": "manual",
+  "repository": "paritytech/individuality-apps",
+  "ref": "refs/heads/main",
+  "commit": "69fcc2f93a45f72a72b0b835700eb791b447115a",
+  "actor": "EnderOfWorlds007",
+  "source": {
+    "workflowPath": ".github/workflows/e2e-live.yml",
+    "event": "workflow_dispatch",
+    "defaultBranch": "main",
+    "artifactId": 15359124161,
+    "jobId": 141723479073
+  },
+  "network": "previewnet",
+  "app": "local",
+  "game": 259,
+  "appCid": null,
+  "bot": 3,
+  "identity": {
+    "key": "relay-ray",
+    "username": "jollitypv.20",
+    "displayName": "Relay Ray",
+    "portraitFile": "relay-ray.webp",
+    "portraitSha256": "5636731aa295b66d5f59953e07f84a6cc983001181817d178bbec2d484060c98",
+    "portraitPath": "assets/portraits/by-sha256/5636731aa295b66d5f59953e07f84a6cc983001181817d178bbec2d484060c98.webp",
+    "tagline": "When the direct route vanishes, Ray knows a side door.",
+    "backstory": "Ray maps relay paths like constellations and remembers every warm return. A blinking radio compass is his favorite instrument.",
+    "speciality": "relay-only paths and returning warm sessions",
+    "palette": {
+      "primary": "#381353",
+      "secondary": "#E755A5",
+      "ink": "#FFFFFF"
+    }
+  },
+  "scenario": {
+    "profile": "relay-iphonese-fastclock",
+    "title": "Relay Iphonese Fastclock",
+    "purpose": "Relay Ray: force media through relay only, and start the device clock 75 seconds ahead. Test setup: iPhone SE on wifi through relay-only media.",
+    "expected": "Evidence for Relay Iphonese Fastclock must show event rtc.path with {\"rtc.path\":\"relay\"} seen at least once, [pending, not evaluated] metric rtc.coverage_pct every point >= 90, event turn.issue with {\"turn.ok\":\"true\"} seen at least once, never has every established peer fail within 5000 ms, page never shows \"Voting has closed\", page never shows \"Restart the Polkadot app\", page never shows \"Your Polkadot app is stuck, restart it\", and page never shows \"We couldn't connect you to anyone.\"; absent evidence remains a failure and pending guards stay visibly pending.",
+    "criteria": [
+      "event rtc.path with {\"rtc.path\":\"relay\"} seen at least once",
+      "[pending, not evaluated] metric rtc.coverage_pct every point >= 90",
+      "event turn.issue with {\"turn.ok\":\"true\"} seen at least once",
+      "never has every established peer fail within 5000 ms",
+      "page never shows \"Voting has closed\"",
+      "page never shows \"Restart the Polkadot app\"",
+      "page never shows \"Your Polkadot app is stuck, restart it\"",
+      "page never shows \"We couldn't connect you to anyone.\""
+    ],
+    "parameters": {
+      "device": "iPhone SE",
+      "cpuThrottle": 1,
+      "cameraResolution": "360p",
+      "cameraDelayMs": 0,
+      "cameraMode": "ok",
+      "clockOffsetS": 75,
+      "networkProfile": "wifi",
+      "relayOnly": true,
+      "role": "baseline"
+    },
+    "phases": {
+      "preparing": "Relay Ray is preparing Relay Iphonese Fastclock on iPhone SE on wifi through relay-only media.",
+      "verifying": "Relay Ray finished the actions; the run is checking 8 evidence requirements.",
+      "passed": "Relay Iphonese Fastclock recorded every required observation.",
+      "failed": "Relay Iphonese Fastclock is missing or contradicted by required evidence."
+    },
+    "actions": {}
+  },
+  "startedAt": "2026-11-30T08:29:21.000Z",
+  "finishedAt": "2026-11-30T08:43:41.000Z",
+  "result": "inconclusive",
+  "productResult": "inconclusive",
+  "infrastructure": "complete",
+  "supersededBy": null,
+  "expected": [
+    "Evidence for Relay Iphonese Fastclock must show event rtc.path with {\"rtc.path\":\"relay\"} seen at least once, [pending, not evaluated] metric rtc.coverage_pct every point >= 90, event turn.issue with {\"turn.ok\":\"true\"} seen at least once, never has every established peer fail within 5000 ms, page never shows \"Voting has closed\", page never shows \"Restart the Polkadot app\", page never shows \"Your Polkadot app is stuck, restart it\", and page never shows \"We couldn't connect you to anyone.\"; absent evidence remains a failure and pending guards stay visibly pending."
+  ],
+  "diagnostics": [
+    {
+      "criterion": "event rtc.path with {\"rtc.path\":\"relay\"} seen at least once",
+      "status": "not-met",
+      "detail": "No event evidence was available, so this criterion was not met."
+    },
+    {
+      "criterion": "[pending, not evaluated] metric rtc.coverage_pct every point >= 90",
+      "status": "pending",
+      "detail": "This criterion is pending and was not evaluated."
+    },
+    {
+      "criterion": "event turn.issue with {\"turn.ok\":\"true\"} seen at least once",
+      "status": "not-met",
+      "detail": "No event evidence was available, so this criterion was not met."
+    },
+    {
+      "criterion": "never has every established peer fail within 5000 ms",
+      "status": "met",
+      "detail": "The recorded evidence satisfied this criterion."
+    },
+    {
+      "criterion": "page never shows \"Voting has closed\"",
+      "status": "met",
+      "detail": "The prohibited text did not appear during page observation."
+    },
+    {
+      "criterion": "page never shows \"Restart the Polkadot app\"",
+      "status": "met",
+      "detail": "The prohibited text did not appear during page observation."
+    },
+    {
+      "criterion": "page never shows \"Your Polkadot app is stuck, restart it\"",
+      "status": "met",
+      "detail": "The prohibited text did not appear during page observation."
+    },
+    {
+      "criterion": "page never shows \"We couldn't connect you to anyone.\"",
+      "status": "met",
+      "detail": "The prohibited text did not appear during page observation."
+    }
+  ],
+  "timeline": [
+    {
+      "at": "2026-11-30T08:31:19.262Z",
+      "state": "preparing",
+      "source": "journey",
+      "action": null,
+      "text": "Relay Ray is preparing Relay Iphonese Fastclock on iPhone SE on wifi through relay-only media."
+    },
+    {
+      "at": "2026-11-30T08:31:19.735Z",
+      "state": "active",
+      "source": "journey",
+      "action": null,
+      "text": "Relay Ray: force media through relay only, and start the device clock 75 seconds ahead. Test setup: iPhone SE on wifi through relay-only media."
+    },
+    {
+      "at": "2026-11-30T08:42:47.659Z",
+      "state": "verifying",
+      "source": "outcome",
+      "action": null,
+      "text": "Relay Ray finished the actions; the run is checking 8 evidence requirements."
+    },
+    {
+      "at": "2026-11-30T08:43:29.931Z",
+      "state": "passed",
+      "source": "outcome",
+      "action": null,
+      "text": "Relay Iphonese Fastclock recorded every required observation."
+    }
+  ],
+  "recovery": [],
+  "failures": [
+    "A required product guard was not fully evaluated."
+  ],
+  "links": [
+    {
+      "label": "Workflow run attempt 1",
+      "url": "https://github.com/paritytech/individuality-apps/actions/runs/46381797497/attempts/1",
+      "visibility": "organization"
+    },
+    {
+      "label": "Bot 3 job",
+      "url": "https://github.com/paritytech/individuality-apps/actions/runs/46381797497/job/141723479073",
+      "visibility": "organization"
+    }
+  ],
+  "recording": {
+    "state": "available",
+    "artifactUrl": "https://github.com/paritytech/jollity-tests/releases/download/crew-run-46381797497-a1/run-46381797497-a1-bot03-relay-ray.mp4",
+    "artifactUrls": [
+      "https://github.com/paritytech/jollity-tests/releases/download/crew-run-46381797497-a1/run-46381797497-a1-bot03-relay-ray.mp4"
+    ],
+    "visibility": "public",
+    "uploadedAt": "2026-11-30T08:52:34.000Z",
+    "expiresAt": "2026-12-14T08:52:34.000Z"
+  }
+}

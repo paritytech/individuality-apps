@@ -1,0 +1,172 @@
+{
+  "version": 1,
+  "key": "r-46381797497-a-1-artifact-1-3d841612234605d8-3af0647ac41021d9-668775c860f49321-19986edf5262c909",
+  "runId": 46381797497,
+  "attempt": 1,
+  "artifactAttempt": 1,
+  "executionKey": "manual",
+  "suiteId": null,
+  "wave": null,
+  "classification": "manual",
+  "repository": "paritytech/individuality-apps",
+  "ref": "refs/heads/main",
+  "commit": "69fcc2f93a45f72a72b0b835700eb791b447115a",
+  "actor": "EnderOfWorlds007",
+  "source": {
+    "workflowPath": ".github/workflows/e2e-live.yml",
+    "event": "workflow_dispatch",
+    "defaultBranch": "main",
+    "artifactId": 15359997293,
+    "jobId": 141723479105
+  },
+  "network": "previewnet",
+  "app": "local",
+  "game": 259,
+  "appCid": null,
+  "bot": 10,
+  "identity": {
+    "key": "stutter-stu",
+    "username": "jollitypv.77",
+    "displayName": "Stutter Stu",
+    "portraitFile": "stutter-stu.webp",
+    "portraitSha256": "3f5bf256389b3223fd3e0e1e9825f946366cc2b9b17d2105c47761a6e0455ceb",
+    "portraitPath": "assets/portraits/by-sha256/3f5bf256389b3223fd3e0e1e9825f946366cc2b9b17d2105c47761a6e0455ceb.webp",
+    "tagline": "Freezes the pictures without cutting the handshake.",
+    "backstory": "Stu stalls RTP video while ICE consent remains alive. His staggered frames distinguish media trouble from signaling loss.",
+    "speciality": "RTP video stalls with live ICE consent",
+    "palette": {
+      "primary": "#1E1353",
+      "secondary": "#E755E1",
+      "ink": "#FFFFFF"
+    }
+  },
+  "scenario": {
+    "profile": "dropped-answer",
+    "title": "Dropped Answer",
+    "purpose": "Stutter Stu: drop one lane answer after the same peer link is rebuilt. Test setup: Pixel 7 on wifi.",
+    "expected": "Evidence for Dropped Answer must show devLog [rtc] line containing \"[e2e-peer-fault] dropped-answer fired\" >= 1 and <= 1 times, devLog [rtc] line containing \"[e2e-peer-fault] dropped-answer recovered\" >= 1 and <= 1 times, page never shows \"Voting has closed\", page never shows \"Restart the Polkadot app\", page never shows \"Your Polkadot app is stuck, restart it\", and page never shows \"We couldn't connect you to anyone.\"; absent evidence remains a failure and pending guards stay visibly pending.",
+    "criteria": [
+      "devLog [rtc] line containing \"[e2e-peer-fault] dropped-answer fired\" >= 1 and <= 1 times",
+      "devLog [rtc] line containing \"[e2e-peer-fault] dropped-answer recovered\" >= 1 and <= 1 times",
+      "page never shows \"Voting has closed\"",
+      "page never shows \"Restart the Polkadot app\"",
+      "page never shows \"Your Polkadot app is stuck, restart it\"",
+      "page never shows \"We couldn't connect you to anyone.\""
+    ],
+    "parameters": {
+      "device": "Pixel 7",
+      "cpuThrottle": 1,
+      "cameraResolution": "360p",
+      "cameraDelayMs": 0,
+      "cameraMode": "ok",
+      "clockOffsetS": 0,
+      "networkProfile": "wifi",
+      "relayOnly": false,
+      "role": "baseline",
+      "acceptanceOnly": true,
+      "peerFault": "dropped-answer"
+    },
+    "phases": {
+      "preparing": "Stutter Stu is preparing Dropped Answer on Pixel 7 on wifi.",
+      "verifying": "Stutter Stu finished the actions; the run is checking 6 evidence requirements.",
+      "passed": "Dropped Answer recorded every required observation.",
+      "failed": "Dropped Answer is missing or contradicted by required evidence."
+    },
+    "actions": {}
+  },
+  "startedAt": "2026-11-30T08:29:21.000Z",
+  "finishedAt": "2026-11-30T08:43:35.000Z",
+  "result": "passed",
+  "productResult": "passed",
+  "infrastructure": "complete",
+  "supersededBy": null,
+  "expected": [
+    "Evidence for Dropped Answer must show devLog [rtc] line containing \"[e2e-peer-fault] dropped-answer fired\" >= 1 and <= 1 times, devLog [rtc] line containing \"[e2e-peer-fault] dropped-answer recovered\" >= 1 and <= 1 times, page never shows \"Voting has closed\", page never shows \"Restart the Polkadot app\", page never shows \"Your Polkadot app is stuck, restart it\", and page never shows \"We couldn't connect you to anyone.\"; absent evidence remains a failure and pending guards stay visibly pending."
+  ],
+  "diagnostics": [
+    {
+      "criterion": "devLog [rtc] line containing \"[e2e-peer-fault] dropped-answer fired\" >= 1 and <= 1 times",
+      "status": "met",
+      "detail": "Observed 1 matching log line among 1124 captured lines."
+    },
+    {
+      "criterion": "devLog [rtc] line containing \"[e2e-peer-fault] dropped-answer recovered\" >= 1 and <= 1 times",
+      "status": "met",
+      "detail": "Observed 1 matching log line among 1124 captured lines."
+    },
+    {
+      "criterion": "page never shows \"Voting has closed\"",
+      "status": "met",
+      "detail": "The prohibited text did not appear during page observation."
+    },
+    {
+      "criterion": "page never shows \"Restart the Polkadot app\"",
+      "status": "met",
+      "detail": "The prohibited text did not appear during page observation."
+    },
+    {
+      "criterion": "page never shows \"Your Polkadot app is stuck, restart it\"",
+      "status": "met",
+      "detail": "The prohibited text did not appear during page observation."
+    },
+    {
+      "criterion": "page never shows \"We couldn't connect you to anyone.\"",
+      "status": "met",
+      "detail": "The prohibited text did not appear during page observation."
+    }
+  ],
+  "timeline": [
+    {
+      "at": "2026-11-30T08:31:27.390Z",
+      "state": "preparing",
+      "source": "journey",
+      "action": null,
+      "text": "Stutter Stu is preparing Dropped Answer on Pixel 7 on wifi."
+    },
+    {
+      "at": "2026-11-30T08:31:28.723Z",
+      "state": "active",
+      "source": "journey",
+      "action": null,
+      "text": "Stutter Stu: drop one lane answer after the same peer link is rebuilt. Test setup: Pixel 7 on wifi."
+    },
+    {
+      "at": "2026-11-30T08:42:48.925Z",
+      "state": "verifying",
+      "source": "outcome",
+      "action": null,
+      "text": "Stutter Stu finished the actions; the run is checking 6 evidence requirements."
+    },
+    {
+      "at": "2026-11-30T08:43:24.308Z",
+      "state": "passed",
+      "source": "outcome",
+      "action": null,
+      "text": "Dropped Answer recorded every required observation."
+    }
+  ],
+  "recovery": [],
+  "failures": [],
+  "links": [
+    {
+      "label": "Workflow run attempt 1",
+      "url": "https://github.com/paritytech/individuality-apps/actions/runs/46381797497/attempts/1",
+      "visibility": "organization"
+    },
+    {
+      "label": "Bot 10 job",
+      "url": "https://github.com/paritytech/individuality-apps/actions/runs/46381797497/job/141723479105",
+      "visibility": "organization"
+    }
+  ],
+  "recording": {
+    "state": "available",
+    "artifactUrl": "https://github.com/paritytech/jollity-tests/releases/download/crew-run-46381797497-a1/run-46381797497-a1-bot10-stutter-stu.mp4",
+    "artifactUrls": [
+      "https://github.com/paritytech/jollity-tests/releases/download/crew-run-46381797497-a1/run-46381797497-a1-bot10-stutter-stu.mp4"
+    ],
+    "visibility": "public",
+    "uploadedAt": "2026-11-30T08:52:34.000Z",
+    "expiresAt": "2026-12-14T08:52:34.000Z"
+  }
+}
