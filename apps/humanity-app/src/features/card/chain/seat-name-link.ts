@@ -26,7 +26,7 @@
  */
 import type { App } from "@parity/product-sdk";
 import { fromHex } from "polkadot-api/utils";
-import { linkName, type NameLinkResult, type NameLinkTrigger } from "@individuality/name-link";
+import { dotnsNames, linkName, peopleNames, reviveCall, type NameLinkResult, type NameLinkTrigger } from "@individuality/name-link";
 
 import { getAssetHubClient } from "@humanity/shared/chain/asset-hub-client.ts";
 import { getPeopleClient } from "@humanity/shared/chain/client.ts";
@@ -57,6 +57,16 @@ async function signWithRoot(username: string, message: Uint8Array) {
   const peopleChain = { ...base, genesis: network.peopleChain.genesisHash };
   const signed = await (await app).wallet.signMessageWithDotNsIdentity({ peopleChain, username, message });
   return { root: fromHex(signed.accountId), signature: signed.signature };
+}
+
+/** A launch on another screen may renew an existing name link. It must not
+ * ask for a root signature or fund a new link just because that screen opened. */
+export async function hasLinkedSeatName(account: string): Promise<boolean> {
+  const [user, people, hub] = await Promise.all([resolveHumanityUserId(), getPeopleClient(), getAssetHubClient()]);
+  if (!user) return false;
+  const names = dotnsNames(reviveCall(hub.client, { at: "best" }), peopleNames(people.client), CANDIDATE_PRODUCT_DOMAIN);
+  const link = await names.lookup(account);
+  return link.reason === "named" && link.name?.replace(/\.dot$/, "") === user.username.replace(/\.dot$/, "");
 }
 
 /**

@@ -29,8 +29,6 @@ export function useWeeklyRenewal(
   const [status, setStatus] = useState<{ key: string; outcome: RenewalOutcome | "working" } | null>(null);
   const key = signUp && index !== undefined ? signUp.registrationKey + "." + index : null;
   const tried = useRef<string | null>(null);
-  const ready = signUp?.nameOutcome();
-  const nameReady = ready === "linked" || ready === "already-linked";
   // An attempt owns its lifetime across ordinary re-renders, including the
   // registering record it writes itself. A different game or identity cancels it.
   const mayStart = useRef(false);
@@ -47,7 +45,7 @@ export function useWeeklyRenewal(
 
   useEffect(() => {
     if (!signUp || !key || index === undefined || ends === undefined || !eligible ||
-        !nameReady || otherRegistration || tried.current === key || !isInHost()) return;
+        otherRegistration || tried.current === key || !isInHost()) return;
     const signal = controller.current!.signal;
     const current = () => mayStart.current && !signal.aborted && document.visibilityState === "visible" &&
       Date.now() < ends * 1000 && !signUp.flow.signingUp();
@@ -65,7 +63,7 @@ export function useWeeklyRenewal(
       logger.error("weekly registration could not start: {detail}", { detail: describeError(error) });
       if (!signal.aborted) setStatus({ key, outcome: "failed" });
     });
-  }, [signUp, key, index, ends, eligible, nameReady, otherRegistration, queryClient]);
+  }, [signUp, key, index, ends, eligible, otherRegistration, queryClient]);
 
   const outcome = status?.key === key ? status?.outcome : null;
   return {

@@ -51,7 +51,7 @@ import { withTimeout } from "@humanity/shared/utils/with-timeout.ts";
 import { renewGameRegistration, type RenewalTarget, type RenewalOutcome } from "./renew-game-registration.ts";
 import { communicationIdentifier } from "./communication-key.ts";
 import { ownGameRegistration } from "./game-registration-read.ts";
-import { linkSeatName } from "./seat-name-link.ts";
+import { hasLinkedSeatName, linkSeatName } from "./seat-name-link.ts";
 
 const logger = loggerFor("card", "game-sign-up");
 
@@ -164,7 +164,8 @@ export async function createGameSignUp(seatAccount: string): Promise<GameSignUp 
   return {
     flow, account: seatAccount,
     registrationKey: ["humanity.weekly-registration", network.peopleChain.genesisHash, seatAccount].join("."),
-    renew: (target) => renewGameRegistration(chain, capabilities.value, target, confirmDrawTickets),
+    renew: (target) => renewGameRegistration(chain, capabilities.value, target,
+      () => nameGate.ready() ? Promise.resolve(true) : hasLinkedSeatName(seatAccount), confirmDrawTickets),
     nameOutcome: () => nameOutcome,
   };
 }

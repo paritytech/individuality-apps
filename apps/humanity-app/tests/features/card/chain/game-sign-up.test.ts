@@ -10,8 +10,9 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
+  hasLinkedSeatName: vi.fn(async () => false),
   createSignUpFlow: vi.fn(),
-  createNameGate: vi.fn(() => ({ ready: () => true, request: vi.fn() })),
+  createNameGate: vi.fn(() => ({ ready: (): boolean => true, request: vi.fn() })),
   signUpFlowChain: vi.fn(() => ({})),
   getPeopleClient: vi.fn(),
   getAccountsProvider: vi.fn(),
@@ -41,7 +42,7 @@ vi.mock("@humanity/shared/logging/logger.ts", () => ({
 vi.mock("@humanity/shared/telemetry/flow.ts", async (original) => ({ ...(await original<object>()), openFlow: mocks.openFlow }));
 vi.mock("@features/card/chain/communication-key.ts", () => ({ communicationIdentifier: vi.fn(async () => new Uint8Array(65)) }));
 vi.mock("@features/card/chain/game-registration-read.ts", () => ({ ownGameRegistration: { write: vi.fn(async () => {}) } }));
-vi.mock("@features/card/chain/seat-name-link.ts", () => ({ linkSeatName: vi.fn() }));
+vi.mock("@features/card/chain/seat-name-link.ts", () => ({ linkSeatName: vi.fn(), hasLinkedSeatName: mocks.hasLinkedSeatName }));
 
 import { confirmDrawTickets, createGameSignUp } from "@features/card/chain/game-sign-up.ts";
 
@@ -199,6 +200,14 @@ describe("one returning-player registration", () => {
     const { register, submit, renew } = await prepare(path);
     expect(await renew()).toBe("manual");
     expect(register).not.toHaveBeenCalled();
+    expect(submit).not.toHaveBeenCalled();
+  });
+
+  it("leaves an unlinked name to the manual path without asking for a signature", async () => {
+    mocks.createNameGate.mockReturnValueOnce({ ready: () => false, request: vi.fn() });
+    const { submit, renew } = await prepare();
+    expect(await renew()).toBe("manual");
+    expect(mocks.hasLinkedSeatName).toHaveBeenCalledWith(SEAT);
     expect(submit).not.toHaveBeenCalled();
   });
 

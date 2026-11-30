@@ -35,7 +35,11 @@ export function RootLayout() {
   return (
     <>
       <HumanityActionSessionProvider>
-        <WeeklyGameSession enabled={live} register={location.pathname !== "/debug"}>
+        <WeeklyGameSession
+          enabled={live}
+          register={location.pathname !== "/debug"}
+          prepareForTap={location.pathname !== "/claim-username" && location.pathname !== "/scratch"}
+        >
           <Outlet />
         </WeeklyGameSession>
       </HumanityActionSessionProvider>

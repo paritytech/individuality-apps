@@ -65,6 +65,7 @@ export function useRegisterForGame(
   handOff: () => void,
   lastAttendedGame: number | null | undefined,
   recorded: GameRegistration | null,
+  prepareForTap = true,
 ): RegisterForGameState {
   const queryClient = useQueryClient();
   const [signUp, setSignUp] = useState<GameSignUp | null>(null);
@@ -187,7 +188,7 @@ export function useRegisterForGame(
   // free seat's bind when the seat is not bound yet. Again on every seat input
   // (the bind or the link landing, or failing and due again).
   useEffect(() => {
-    if (signUp == null || !open || registered) return;
+    if (!prepareForTap || !signUp || !open || registered || registrationEnds == null || Date.now() >= registrationEnds * 1000) return;
     const { flow } = signUp;
     let live = true;
     const prepare = () => {
@@ -207,7 +208,7 @@ export function useRegisterForGame(
       live = false;
       stop();
     };
-  }, [signUp, open, registered, index]);
+  }, [signUp, open, registered, index, registrationEnds, prepareForTap]);
 
   const nameOutcome = signUp?.nameOutcome() ?? null;
   const waitingOnName = signUp?.flow.waitingOn() === "name";

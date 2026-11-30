@@ -29,6 +29,7 @@ export function renewGameRegistration(
   chain: SignUpFlowChain,
   capabilities: GameRegistrationCapabilities,
   target: RenewalTarget,
+  nameLinked: () => Promise<boolean>,
   confirmTickets: (account: string, miss: DrawSkipKind | null) => Promise<void>,
 ): Promise<RenewalOutcome> {
   return runFlow<RenewalOutcome>("game.signup", async (flow) => {
@@ -57,7 +58,8 @@ export function renewGameRegistration(
       signal.throwIfAborted();
       if (!seat.open || seat.requirement.gameIndex !== target.index || timeLeft() <= 0) return "closed";
       if (seat.registered) return "registered";
-      if (seat.path !== "returning") return "manual";
+      if (seat.path !== "returning" || !(await nameLinked())) return "manual";
+      checkDeadline();
       await record("registering");
       flow.stage("prepare");
       const identifier = await communicationIdentifier(target.index);

@@ -10,7 +10,7 @@ type Session = ReturnType<typeof useWeeklyGameData> & { signUp: ReturnType<typeo
 const Context = createContext<Session | null>(null);
 
 /** Keep registration alive when a launch opens the daily prize or username screen. */
-export function WeeklyGameSession({ enabled, register, children }: { enabled: boolean; register: boolean; children: ReactNode }) {
+export function WeeklyGameSession({ enabled, register, prepareForTap = true, children }: { enabled: boolean; register: boolean; prepareForTap?: boolean; children: ReactNode }) {
   const data = useWeeklyGameData(enabled);
   const { cardQuery } = data;
   const card = cardQuery.signedInCard;
@@ -18,7 +18,7 @@ export function WeeklyGameSession({ enabled, register, children }: { enabled: bo
   const seat = register && enabled ? card?.playerIdentities.accountAddress ?? null : null;
   const previousGame = data.canStart && card?.state.kind !== "not-enrolled" &&
     card?.playerIdentities.accountAddress === seat ? card?.participant?.lastAttendedGame : null;
-  const signUp = useRegisterForGame(seat, game, openGame, previousGame, data.registration);
+  const signUp = useRegisterForGame(seat, game, openGame, previousGame, data.registration, prepareForTap);
   return <Context.Provider value={{ ...data, signUp }}>{children}</Context.Provider>;
 }
 
