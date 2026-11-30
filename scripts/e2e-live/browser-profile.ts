@@ -1111,6 +1111,15 @@ export function lanePeerFaultScript(kind: "glare-forcer" | "dropped-answer"): st
       glarePolling = false
       if (glareRequested || glareRequesting || fired > 0) return
       const harness = globalThis.__jollityHarness
+      if (glareExpired()) {
+        if (!glareGaveUp) {
+          glareGaveUp = true
+          const message = "[e2e-peer-fault] glare-forcer lane-renegotiation gave up after 60 s of refusals"
+          console.log(message)
+          harness?.devLog?.("rtc", message)
+        }
+        return
+      }
       const mesh = harness?.peerFaultMesh?.()
       const polite = [...pcs].filter((owner) => owner.__jollityE2EPolite === true && owner.connectionState === "connected")
       const decoding = polite.some((owner) => {
@@ -1126,10 +1135,6 @@ export function lanePeerFaultScript(kind: "glare-forcer" | "dropped-answer"): st
         const message = "[e2e-peer-fault] glare-forcer lane-renegotiation " + text
         console.log(message)
         harness?.devLog?.("rtc", message)
-      }
-      if (glareExpired()) {
-        if (!glareGaveUp) { glareGaveUp = true; note("gave up after 60 s of refusals") }
-        return
       }
       if (glareDeadline === 0) glareDeadline = Date.now() + 60000
       glareRequesting = true
