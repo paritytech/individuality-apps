@@ -1,0 +1,82 @@
+// Copyright 2026 Parity Technologies (UK) Ltd.
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+import { describe, expect, it } from 'vitest';
+import { judgeAttendance, judgeDrawWalk, judgeMinted, judgePieces, lastWhere, type Credit, type DrawPart, type Standing } from '../previewnet-poc/flow-rules.ts';
+
+// Facts as Paseo Next V2 held them on 30 November 2026 (ci/paseo-facts.mts), for games the bots played.
+const credit = (awardedAt: string, state: Credit['state'] = 'claimable'): Credit => ({ hash: '0x7d922e35', awardBlock: 3758361, awardedAt, state });
+const draw = (over: Partial<DrawPart>): DrawPart => ({ game: 384, airdropIndex: 0, eventId: '0x706f703a', drawExists: true, phase: null, tickets: 3, winnersListed: 2, ticket: null, listedWinner: false, claim: {}, ...over });
+
+describe("the book's pieces against the chain's credits", () => {
+  it('passes when each credit of the game is a piece (game 385, the Android bot: 2 and 2)', () => {
+    expect(judgePieces(2, [credit('2026-11-30T10:02:24.000Z'), credit('2026-11-30T10:02:24.000Z')], 385)).toEqual([]);
+  });
+  it('fails on a book with fewer pieces than credits (game 383: the page said 2, the chain holds 4)', () => {
+    const wrong = judgePieces(2, [1, 2, 3, 4].map(() => credit('2026-11-29T14:02:24.000Z')), 383);
+    expect(wrong).toHaveLength(1);
+    expect(wrong[0]).toContain('shows 2 pieces for game 383, the chain awarded her 4 credits');
+  });
+  it('takes ten pieces for a game that earned more (the screen lays out ten at most)', () => {
+    const twelve = Array.from({ length: 12 }, () => credit('2026-11-27T11:02:24.000Z'));
+    expect(judgePieces(10, twelve, 376)).toEqual([]);
+    expect(judgePieces(9, twelve, 376)[0]).toContain('the screen lays out 10');
+  });
+  it('passes on an empty book for a game that earned nothing (game 378)', () => {
+    expect(judgePieces(0, [], 378)).toEqual([]);
+  });
+});
+
+describe("the draw's page against her ticket on chain", () => {
+  it('wants the coin from a person with a ticket (game 384, a runner\'s new person)', () => {
+    const part = draw({ ticket: '0x224d5b2cb86b90923ac2f32c717389d96a71556c18d413967f49137188ee5aa7', listedWinner: true });
+    expect(judgeDrawWalk(part, { coin: 'went-in', hold: 'not-offered' })).toEqual([]);
+    expect(judgeDrawWalk(part, { coin: 'not-asked', hold: 'went-on' })[0]).toContain('never asked for her coin');
+  });
+  it('wants no coin from a person without one (game 385, both local bots: 6 tickets, none hers)', () => {
+    const part = draw({ game: 385, tickets: 6, winnersListed: 3 });
+    expect(judgeDrawWalk(part, { coin: 'not-asked', hold: 'went-on' })).toEqual([]);
+    expect(judgeDrawWalk(part, { coin: 'went-in', hold: 'not-offered' })[0]).toContain('holds no ticket');
+  });
+  it('wants no coin in a game without a draw', () => {
+    expect(judgeDrawWalk(draw({ drawExists: false, tickets: 0, winnersListed: 0 }), { coin: 'not-asked', hold: 'not-offered' })).toEqual([]);
+    expect(judgeDrawWalk(draw({ drawExists: false, tickets: 0, winnersListed: 0 }), { coin: 'stayed', hold: 'not-offered' })[0]).toContain('has no draw on chain');
+  });
+});
+
+describe('her attendance as the score keeps it', () => {
+  const standing = (participant: Standing['participant']): Standing => ({ at: 3792351, state: 'Candidate', participant });
+  it('fails for a bot the others voted out (game 385, the Android bot: never counted present)', () => {
+    const wrong = judgeAttendance(standing({ score: 0, streak: { tag: 'Absent', count: 14 }, lastAttendedGame: null }), 385);
+    expect(wrong[0]).toContain('does not count her present in game 385: her last attended game is none, her streak Absent 14');
+  });
+  it('passes for a player counted present in this game (game 385, a real player)', () => {
+    expect(judgeAttendance(standing({ score: 1, streak: { tag: 'Attended', count: 1 }, lastAttendedGame: 385 }), 385)).toEqual([]);
+  });
+  it('fails without a score record', () => {
+    expect(judgeAttendance({ at: 1, state: 'Lite', participant: null }, 385)[0]).toContain('no score record');
+  });
+});
+
+describe('her collectables on Asset Hub', () => {
+  it('fails while a credit is unspent (the Android bot: 23 credits since game 363, none claimed)', () => {
+    expect(judgeMinted([credit('2026-11-30T10:02:24.000Z'), credit('2026-11-30T10:02:24.000Z', 'claimed')], 385)[0]).toContain('1 of her 2 credits for game 385 are not spent');
+  });
+  it('passes when every credit is spent, and fails when there was nothing to mint', () => {
+    expect(judgeMinted([credit('2026-11-30T10:02:24.000Z', 'claimed')], 385)).toEqual([]);
+    expect(judgeMinted([], 385)[0]).toContain('nothing to mint');
+  });
+});
+
+describe("the last block of a game", () => {
+  it('is found in a few reads between a block of the game and the head', async () => {
+    let reads = 0;
+    const last = await lastWhere(3795400, 3796016, async at => { reads++; return at <= 3795990; });
+    expect(last).toBe(3795990);
+    expect(reads).toBeLessThanOrEqual(11);
+  });
+  it('is the head while the game still runs, and the first block when the game ended right after it', async () => {
+    expect(await lastWhere(10, 20, async () => true)).toBe(20);
+    expect(await lastWhere(10, 20, async at => at === 10)).toBe(10);
+  });
+});

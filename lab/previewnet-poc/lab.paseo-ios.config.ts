@@ -23,11 +23,11 @@ export default defineLab({
   name: 'Paseo Next V2: a person on an iOS simulator joins a live game',
   app: { label: 'Jollity', steps: dim2, chains, account: { testId: 'home', attribute: 'data-account',
     firstRun: { on: { url: '/permissions' }, steps: [{ click: { role: 'button', name: 'Allow access' } }] } } },
-  features: ['./phone-permissions.feature', './phone-rehearsal.feature', './phone-sign-up.feature', './phone-play.feature', './phone-now.feature', './phone-game.feature'],
+  features: ['./phone-permissions.feature', './phone-rehearsal.feature', './phone-sign-up.feature', './phone-play.feature', './phone-now.feature', './phone-game.feature', './phone-flow.feature'],
   environments: { fast: false, 'paseo-copy': false, 'previewnet-copy': false },
   hosts: { ios: { product: 'dim2.paseo', appiumUrl: process.env.APPIUM_URL ?? 'http://127.0.0.1:4723' } },
   defaultHost: 'ios',
   live: { 'next-v2': { people: { Pat: { host: 'ios' } } } },
-  advanced: { steps: ['./steps.ts', './play-steps.ts'] },
+  advanced: { steps: ['./steps.ts', './play-steps.ts', './flow-steps.ts'] },
   advancedWhy: { steps: 'The sentences are Cucumber step files shared with the other labs of this repository' },
 });

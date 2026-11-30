@@ -21,7 +21,7 @@ export default defineLab({
   features: ['./paseo-sign-up.feature', './paseo-play.feature', './probe.feature', './paseo-now.feature', './paseo-rehearsal.feature', './paseo-game.feature'],
   environments: { fast: false, 'paseo-copy': false, 'previewnet-copy': false },
   live: { 'next-v2': { people: { Ada: 'PASEO_PLAY_ADA_MNEMONIC' } } },
-  advanced: { steps: ['./steps.ts', './play-steps.ts', './probe-steps.ts'], sessions: paseoPlaySessions },
+  advanced: { steps: ['./steps.ts', './play-steps.ts', './probe-steps.ts', './flow-steps.ts'], sessions: paseoPlaySessions },
   advancedWhy: {
     steps: 'The sentences are Cucumber step files shared with the other labs of this repository',
     sessions: 'Her Jollity is built from this checkout, in a host process of her own',

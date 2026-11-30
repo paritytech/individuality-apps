@@ -32,11 +32,11 @@ export default defineLab({
   // there, and skips that on a phone that has passed the screen.
   app: { label: 'Jollity', steps: dim2, chains, account: { testId: 'home', attribute: 'data-account',
     firstRun: { on: { url: '/permissions' }, steps: [{ click: { role: 'button', name: 'Allow access' } }] } } },
-  features: ['./phone-permissions.feature', './phone-rehearsal.feature', './phone-sign-up.feature', './phone-play.feature', './phone-now.feature', './phone-game.feature'],
+  features: ['./phone-permissions.feature', './phone-rehearsal.feature', './phone-sign-up.feature', './phone-play.feature', './phone-now.feature', './phone-game.feature', './phone-flow.feature'],
   environments: { fast: false, 'paseo-copy': false, 'previewnet-copy': false },
   hosts: { android: { product: 'dim2.paseo' } },
   defaultHost: 'android',
   live: { 'next-v2': { people: { Pat: { host: 'android' } } } },
-  advanced: { steps: ['./steps.ts', './play-steps.ts'] },
+  advanced: { steps: ['./steps.ts', './play-steps.ts', './flow-steps.ts'] },
   advancedWhy: { steps: 'The sentences are Cucumber step files shared with the other labs of this repository' },
 });

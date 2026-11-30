@@ -18,6 +18,7 @@ import { jsonEvidence } from '../shared/observations.ts';
 import { ConfirmTogether } from '../shared/upstream/lab/steps/dim2/confirm-together.ts';
 import { eventBelongsToAccount, playDim2InApp, type Dim2VoteDiagnostics } from '../shared/upstream/lab/steps/dim2/live-game.ts';
 import { goOnAfterGame } from './after-game.ts';
+import { afterGames, gamesPlayed } from './flow-state.ts';
 import { camera, playerOf, world, type Player } from './people.ts';
 import { chainedNth } from './rules.ts';
 import { CONSOLE_ALL, CONSOLE_KEY } from './session.ts';
@@ -229,6 +230,7 @@ async function play(lab: StepLab, names: readonly unknown[]) {
     if (row?.registered !== true) fail('not-on-chain', `${person.name} is not registered for game ${game.index}`);
   }
   played = { index: game.index, gameDate: game.game_date, fromBlock: head.number, accounts: people.map(person => person.account) };
+  for (const person of people) gamesPlayed.set(person.id, { index: game.index, gameDate: game.game_date, fromBlock: head.number });
   scan = undefined;
   const untilPlay = game.game_date - Number(now / 1000n);
   await lab.attach(jsonEvidence({ game, at: head, secondsToGame: untilPlay, players: people.map(person => ({ name: person.name, account: person.account })) }));
@@ -367,6 +369,7 @@ step('{actor} holds on the draw and closes the book on her collectables', async 
   };
   const wait = await afterGameWait(state);
   const went = await goOnAfterGame(page, { waitMs: wait.ms, signal: state.signal, shot });
+  afterGames.set(who.id, went);
   await shot('end');
   await lab.attach(jsonEvidence({ afterGame: went, waited: { minutes: Math.round(wait.ms / 6_000) / 10, why: wait.why }, screenshots: shots }));
   if (went.coin === 'stayed') throw Error(`${who.name}'s drag of her coin into the draw's slot did not start the draw (${went.ended}); trail: ${JSON.stringify(went.trail)}`);
