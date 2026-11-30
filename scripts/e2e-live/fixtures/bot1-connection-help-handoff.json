@@ -1,0 +1,515 @@
+{
+ "_note": "e2e-live run 42199048577, previewnet game 2030, bot 1 (uplink-lift-pixel6a, account 5D4haWL8...). lines: the vote, game, post-game, health and clock lines of devlog-1.json from 12:19:12 UTC on (page clock = UTC, handover offset 0). The four vote lines are turn sealed, with no report line: the app left /game at 12:20:52 and the only line that says why is the game line connection-help post-game handoff at 12:22:43.775 with reportStatus not-sent. chain: the GameEnded of the watch (#714258, Timestamp.Now 1793967756 = 12:22:36 UTC, with Game.report_ends 1793971200 in its parent) and the report_ends of the game. 16 of 17 accounts reported in #714257, none from this account. Co-players voted it 0P/9N, so determine_attendance was NotAttended and pending_attendance reached 0. playEndsS: game_date + 2 rounds x 6 seats x 12 s + one 7 s round gap (roles.ts gameEndAt).",
+ "account": "5D4haWL82NvyaGAKPeJ99F8SydcvABN6BY4NbsU25gATeJqY",
+ "ended": {
+  "block": 714258,
+  "atS": 1793967756,
+  "reportEnds": 1793971200
+ },
+ "reportEnds": 1793971200,
+ "lines": [
+  {
+   "ts": 1793967554939,
+   "tag": "clock",
+   "message": "clock peer check",
+   "data": {
+    "window": "pregame"
+   }
+  },
+  {
+   "ts": 1793967562940,
+   "tag": "health",
+   "message": "connection_stalled: media",
+   "data": {
+    "reason": "1 connected peer(s), none decoding frames",
+    "knownBlocker": false,
+    "framesSent": 6,
+    "submitsOk": 5,
+    "submitsFailed": 0,
+    "framesRecv": 29,
+    "storeLive": true,
+    "subActive": true,
+    "lastError": ""
+   }
+  },
+  {
+   "ts": 1793967571896,
+   "tag": "clock",
+   "message": "peer clock reply dropped",
+   "data": {
+    "peer": "5FGxdHgmKq1qADPUit7yLz33iGhbcwB8cB8cRuxGA765icVh",
+    "rttMs": 4957
+   }
+  },
+  {
+   "ts": 1793967579461,
+   "tag": "clock",
+   "message": "peer clock reply dropped",
+   "data": {
+    "peer": "5FhYgLtLBBbvvVSLSqqHRV6XGx4ew5oxSDsqZLhFqQDnb679",
+    "rttMs": 14522
+   }
+  },
+  {
+   "ts": 1793967579461,
+   "tag": "clock",
+   "message": "peer clock reply dropped",
+   "data": {
+    "peer": "5FhYgLtLBBbvvVSLSqqHRV6XGx4ew5oxSDsqZLhFqQDnb679",
+    "rttMs": 12522
+   }
+  },
+  {
+   "ts": 1793967591940,
+   "tag": "health",
+   "message": "blame moved: media → ice",
+   "data": {
+    "detail": "3 peers published but none connected; no candidate pair nominated; gathering: 5FhYgL:gathering 5FWKAb:gathering 5Hn8fD:gathering 5FGxdH:gathering"
+   }
+  },
+  {
+   "ts": 1793967594863,
+   "tag": "clock",
+   "message": "peer clock reply dropped",
+   "data": {
+    "peer": "5CwKodoHwsfWpeWswJik1y9EY6oLP5hV3ZS1zKq1qUVpmjvn",
+    "rttMs": 7924
+   }
+  },
+  {
+   "ts": 1793967594864,
+   "tag": "clock",
+   "message": "peer clock reply dropped",
+   "data": {
+    "peer": "5CwKodoHwsfWpeWswJik1y9EY6oLP5hV3ZS1zKq1qUVpmjvn",
+    "rttMs": 5925
+   }
+  },
+  {
+   "ts": 1793967594896,
+   "tag": "clock",
+   "message": "peer clock reply dropped",
+   "data": {
+    "peer": "5CwKodoHwsfWpeWswJik1y9EY6oLP5hV3ZS1zKq1qUVpmjvn",
+    "rttMs": 3957
+   }
+  },
+  {
+   "ts": 1793967596153,
+   "tag": "clock",
+   "message": "peer clock reply dropped",
+   "data": {
+    "peer": "5CwKodoHwsfWpeWswJik1y9EY6oLP5hV3ZS1zKq1qUVpmjvn",
+    "rttMs": 3214
+   }
+  },
+  {
+   "ts": 1793967596153,
+   "tag": "clock",
+   "message": "peer clock reply dropped",
+   "data": {
+    "peer": "5CwKodoHwsfWpeWswJik1y9EY6oLP5hV3ZS1zKq1qUVpmjvn",
+    "rttMs": 1214
+   }
+  },
+  {
+   "ts": 1793967597867,
+   "tag": "clock",
+   "message": "clock peers",
+   "data": {
+    "window": "pregame",
+    "peers": 1,
+    "result": "few"
+   }
+  },
+  {
+   "ts": 1793967601943,
+   "tag": "health",
+   "message": "connection_recovered: media",
+   "data": {
+    "stallMs": 39003,
+    "recoveredVia": "self-heal",
+    "submitsOk": 10
+   }
+  },
+  {
+   "ts": 1793967602422,
+   "tag": "clock",
+   "message": "peer clock reply dropped",
+   "data": {
+    "peer": "5CwKodoHwsfWpeWswJik1y9EY6oLP5hV3ZS1zKq1qUVpmjvn",
+    "rttMs": 3483
+   }
+  },
+  {
+   "ts": 1793967605266,
+   "tag": "clock",
+   "message": "peer clock reply dropped",
+   "data": {
+    "peer": "5CwKodoHwsfWpeWswJik1y9EY6oLP5hV3ZS1zKq1qUVpmjvn",
+    "rttMs": 4327
+   }
+  },
+  {
+   "ts": 1793967607940,
+   "tag": "health",
+   "message": "connection_stalled: device",
+   "data": {
+    "reason": "every video link weak at once, or the encoder CPU-limited",
+    "knownBlocker": false,
+    "framesSent": 13,
+    "submitsOk": 10,
+    "submitsFailed": 1,
+    "framesRecv": 146,
+    "storeLive": true,
+    "subActive": true,
+    "lastError": "timeout"
+   }
+  },
+  {
+   "ts": 1793967612106,
+   "tag": "vote",
+   "message": "turn sealed",
+   "data": {
+    "turn": 0,
+    "round": 0,
+    "host": "5FhYgLtLBBbvvVSLSqqHRV6XGx4ew5oxSDsqZLhFqQDnb679",
+    "tapped": {
+     "person": [],
+     "notperson": []
+    },
+    "auto": []
+   }
+  },
+  {
+   "ts": 1793967612598,
+   "tag": "clock",
+   "message": "peer clock reply dropped",
+   "data": {
+    "peer": "5CwKodoHwsfWpeWswJik1y9EY6oLP5hV3ZS1zKq1qUVpmjvn",
+    "rttMs": 9659
+   }
+  },
+  {
+   "ts": 1793967612598,
+   "tag": "clock",
+   "message": "peer clock reply dropped",
+   "data": {
+    "peer": "5CwKodoHwsfWpeWswJik1y9EY6oLP5hV3ZS1zKq1qUVpmjvn",
+    "rttMs": 7659
+   }
+  },
+  {
+   "ts": 1793967613940,
+   "tag": "health",
+   "message": "blame moved: device → media",
+   "data": {
+    "detail": "1 connected peer(s), none decoding frames"
+   }
+  },
+  {
+   "ts": 1793967615940,
+   "tag": "health",
+   "message": "blame moved: media → ice",
+   "data": {
+    "detail": "2 peers published but none connected; no candidate pair nominated"
+   }
+  },
+  {
+   "ts": 1793967617562,
+   "tag": "clock",
+   "message": "peer clock reply dropped",
+   "data": {
+    "peer": "5CwKodoHwsfWpeWswJik1y9EY6oLP5hV3ZS1zKq1qUVpmjvn",
+    "rttMs": 10623
+   }
+  },
+  {
+   "ts": 1793967617563,
+   "tag": "clock",
+   "message": "peer clock reply dropped",
+   "data": {
+    "peer": "5CwKodoHwsfWpeWswJik1y9EY6oLP5hV3ZS1zKq1qUVpmjvn",
+    "rttMs": 8623
+   }
+  },
+  {
+   "ts": 1793967617563,
+   "tag": "clock",
+   "message": "peer clock reply dropped",
+   "data": {
+    "peer": "5CwKodoHwsfWpeWswJik1y9EY6oLP5hV3ZS1zKq1qUVpmjvn",
+    "rttMs": 6624
+   }
+  },
+  {
+   "ts": 1793967618309,
+   "tag": "clock",
+   "message": "peer clock reply dropped",
+   "data": {
+    "peer": "5CwKodoHwsfWpeWswJik1y9EY6oLP5hV3ZS1zKq1qUVpmjvn",
+    "rttMs": 5369
+   }
+  },
+  {
+   "ts": 1793967619030,
+   "tag": "clock",
+   "message": "peer clock reply dropped",
+   "data": {
+    "peer": "5CwKodoHwsfWpeWswJik1y9EY6oLP5hV3ZS1zKq1qUVpmjvn",
+    "rttMs": 4091
+   }
+  },
+  {
+   "ts": 1793967620083,
+   "tag": "clock",
+   "message": "peer clock reply dropped",
+   "data": {
+    "peer": "5CwKodoHwsfWpeWswJik1y9EY6oLP5hV3ZS1zKq1qUVpmjvn",
+    "rttMs": 3142
+   }
+  },
+  {
+   "ts": 1793967621277,
+   "tag": "clock",
+   "message": "peer clock reply dropped",
+   "data": {
+    "peer": "5CwKodoHwsfWpeWswJik1y9EY6oLP5hV3ZS1zKq1qUVpmjvn",
+    "rttMs": 2338
+   }
+  },
+  {
+   "ts": 1793967622845,
+   "tag": "clock",
+   "message": "peer clock reply dropped",
+   "data": {
+    "peer": "5CwKodoHwsfWpeWswJik1y9EY6oLP5hV3ZS1zKq1qUVpmjvn",
+    "rttMs": 1906
+   }
+  },
+  {
+   "ts": 1793967624107,
+   "tag": "vote",
+   "message": "turn sealed",
+   "data": {
+    "turn": 1,
+    "round": 0,
+    "host": "5FGxdHgmKq1qADPUit7yLz33iGhbcwB8cB8cRuxGA765icVh",
+    "tapped": {
+     "person": [],
+     "notperson": []
+    },
+    "auto": []
+   }
+  },
+  {
+   "ts": 1793967624430,
+   "tag": "clock",
+   "message": "peer clock reply dropped",
+   "data": {
+    "peer": "5CwKodoHwsfWpeWswJik1y9EY6oLP5hV3ZS1zKq1qUVpmjvn",
+    "rttMs": 1491
+   }
+  },
+  {
+   "ts": 1793967631118,
+   "tag": "clock",
+   "message": "peer clock reply dropped",
+   "data": {
+    "peer": "5CwKodoHwsfWpeWswJik1y9EY6oLP5hV3ZS1zKq1qUVpmjvn",
+    "rttMs": 6179
+   }
+  },
+  {
+   "ts": 1793967633650,
+   "tag": "clock",
+   "message": "peer clock reply dropped",
+   "data": {
+    "peer": "5CwKodoHwsfWpeWswJik1y9EY6oLP5hV3ZS1zKq1qUVpmjvn",
+    "rttMs": 6711
+   }
+  },
+  {
+   "ts": 1793967633940,
+   "tag": "health",
+   "message": "connection_recovered: device",
+   "data": {
+    "stallMs": 26000,
+    "recoveredVia": "self-heal",
+    "submitsOk": 16
+   }
+  },
+  {
+   "ts": 1793967636106,
+   "tag": "vote",
+   "message": "turn sealed",
+   "data": {
+    "turn": 2,
+    "round": 0,
+    "host": "5D4haWL82NvyaGAKPeJ99F8SydcvABN6BY4NbsU25gATeJqY",
+    "tapped": {
+     "person": [],
+     "notperson": []
+    },
+    "auto": []
+   }
+  },
+  {
+   "ts": 1793967637940,
+   "tag": "health",
+   "message": "connection_stalled: device",
+   "data": {
+    "reason": "every video link weak at once, or the encoder CPU-limited",
+    "knownBlocker": false,
+    "framesSent": 19,
+    "submitsOk": 16,
+    "submitsFailed": 1,
+    "framesRecv": 242,
+    "storeLive": true,
+    "subActive": true,
+    "lastError": "timeout"
+   }
+  },
+  {
+   "ts": 1793967640988,
+   "tag": "health",
+   "message": "blame moved: device → ice",
+   "data": {
+    "detail": "2 peers published but none connected; no candidate pair nominated; gathering: 5FWKAb:gathering 5Hn8fD:gathering 5FhYgL:gathering 5C5ZaW:gathering"
+   }
+  },
+  {
+   "ts": 1793967643696,
+   "tag": "clock",
+   "message": "peer clock reply dropped",
+   "data": {
+    "peer": "5CwKodoHwsfWpeWswJik1y9EY6oLP5hV3ZS1zKq1qUVpmjvn",
+    "rttMs": 14756
+   }
+  },
+  {
+   "ts": 1793967643696,
+   "tag": "clock",
+   "message": "peer clock reply dropped",
+   "data": {
+    "peer": "5CwKodoHwsfWpeWswJik1y9EY6oLP5hV3ZS1zKq1qUVpmjvn",
+    "rttMs": 12755
+   }
+  },
+  {
+   "ts": 1793967643847,
+   "tag": "clock",
+   "message": "peer clock reply dropped",
+   "data": {
+    "peer": "5CwKodoHwsfWpeWswJik1y9EY6oLP5hV3ZS1zKq1qUVpmjvn",
+    "rttMs": 10908
+   }
+  },
+  {
+   "ts": 1793967648106,
+   "tag": "vote",
+   "message": "turn sealed",
+   "data": {
+    "turn": 3,
+    "round": 0,
+    "host": "5FWKAbZ4tadGoCaBkmWG95GqP2uo6rixuWUMAL9qTRiMF7dR",
+    "tapped": {
+     "person": [],
+     "notperson": []
+    },
+    "auto": []
+   }
+  },
+  {
+   "ts": 1793967650233,
+   "tag": "clock",
+   "message": "peer clock reply dropped",
+   "data": {
+    "peer": "5CwKodoHwsfWpeWswJik1y9EY6oLP5hV3ZS1zKq1qUVpmjvn",
+    "rttMs": 15293
+   }
+  },
+  {
+   "ts": 1793967650233,
+   "tag": "clock",
+   "message": "peer clock reply dropped",
+   "data": {
+    "peer": "5CwKodoHwsfWpeWswJik1y9EY6oLP5hV3ZS1zKq1qUVpmjvn",
+    "rttMs": 13294
+   }
+  },
+  {
+   "ts": 1793967651962,
+   "tag": "clock",
+   "message": "peer clock reply dropped",
+   "data": {
+    "peer": "5CwKodoHwsfWpeWswJik1y9EY6oLP5hV3ZS1zKq1qUVpmjvn",
+    "rttMs": 13023
+   }
+  },
+  {
+   "ts": 1793967651963,
+   "tag": "clock",
+   "message": "peer clock reply dropped",
+   "data": {
+    "peer": "5CwKodoHwsfWpeWswJik1y9EY6oLP5hV3ZS1zKq1qUVpmjvn",
+    "rttMs": 10976
+   }
+  },
+  {
+   "ts": 1793967651964,
+   "tag": "clock",
+   "message": "peer clock reply dropped",
+   "data": {
+    "peer": "5CwKodoHwsfWpeWswJik1y9EY6oLP5hV3ZS1zKq1qUVpmjvn",
+    "rttMs": 9025
+   }
+  },
+  {
+   "ts": 1793967651964,
+   "tag": "clock",
+   "message": "peer clock reply dropped",
+   "data": {
+    "peer": "5CwKodoHwsfWpeWswJik1y9EY6oLP5hV3ZS1zKq1qUVpmjvn",
+    "rttMs": 7025
+   }
+  },
+  {
+   "ts": 1793967651981,
+   "tag": "clock",
+   "message": "peer clock reply dropped",
+   "data": {
+    "peer": "5CwKodoHwsfWpeWswJik1y9EY6oLP5hV3ZS1zKq1qUVpmjvn",
+    "rttMs": 5034
+   }
+  },
+  {
+   "ts": 1793967653022,
+   "tag": "post-game",
+   "message": "the URL came without ?game — using the game the session remembered",
+   "data": {
+    "game": 2030
+   }
+  },
+  {
+   "ts": 1793967763775,
+   "tag": "game",
+   "message": "connection-help post-game handoff",
+   "data": {
+    "from": "/connection-help",
+    "to": "/chest?game=2030",
+    "game": 2030,
+    "reportStatus": "not-sent"
+   }
+  },
+  {
+   "ts": 1793967763845,
+   "tag": "post-game",
+   "message": "the URL came without ?game — using the game the session remembered",
+   "data": {
+    "game": 2030
+   }
+  }
+ ],
+ "playEndsS": 1793967751
+}

@@ -37,6 +37,9 @@ const AUTO_CONFIRM_S = 7
 /** The clock lines (lib/game-source.ts) that carry the page's target offset, and its field. */
 const OFFSET_FIELDS: Record<string, string> = { "clock correction": "toMs", "clock jumped": "toMs", "clock corrected": "offsetMs" }
 
+const field = (line: TrailLine, key: string): unknown =>
+  line.data && typeof line.data === "object" ? (line.data as Record<string, unknown>)[key] : undefined
+
 /** The page's game-clock target offset (game s − device s) at `ts`: the offset of the last clock line at or before it.
  *  The clock starts at the device time, so after "clock ready" and before any move it is 0. null when the page logged
  *  neither, so the page clock cannot be put on the chain's. */
@@ -46,8 +49,8 @@ export function chainOffsetAt(lines: readonly TrailLine[], ts: number): number |
     if (l.ts > ts) break
     if (l.tag !== "clock") continue
     if (l.message === "clock ready" && offset === null) offset = 0
-    const field = OFFSET_FIELDS[l.message]
-    const ms = field && l.data && typeof l.data === "object" ? (l.data as Record<string, unknown>)[field] : undefined
+    const key = OFFSET_FIELDS[l.message]
+    const ms = key ? field(l, key) : undefined
     if (typeof ms === "number" && Number.isFinite(ms)) offset = ms / 1000
   }
   return offset
@@ -55,6 +58,9 @@ export function chainOffsetAt(lines: readonly TrailLine[], ts: number): number |
 
 /** The trail lines with which the app leaves /game for the chest once the chain shut the window (game-session.ts). */
 const CHEST_HANDOVERS = ["report unknown after the game", "report missed"]
+/** The game line with which /connection-help hands the player to the chest once the chain shut the window
+ *  (app/connection-help/page.tsx, reached from the isolation timer in game-session.ts). */
+const CONNECTION_HELP_HANDOVER = "connection-help post-game handoff"
 /** The trail lines of a submit that failed while the window was still open: such a report could have counted. */
 const OPEN_WINDOW_FAILURES = ["report attempt failed", "report retry"]
 
@@ -70,7 +76,9 @@ const utc = (ms: number) => new Date(ms).toISOString().slice(11, 23)
  * That is INCONCLUSIVE for the bot, never a pass: it did not file, but nothing it could file would have counted. It is
  * a FAIL whenever the chain does not prove the early close (no GameEnded seen, or one at or after report_ends: the
  * window ran its whole length and the report never landed) or the app's trail shows a submit that failed while the
- * window was open, or the trail never says why the app left /game.
+ * window was open, or the trail never says why the app left /game. A handover from /connection-help, where the app
+ * parks a player it judged isolated until the chain shuts the window, is a third way out of the game and always a
+ * FAIL: the app left /game before it could file, so the early close does not explain the missing report.
  */
 export function earlyCloseCheck(input: EarlyCloseInput): Check {
   const name = `player ${input.slot} report closed early by the chain`
@@ -85,9 +93,17 @@ export function earlyCloseCheck(input: EarlyCloseInput): Check {
   const vote = input.lines.filter((l) => l.tag === "vote")
   const failure = vote.find((l) => OPEN_WINDOW_FAILURES.includes(l.message))
   if (failure) return fail(`the app logged "${failure.message}" at ${utc(failure.ts)} UTC: a submit failed while the window was open`)
-  const handover = vote.filter((l) => CHEST_HANDOVERS.includes(l.message)).at(-1)
-  if (!handover) return fail(`the app's trail never says why it left /game (no ${CHEST_HANDOVERS.map((m) => `"${m}"`).join(" or ")})`)
-  const built = vote.filter((l) => l.message === "report built").at(-1)
+  const handover = vote.findLast((l) => CHEST_HANDOVERS.includes(l.message))
+  if (!handover) {
+    const help = input.lines.findLast((l) => l.tag === "game" && l.message === CONNECTION_HELP_HANDOVER)
+    if (!help) return fail(`the app's trail never says why it left /game (no ${[...CHEST_HANDOVERS, CONNECTION_HELP_HANDOVER].map((m) => `"${m}"`).join(" or ")})`)
+    const reportStatus = field(help, "reportStatus")
+    return fail(
+      `the app judged the player isolated and left /game for /connection-help, waited there until the chain closed the window, ` +
+        `then handed over with report "${typeof reportStatus === "string" ? reportStatus : "unknown"}" at ${utc(help.ts)} UTC`,
+    )
+  }
+  const built = vote.findLast((l) => l.message === "report built")
   if (built) {
     // the build on the CHAIN's clock, through the page's own offset: a block time and a page time are never compared raw
     const offset = chainOffsetAt(input.lines, built.ts)

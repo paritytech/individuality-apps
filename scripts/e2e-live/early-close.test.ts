@@ -6,21 +6,27 @@ import { join } from "node:path"
 import { describe, expect, it } from "vitest"
 import { chainOffsetAt, earlyCloseCheck, MAX_BUILT_TO_CLOSE_S, type EarlyCloseInput, type TrailLine } from "./early-close"
 
-const fixture = JSON.parse(readFileSync(join(__dirname, "fixtures", "bot13-early-close.json"), "utf8")) as {
-  ended: { block: number; atS: number }
+interface Fixture {
+  ended: { block: number; atS: number; reportEnds?: number }
   reportEnds: number
   playEndsS: number
   lines: TrailLine[]
 }
-const game327 = (over: Partial<EarlyCloseInput> = {}): EarlyCloseInput => ({
-  slot: 13,
-  reported: false,
-  ended: fixture.ended,
-  reportEnds: fixture.reportEnds,
-  lines: fixture.lines,
-  playEndsS: fixture.playEndsS,
-  ...over,
-})
+const load = (file: string) => JSON.parse(readFileSync(join(__dirname, "fixtures", file), "utf8")) as Fixture
+const inputOf =
+  (f: Fixture, slot: number) =>
+  (over: Partial<EarlyCloseInput> = {}): EarlyCloseInput => ({
+    slot,
+    reported: false,
+    ended: f.ended,
+    reportEnds: f.reportEnds,
+    lines: f.lines,
+    playEndsS: f.playEndsS,
+    ...over,
+  })
+
+const fixture = load("bot13-early-close.json")
+const game327 = inputOf(fixture, 13)
 const at = (message: string) => fixture.lines.find((l) => l.message === message)!.ts
 
 describe("earlyCloseCheck (game 327, bot 13)", () => {
@@ -143,5 +149,80 @@ describe("earlyCloseCheck (game 327, bot 13)", () => {
 
   it("a report that landed is a pass", () => {
     expect(earlyCloseCheck(game327({ reported: true })).status).toBe("pass")
+  })
+})
+
+const g2030 = load("bot1-connection-help-handoff.json")
+const game2030 = inputOf(g2030, 1)
+
+describe("earlyCloseCheck on a /connection-help handover (game 2030, bot 1) fails", () => {
+  const handoff = "connection-help post-game handoff"
+  const handoffLine = g2030.lines.find((l) => l.message === handoff)!
+
+  it("an app that left /game for /connection-help and handed over from there names that page, and stays red", () => {
+    // Given
+    const input = game2030()
+
+    // When
+    const c = earlyCloseCheck(input)
+
+    // Then
+    expect(c.detail).not.toContain("never says why it left /game")
+    expect(c.status).toBe("fail")
+    expect(c.detail).toContain("left /game for /connection-help")
+    expect(c.detail).toContain('"not-sent"')
+    expect(c.detail).toContain("12:22:43.775")
+    expect(c.detail).toContain("judged the player isolated")
+  })
+
+  it("a submit that failed while the window was open wins over the connection-help handover", () => {
+    // Given
+    const failed = { ts: g2030.ended.atS * 1000 - 5000, tag: "vote", message: "report attempt failed" }
+    const lines = [...g2030.lines, failed].sort((a, b) => a.ts - b.ts)
+
+    // When
+    const c = earlyCloseCheck(game2030({ lines }))
+
+    // Then
+    expect(c.status).toBe("fail")
+    expect(c.detail).toContain('"report attempt failed" at 12:22:31.000 UTC')
+  })
+
+  it("a handoff line with no report status names the report unknown", () => {
+    // Given
+    const lines = g2030.lines.map((l) => (l === handoffLine ? { ...l, data: undefined } : l))
+
+    // When
+    const c = earlyCloseCheck(game2030({ lines }))
+
+    // Then
+    expect(c.status).toBe("fail")
+    expect(c.detail).toContain('handed over with report "unknown"')
+  })
+
+  it("of two handoff lines the last one is reported", () => {
+    // Given
+    const later = { ts: handoffLine.ts + 1000, tag: "game", message: handoff, data: { reportStatus: "gone" } }
+    const lines = [...g2030.lines, later].sort((a, b) => a.ts - b.ts)
+
+    // When
+    const c = earlyCloseCheck(game2030({ lines }))
+
+    // Then
+    expect(c.detail).toContain('"gone"')
+    expect(c.detail).toContain("12:22:44.775")
+  })
+
+  it("a trail with no handoff line names all three lines it looked for", () => {
+    // Given
+    const lines = g2030.lines.filter((l) => l !== handoffLine)
+
+    // When
+    const c = earlyCloseCheck(game2030({ lines }))
+
+    // Then
+    expect(c.status).toBe("fail")
+    expect(c.detail).toContain("never says why it left /game")
+    expect(c.detail).toContain('"connection-help post-game handoff"')
   })
 })
