@@ -251,11 +251,13 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           APP_TAG: ${{ inputs.app_tag }}
         run: |
+          # With curl and node, not gh: Parity's Mac runners have no gh (game 385's job ended here on 30 November 2026).
           tag="$APP_TAG"
-          [ -n "$tag" ] || tag=$(gh api "repos/$APP_REPO/releases?per_page=40" --jq '[.[] | select(.tag_name | startswith("simulator-")) | select(.draft | not)][0].tag_name')
-          [ -n "$tag" ] && [ "$tag" != null ] || { echo "::error::No simulator-* release found in $APP_REPO"; exit 1; }
+          [ -n "$tag" ] || tag=$(curl -fsSL -H "Authorization: Bearer $GH_TOKEN" "https://api.github.com/repos/$APP_REPO/releases?per_page=40" \
+            | node -e 'let s = ""; process.stdin.on("data", (d) => (s += d)).on("end", () => console.log(JSON.parse(s).find((r) => r.tag_name.startsWith("simulator-") && !r.draft)?.tag_name ?? ""))')
+          [ -n "$tag" ] || { echo "::error::No simulator-* release found in $APP_REPO"; exit 1; }
           mkdir -p "$RUNNER_TEMP/app"
-          gh release download "$tag" --repo "$APP_REPO" --pattern "$APP_ASSET" --dir "$RUNNER_TEMP"
+          curl -fsSL -o "$RUNNER_TEMP/$APP_ASSET" "https://github.com/$APP_REPO/releases/download/$tag/$APP_ASSET"
           unzip -q "$RUNNER_TEMP/$APP_ASSET" -d "$RUNNER_TEMP/app"
           app=$(ls -d "$RUNNER_TEMP"/app/*.app | head -1)
           echo "IOS_APP=$app" >> "$GITHUB_ENV"
