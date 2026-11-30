@@ -4,7 +4,9 @@
 /**
  * People chains, each verified against its live endpoint:
  * - Paseo Next V2 and Previewnet: `chain_getBlockHash(0)`,
- *   `state_getRuntimeVersion` (`next-people-paseo` spec 3002000), and
+ *   `state_getRuntimeVersion` (`next-people-paseo`; on 30 November 2026 spec
+ *   3004000 on Paseo Next V2 and 3006000 on Previewnet, so the two are not
+ *   one runtime), and
  *   `system_properties` (PAS, 10 decimals). Previewnet is ephemeral: its
  *   genesis rotates on every reset, so re-verify when connections start
  *   failing, and set `VITE_PEOPLE_GENESIS_HASH` / `VITE_ASSET_HUB_GENESIS_HASH`
