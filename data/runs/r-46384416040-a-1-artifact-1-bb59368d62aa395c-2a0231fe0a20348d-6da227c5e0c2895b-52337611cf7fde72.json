@@ -1,0 +1,168 @@
+{
+  "version": 1,
+  "key": "r-46384416040-a-1-artifact-1-bb59368d62aa395c-2a0231fe0a20348d-6da227c5e0c2895b-52337611cf7fde72",
+  "runId": 46384416040,
+  "attempt": 1,
+  "artifactAttempt": 1,
+  "executionKey": "manual",
+  "suiteId": null,
+  "wave": null,
+  "classification": "manual",
+  "repository": "paritytech/individuality-apps",
+  "ref": "refs/heads/main",
+  "commit": "69fcc2f93a45f72a72b0b835700eb791b447115a",
+  "actor": "EnderOfWorlds007",
+  "source": {
+    "workflowPath": ".github/workflows/e2e-live.yml",
+    "event": "workflow_dispatch",
+    "defaultBranch": "main",
+    "artifactId": 15361316736,
+    "jobId": 141732939648
+  },
+  "network": "previewnet",
+  "app": "deployed",
+  "game": 260,
+  "appCid": "bafybeifortcpr7lrfqhgess45vjsa2ukcquhrpywhalv7rrgzom4gzsu2u",
+  "bot": 3,
+  "identity": {
+    "key": "locale-lola",
+    "username": "jollylaenus.48",
+    "displayName": "Locale Lola",
+    "portraitFile": "locale-lola.webp",
+    "portraitSha256": "741383951667e14a02c1912ce0258896e5892142e4d60b9140bf95ed4a9f983a",
+    "portraitPath": "assets/portraits/by-sha256/741383951667e14a02c1912ce0258896e5892142e4d60b9140bf95ed4a9f983a.webp",
+    "tagline": "Reads every clock in Los Angeles time.",
+    "backstory": "Lola brings West Coast phrasing and time conventions to the crew. She notices when local details drift from the experience.",
+    "speciality": "Los Angeles English locale behavior",
+    "palette": {
+      "primary": "#235313",
+      "secondary": "#55E7AF",
+      "ink": "#FFFFFF"
+    }
+  },
+  "scenario": {
+    "profile": "locale-la-enus",
+    "title": "Locale La Enus",
+    "purpose": "Locale Lola: run with the en-US locale in America/Los_Angeles. Test setup: iPhone 14 on wifi.",
+    "expected": "Evidence for Locale La Enus must show [pending, not evaluated] event app-open seen at least once, page never shows \"Voting has closed\", page never shows \"Restart the Polkadot app\", page never shows \"Your Polkadot app is stuck, restart it\", and page never shows \"We couldn't connect you to anyone.\"; absent evidence remains a failure and pending guards stay visibly pending.",
+    "criteria": [
+      "[pending, not evaluated] event app-open seen at least once",
+      "page never shows \"Voting has closed\"",
+      "page never shows \"Restart the Polkadot app\"",
+      "page never shows \"Your Polkadot app is stuck, restart it\"",
+      "page never shows \"We couldn't connect you to anyone.\""
+    ],
+    "parameters": {
+      "device": "iPhone 14",
+      "cpuThrottle": 1,
+      "cameraResolution": "720p",
+      "cameraDelayMs": 0,
+      "cameraMode": "ok",
+      "clockOffsetS": 0,
+      "networkProfile": "wifi",
+      "relayOnly": false,
+      "role": "baseline",
+      "locale": "en-US",
+      "timezone": "America/Los_Angeles"
+    },
+    "phases": {
+      "preparing": "Locale Lola is preparing Locale La Enus on iPhone 14 on wifi.",
+      "verifying": "Locale Lola finished the actions; the run is checking 5 evidence requirements.",
+      "passed": "Locale La Enus recorded every required observation.",
+      "failed": "Locale La Enus is missing or contradicted by required evidence."
+    },
+    "actions": {}
+  },
+  "startedAt": "2026-11-30T08:49:23.000Z",
+  "finishedAt": "2026-11-30T09:03:45.000Z",
+  "result": "inconclusive",
+  "productResult": "inconclusive",
+  "infrastructure": "complete",
+  "supersededBy": null,
+  "expected": [
+    "Evidence for Locale La Enus must show [pending, not evaluated] event app-open seen at least once, page never shows \"Voting has closed\", page never shows \"Restart the Polkadot app\", page never shows \"Your Polkadot app is stuck, restart it\", and page never shows \"We couldn't connect you to anyone.\"; absent evidence remains a failure and pending guards stay visibly pending."
+  ],
+  "diagnostics": [
+    {
+      "criterion": "[pending, not evaluated] event app-open seen at least once",
+      "status": "pending",
+      "detail": "This criterion is pending and was not evaluated."
+    },
+    {
+      "criterion": "page never shows \"Voting has closed\"",
+      "status": "met",
+      "detail": "The prohibited text did not appear during page observation."
+    },
+    {
+      "criterion": "page never shows \"Restart the Polkadot app\"",
+      "status": "met",
+      "detail": "The prohibited text did not appear during page observation."
+    },
+    {
+      "criterion": "page never shows \"Your Polkadot app is stuck, restart it\"",
+      "status": "met",
+      "detail": "The prohibited text did not appear during page observation."
+    },
+    {
+      "criterion": "page never shows \"We couldn't connect you to anyone.\"",
+      "status": "met",
+      "detail": "The prohibited text did not appear during page observation."
+    }
+  ],
+  "timeline": [
+    {
+      "at": "2026-11-30T08:51:04.061Z",
+      "state": "preparing",
+      "source": "journey",
+      "action": null,
+      "text": "Locale Lola is preparing Locale La Enus on iPhone 14 on wifi."
+    },
+    {
+      "at": "2026-11-30T08:51:04.450Z",
+      "state": "active",
+      "source": "journey",
+      "action": null,
+      "text": "Locale Lola: run with the en-US locale in America/Los_Angeles. Test setup: iPhone 14 on wifi."
+    },
+    {
+      "at": "2026-11-30T09:02:44.858Z",
+      "state": "verifying",
+      "source": "outcome",
+      "action": null,
+      "text": "Locale Lola finished the actions; the run is checking 5 evidence requirements."
+    },
+    {
+      "at": "2026-11-30T09:03:29.890Z",
+      "state": "passed",
+      "source": "outcome",
+      "action": null,
+      "text": "Locale La Enus recorded every required observation."
+    }
+  ],
+  "recovery": [],
+  "failures": [
+    "A required product guard was not fully evaluated."
+  ],
+  "links": [
+    {
+      "label": "Workflow run attempt 1",
+      "url": "https://github.com/paritytech/individuality-apps/actions/runs/46384416040/attempts/1",
+      "visibility": "organization"
+    },
+    {
+      "label": "Bot 3 job",
+      "url": "https://github.com/paritytech/individuality-apps/actions/runs/46384416040/job/141732939648",
+      "visibility": "organization"
+    }
+  ],
+  "recording": {
+    "state": "available",
+    "artifactUrl": "https://github.com/paritytech/jollity-tests/releases/download/crew-run-46384416040-a1/run-46384416040-a1-bot03-locale-lola.mp4",
+    "artifactUrls": [
+      "https://github.com/paritytech/jollity-tests/releases/download/crew-run-46384416040-a1/run-46384416040-a1-bot03-locale-lola.mp4"
+    ],
+    "visibility": "public",
+    "uploadedAt": "2026-11-30T09:22:26.000Z",
+    "expiresAt": "2026-12-14T09:22:26.000Z"
+  }
+}

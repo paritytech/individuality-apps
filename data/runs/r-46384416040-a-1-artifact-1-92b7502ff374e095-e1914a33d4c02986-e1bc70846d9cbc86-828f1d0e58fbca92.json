@@ -1,0 +1,160 @@
+{
+  "version": 1,
+  "key": "r-46384416040-a-1-artifact-1-92b7502ff374e095-e1914a33d4c02986-e1bc70846d9cbc86-828f1d0e58fbca92",
+  "runId": 46384416040,
+  "attempt": 1,
+  "artifactAttempt": 1,
+  "executionKey": "manual",
+  "suiteId": null,
+  "wave": null,
+  "classification": "manual",
+  "repository": "paritytech/individuality-apps",
+  "ref": "refs/heads/main",
+  "commit": "69fcc2f93a45f72a72b0b835700eb791b447115a",
+  "actor": "EnderOfWorlds007",
+  "source": {
+    "workflowPath": ".github/workflows/e2e-live.yml",
+    "event": "workflow_dispatch",
+    "defaultBranch": "main",
+    "artifactId": 15360922125,
+    "jobId": 141732939615
+  },
+  "network": "previewnet",
+  "app": "deployed",
+  "game": 260,
+  "appCid": "bafybeifortcpr7lrfqhgess45vjsa2ukcquhrpywhalv7rrgzom4gzsu2u",
+  "bot": 4,
+  "identity": {
+    "key": "berlin-bruno",
+    "username": "jollyberlinde.65",
+    "displayName": "Berlin Bruno",
+    "portraitFile": "berlin-bruno.webp",
+    "portraitSha256": "5b89313bebca0c6e1d671d0dfbac5f3549248ee9ff5a60084963b47242555053",
+    "portraitPath": "assets/portraits/by-sha256/5b89313bebca0c6e1d671d0dfbac5f3549248ee9ff5a60084963b47242555053.webp",
+    "tagline": "Brings Berlin order to every timestamp.",
+    "backstory": "Bruno inspects the run with a German locale and Berlin time. He has strong opinions about orderly dates.",
+    "speciality": "Berlin German locale behavior",
+    "palette": {
+      "primary": "#532913",
+      "secondary": "#CAE755",
+      "ink": "#FFFFFF"
+    }
+  },
+  "scenario": {
+    "profile": "locale-berlin-dede",
+    "title": "Locale Berlin Dede",
+    "purpose": "Berlin Bruno: run with the de-DE locale in Europe/Berlin. Test setup: iPhone 13 on wifi.",
+    "expected": "Evidence for Locale Berlin Dede must show page never shows \"Voting has closed\", page never shows \"Restart the Polkadot app\", page never shows \"Your Polkadot app is stuck, restart it\", and page never shows \"We couldn't connect you to anyone.\"; absent evidence remains a failure and pending guards stay visibly pending.",
+    "criteria": [
+      "page never shows \"Voting has closed\"",
+      "page never shows \"Restart the Polkadot app\"",
+      "page never shows \"Your Polkadot app is stuck, restart it\"",
+      "page never shows \"We couldn't connect you to anyone.\""
+    ],
+    "parameters": {
+      "device": "iPhone 13",
+      "cpuThrottle": 1,
+      "cameraResolution": "720p",
+      "cameraDelayMs": 0,
+      "cameraMode": "ok",
+      "clockOffsetS": 0,
+      "networkProfile": "wifi",
+      "relayOnly": false,
+      "role": "baseline",
+      "locale": "de-DE",
+      "timezone": "Europe/Berlin"
+    },
+    "phases": {
+      "preparing": "Berlin Bruno is preparing Locale Berlin Dede on iPhone 13 on wifi.",
+      "verifying": "Berlin Bruno finished the actions; the run is checking 4 evidence requirements.",
+      "passed": "Locale Berlin Dede recorded every required observation.",
+      "failed": "Locale Berlin Dede is missing or contradicted by required evidence."
+    },
+    "actions": {}
+  },
+  "startedAt": "2026-11-30T08:49:23.000Z",
+  "finishedAt": "2026-11-30T09:03:43.000Z",
+  "result": "passed",
+  "productResult": "passed",
+  "infrastructure": "complete",
+  "supersededBy": null,
+  "expected": [
+    "Evidence for Locale Berlin Dede must show page never shows \"Voting has closed\", page never shows \"Restart the Polkadot app\", page never shows \"Your Polkadot app is stuck, restart it\", and page never shows \"We couldn't connect you to anyone.\"; absent evidence remains a failure and pending guards stay visibly pending."
+  ],
+  "diagnostics": [
+    {
+      "criterion": "page never shows \"Voting has closed\"",
+      "status": "met",
+      "detail": "The prohibited text did not appear during page observation."
+    },
+    {
+      "criterion": "page never shows \"Restart the Polkadot app\"",
+      "status": "met",
+      "detail": "The prohibited text did not appear during page observation."
+    },
+    {
+      "criterion": "page never shows \"Your Polkadot app is stuck, restart it\"",
+      "status": "met",
+      "detail": "The prohibited text did not appear during page observation."
+    },
+    {
+      "criterion": "page never shows \"We couldn't connect you to anyone.\"",
+      "status": "met",
+      "detail": "The prohibited text did not appear during page observation."
+    }
+  ],
+  "timeline": [
+    {
+      "at": "2026-11-30T08:51:02.100Z",
+      "state": "preparing",
+      "source": "journey",
+      "action": null,
+      "text": "Berlin Bruno is preparing Locale Berlin Dede on iPhone 13 on wifi."
+    },
+    {
+      "at": "2026-11-30T08:51:02.472Z",
+      "state": "active",
+      "source": "journey",
+      "action": null,
+      "text": "Berlin Bruno: run with the de-DE locale in Europe/Berlin. Test setup: iPhone 13 on wifi."
+    },
+    {
+      "at": "2026-11-30T09:02:44.928Z",
+      "state": "verifying",
+      "source": "outcome",
+      "action": null,
+      "text": "Berlin Bruno finished the actions; the run is checking 4 evidence requirements."
+    },
+    {
+      "at": "2026-11-30T09:03:28.081Z",
+      "state": "passed",
+      "source": "outcome",
+      "action": null,
+      "text": "Locale Berlin Dede recorded every required observation."
+    }
+  ],
+  "recovery": [],
+  "failures": [],
+  "links": [
+    {
+      "label": "Workflow run attempt 1",
+      "url": "https://github.com/paritytech/individuality-apps/actions/runs/46384416040/attempts/1",
+      "visibility": "organization"
+    },
+    {
+      "label": "Bot 4 job",
+      "url": "https://github.com/paritytech/individuality-apps/actions/runs/46384416040/job/141732939615",
+      "visibility": "organization"
+    }
+  ],
+  "recording": {
+    "state": "available",
+    "artifactUrl": "https://github.com/paritytech/jollity-tests/releases/download/crew-run-46384416040-a1/run-46384416040-a1-bot04-berlin-bruno.mp4",
+    "artifactUrls": [
+      "https://github.com/paritytech/jollity-tests/releases/download/crew-run-46384416040-a1/run-46384416040-a1-bot04-berlin-bruno.mp4"
+    ],
+    "visibility": "public",
+    "uploadedAt": "2026-11-30T09:22:26.000Z",
+    "expiresAt": "2026-12-14T09:22:26.000Z"
+  }
+}

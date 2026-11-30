@@ -1,0 +1,177 @@
+{
+  "version": 1,
+  "key": "r-46384416040-a-1-artifact-1-b45b5afb5ff07d2d-daeaa450aae81ff3-851183f53179291c-4daa23898ad87afc",
+  "runId": 46384416040,
+  "attempt": 1,
+  "artifactAttempt": 1,
+  "executionKey": "manual",
+  "suiteId": null,
+  "wave": null,
+  "classification": "manual",
+  "repository": "paritytech/individuality-apps",
+  "ref": "refs/heads/main",
+  "commit": "69fcc2f93a45f72a72b0b835700eb791b447115a",
+  "actor": "EnderOfWorlds007",
+  "source": {
+    "workflowPath": ".github/workflows/e2e-live.yml",
+    "event": "workflow_dispatch",
+    "defaultBranch": "main",
+    "artifactId": 15361685904,
+    "jobId": 141732939721
+  },
+  "network": "previewnet",
+  "app": "deployed",
+  "game": 260,
+  "appCid": "bafybeifortcpr7lrfqhgess45vjsa2ukcquhrpywhalv7rrgzom4gzsu2u",
+  "bot": 6,
+  "identity": {
+    "key": "tap-tony",
+    "username": "jollitypv.38",
+    "displayName": "Tap Tony",
+    "portraitFile": "tap-tony.webp",
+    "portraitSha256": "ec007b26f13d4aa656edb0725e50fd2c439bbbab6248596d8106096d9a67d571",
+    "portraitPath": "assets/portraits/by-sha256/ec007b26f13d4aa656edb0725e50fd2c439bbbab6248596d8106096d9a67d571.webp",
+    "tagline": "Has never met a button he would tap only once.",
+    "backstory": "Tony applies a rapid series of opposing taps before settling. The final trail must describe what the interface actually accepted.",
+    "speciality": "rapid repeated interaction",
+    "palette": {
+      "primary": "#533E13",
+      "secondary": "#99E755",
+      "ink": "#FFFFFF"
+    }
+  },
+  "scenario": {
+    "profile": "tap-storm-pixel7",
+    "title": "Tap Storm Pixel7",
+    "purpose": "Tap Tony: apply 3 opposing tap pairs per turn. Test setup: Pixel 7 on wifi.",
+    "expected": "Evidence for Tap Storm Pixel7 must show chain report matches the bot's vote trail, page never shows \"Voting has closed\", page never shows \"Restart the Polkadot app\", page never shows \"Your Polkadot app is stuck, restart it\", and page never shows \"We couldn't connect you to anyone.\"; absent evidence remains a failure and pending guards stay visibly pending.",
+    "criteria": [
+      "chain report matches the bot's vote trail",
+      "page never shows \"Voting has closed\"",
+      "page never shows \"Restart the Polkadot app\"",
+      "page never shows \"Your Polkadot app is stuck, restart it\"",
+      "page never shows \"We couldn't connect you to anyone.\""
+    ],
+    "parameters": {
+      "device": "Pixel 7",
+      "cpuThrottle": 1,
+      "cameraResolution": "360p",
+      "cameraDelayMs": 0,
+      "cameraMode": "ok",
+      "clockOffsetS": 0,
+      "networkProfile": "wifi",
+      "relayOnly": false,
+      "role": "tap-storm",
+      "roleFlips": 3
+    },
+    "phases": {
+      "preparing": "Tap Tony is preparing Tap Storm Pixel7 on Pixel 7 on wifi.",
+      "verifying": "Tap Tony finished the actions; the run is checking 5 evidence requirements.",
+      "passed": "Tap Storm Pixel7 recorded every required observation.",
+      "failed": "Tap Storm Pixel7 is missing or contradicted by required evidence."
+    },
+    "actions": {
+      "role.storm-taps": {
+        "active": "Tap Tony: storm taps — apply 3 opposing tap pairs to one tile, then settle it approved.",
+        "failed": "The run could not prove Tap Tony's storm taps action."
+      }
+    }
+  },
+  "startedAt": "2026-11-30T08:49:23.000Z",
+  "finishedAt": "2026-11-30T09:03:44.000Z",
+  "result": "passed",
+  "productResult": "passed",
+  "infrastructure": "complete",
+  "supersededBy": null,
+  "expected": [
+    "Evidence for Tap Storm Pixel7 must show chain report matches the bot's vote trail, page never shows \"Voting has closed\", page never shows \"Restart the Polkadot app\", page never shows \"Your Polkadot app is stuck, restart it\", and page never shows \"We couldn't connect you to anyone.\"; absent evidence remains a failure and pending guards stay visibly pending."
+  ],
+  "diagnostics": [
+    {
+      "criterion": "chain report matches the bot's vote trail",
+      "status": "met",
+      "detail": "The recorded evidence satisfied this criterion."
+    },
+    {
+      "criterion": "page never shows \"Voting has closed\"",
+      "status": "met",
+      "detail": "The prohibited text did not appear during page observation."
+    },
+    {
+      "criterion": "page never shows \"Restart the Polkadot app\"",
+      "status": "met",
+      "detail": "The prohibited text did not appear during page observation."
+    },
+    {
+      "criterion": "page never shows \"Your Polkadot app is stuck, restart it\"",
+      "status": "met",
+      "detail": "The prohibited text did not appear during page observation."
+    },
+    {
+      "criterion": "page never shows \"We couldn't connect you to anyone.\"",
+      "status": "met",
+      "detail": "The prohibited text did not appear during page observation."
+    }
+  ],
+  "timeline": [
+    {
+      "at": "2026-11-30T08:51:00.659Z",
+      "state": "preparing",
+      "source": "journey",
+      "action": null,
+      "text": "Tap Tony is preparing Tap Storm Pixel7 on Pixel 7 on wifi."
+    },
+    {
+      "at": "2026-11-30T08:51:01.068Z",
+      "state": "active",
+      "source": "journey",
+      "action": null,
+      "text": "Tap Tony: apply 3 opposing tap pairs per turn. Test setup: Pixel 7 on wifi."
+    },
+    {
+      "at": "2026-11-30T09:00:02.530Z",
+      "state": "active",
+      "source": "role",
+      "action": "role.storm-taps",
+      "text": "Tap Tony: storm taps — apply 3 opposing tap pairs to one tile, then settle it approved."
+    },
+    {
+      "at": "2026-11-30T09:02:44.617Z",
+      "state": "verifying",
+      "source": "outcome",
+      "action": null,
+      "text": "Tap Tony finished the actions; the run is checking 5 evidence requirements."
+    },
+    {
+      "at": "2026-11-30T09:03:29.826Z",
+      "state": "passed",
+      "source": "outcome",
+      "action": null,
+      "text": "Tap Storm Pixel7 recorded every required observation."
+    }
+  ],
+  "recovery": [],
+  "failures": [],
+  "links": [
+    {
+      "label": "Workflow run attempt 1",
+      "url": "https://github.com/paritytech/individuality-apps/actions/runs/46384416040/attempts/1",
+      "visibility": "organization"
+    },
+    {
+      "label": "Bot 6 job",
+      "url": "https://github.com/paritytech/individuality-apps/actions/runs/46384416040/job/141732939721",
+      "visibility": "organization"
+    }
+  ],
+  "recording": {
+    "state": "available",
+    "artifactUrl": "https://github.com/paritytech/jollity-tests/releases/download/crew-run-46384416040-a1/run-46384416040-a1-bot06-tap-tony.mp4",
+    "artifactUrls": [
+      "https://github.com/paritytech/jollity-tests/releases/download/crew-run-46384416040-a1/run-46384416040-a1-bot06-tap-tony.mp4"
+    ],
+    "visibility": "public",
+    "uploadedAt": "2026-11-30T09:22:26.000Z",
+    "expiresAt": "2026-12-14T09:22:26.000Z"
+  }
+}

@@ -1,0 +1,180 @@
+{
+  "version": 1,
+  "key": "r-46384416040-a-1-artifact-1-955cc50c14fdd9de-f2407de139114c84-4f94d2deeec8923a-0255407c20464b50",
+  "runId": 46384416040,
+  "attempt": 1,
+  "artifactAttempt": 1,
+  "executionKey": "manual",
+  "suiteId": null,
+  "wave": null,
+  "classification": "manual",
+  "repository": "paritytech/individuality-apps",
+  "ref": "refs/heads/main",
+  "commit": "69fcc2f93a45f72a72b0b835700eb791b447115a",
+  "actor": "EnderOfWorlds007",
+  "source": {
+    "workflowPath": ".github/workflows/e2e-live.yml",
+    "event": "workflow_dispatch",
+    "defaultBranch": "main",
+    "artifactId": 15361416138,
+    "jobId": 141732939716
+  },
+  "network": "previewnet",
+  "app": "deployed",
+  "game": 260,
+  "appCid": "bafybeifortcpr7lrfqhgess45vjsa2ukcquhrpywhalv7rrgzom4gzsu2u",
+  "bot": 1,
+  "identity": {
+    "key": "narrowband-ned",
+    "username": "jollyuplink.08",
+    "displayName": "Narrowband Ned",
+    "portraitFile": "narrowband-ned.webp",
+    "portraitSha256": "fcb3429ed03540b970dc34bf8d1f71adec3643a3806c055cd8af738b0168cbaa",
+    "portraitPath": "assets/portraits/by-sha256/fcb3429ed03540b970dc34bf8d1f71adec3643a3806c055cd8af738b0168cbaa.webp",
+    "tagline": "Squeezes a signal through the narrowest pipe.",
+    "backstory": "Ned specializes in tight uplinks and the relief that follows them. He measures both the squeeze and the recovery.",
+    "speciality": "constrained and recovering uplinks",
+    "palette": {
+      "primary": "#455313",
+      "secondary": "#55E761",
+      "ink": "#FFFFFF"
+    }
+  },
+  "scenario": {
+    "profile": "uplink-lift-pixel6a",
+    "title": "Uplink Lift Pixel6a",
+    "purpose": "Narrowband Ned: hold the link on lte-upload-limited, force media through relay only, and at turn 4 switch the link to lte-good. Test setup: Pixel 6a on lte-upload-limited through relay-only media.",
+    "expected": "Evidence for Uplink Lift Pixel6a must show page never shows \"Voting has closed\", page never shows \"Restart the Polkadot app\", page never shows \"Your Polkadot app is stuck, restart it\", and page never shows \"We couldn't connect you to anyone.\"; absent evidence remains a failure and pending guards stay visibly pending.",
+    "criteria": [
+      "page never shows \"Voting has closed\"",
+      "page never shows \"Restart the Polkadot app\"",
+      "page never shows \"Your Polkadot app is stuck, restart it\"",
+      "page never shows \"We couldn't connect you to anyone.\""
+    ],
+    "parameters": {
+      "device": "Pixel 6a",
+      "cpuThrottle": 1,
+      "cameraResolution": "720p",
+      "cameraDelayMs": 0,
+      "cameraMode": "ok",
+      "clockOffsetS": 0,
+      "networkProfile": "lte-upload-limited",
+      "relayOnly": true,
+      "role": "baseline",
+      "acceptanceOnly": true,
+      "network1AtTurn": 4,
+      "network1Profile": "lte-good"
+    },
+    "phases": {
+      "preparing": "Narrowband Ned is preparing Uplink Lift Pixel6a on Pixel 6a on lte-upload-limited through relay-only media.",
+      "verifying": "Narrowband Ned finished the actions; the run is checking 4 evidence requirements.",
+      "passed": "Uplink Lift Pixel6a recorded every required observation.",
+      "failed": "Uplink Lift Pixel6a is missing or contradicted by required evidence."
+    },
+    "actions": {
+      "network.1": {
+        "active": "at turn 4, Narrowband Ned will switch the link to lte-good.",
+        "failed": "The run could not prove Narrowband Ned's network phase: at turn 4, switch the link to lte-good."
+      }
+    }
+  },
+  "startedAt": "2026-11-30T08:49:23.000Z",
+  "finishedAt": "2026-11-30T09:03:50.000Z",
+  "result": "passed",
+  "productResult": "passed",
+  "infrastructure": "complete",
+  "supersededBy": null,
+  "expected": [
+    "Evidence for Uplink Lift Pixel6a must show page never shows \"Voting has closed\", page never shows \"Restart the Polkadot app\", page never shows \"Your Polkadot app is stuck, restart it\", and page never shows \"We couldn't connect you to anyone.\"; absent evidence remains a failure and pending guards stay visibly pending."
+  ],
+  "diagnostics": [
+    {
+      "criterion": "page never shows \"Voting has closed\"",
+      "status": "met",
+      "detail": "The prohibited text did not appear during page observation."
+    },
+    {
+      "criterion": "page never shows \"Restart the Polkadot app\"",
+      "status": "met",
+      "detail": "The prohibited text did not appear during page observation."
+    },
+    {
+      "criterion": "page never shows \"Your Polkadot app is stuck, restart it\"",
+      "status": "met",
+      "detail": "The prohibited text did not appear during page observation."
+    },
+    {
+      "criterion": "page never shows \"We couldn't connect you to anyone.\"",
+      "status": "met",
+      "detail": "The prohibited text did not appear during page observation."
+    }
+  ],
+  "timeline": [
+    {
+      "at": "2026-11-30T08:51:33.129Z",
+      "state": "preparing",
+      "source": "journey",
+      "action": null,
+      "text": "Narrowband Ned is preparing Uplink Lift Pixel6a on Pixel 6a on lte-upload-limited through relay-only media."
+    },
+    {
+      "at": "2026-11-30T08:51:34.139Z",
+      "state": "active",
+      "source": "journey",
+      "action": null,
+      "text": "Narrowband Ned: hold the link on lte-upload-limited, force media through relay only, and at turn 4 switch the link to lte-good. Test setup: Pixel 6a on lte-upload-limited through relay-only media."
+    },
+    {
+      "at": "2026-11-30T09:00:36.030Z",
+      "state": "preparing",
+      "source": "network",
+      "action": "network.1",
+      "text": "Narrowband Ned is preparing Uplink Lift Pixel6a on Pixel 6a on lte-upload-limited through relay-only media."
+    },
+    {
+      "at": "2026-11-30T09:00:36.171Z",
+      "state": "active",
+      "source": "network",
+      "action": "network.1",
+      "text": "at turn 4, Narrowband Ned will switch the link to lte-good."
+    },
+    {
+      "at": "2026-11-30T09:02:44.482Z",
+      "state": "verifying",
+      "source": "outcome",
+      "action": null,
+      "text": "Narrowband Ned finished the actions; the run is checking 4 evidence requirements."
+    },
+    {
+      "at": "2026-11-30T09:03:30.522Z",
+      "state": "passed",
+      "source": "outcome",
+      "action": null,
+      "text": "Uplink Lift Pixel6a recorded every required observation."
+    }
+  ],
+  "recovery": [],
+  "failures": [],
+  "links": [
+    {
+      "label": "Workflow run attempt 1",
+      "url": "https://github.com/paritytech/individuality-apps/actions/runs/46384416040/attempts/1",
+      "visibility": "organization"
+    },
+    {
+      "label": "Bot 1 job",
+      "url": "https://github.com/paritytech/individuality-apps/actions/runs/46384416040/job/141732939716",
+      "visibility": "organization"
+    }
+  ],
+  "recording": {
+    "state": "available",
+    "artifactUrl": "https://github.com/paritytech/jollity-tests/releases/download/crew-run-46384416040-a1/run-46384416040-a1-bot01-narrowband-ned.mp4",
+    "artifactUrls": [
+      "https://github.com/paritytech/jollity-tests/releases/download/crew-run-46384416040-a1/run-46384416040-a1-bot01-narrowband-ned.mp4"
+    ],
+    "visibility": "public",
+    "uploadedAt": "2026-11-30T09:22:26.000Z",
+    "expiresAt": "2026-12-14T09:22:26.000Z"
+  }
+}
