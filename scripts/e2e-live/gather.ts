@@ -213,6 +213,8 @@ export interface AdaptiveUploadProof {
   targetBot: number
   eligibleObservers: number[]
   decodedObservers: number[]
+  /** Why eligible observers with no decoded evidence at all (no target peer, or no growth in either window) did not count; they do not fail a proof that met its quorum. */
+  nonDecodedReasons?: string[]
   mediaPayloadBytes?: number
   mediaHeaderBytes?: number
   webRtcTransportBytes?: number
@@ -382,6 +384,7 @@ export function adaptiveUploadProof(results: readonly SlotResult[]): AdaptiveUpl
   // cannot silently lower an ordinary game's observer quorum.
   const requiredObserverCount = Math.max(2, Math.min(3, targetGroupAccounts.size - 1 - networkPersonaAccounts.size))
   const decodedObservers: number[] = []
+  const noEvidence: string[] = []
   for (const observer of eligible) {
     const account = target.account
     if (!account) {
@@ -399,8 +402,13 @@ export function adaptiveUploadProof(results: readonly SlotResult[]): AdaptiveUpl
       return verdict !== undefined && !/not.?person|reject/i.test(verdict)
     }) ?? false
     if (decoded) decodedObservers.push(observer.slot)
-    if (!peer) incomplete.push(`observer ${observer.slot} target peer is missing`)
-    else {
+    // No decoded evidence for the target at all (peer missing, or no growth in either window) is an evidence gap: it is listed, and only
+    // the quorum decides. An observer that decoded the target in one window but not the other is starvation, never forgiven.
+    if (!peer) noEvidence.push(`observer ${observer.slot} target peer is missing`)
+    else if (!shapedDecoded && !postLiftDecoded) {
+      noEvidence.push(`observer ${observer.slot} has no shaped-interval decoded-video growth`)
+      noEvidence.push(`observer ${observer.slot} has no post-lift decoded-video growth`)
+    } else {
       if (!shapedDecoded) incomplete.push(`observer ${observer.slot} has no shaped-interval decoded-video growth`)
       if (!postLiftDecoded) incomplete.push(`observer ${observer.slot} has no post-lift decoded-video growth`)
     }
@@ -409,8 +417,10 @@ export function adaptiveUploadProof(results: readonly SlotResult[]): AdaptiveUpl
   }
   if (eligible.length < requiredObserverCount)
     incomplete.push(`only ${eligible.length} eligible observer${eligible.length === 1 ? "" : "s"}; need ${requiredObserverCount}`)
-  if (decodedObservers.length < requiredObserverCount)
+  if (decodedObservers.length < requiredObserverCount) {
+    incomplete.push(...noEvidence)
     incomplete.push(`only ${decodedObservers.length} decoded observer${decodedObservers.length === 1 ? "" : "s"}; need ${requiredObserverCount}`)
+  }
   if (target.reportSeen !== true || target.settled !== true || !target.game || target.lastAttendedGame !== target.game.index)
     incomplete.push("target attendance/report/settlement proof missing")
 
@@ -539,6 +549,7 @@ export function adaptiveUploadProof(results: readonly SlotResult[]): AdaptiveUpl
     targetBot,
     eligibleObservers,
     decodedObservers,
+    ...(noEvidence.length ? { nonDecodedReasons: noEvidence } : {}),
     ...(mediaPayloadBytes === undefined ? {} : { mediaPayloadBytes }),
     ...(mediaHeaderBytes === undefined ? {} : { mediaHeaderBytes }),
     ...(webRtcTransportBytes === undefined ? {} : { webRtcTransportBytes }),
