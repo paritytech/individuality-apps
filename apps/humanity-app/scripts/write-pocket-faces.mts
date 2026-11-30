@@ -25,8 +25,8 @@ import {
   type PocketFaceState,
 } from "../../../packages/humanity-shared/src/pocket/humanity-face.ts";
 
-/** A stand-in name: the sheet is drawn before the host knows whose card it is. */
-const SAMPLE_NAME = "alice.01";
+/** The approval sheet opens before the person shares their identity. */
+const PREVIEW_TITLE = "Humanity";
 
 const FACES: Record<string, PocketFaceState> = {
   "not-enrolled": { kind: "not-enrolled" },
@@ -44,7 +44,7 @@ const outDir = fileURLToPath(new URL("../../humanity-worker/public/pocket/", imp
 mkdirSync(outDir, { recursive: true });
 
 for (const [name, state] of Object.entries(FACES)) {
-  const face = humanityFace({ name: SAMPLE_NAME, state });
+  const face = humanityFace({ name: PREVIEW_TITLE, state });
   const path = `${outDir}${name}.json`;
   writeFileSync(path, `${JSON.stringify(face, null, 2)}\n`);
   console.log(`wrote ${name}.json`);

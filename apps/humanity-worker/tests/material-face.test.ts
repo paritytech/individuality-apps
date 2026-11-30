@@ -55,6 +55,9 @@ it.each(cases)("draws the assigned finish and the resolved identity for %j", (st
   const tree = nodes(face);
   expect(tree.flatMap(n => n.tag === "Materials" ? n.value.props.layers.map(l => l.material) : [])).toEqual(ids);
   expect(tree.flatMap(n => n.tag === "String" ? [n.value.text] : [])).toEqual([name, faceStatusLabel(state)]);
+  const surface = tree.find(n => n.tag === "Materials");
+  if (surface?.tag !== "Materials") throw new Error("Missing material surface");
+  expect(surface.value.children.flatMap(nodes).filter(n => n.tag === "Image")).toHaveLength(3);
   for (const n of tree) {
     if (n.tag === "Text") expect(n.value.props.color).toBe("FgPrimary");
     if (n.tag !== "Materials") continue;

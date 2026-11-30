@@ -540,36 +540,56 @@ function edge({ ink, width: size }: NonNullable<Material["edge"]>): RendererNode
 }
 
 /** The candidate's score, in the same position on either finish. */
-export function candidateProgressLayer(state: Extract<PocketFaceState, { kind: "candidate" }>, fill?: number): RendererNode {
+function candidateProgressLayer(state: Extract<PocketFaceState, { kind: "candidate" }>, fill?: number): RendererNode {
   const standing = progressShare(state.score, state.threshold);
   return layer(stripe(standing, fill ?? standing), "BottomStart", [
     paddingEach({ top: 0, end: EDGE, bottom: 8, start: EDGE }),
   ]);
 }
 
-export function humanityFace({ name, state, fill }: PocketFace): RendererNode {
+type PaperSurface = { draw(plain: RendererNode): RendererNode; identity: RendererNode; foil?: RendererNode };
+
+export function humanityFace({ name, state, fill }: PocketFace, paper?: PaperSurface): RendererNode {
   const material = materialOf(state);
   const candidate = state.kind === "candidate" ? state : null;
 
+  const surface = [
+    ramp(material),
+    ...(material.tints ?? []).map(tint),
+    ...hairlines(),
+    layer(wordmark(material, candidate != null), "BottomStart"),
+  ];
+  const headerInset = paddingEach({ top: TOP, end: EDGE, bottom: 0, start: EDGE });
+  const qr = layer(qrGlyph(material), "TopEnd", [
+    paddingEach({ top: material.ribbon === undefined ? QR_INSET : QR_UNDER_RIBBON, end: QR_INSET, bottom: 0, start: 0 }),
+  ]);
+  const bounds = [fillWidth(), fillHeight(), background("BgSurfaceMain", rounded(CARD_RADIUS))];
+  if (paper) {
+    // A host can drop a slow shader without a failure event. Its children must still
+    // draw the card's ground, mark and QR. The person's text and score draw once above it.
+    const plain = box([...surface, layer(mark(material), "TopStart", [headerInset]), qr,
+      ...(material.edge ? [edge(material.edge)] : []),
+    ], {
+      modifiers: bounds, contentAlignment: "TopStart",
+    });
+    return box([
+      paper.draw(plain),
+      ...(paper.foil ? [paper.foil] : []),
+      paper.identity,
+      ...(candidate ? [candidateProgressLayer(candidate, fill)] : []),
+    ], { modifiers: bounds, contentAlignment: "TopStart" });
+  }
   return box(
     [
-      ramp(material),
-      ...(material.tints ?? []).map(tint),
-      ...hairlines(),
-      layer(wordmark(material, candidate != null), "BottomStart"),
-      layer(identity(name, state, material), "TopStart", [paddingEach({ top: TOP, end: EDGE, bottom: 0, start: EDGE })]),
-      layer(qrGlyph(material), "TopEnd", [
-        paddingEach({ top: material.ribbon === undefined ? QR_INSET : QR_UNDER_RIBBON, end: QR_INSET, bottom: 0, start: 0 }),
-      ]),
+      ...surface,
+      layer(identity(name, state, material), "TopStart", [headerInset]),
+      qr,
       ...(material.ribbon === undefined
         ? []
         : [layer(ribbon(material.ribbon), "TopEnd", [paddingEach({ top: RIBBON_TOP, end: 0, bottom: 0, start: 0 })])]),
       ...(candidate == null ? [] : [candidateProgressLayer(candidate, fill)]),
       ...(material.edge === undefined ? [] : [edge(material.edge)]),
     ],
-    {
-      modifiers: [fillWidth(), fillHeight(), background("BgSurfaceMain", rounded(CARD_RADIUS))],
-      contentAlignment: "TopStart",
-    },
+    { modifiers: bounds, contentAlignment: "TopStart" },
   );
 }

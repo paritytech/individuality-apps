@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 /** Native Pocket paper, relief, printed border and foil for the two authored finishes. */
-import { candidateProgressLayer, faceStatusLabel, type PocketFace } from "@humanity/shared/pocket/humanity-face.ts";
-import { archive, background, box, column, fillHeight, fillWidth, height, image, paddingEach, width, text,
+import { faceStatusLabel, humanityFace, type PocketFace } from "@humanity/shared/pocket/humanity-face.ts";
+import { box, column, fillWidth, height, paddingEach, text,
   type ColorToken, type RendererNode } from "@humanity/shared/renderer/index.ts";
 import candidateInk from "../assets/materials/candidate-ink.png?inline";
 import candidateWordmark from "../assets/materials/candidate-wordmark.png?inline";
@@ -48,7 +48,7 @@ function paperLayers(candidate: boolean): Layer[] {
     sampler("SamplerFloat", candidate ? candidateWordmark : devicehoodWordmark), sampler("SamplerVec2", emptyMask),
     ...[0.85, 0.65, 234, candidate ? 0.4 : 0.32, 0.14, 0, 0, scale, 0.32, 0].map(scalar), vec2(0, 0),
   ] };
-  // The raster contains border lettering and the generic profile icon, with a clear name field.
+  // The raster contains border lettering, the card QR glyph and the generic profile icon, with a clear name field.
   const ink: Layer = { material: MATERIAL_IDS.print, args: [
     sampler("SamplerVec4", candidate ? candidateInk : devicehoodInk), scalar(0), scalar(1),
     { tag: "Vec4", value: [0, 0, 1, 1].map(f32) }, empty,
@@ -74,7 +74,8 @@ const foilLayer = box([foil], { modifiers: [fillWidth(), paddingEach({ top: 197,
 // Decode the immutable samplers once per finish and only on a host that draws them.
 const finishes = new Map<boolean, Layer[]>();
 
-export function materialFace({ name, state }: PocketFace, darkInk: ColorToken): RendererNode | null {
+export function materialFace(face: PocketFace, darkInk: ColorToken): RendererNode | null {
+  const { state } = face;
   if (state.kind !== "devicehood" && state.kind !== "candidate") return null;
   const candidate = state.kind === "candidate";
   let layers = finishes.get(candidate);
@@ -82,17 +83,13 @@ export function materialFace({ name, state }: PocketFace, darkInk: ColorToken): 
     layers = paperLayers(candidate);
     finishes.set(candidate, layers);
   }
-  const ground = darkInk === "FgPrimary" ? "BgSurfaceMain" : "FgPrimary";
-  const identity = column([
-    text(name, { style: "TitleMediumRegular", color: darkInk }),
-    text(faceStatusLabel(state), { style: "BodyMediumRegular", color: darkInk }),
-  ], { modifiers: [paddingEach({ start: 83, top: 18, end: 50, bottom: 0 })] });
-  const qr = box([image(archive("pocket/qr-code.png"), { modifiers: [width(24), height(24)], fit: "Contain" })], {
-    contentAlignment: "TopEnd", modifiers: [fillWidth(), paddingEach({ start: 0, top: 22, end: 22, bottom: 0 })],
+  const finish = layers;
+  return humanityFace(face, {
+    draw: plain => materials(finish, plain),
+    identity: column([
+      text(face.name, { style: "TitleMediumRegular", color: darkInk }),
+      text(faceStatusLabel(state), { style: "BodyMediumRegular", color: darkInk }),
+    ], { modifiers: [paddingEach({ start: 83, top: 18, end: 50, bottom: 0 })] }),
+    foil: candidate ? foilLayer : undefined,
   });
-  return box([
-    materials(layers, box([], { modifiers: [fillWidth(), fillHeight(), background(ground)] })),
-    ...(state.kind === "candidate" ? [foilLayer, candidateProgressLayer(state)] : []),
-    identity, qr,
-  ], { contentAlignment: "TopStart", modifiers: [fillWidth(), fillHeight()] });
 }
