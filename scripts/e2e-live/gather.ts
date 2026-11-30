@@ -317,8 +317,10 @@ const MIN_TRANSPORT_COVERAGE_RATIO = 0.75
  * normal observation windows is too stale to prove the boundary. */
 const MAX_QDISC_SNAPSHOT_LATENCY_MS = 5 * SEND_ADAPTATION_OBSERVE_MS
 
+/** A persona that cannot be a clean observer of the shaped uplink: it changes the network mid-game, or it carries a peer
+ * fault (one-way-video sends no video, so it never decodes the target's shaped turns; run 46322180716: bot 10). */
 const hasInGameNetworkPlan = (profile: ReturnType<typeof profileForName>): boolean => Boolean(
-  profile?.network.switchAtTurn !== undefined || profile?.network.timeline?.length,
+  profile?.network.switchAtTurn !== undefined || profile?.network.timeline?.length || profile?.peerFault,
 )
 
 /** Fail-closed proof for the explicit uplink-lift run. Missing account-keyed
