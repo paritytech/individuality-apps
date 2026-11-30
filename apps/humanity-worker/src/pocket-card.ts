@@ -19,6 +19,7 @@
  * module the approval sheet's static faces are generated from.
  */
 import { humanityFace, type PocketFace, type PocketFaceState } from "@humanity/shared/pocket/humanity-face.ts";
+import { hasCardDesign, materialsFace } from "@humanity/shared/pocket/card-designs.ts";
 import { readPocketFaceOverride } from "@humanity/shared/pocket/pocket-face-override.ts";
 import { readPocketFaceHint, sameFace, writePocketFaceHint } from "@humanity/shared/pocket/pocket-face-hint.ts";
 import { progressShare } from "@humanity/shared/card/progress-stripe.ts";
@@ -28,6 +29,9 @@ import { DEBUG_PANEL } from "@humanity/shared/config/debug-panel.ts";
 import { POCKET_CARD_ID } from "@humanity/shared/pocket/pocket-card-link.ts";
 import { loggerFor } from "@humanity/shared/logging/logger.ts";
 import { runFlow } from "@humanity/shared/telemetry/flow.ts";
+import { withTimeout } from "@humanity/shared/utils/with-timeout.ts";
+
+import type { CardArtSource } from "./card-art.ts";
 
 const logger = loggerFor("worker", "pocket");
 
@@ -55,6 +59,13 @@ const REFRESH_INTERVAL_MS = 60_000;
 const STORAGE_POLL_INTERVAL_MS = 2_000;
 
 /**
+ * How long the card waits for the host to say whether it draws materials
+ * before drawing plain. A host answers at once from its own state; one that
+ * has not answered by now is treated as one that does not.
+ */
+const MATERIALS_ANSWER_MS = 2_000;
+
+/**
  * The stripe's fill, eased one frame at a time. The render vocabulary has no
  * animation, so a smooth fill is the worker sending successive trees; the host
  * decodes, redraws and keeps every one, so it is a short burst (0.9s at about
@@ -77,6 +88,15 @@ export interface PocketCardDeps {
    *  refresh. `floor` marks a face drawn because the read failed, which must
    *  not replace a face from a read that worked. */
   resolveFace(): Promise<{ face: PocketFace; floor: boolean }>;
+  /** Drawing the card with materials, where the host can (`card-designs.ts`). */
+  materials?: CardMaterials;
+}
+
+export interface CardMaterials {
+  /** Whether the host draws materials. Asked once, when the renderer starts. */
+  supported(): Promise<boolean>;
+  /** The face's art as mask images, or null to draw it plain. */
+  art: CardArtSource;
 }
 
 export interface PocketCardRenderer {
@@ -96,6 +116,16 @@ export function createPocketCardRenderer(deps: PocketCardDeps): PocketCardRender
         logger.info("no pocket surface on this host; the card stays static");
         return;
       }
+
+      // A host that cannot read a Materials node refuses the whole tree, so
+      // materials are drawn only where the host says it draws them. No answer
+      // in time is a no: the card registers below this, and must not wait on it.
+      const materials =
+        deps.materials != null &&
+        (await withTimeout(deps.materials.supported(), MATERIALS_ANSWER_MS, "materials question").catch(() => false))
+          ? deps.materials
+          : null;
+      logger.info("pocket card materials {state}", { state: materials == null ? "off" : "on" });
 
       // The handler may return a promise, and the manager holds the race: a
       // cleanup that resolves after the card has already left runs at once.
@@ -165,12 +195,25 @@ export function createPocketCardRenderer(deps: PocketCardDeps): PocketCardRender
           void writeLastFill(share);
         };
 
+        // Bumped on every paint, so art that lands after a newer paint is dropped.
+        let painted = 0;
+
         const paint = () => {
           // A read that lands after the card left draws nothing.
           if (released) return;
           const current = override == null ? face : { ...face, state: override };
           clearTimeout(tween);
           const state = current.state;
+          const token = ++painted;
+          if (materials != null && hasCardDesign(state)) {
+            // Drawn at its standing at once: easing the stripe would draw the art
+            // a frame at a time.
+            settle(state.kind === "candidate" ? progressShare(state.score, state.threshold) : 0);
+            void materials.art(current).then((art) => {
+              if (!released && token === painted) send(materialsFace(current, art));
+            });
+            return;
+          }
           if (state.kind !== "candidate") {
             // No stripe on this face, and that is what the host will show next time.
             settle(0);

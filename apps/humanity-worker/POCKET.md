@@ -134,6 +134,27 @@ fake here, and has been raised with the host:
   (`@humanity/shared/pocket/pocket-face-state.ts`), the function the app uses too, so the name and
   the state agree with the app's card. See "Keeping the face current" below.
 
+## Materials
+
+Where the host draws [materials](https://github.com/paritytech/trinity-user-agents/blob/main/docs/rfcs/materials.md)
+(the Android app with them switched on), the card is a physical object rather than flat greys: frosted
+white plastic for Devicehood, smoky plastic for a candidate, emerald glass with an inner glow for a member,
+each lit by the phone's tilt. Caution and suspended stay plain, and so does every host that does not
+draw materials, iOS included.
+
+- The worker asks `system.featureSupported(Materials)` once when it starts (`src/host-deps.ts`); no answer
+  in two seconds is a no. A host that cannot read a `Materials` node refuses the whole tree, so the node is
+  never sent to one.
+- `@humanity/shared/pocket/card-designs.ts` picks the standing's design and builds one `Materials` node over
+  the plain `humanityFace`, which is what a host draws if a layer fails.
+- `src/card-art.ts` draws what the card shows (name, status, mark, wordmark, QR glyph, a candidate's stripe)
+  with a canvas, in Geist and the brand mark, as inline PNG masks under the host's 64 KiB limit.
+- The materials are `packages/humanity-shared/src/pocket/materials/*.glsl`, named by their BLAKE2b-256,
+  which the tests check. The host fetches them from the network's Bulletin by that ID, so **each network
+  needs them published, and renewed before Bulletin's retention (about 14 days) runs out**; a missing one
+  falls back to the plain card. An edited file is a new material with a new ID.
+- A candidate's stripe is drawn at its standing, not eased: easing would redraw the art every frame.
+
 ## Keeping the face current
 
 Two sources feed the face while the host has its render open, and the later read wins:
