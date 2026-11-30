@@ -20,6 +20,7 @@ import {
   NOT_STALLED,
   classifyLadder,
   iceRecoveryEpisode,
+  lastIcePathAt,
   dedupeKey,
   deriveGroupId,
   shouldEmit,
@@ -291,6 +292,7 @@ export function useMesh({ roomKey, selfId, peers, standby, createTransport, self
   // backgrounded or offline for a minute must not age its own hold
   const recoveryAwakeRef = useRef<AwakeClock | undefined>(undefined)
   const recoveryEpisodeRef = useRef<number | null>(null)
+  const lastIcePathAtRef = useRef<number | undefined>(undefined)
   // the join journey reads who is present and how many relays the room has
   const presentRef = useRef<Set<string>>(new Set())
   const turnServersRef = useRef(0)
@@ -965,6 +967,7 @@ export function useMesh({ roomKey, selfId, peers, standby, createTransport, self
       const health = meshRef.current?.health()
       const activePeers = new Set(peersRef.current)
       const healthRows = [...(health?.entries() ?? [])].filter(([id]) => activePeers.has(id)).map(([, row]) => row)
+      lastIcePathAtRef.current = lastIcePathAt(lastIcePathAtRef.current, healthRows, mono)
       const next = classifyLadder({
         online: typeof navigator === "undefined" || navigator.onLine,
         ice: lastIceOutcome(),
@@ -974,6 +977,7 @@ export function useMesh({ roomKey, selfId, peers, standby, createTransport, self
         health: healthRows,
         struggling: struggleRef.current?.on,
         connectionNowMs: mono,
+        lastIcePathAtMs: lastIcePathAtRef.current,
         nowMs: now,
       })
 
@@ -1145,6 +1149,7 @@ export function useMesh({ roomKey, selfId, peers, standby, createTransport, self
       iceRecoveryLogRef.current = null
       recoveryAwakeRef.current = undefined
       recoveryEpisodeRef.current = null
+      lastIcePathAtRef.current = undefined
       setVerdict(null)
       setNoUsablePath(false)
       // The SNAPSHOT deliberately survives teardown. /connection-help is a

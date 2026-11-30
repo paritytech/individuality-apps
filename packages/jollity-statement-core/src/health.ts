@@ -207,6 +207,10 @@ export interface LadderInput {
   struggling?: boolean
   /** `performance.now()`-clock reading for `recoveryStartedAt`. */
   connectionNowMs: number
+  /** The last tick on which a link had an ICE path, on the clock of `connectionNowMs`.
+   *
+   *  Absent when no link has had one in this room. */
+  lastIcePathAtMs?: number
   nowMs: number
 }
 
@@ -217,9 +221,8 @@ export interface IceRecoveryEpisode {
   held: boolean
 }
 
-/** The only link-set shape that can defer rung 6: every published peer is
- *  unreachable, previously connected, and actively under the mesh
- *  supervisor. A mixed or never-connected set remains today's real failure. */
+/** The link-set shape that holds rung 6 for a self-heal: every published peer is
+ *  unreachable, previously connected, and actively under the mesh supervisor. */
 export function iceRecoveryEpisode(
   health: readonly PeerHealthSnapshot[],
   connectionNowMs: number,
@@ -242,13 +245,31 @@ export function iceRecoveryEpisode(
   }
 }
 
+/** An ICE transport counts before its peer connection settles, since DTLS can trail it
+ *  by seconds on a slow relay. */
+function hasIcePath(health: readonly PeerHealthSnapshot[]): boolean {
+  return health.some(
+    (h) =>
+      h.conn === "connected" ||
+      (h.conn !== "failed" && h.conn !== "closed" && (h.ice === "connected" || h.ice === "completed")),
+  )
+}
+
+export function lastIcePathAt(
+  previous: number | undefined,
+  health: readonly PeerHealthSnapshot[],
+  connectionNowMs: number,
+): number | undefined {
+  return hasIcePath(health) ? connectionNowMs : previous
+}
+
 const ok = (layer: Layer, detail: string, expected?: string): LayerResult =>
   expected ? { layer, status: "ok", detail, expected } : { layer, status: "ok", detail }
 const fail = (layer: Layer, detail: string): LayerResult => ({ layer, status: "fail", detail })
 const unknown = (layer: Layer, detail: string): LayerResult => ({ layer, status: "unknown", detail })
 
 export function classifyLadder(input: LadderInput): LadderVerdict {
-  const { online, ice, stats, signalElapsedMs, peers, health, selfLive, struggling, connectionNowMs, nowMs } = input
+  const { online, ice, stats, signalElapsedMs, peers, health, selfLive, struggling, connectionNowMs, lastIcePathAtMs, nowMs } = input
   const rungs: LayerResult[] = []
 
   // ── RUNG 1 — internet ───────────────────────────────────────────────────
@@ -309,16 +330,11 @@ export function classifyLadder(input: LadderInput): LadderVerdict {
   // TWO peers that DID publish still cannot be reached. One unreachable peer
   // is ambiguous — it could be them — and belongs on that peer's own row.
   const anyConnected = health.some((h) => h.conn === "connected")
-  const anyIceConnected = health.some(
-    (h) =>
-      h.conn !== "failed" &&
-      h.conn !== "closed" &&
-      (h.ice === "connected" || h.ice === "completed"),
-  )
   const recovery = iceRecoveryEpisode(health, connectionNowMs)
+  const pathLostMs = lastIcePathAtMs === undefined ? undefined : connectionNowMs - lastIcePathAtMs
   const pairs = peers.filter((p) => p.pair).map((p) => `${p.id.slice(0, 6)}=${p.pair}`)
   const gathering = peers.filter((p) => p.gather !== "complete").map((p) => `${p.id.slice(0, 6)}:${p.gather}`)
-  if (anyConnected || anyIceConnected)
+  if (hasIcePath(health))
     rungs.push(
       ok(
         "ice",
@@ -338,6 +354,8 @@ export function classifyLadder(input: LadderInput): LadderVerdict {
         `self-heal in progress (${recovery.peersRecovering} peers, ${Math.round(recovery.ageMs)}ms episode age)`,
       ),
     )
+  else if (pathLostMs !== undefined && pathLostMs < NET_GRACE_MS)
+    rungs.push(unknown("ice", `path lost ${Math.round(pathLostMs)}ms ago; links reconnecting`))
   else
     rungs.push(
       fail(

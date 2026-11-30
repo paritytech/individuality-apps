@@ -4,11 +4,13 @@
 // @vitest-environment jsdom
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react"
 import { afterEach, describe, expect, it, vi } from "vitest"
+import { NET_GRACE_MS } from "@jollity/statement-core"
 import { encodeGesture } from "./gesture"
 
 const meshes = vi.hoisted(() => [] as Array<{ onData: (peerId: string, bytes: Uint8Array) => void }>)
 // the fault seams' module and the page's test tag: a spy on whether the module is ever fetched
 const e2e = vi.hoisted(() => ({ imported: 0, testTag: "" }))
+const meshHealth = vi.hoisted(() => ({ rows: undefined as Map<string, unknown> | undefined }))
 
 vi.mock("./mesh", () => {
   function ownMemberOrNoop(target: object, key: string | symbol) {
@@ -23,6 +25,10 @@ vi.mock("./mesh", () => {
       // the roster effect reads both on a roster change
       setPeers = () => []
       links = () => new Map()
+      health = () => meshHealth.rows
+      report = async () => []
+      probeStaleFrames = async () => false
+      seats = () => new Map()
       constructor(...args: unknown[]) {
         meshes.push({ onData: args[6] as (peerId: string, bytes: Uint8Array) => void })
         return new Proxy(this, { get: (target, key) => ownMemberOrNoop(target, key) })
@@ -70,6 +76,7 @@ afterEach(() => {
   e2e.imported = 0
   e2e.testTag = ""
   vi.unstubAllEnvs()
+  meshHealth.rows = undefined
 })
 
 describe("useMesh gestures", () => {
@@ -175,5 +182,46 @@ describe("useMesh, the fault seams' module (a flagged previewnet build)", () => 
     // Then
     await waitFor(() => expect(meshes).toHaveLength(1))
     expect(e2e.imported).toBe(0)
+  })
+})
+
+describe("useMesh, the ICE rung after the last path is lost", () => {
+  const withPath = { conn: "connecting", ice: "connected", gaveEndpoint: true }
+  const pathless = { conn: "connecting", ice: "checking", gaveEndpoint: true }
+  const showRows = (row: object) => {
+    meshHealth.rows = new Map([["bob", row], ["cat", row]])
+  }
+  const iceRung = (hook: { result: { current: ReturnType<typeof useMesh> } }) =>
+    hook.result.current.verdict?.rungs.find((rung) => rung.layer === "ice")
+
+  afterEach(() => {
+    cleanup()
+    vi.useRealTimers()
+  })
+
+  it("holds the rung for a network grace after the last tick with a path, then blames ICE", async () => {
+    // Given
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "performance", "Date"] })
+    showRows(withPath)
+    const hook = renderHook(() =>
+      useMesh({ roomKey: "g7", selfId: "me", peers: ["bob", "cat"], createTransport, round: 0, gameIndex: 7, gameTurn: 1 }),
+    )
+    await vi.waitFor(() => expect(meshes).toHaveLength(1))
+    await act(() => vi.advanceTimersByTimeAsync(NET_GRACE_MS + 1_000))
+    expect(iceRung(hook)?.status).toBe("ok")
+
+    // When
+    showRows(pathless)
+    await act(() => vi.advanceTimersByTimeAsync(1_000))
+
+    // Then
+    expect(iceRung(hook)?.status).toBe("unknown")
+    expect(iceRung(hook)?.detail).toMatch(/^path lost /)
+
+    // When
+    await act(() => vi.advanceTimersByTimeAsync(NET_GRACE_MS))
+
+    // Then
+    expect(iceRung(hook)?.status).toBe("fail")
   })
 })

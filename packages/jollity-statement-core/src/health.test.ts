@@ -12,9 +12,11 @@ import {
   classifySignalHealth,
   dedupeKey,
   deriveGroupId,
+  lastIcePathAt,
   shouldEmit,
   stallTransition,
   type LadderInput,
+  type LadderVerdict,
   type Layer,
   type LayerResult,
   type PeerHealthSnapshot,
@@ -253,20 +255,21 @@ describe("classifyLadder", () => {
       expect(v.blame?.layer).toBe("ice")
     })
 
-    it("#1203 does not blame ICE while its transports are connected and the peer connections settle", () => {
-      const settling = {
-        peers: Array.from({ length: 2 }, (_, i) =>
-          peer({ id: `peer${i}`, conn: "connecting" as const, ice: "connected", pair: undefined }),
-        ),
-        health: Array.from({ length: 2 }, () =>
-          snap("connecting", true, { ice: "connected" }),
-        ),
-      }
-      const v = classifyLadder(ladder(settling))
-      expect(rung(v.rungs, "ice")).toMatchObject({ status: "ok" })
-      expect(rung(v.rungs, "ice").detail).toContain("settling")
-      expect(v.blame).toBeNull()
-    })
+    it.each(["connected", "completed"] as const)(
+      "#1203 does not blame ICE while its transports are %s and the peer connections settle",
+      (iceState) => {
+        const settling = {
+          peers: Array.from({ length: 2 }, (_, i) =>
+            peer({ id: `peer${i}`, conn: "connecting" as const, ice: iceState, pair: undefined }),
+          ),
+          health: Array.from({ length: 2 }, () => snap("connecting", true, { ice: iceState })),
+        }
+        const v = classifyLadder(ladder(settling))
+        expect(rung(v.rungs, "ice")).toMatchObject({ status: "ok" })
+        expect(rung(v.rungs, "ice").detail).toContain("settling")
+        expect(v.blame).toBeNull()
+      },
+    )
 
     it.each(["failed", "closed"] as const)(
       "#1203 does not let connected ICE hide %s peer connections",
@@ -310,6 +313,219 @@ describe("classifyLadder", () => {
       const v = classifyLadder(ladder(recovering))
       expect(rung(v.rungs, "ice")).toMatchObject({ status: "fail" })
       expect(v.blame?.layer).toBe("ice")
+    })
+
+    describe("links rebuilt on a slow relay", () => {
+      const iceStates = ["checking", "new", "checking", "checking", "new", "checking"] as const
+      const rebuilding = (over: Partial<LadderInput> = {}): LadderInput =>
+        ladder({
+          signalElapsedMs: 60_000,
+          connectionNowMs: 100_128,
+          peers: iceStates.map((ice, i) =>
+            peer({ id: `peer${i}`, conn: "connecting", ice, gather: "complete", pair: undefined, frames: 0 }),
+          ),
+          health: iceStates.map((ice) => snap("connecting", true, { ice })),
+          ...over,
+        })
+      const noPathDetail = "6 peers published but none connected; no candidate pair nominated"
+      const allRecovering = (recoveryStartedAt: number, lastIcePathAtMs: number): LadderInput =>
+        ladder({
+          ...unreachable(2),
+          health: Array.from({ length: 2 }, () => snap("failed", true, { recovering: true, recoveryStartedAt })),
+          lastIcePathAtMs,
+        })
+
+      it("does not blame ICE 128 ms after the last link lost its path", () => {
+        // Given
+        const input = rebuilding({ lastIcePathAtMs: 100_000 })
+
+        // When
+        const v = classifyLadder(input)
+
+        // Then
+        expect(rung(v.rungs, "ice").status).toBe("unknown")
+        expect(v.blame?.layer).not.toBe("ice")
+        expect(rung(v.rungs, "ice").detail).toBe("path lost 128ms ago; links reconnecting")
+      })
+
+      it("blames ICE once the last path is a full network grace old", () => {
+        // Given
+        const input = rebuilding({ lastIcePathAtMs: 100_128 - NET_GRACE_MS })
+
+        // When
+        const v = classifyLadder(input)
+
+        // Then
+        expect(rung(v.rungs, "ice")).toMatchObject({ status: "fail" })
+        expect(rung(v.rungs, "ice").detail).toContain(noPathDetail)
+        expect(v.blame?.layer).toBe("ice")
+      })
+
+      it("blames ICE when no link has ever had a path", () => {
+        // Given
+        const input = rebuilding()
+
+        // When
+        const v = classifyLadder(input)
+
+        // Then
+        expect(rung(v.rungs, "ice")).toMatchObject({ status: "fail" })
+        expect(rung(v.rungs, "ice").detail).toContain(noPathDetail)
+        expect(v.blame?.layer).toBe("ice")
+      })
+
+      it("keeps the self-heal hold while every link that lost its path is recovering", () => {
+        // Given
+        const input = allRecovering(NOW - 9_000, NOW - 9_000)
+
+        // When
+        const v = classifyLadder(input)
+
+        // Then
+        expect(rung(v.rungs, "ice").status).toBe("unknown")
+        expect(rung(v.rungs, "ice").detail).toContain("self-heal in progress")
+      })
+
+      describe("a set whose self-heal hold has expired", () => {
+        const expiredHoldStartedAt = NOW - RECOVERY_GRACE_MS - 1
+
+        it("defers the verdict while the last path is recent", () => {
+          // Given
+          const input = allRecovering(expiredHoldStartedAt, NOW - 5_000)
+
+          // When
+          const v = classifyLadder(input)
+
+          // Then
+          expect(rung(v.rungs, "ice").status).toBe("unknown")
+          expect(rung(v.rungs, "ice").detail).toContain("path lost")
+        })
+
+        it("is blamed once the last path is a full network grace old", () => {
+          // Given
+          const input = allRecovering(expiredHoldStartedAt, NOW - NET_GRACE_MS)
+
+          // When
+          const v = classifyLadder(input)
+
+          // Then
+          expect(rung(v.rungs, "ice").status).toBe("fail")
+          expect(v.blame?.layer).toBe("ice")
+        })
+      })
+
+      describe("a mixed set of one recovering link and two that never connected", () => {
+        const mixed = (lastIcePathAtMs: number): LadderInput =>
+          ladder({
+            peers: [
+              peer({ id: "peer0", conn: "failed", pair: undefined }),
+              peer({ id: "peer1", conn: "connecting", ice: "checking", pair: undefined }),
+              peer({ id: "peer2", conn: "connecting", ice: "checking", pair: undefined }),
+            ],
+            health: [
+              snap("failed", true, { recovering: true, recoveryStartedAt: NOW - 5_000 }),
+              snap("connecting", true),
+              snap("connecting", true),
+            ],
+            lastIcePathAtMs,
+          })
+
+        it("is deferred while the last path is recent", () => {
+          // Given
+          const input = mixed(NOW - 5_000)
+
+          // When
+          const v = classifyLadder(input)
+
+          // Then
+          expect(rung(v.rungs, "ice").status).toBe("unknown")
+          expect(rung(v.rungs, "ice").detail).toContain("path lost")
+        })
+
+        it("is blamed once the last path is a full network grace old", () => {
+          // Given
+          const input = mixed(NOW - NET_GRACE_MS)
+
+          // When
+          const v = classifyLadder(input)
+
+          // Then
+          expect(rung(v.rungs, "ice").status).toBe("fail")
+          expect(v.blame?.layer).toBe("ice")
+        })
+      })
+
+      describe("the stamp of the last ICE path", () => {
+        const withPath = iceStates.map((ice, i) => snap("connecting", true, { ice: i === 0 ? "connected" : ice }))
+        const pathless = iceStates.map((ice) => snap("connecting", true, { ice }))
+
+        it("is the tick time when a link has an ICE path", () => {
+          expect(lastIcePathAt(90_000, withPath, 100_000)).toBe(100_000)
+        })
+
+        it("keeps the previous stamp when no link has one", () => {
+          expect(lastIcePathAt(90_000, pathless, 100_000)).toBe(90_000)
+        })
+
+        it("stays absent when no link has ever had one", () => {
+          expect(lastIcePathAt(undefined, pathless, 100_000)).toBeUndefined()
+        })
+
+        const ticksWithPath = 6
+        const replay = (gaps: readonly number[]): LadderVerdict[] => {
+          const ticks = [
+            ...Array.from({ length: ticksWithPath }, () => withPath),
+            ...gaps.flatMap((pathlessTicks) => [...Array.from({ length: pathlessTicks }, () => pathless), withPath]),
+          ]
+          let stamp: number | undefined
+          return ticks.map((health, i) => {
+            const connectionNowMs = 100_000 + i * 1_000
+            stamp = lastIcePathAt(stamp, health, connectionNowMs)
+            return classifyLadder(
+              rebuilding({ health, connectionNowMs, signalElapsedMs: 60_000 + i * 1_000, lastIcePathAtMs: stamp }),
+            )
+          })
+        }
+
+        it("blames ICE on no tick of a 15 s gap between paths", () => {
+          // Given
+          const pathlessTicks = 15
+
+          // When
+          const verdicts = replay([pathlessTicks])
+
+          // Then
+          expect(verdicts.filter((v) => v.blame?.layer === "ice")).toEqual([])
+          expect(rung(verdicts.at(-1)!.rungs, "ice").status).toBe("ok")
+        })
+
+        it("blames ICE on no tick of two 15 s gaps in a row", () => {
+          // Given
+          const gaps = [15, 15]
+
+          // When
+          const verdicts = replay(gaps)
+
+          // Then
+          expect(verdicts.filter((v) => v.blame?.layer === "ice")).toEqual([])
+          expect(rung(verdicts.at(-1)!.rungs, "ice").status).toBe("ok")
+        })
+
+        it("blames ICE on the first pathless tick a full network grace after the last path", () => {
+          // Given
+          const pathlessTicks = NET_GRACE_MS / 1_000
+
+          // When
+          const verdicts = replay([pathlessTicks])
+          const lastHeld = verdicts[ticksWithPath + pathlessTicks - 2]!
+          const firstBlamed = verdicts[ticksWithPath + pathlessTicks - 1]!
+
+          // Then
+          expect(rung(lastHeld.rungs, "ice").status).toBe("unknown")
+          expect(rung(firstBlamed.rungs, "ice").status).toBe("fail")
+          expect(firstBlamed.blame?.layer).toBe("ice")
+        })
+      })
     })
 
     it("does not hide never-connected or otherwise unrecovering published peers", () => {
