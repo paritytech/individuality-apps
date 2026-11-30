@@ -114,7 +114,7 @@ if [[ "$mode" == game ]]; then
     if (( left < 480 )); then say "only $(( left / 60 )) minutes to the game after the setup: too late to sign up"; status=1
     else
       if (( wait > 0 )); then say "waiting $(( wait / 60 )) minutes, to 25 minutes before the game"; sleep "$wait"; fi
-      run_lab game lab/previewnet-poc/phone-game.feature || status=$?
+      run_lab game lab/previewnet-poc/phone-flow.feature || status=$?
     fi
   fi
 fi

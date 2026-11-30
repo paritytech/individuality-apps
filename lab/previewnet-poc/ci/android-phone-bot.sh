@@ -41,7 +41,7 @@ case "$mode" in
     [[ "$play_time" =~ ^[0-9]{9,11}$ ]] || { echo "A game run needs the game's play time in Unix seconds, got '$play_time'" >&2; exit 2; }
     # The lab takes this game and no other, as every other leg of the run does (next-game.ts).
     export PREVIEWNET_POC_GAME_TIME="$play_time"
-    features=(lab/previewnet-poc/phone-game.feature) ;;
+    features=(lab/previewnet-poc/phone-flow.feature) ;;
   *) echo "Unknown mode '$mode'" >&2; exit 2 ;;
 esac
 
@@ -83,20 +83,32 @@ run_lab() {
 
 # After a failed game: is the app still running, what is in front, how loaded is the device, and the device log's lines
 # about a crash, a kill, a hang or the renderer. The page's own console lines are left out (they are in the lab's
-# console file), and so is any line with a network address. Each question to the device has twenty seconds: this runs
+# console file), and so are any line with a network address and the app's lines about a chat message (game 385's
+# state carried one: "rendererId" has the word the filter looks for). Each question to the device has twenty seconds: this runs
 # when the device may be the thing that hangs. An empty "app process" alone does not tell a crash from a closed app:
 # read it with the "has died" lines.
 ask_device() { if command -v timeout > /dev/null; then timeout 20 adb -s "$serial" "$@"; else adb -s "$serial" "$@"; fi; }
 device_state() {
   {
     echo "at $(date -u +%H:%M:%S)Z"
+    # The emulator itself can be what is gone (Paseo game 385, 30 November 2026: every question below came back
+    # empty, and the job's own end could not reach the emulator's console): is it still a device to adb, is its
+    # process alive on the runner, did the runner's kernel kill it or see it crash, and when did the device last log.
+    echo "adb devices: $(adb devices 2>/dev/null | sed 1d | tr '\t' ' ' | tr '\n' ';' || true)"
+    echo "emulator processes on the runner: $(pgrep -f 'qemu-system|emulator.*-avd' 2>/dev/null | tr '\n' ' ' || true)"
+    echo "runner memory: $(free -m 2>/dev/null | sed -n 2p | tr -s ' ' || true)"
+    echo "runner kernel, about the emulator or memory:"
+    { sudo -n dmesg -T 2>/dev/null || dmesg -T 2>/dev/null || true; } | grep -iE 'qemu|emulator|oom|out of memory|killed process|segfault|general protection|trap' | tail -20 | cut -c1-300 || true
+    echo "the device log's last line: $(tail -1 "$device_log" 2>/dev/null | cut -c1-18 || true)"
+    echo "the device log's last 40 lines that are not the app's own (no page console, no network address):"
+    grep -v 'INFO:CONSOLE' "$device_log" 2>/dev/null | grep -vE '([0-9]{1,3}\.){3}[0-9]{1,3}' | grep -vE 'rendererId=|content=|MessageSaved' | { if [ -n "${app_pid:-}" ]; then grep -vE "^[0-9-]+ +[0-9:.]+ +${app_pid} " ; else cat; fi; } | tail -40 | cut -c1-240 || true
     echo "app process: $(ask_device shell pidof "$package" 2>/dev/null | tr -d '\r' || true)"
     echo "in front: $(ask_device shell dumpsys activity activities 2>/dev/null | grep -m1 -E 'topResumedActivity|mResumedActivity' | tr -d '\r' | cut -c1-200 || true)"
     echo "device load: $(ask_device shell cat /proc/loadavg 2>/dev/null | tr -d '\r' || true); runner load: $(cut -d' ' -f1-3 /proc/loadavg 2>/dev/null || true)"
     echo "memory: $(ask_device shell cat /proc/meminfo 2>/dev/null | grep -E '^(MemTotal|MemAvailable)' | tr -d '\r' | tr -s ' ' | tr '\n' ' ' || true)"
     echo "device log, $(wc -l < "$device_log" | tr -d ' ') lines kept on the runner; its lines about a crash, a kill, a hang or the renderer:"
     grep -E 'FATAL EXCEPTION|AndroidRuntime|ANR in|Not responding|has died|lowmemorykiller|Killing [0-9]+:|Fatal signal|DEBUG   :|OutOfMemory|Renderer|renderer|render process|GPU process|[Ww]eb[Vv]iew.*(crash|gone|kill|died)|Input dispatching timed out|Skipped [0-9]{3,} frames' "$device_log" \
-      | grep -v 'INFO:CONSOLE' | grep -vE '([0-9]{1,3}\.){3}[0-9]{1,3}' | cut -c1-300 | tail -300 || true
+      | grep -v 'INFO:CONSOLE' | grep -vE '([0-9]{1,3}\.){3}[0-9]{1,3}' | grep -vE 'rendererId=|content=|MessageSaved' | cut -c1-300 | tail -300 || true
   } > "$out/device-state.txt" 2>&1
   say "device state after the failed game: $(sed -n 2,3p "$out/device-state.txt" | tr '\n' ';' | cut -c1-260)"
 }
@@ -115,6 +127,7 @@ if [[ "$mode" == game ]]; then
       # was killed or hung; device_state below takes the lines that say so, and nothing else, into the artifact.
       device_log="${RUNNER_TEMP:-$(mktemp -d)}/device.log"
       adb -s "$serial" logcat -c 2>/dev/null || true
+      app_pid="$(adb -s "$serial" shell pidof "$package" 2>/dev/null | tr -d '\r' || true)"
       adb -s "$serial" logcat -v threadtime > "$device_log" 2>/dev/null & logcat_pid=$!
       run_lab game "${features[@]}" || status=$?
       (( status == 0 )) || device_state
