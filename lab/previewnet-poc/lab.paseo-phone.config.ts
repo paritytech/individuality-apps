@@ -26,7 +26,7 @@ const dim2 = defineSteps({ id: 'dim2', product: { label: 'Jollity' }, requires: 
 
 export default defineLab({
   name: 'Paseo Next V2: a person on a phone joins a live game',
-  // Every person here is on a phone, which opens Jollity by its name: the lab starts no dev server (product-lab 0.6.0).
+  // Every person here is on a phone, which opens Jollity by its name: the lab starts no dev server (product-lab 0.7.0).
   // The Android host cannot tell the lab her account, so the lab reads it from Jollity's home when it opens the app.
   // A phone that has never opened Jollity shows its one-time permissions screen first: the lab presses "Allow access"
   // there, and skips that on a phone that has passed the screen.
