@@ -6,15 +6,15 @@
  * `@humanity/shared/pocket/card-designs.ts`.
  *
  * Materials read images, not renderer nodes, so the worker draws what the
- * card shows (the name and status in Geist, the Polkadot mark, the wordmark,
- * the QR glyph, a candidate's stripe) with a canvas, one mask per colour
- * channel, and hands the PNGs to the stack inline. Drawing it here, rather
- * than as faces' Text and Image nodes, is also what lets the card use the
- * brand's own type and mark at their real proportions.
+ * card shows (the name and status in the system's sans-serif, the Polkadot
+ * mark, the wordmark, the QR glyph, a candidate's stripe) with a canvas, one
+ * mask per colour channel, and hands the PNGs to the stack inline. Drawing it
+ * here, rather than as faces' Text and Image nodes, is also what keeps the
+ * mark and wordmark at their real proportions.
  *
  * A host's inline image is at most 64 KiB, so a mask that comes out larger is
- * drawn again at a lower scale. Anything that fails (no canvas, no font)
- * answers null, and the card is drawn plain.
+ * drawn again at a lower scale. Anything that fails (no canvas) answers
+ * null, and the card is drawn plain.
  */
 import {
   ART_WIDTH,
@@ -28,7 +28,6 @@ import { faceStatusLabel, type PocketFace } from "@humanity/shared/pocket/humani
 import { progressShare, segmentFills } from "@humanity/shared/card/progress-stripe.ts";
 import { loggerFor } from "@humanity/shared/logging/logger.ts";
 
-import geistMedium from "../assets/fonts/Geist-Medium.woff2?inline";
 import markSvg from "../assets/pocket/polkadot-mark.svg?raw";
 import qrSvg from "../assets/pocket/qr-code.svg?raw";
 import wordmarkSvg from "../assets/pocket/wordmark-dark.svg?raw";
@@ -44,23 +43,13 @@ const STRIPE_WIDTH = 298;
 const STRIPE_GAP = 4;
 /** An unlit segment, as a share of the ink. */
 const UNLIT = 0.22;
+/** What the WebView has: Roboto on Android, SF on iOS. The card ships no font of its own. */
+const FONT = "sans-serif";
 
 type Ctx = OffscreenCanvasRenderingContext2D;
 type Draw = (ctx: Ctx) => void;
 
 const paths = (svg: string): Path2D[] => [...svg.matchAll(/\sd="([^"]+)"/g)].map((match) => new Path2D(match[1]));
-
-let fontLoad: Promise<void> | null = null;
-
-function loadFont(): Promise<void> {
-  fontLoad ??= (async () => {
-    const face = new FontFace("Geist", `url(${geistMedium})`, { weight: "500" });
-    await face.load();
-    // lib.dom types FontFaceSet without its set-like methods, which every browser has.
-    (document.fonts as FontFaceSet & { add(font: FontFace): void }).add(face);
-  })();
-  return fontLoad;
-}
 
 function blank(widthDp: number, heightDp: number, scale: number): [OffscreenCanvas, Ctx] {
   const canvas = new OffscreenCanvas(Math.round(widthDp * scale), Math.round(heightDp * scale));
@@ -135,9 +124,9 @@ function fit(ctx: Ctx, text: string, room: number): string {
 const words =
   (face: PocketFace): Draw =>
   (ctx) => {
-    ctx.font = "500 21px Geist";
+    ctx.font = `500 21px ${FONT}`;
     ctx.fillText(fit(ctx, face.name, NAME_ROOM), 68, 38);
-    ctx.font = "500 10px Geist";
+    ctx.font = `500 10px ${FONT}`;
     ctx.letterSpacing = "1.6px";
     ctx.fillStyle = "rgba(255,255,255,0.7)";
     ctx.fillText(faceStatusLabel(face.state).toUpperCase(), 69, 56);
@@ -205,14 +194,13 @@ export function createCardArt(): CardArtSource {
   let last: { key: string; art: Promise<CardArt | null> } | null = null;
   return (face) => {
     if (!hasCardDesign(face.state)) return Promise.resolve(null);
-    if (typeof OffscreenCanvas === "undefined" || typeof FontFace === "undefined" || typeof Path2D === "undefined") {
+    if (typeof OffscreenCanvas === "undefined" || typeof Path2D === "undefined") {
       return Promise.resolve(null);
     }
     const key = keyOf(face);
     if (last?.key === key) return last.art;
     const state = face.state;
     const art = (async (): Promise<CardArt | null> => {
-      await loadFont();
       const [main, glyph, bar] = await Promise.all([
         png(ART_WIDTH, CARD_HEIGHT, [words(face), wordmark, mark], 0.8),
         png(QR_BOX.size, QR_BOX.size, [qr]),

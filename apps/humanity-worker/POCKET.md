@@ -148,7 +148,7 @@ draw materials, iOS included.
 - `@humanity/shared/pocket/card-designs.ts` picks the standing's design and builds one `Materials` node over
   the plain `humanityFace`, which is what a host draws if a layer fails.
 - `src/card-art.ts` draws what the card shows (name, status, mark, wordmark, QR glyph, a candidate's stripe)
-  with a canvas, in Geist and the brand mark, as inline PNG masks under the host's 64 KiB limit.
+  with a canvas, in the system sans-serif with the brand mark, as inline PNG masks under the host's 64 KiB limit.
 - The materials are `packages/humanity-shared/src/pocket/materials/*.glsl`, named by their BLAKE2b-256,
   which the tests check. The host fetches them from the network's Bulletin by that ID, so **each network
   needs them published, and renewed before Bulletin's retention (about 14 days) runs out**; a missing one
