@@ -294,6 +294,11 @@ describe("adaptive upload proof", () => {
     // clean-looking decoded evidence.
     const withFaultPersona = observers.map((result) => result.slot === 6 ? { ...result, profile: "one-way-video" } : result)
     expect(adaptiveUploadProof([target, ...withFaultPersona])).toMatchObject({ status: "pass", eligibleObservers: [2, 3, 4, 5], decodedObservers: [2, 3, 4, 5] })
+    // The rest of the unmeasuredStress class is excluded the same way: a reload role act, and a profile not in profiles.json (fail closed).
+    for (const profile of ["reload-mid-game", "no-such-persona"]) {
+      const withProfile = observers.map((result) => result.slot === 6 ? { ...result, profile } : result)
+      expect(adaptiveUploadProof([target, ...withProfile])).toMatchObject({ status: "pass", eligibleObservers: [2, 3, 4, 5], decodedObservers: [2, 3, 4, 5] })
+    }
     expect(adaptiveUploadProof([target, ...observers])).toMatchObject({
       webRtcTransportBytes: 30_000,
       webRtcProtocolAllowanceBytes: 5_000,
