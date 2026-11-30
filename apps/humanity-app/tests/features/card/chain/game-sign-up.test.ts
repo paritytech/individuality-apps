@@ -38,9 +38,9 @@ vi.mock("@humanity/shared/chain/individuality.ts", async (importOriginal) => ({
 vi.mock("@humanity/shared/logging/logger.ts", () => ({
   loggerFor: () => ({ error: mocks.error, warning: mocks.warning, info: mocks.info, debug: mocks.debug }),
 }));
-vi.mock("@humanity/shared/telemetry/flow.ts", () => ({ openFlow: mocks.openFlow }));
-vi.mock("@features/card/chain/communication-key.ts", () => ({ communicationIdentifier: vi.fn() }));
-vi.mock("@features/card/chain/game-registration-read.ts", () => ({ ownGameRegistration: { write: vi.fn() } }));
+vi.mock("@humanity/shared/telemetry/flow.ts", async (original) => ({ ...(await original<object>()), openFlow: mocks.openFlow }));
+vi.mock("@features/card/chain/communication-key.ts", () => ({ communicationIdentifier: vi.fn(async () => new Uint8Array(65)) }));
+vi.mock("@features/card/chain/game-registration-read.ts", () => ({ ownGameRegistration: { write: vi.fn(async () => {}) } }));
 vi.mock("@features/card/chain/seat-name-link.ts", () => ({ linkSeatName: vi.fn() }));
 
 import { confirmDrawTickets, createGameSignUp } from "@features/card/chain/game-sign-up.ts";
@@ -77,7 +77,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   mocks.getAccountsProvider.mockResolvedValue({});
   mocks.hostGameRegistrationCapabilities.mockResolvedValue({ ok: true, value: { account: { address: SEAT, publicKey: new Uint8Array(32) } } });
-  mocks.getPeopleClient.mockResolvedValue({ client: { getTypedApi: () => ({}) }, network: { dotnsSuffix: "paseo" } });
+  mocks.getPeopleClient.mockResolvedValue({ client: { getTypedApi: () => ({}) }, network: { dotnsSuffix: "paseo", peopleChain: { genesisHash: "test" } } });
   mocks.gameAirdropEventIds.mockReturnValue(["0xevent01"]);
 });
 
@@ -162,5 +162,80 @@ describe("confirmDrawTickets", () => {
     await confirmDrawTickets(SEAT, null);
     expect(mocks.error).not.toHaveBeenCalled();
     expect(mocks.warning).toHaveBeenCalledWith("could not check the prize-draw ticket: {detail}", expect.objectContaining({ detail: "no answer" }));
+  });
+});
+
+describe("one returning-player registration", () => {
+  const index = 17;
+  const ends = () => Math.floor(Date.now() / 1000) + 60;
+  async function prepare(path = "returning", sign = async () => "signed") {
+    const seat = { open: true, registered: false, path, requirement: { gameIndex: index } };
+    const game = vi.fn(async () => ({ index, state: { type: "Registration" }, registration_ends: ends() }));
+    const submit = vi.fn(async (_tx: object, signer: () => Promise<string>) => {
+      await signer();
+      return { ok: true };
+    });
+    const signer = Object.assign(sign, { publicKey: new Uint8Array(32), signBytes: vi.fn() });
+    const register = vi.fn(async (caps: { submit: (tx: object, sign: typeof signer, options: object) => Promise<{ ok: boolean; code?: string }> }) => {
+      const result = await caps.submit({}, signer, {});
+      return result.ok ? result : { ...result, error: result.code };
+    });
+    mocks.signUpFlowChain.mockReturnValue({ seat: async () => seat, player: async () => ({ registered: false }), game, register });
+    mocks.hostGameRegistrationCapabilities.mockResolvedValue({ ok: true, value: { account: { address: SEAT }, submit } });
+    const signUp = await createGameSignUp(SEAT);
+    if (!signUp) throw new Error("fixture has no sign-up");
+    const renew = () => signUp.renew({ index, ends: ends(), signal: new AbortController().signal });
+    return { seat, game, register, submit, renew };
+  }
+
+  it("submits once using the checked returning seat", async () => {
+    const { seat, register, submit, renew } = await prepare();
+    expect(await renew()).toBe("registered");
+    expect(register).toHaveBeenCalledWith(expect.anything(), expect.anything(), expect.objectContaining({ seat }));
+    expect(submit).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(["free", "deposit", "unfunded"])("leaves a %s seat to Register", async (path) => {
+    const { register, submit, renew } = await prepare(path);
+    expect(await renew()).toBe("manual");
+    expect(register).not.toHaveBeenCalled();
+    expect(submit).not.toHaveBeenCalled();
+  });
+
+  it("skips a registered player and a seat from a different game", async () => {
+    const { seat, submit, renew } = await prepare();
+    seat.registered = true;
+    expect(await renew()).toBe("registered");
+    seat.requirement.gameIndex++;
+    expect(await renew()).toBe("closed");
+    expect(submit).not.toHaveBeenCalled();
+  });
+
+  it("discards a signature returned after the deadline even when the timer has not run", async () => {
+    const start = Date.now();
+    const clock = vi.spyOn(Date, "now").mockReturnValue(start);
+    try {
+      const { renew } = await prepare("returning", async () => {
+        clock.mockReturnValue(start + 61_000);
+        return "late signature";
+      });
+      expect(await renew()).toBe("closed");
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
+  it("discards approval if the game was cancelled while the signer was open", async () => {
+    const { game, renew } = await prepare();
+    game.mockResolvedValueOnce({ index, state: { type: "Registration" }, registration_ends: ends() });
+    game.mockResolvedValueOnce({ index, state: { type: "Cancelling" }, registration_ends: ends() });
+    expect(await renew()).toBe("closed");
+  });
+
+  it("drops a request when the game changes during proof preparation", async () => {
+    const { game, submit, renew } = await prepare();
+    game.mockResolvedValue({ index: index + 1, state: { type: "Registration" }, registration_ends: ends() });
+    expect(await renew()).toBe("closed");
+    expect(submit).not.toHaveBeenCalled();
   });
 });

@@ -48,6 +48,7 @@ import { loggerFor } from "@humanity/shared/logging/logger.ts";
 import { openFlow, type OpenFlow } from "@humanity/shared/telemetry/flow.ts";
 import { withTimeout } from "@humanity/shared/utils/with-timeout.ts";
 
+import { renewGameRegistration, type RenewalTarget, type RenewalOutcome } from "./renew-game-registration.ts";
 import { communicationIdentifier } from "./communication-key.ts";
 import { ownGameRegistration } from "./game-registration-read.ts";
 import { linkSeatName } from "./seat-name-link.ts";
@@ -59,6 +60,9 @@ const DRAW_READ_TIMEOUT_MS = 15_000;
 
 export interface GameSignUp {
   readonly flow: SignUpFlow;
+  readonly account: string;
+  readonly registrationKey: string;
+  renew(target: RenewalTarget): Promise<RenewalOutcome>;
   /** How the name link last ended, or null before it first did. */
   nameOutcome(): NameLinkResult | null;
 }
@@ -123,10 +127,11 @@ export async function createGameSignUp(seatAccount: string): Promise<GameSignUp 
     },
   });
 
+  const chain = signUpFlowChain({ client, api: client.getTypedApi(paseo_individuality) }, { tld });
   const flow = createSignUpFlow({
     // Jollity's chain shape over this product's People client, typed by the
     // SDK's descriptors as Jollity's is.
-    chain: signUpFlowChain({ client, api: client.getTypedApi(paseo_individuality) }, { tld }),
+    chain,
     player: seatAccount,
     capabilities: capabilities.value,
     communicationIdentifier,
@@ -156,7 +161,12 @@ export async function createGameSignUp(seatAccount: string): Promise<GameSignUp 
     describe: describeError,
     logFacts: { product: CANDIDATE_PRODUCT_DOMAIN, index: GAME_ACCOUNT_INDEX },
   });
-  return { flow, nameOutcome: () => nameOutcome };
+  return {
+    flow, account: seatAccount,
+    registrationKey: ["humanity.weekly-registration", network.peopleChain.genesisHash, seatAccount].join("."),
+    renew: (target) => renewGameRegistration(chain, capabilities.value, target, confirmDrawTickets),
+    nameOutcome: () => nameOutcome,
+  };
 }
 
 /**

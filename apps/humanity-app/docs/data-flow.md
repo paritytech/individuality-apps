@@ -88,7 +88,7 @@ Q6 reads the game at the finalized block, plus the account's
 `Game.Players` row at the best block: DIM2 confirms a sign-up at best, so a
 registration there counts before finality catches up. An answer that would
 offer Register ("not registered") is only shown once Q6 has been read in the
-current foreground session (`offersRegister` in `use-airdrop-prize-page.ts`):
+current foreground session (`offersRegister` in `use-weekly-game-data.ts`):
 until then the next-game block waits, hidden, since the person may have
 registered in DIM2 since and a held-over answer would flip to registered.
 Register signs the game account up from here, on the flow DIM2 itself runs
@@ -96,6 +96,22 @@ Register signs the game account up from here, on the flow DIM2 itself runs
 bind and the name link in the background, then the sign-up with its draw
 entries. A host that cannot sign the game account up, or a name this product
 cannot link (no PGAS on the game account), hands the sign-up to `dim2.<tld>`.
+
+The first tap on Register in Humanity also opts the player into returning the
+following week. On a foreground visit, the weekly game session waits for a
+fresh host identity, finalized card, current game and registration record.
+It renews only after attendance in the immediately preceding game, for an
+existing returning seat with a linked name. A missed game takes another tap.
+A Web Lock shared with the manual action serializes tabs of the same origin.
+Humanity records each attempt in its own host storage under
+`humanity.weekly-registration.<genesis>.<seat>.<game>` before signing.
+A reload or refused approval leaves that receipt in place. Manual retry
+remains available. If storage or the lock is unavailable, renewal is skipped.
+
+The automatic path uses the SDK's checked returning seat and the shared draw
+policy. It checks the game and player again before signing, bounds the wait,
+and leaves an uncertain broadcast for the next game read to reconcile.
+Nothing schedules work after Humanity closes.
 
 Q2 is the game's account, `dim2.<tld>` at index 1 by default
 (`GAME_ACCOUNT_INDEX`, overridable with `VITE_GAME_ACCOUNT_INDEX`), the one the

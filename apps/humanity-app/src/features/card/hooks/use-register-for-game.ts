@@ -8,7 +8,10 @@ import { SeatUnfundedError } from "@individuality/sign-up";
 import { createGameSignUp, type GameSignUp } from "@features/card/chain/game-sign-up.ts";
 import type { CurrentGameResult } from "@features/card/domain/current-game.ts";
 import { signUpWords } from "@features/card/domain/sign-up-words.ts";
-import { useGameRegistration } from "@features/card/hooks/use-game-registration.ts";
+import type { GameRegistration } from "@individuality/shared-records";
+import { readGameRegistration } from "../chain/game-registration-read.ts";
+import { registrationTurnDependencies, runRegistrationTurn } from "../storage/game-registration-turn.ts";
+import { useWeeklyRenewal } from "./use-weekly-renewal.ts";
 import { recordMutation } from "@features/debug/debug-mutation-journal.ts";
 import { describeError } from "@humanity/shared/chain/error-detail.ts";
 import { GameRegistrationError } from "@humanity/shared/chain/individuality.ts";
@@ -60,6 +63,8 @@ export function useRegisterForGame(
   seatAccount: string | null,
   game: CurrentGameResult | null | undefined,
   handOff: () => void,
+  lastAttendedGame: number | null | undefined,
+  recorded: GameRegistration | null,
 ): RegisterForGameState {
   const queryClient = useQueryClient();
   const [signUp, setSignUp] = useState<GameSignUp | null>(null);
@@ -141,7 +146,6 @@ export function useRegisterForGame(
   // The sign-up record, Jollity's or this home's own from before a reload, read
   // from both products' storage: the flow starts none over one that is
   // registering for the same game.
-  const { data: recorded } = useGameRegistration(seatAccount != null);
   useEffect(() => {
     signUp?.flow.setRegistration(recorded);
   }, [signUp, recorded]);
@@ -218,35 +222,60 @@ export function useRegisterForGame(
     handOffRef.current();
   }, [signUp, waitingOnName, nameOutcome]);
 
+  const belongsToAccount = signUp?.account === seatAccount;
+  const otherRegistration = recorded?.gameIndex === index && recorded != null && recorded.phase !== "failed";
+  const renewal = useWeeklyRenewal(belongsToAccount ? signUp : null, index, registrationEnds,
+    open && slot?.registered === false && lastAttendedGame != null && lastAttendedGame + 1 === index,
+    otherRegistration);
+  const target = useRef<AbortController | null>(null);
+  useEffect(() => {
+    target.current = new AbortController();
+    setRefusal(null);
+    sent.current = false;
+    tapped.current = false;
+    return () => target.current?.abort();
+  }, [seatAccount, index]);
   const words = signUpWords(signUp?.flow.phase() ?? "idle");
   return {
     register: () => {
-      if (unavailable) {
+      if (unavailable || seatAccount == null) {
         handOffRef.current();
         return;
       }
       const register = signUp?.flow.register;
       // Still starting: the host's answer is on its way.
       if (signUp == null || register == null || signUp.flow.signingUp()) return;
-      if (HAND_OFF.has(signUp.nameOutcome() ?? "")) {
-        logger.info("the name can't be linked from here ({outcome}): Jollity takes the sign-up", {
-          outcome: signUp.nameOutcome(),
-        });
-        handOffRef.current();
-        return;
-      }
+      if (!belongsToAccount || index === undefined || !open || slot?.registered !== false ||
+          otherRegistration || tapped.current || renewal.working) return;
+      const signal = target.current!.signal;
+      const current = () => !signal.aborted && Date.now() < slot.registrationEndsSeconds * 1000;
       tapped.current = true;
       setRefusal(null);
-      recordMutation(SIGN_UP, "submitted", seatAccount ?? "-");
-      register().catch((error: unknown) => {
-        tapped.current = false;
+      renewal.clear();
+      void runRegistrationTurn(registrationTurnDependencies(), signUp.registrationKey, index, "manual", current, async () => {
+        const latest = await readGameRegistration();
+        if (!current() || (latest?.gameIndex === index && latest.phase !== "failed")) return;
+        if (HAND_OFF.has(signUp.nameOutcome() ?? "")) {
+          handOffRef.current();
+          return;
+        }
+        recordMutation(SIGN_UP, "submitted", seatAccount ?? "-");
+        await register();
+        // register() can resolve at broadcast. Retain the tab lock through settlement.
+        if (signUp.flow.signingUp()) await new Promise<void>((resolve) => {
+          const stop = signUp.flow.onChange(() => {
+            if (!signUp.flow.signingUp()) { stop(); resolve(); }
+          });
+        });
+      }).catch((error: unknown) => {
+        if (signal.aborted) return;
         setRefusal(tapRefusal(error));
         recordMutation(SIGN_UP, "rejected", describeError(error));
         logger.warning("game sign-up refused: {detail}", { detail: describeError(error) });
-      });
+      }).finally(() => { if (!signal.aborted) tapped.current = false; });
     },
-    registering: words.registering || (signUp?.flow.signingUp() ?? false),
+    registering: renewal.working || words.registering || (signUp?.flow.signingUp() ?? false),
     registeringLabel: words.label,
-    error: words.note ?? refusal,
+    error: words.note ?? refusal ?? renewal.note,
   };
 }

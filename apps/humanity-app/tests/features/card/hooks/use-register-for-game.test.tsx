@@ -14,9 +14,23 @@ import { SeatUnfundedError } from "@individuality/sign-up";
 
 const mocks = vi.hoisted(() => ({
   createGameSignUp: vi.fn(),
+  receipts: new Map<string, unknown>(),
+  renew: vi.fn(),
   recordMutation: vi.fn(),
   readGameRegistration: vi.fn(),
 }));
+
+vi.mock("@features/card/storage/game-registration-turn.ts", async (original) => ({
+  ...(await original<object>()), registrationTurnDependencies: () => ({
+    storage: async () => ({
+      readJSON: async (key: string) => mocks.receipts.get(key) ?? null,
+      writeJSON: async (key: string, value: unknown) => { mocks.receipts.set(key, value); },
+    }),
+    lock: async (_key: string, run: () => Promise<void>) => run(),
+  }),
+}));
+
+vi.mock("@humanity/shared/chain/connection.ts", () => ({ isInHost: () => true }));
 
 vi.mock("@features/card/chain/game-registration-read.ts", () => ({
   readGameRegistration: mocks.readGameRegistration,
@@ -33,6 +47,7 @@ vi.mock("@humanity/shared/logging/logger.ts", () => ({
 import { useRegisterForGame } from "@features/card/hooks/use-register-for-game.ts";
 import type { CurrentGameResult } from "@features/card/domain/current-game.ts";
 
+const ENDS = Math.floor(Date.now() / 1000) + 1_500;
 const SEAT = "5DIM2Seat";
 
 function openGame(registered = false): CurrentGameResult {
@@ -40,7 +55,7 @@ function openGame(registered = false): CurrentGameResult {
     kind: "game",
     gameIndex: 7,
     gameDateSeconds: 2_000,
-    registrationEndsSeconds: 1_500,
+    registrationEndsSeconds: ENDS,
     playEndsSeconds: 2_600,
     airdropsScheduled: 0,
     phase: { label: "registration", nextDeadlineSeconds: 1_500, secondsRemaining: 300 },
@@ -91,11 +106,11 @@ function fakeFlow() {
   };
 }
 
-function setup(options: { name?: string | null; signUp?: "none" } = {}) {
+function setup(options: { name?: string | null; signUp?: "none"; attended?: number; game?: CurrentGameResult } = {}) {
   const fake = fakeFlow();
   let name = options.name ?? null;
   mocks.createGameSignUp.mockResolvedValue(
-    options.signUp === "none" ? null : { flow: fake.flow, nameOutcome: () => name },
+    options.signUp === "none" ? null : { account: SEAT, registrationKey: SEAT, renew: mocks.renew, flow: fake.flow, nameOutcome: () => name },
   );
   const client = new QueryClient();
   const invalidate = vi.spyOn(client, "invalidateQueries");
@@ -103,31 +118,63 @@ function setup(options: { name?: string | null; signUp?: "none" } = {}) {
   const wrapper = ({ children }: { children: ReactNode }) =>
     createElement(QueryClientProvider, { client }, children);
   const hook = renderHook(
-    ({ game }: { game: CurrentGameResult }) => useRegisterForGame(SEAT, game, handOff),
-    { wrapper, initialProps: { game: openGame() } },
+    ({ game }: { game: CurrentGameResult }) => useRegisterForGame(SEAT, game, handOff, options.attended, null),
+    { wrapper, initialProps: { game: options.game ?? openGame() } },
   );
   return { ...fake, hook, handOff, invalidate, setName: (next: string | null) => (name = next) };
 }
 
 describe("useRegisterForGame", () => {
   beforeEach(() => {
+    mocks.receipts.clear();
+    mocks.renew.mockReset().mockResolvedValue("registered");
     mocks.createGameSignUp.mockReset();
     mocks.recordMutation.mockReset();
     mocks.readGameRegistration.mockReset().mockResolvedValue(null);
   });
 
-  it("hands the flow the sign-up record read from both products' storage", async () => {
-    const record = { gameIndex: 7, phase: "registering", surface: "app", at: 1, attempt: 1 };
-    mocks.readGameRegistration.mockResolvedValue(record);
-    const { flow } = setup();
-    await waitFor(() => expect(flow.setRegistration).toHaveBeenLastCalledWith(record));
+  it("renews on open after attendance, keeps a refusal quiet across reloads, and lets the player retry", async () => {
+    mocks.receipts.set(SEAT + ".6", true);
+    mocks.renew.mockResolvedValue("refused");
+    const options = { attended: 6, name: "already-linked" };
+    const first = setup(options);
+    await waitFor(() => expect(first.hook.result.current.error).toContain("cancelled"));
+    expect(mocks.renew).toHaveBeenCalledTimes(1);
+    first.hook.unmount();
+    const reopened = setup(options);
+    await waitFor(() => expect(reopened.flow.setSlot).toHaveBeenCalled());
+    await act(async () => reopened.hook.result.current.register());
+    expect(reopened.flow.register).toHaveBeenCalledTimes(1);
+    expect(mocks.renew).toHaveBeenCalledTimes(1);
+    expect(reopened.handOff).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["missed last game", 5, openGame()],
+    ["already registered", 6, openGame(true)],
+    ["registration unknown", 6, { ...openGame(), registered: null }],
+    ["registration expired", 6, { ...openGame(), registrationEndsSeconds: 1 }],
+  ] as const)("leaves the seat alone when %s", async (_why, attended, game) => {
+    mocks.receipts.set(SEAT + ".6", true);
+    const { flow } = setup({ attended, game, name: "linked" });
+    await waitFor(() => expect(flow.setSlot).toHaveBeenCalled());
+    expect(mocks.renew).not.toHaveBeenCalled();
+  });
+
+  it("checks other products' sign-ups under the lock before calling the signer", async () => {
+    mocks.receipts.set(SEAT + ".6", true);
+    mocks.readGameRegistration.mockResolvedValue({ gameIndex: 7, phase: "sent" });
+    const { flow } = setup({ attended: 6, name: "linked" });
+    await waitFor(() => expect(flow.setSlot).toHaveBeenCalled());
+    expect(mocks.readGameRegistration).toHaveBeenCalledWith(expect.any(Number), true);
+    expect(mocks.renew).not.toHaveBeenCalled();
   });
 
   it("starts one flow for the game account and tells it the open game", async () => {
     const { flow } = setup();
     await waitFor(() => expect(flow.setSlot).toHaveBeenCalled());
     expect(mocks.createGameSignUp).toHaveBeenCalledWith(SEAT);
-    expect(flow.setSlot).toHaveBeenLastCalledWith(7, { index: 7, registrationEnds: 1_500, gamePlayTime: 2_000 });
+    expect(flow.setSlot).toHaveBeenLastCalledWith(7, { index: 7, registrationEnds: ENDS, gamePlayTime: 2_000 });
     expect(flow.newSlot).toHaveBeenCalledWith(7);
   });
 
@@ -147,7 +194,7 @@ describe("useRegisterForGame", () => {
   it("signs up through the flow on a tap", async () => {
     const { flow, hook, handOff } = setup();
     await waitFor(() => expect(flow.setSlot).toHaveBeenCalled());
-    act(() => hook.result.current.register());
+    await act(async () => hook.result.current.register());
     expect(flow.register).toHaveBeenCalledTimes(1);
     expect(handOff).not.toHaveBeenCalled();
     expect(mocks.recordMutation).toHaveBeenCalledWith("Game.sign_up_with_account_lite_invite", "submitted", SEAT);
@@ -174,20 +221,23 @@ describe("useRegisterForGame", () => {
   it("hands a tap to Jollity when this product cannot link the name", async () => {
     const { flow, hook, handOff } = setup({ name: "unfunded" });
     await waitFor(() => expect(flow.setSlot).toHaveBeenCalled());
-    act(() => hook.result.current.register());
+    await act(async () => hook.result.current.register());
     expect(handOff).toHaveBeenCalledTimes(1);
     expect(flow.register).not.toHaveBeenCalled();
   });
 
   it("hands a waiting tap to Jollity once the name turns out unlinkable from here", async () => {
     const { flow, state, seatInput, hook, handOff, setName } = setup();
+    const pending = Promise.withResolvers<void>();
+    flow.register.mockReturnValueOnce(pending.promise);
     await waitFor(() => expect(flow.setSlot).toHaveBeenCalled());
-    act(() => hook.result.current.register());
+    await act(async () => hook.result.current.register());
     state.signingUp = true;
     state.phase = "waiting-seat";
     state.waitingOn = "name";
     setName("unfunded");
     act(() => seatInput());
+    pending.resolve();
     expect(flow.cancelRegister).toHaveBeenCalled();
     expect(handOff).toHaveBeenCalledTimes(1);
   });
@@ -196,7 +246,7 @@ describe("useRegisterForGame", () => {
     const { hook, handOff } = setup({ signUp: "none" });
     await waitFor(() => expect(mocks.createGameSignUp).toHaveBeenCalled());
     await act(async () => {});
-    act(() => hook.result.current.register());
+    await act(async () => hook.result.current.register());
     expect(handOff).toHaveBeenCalledTimes(1);
   });
 

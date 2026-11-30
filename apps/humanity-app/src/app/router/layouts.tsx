@@ -1,7 +1,9 @@
 // Copyright 2026 Parity Technologies (UK) Ltd.
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import { Outlet } from "@tanstack/react-router";
+import { parsePrizeDemoState } from "@features/prize/domain/prize-demo.ts";
+import { WeeklyGameSession } from "@features/card/hooks/weekly-game-session.tsx";
+import { Outlet, useLocation } from "@tanstack/react-router";
 
 import { DEBUG_PANEL } from "@humanity/shared/config/debug-panel.ts";
 import { DebugPanel } from "@features/debug/DebugPanel.tsx";
@@ -23,11 +25,19 @@ import { useSweepStrandedPrizes } from "@features/prize/hooks/use-sweep-stranded
  *  route. */
 export function RootLayout() {
   useSweepStrandedPrizes();
+  const location = useLocation();
+  const demo = location.search.demo;
+  const fixture = location.pathname === "/claim-username"
+    ? import.meta.env.DEV && typeof demo === "string"
+    : parsePrizeDemoState(demo, import.meta.env.DEV) !== "live";
+  const live = !fixture && location.pathname !== "/status";
 
   return (
     <>
       <HumanityActionSessionProvider>
-        <Outlet />
+        <WeeklyGameSession enabled={live} register={location.pathname !== "/debug"}>
+          <Outlet />
+        </WeeklyGameSession>
       </HumanityActionSessionProvider>
       {DEBUG_PANEL && <DebugPanel />}
     </>

@@ -68,8 +68,13 @@ vi.mock("@features/airdrops/hooks/use-auto-register-draws.ts", () => ({
   },
 }));
 
-import { useAirdropPrizePageData } from "@features/prize/hooks/use-airdrop-prize-page.ts";
+import { useWeeklyGameData } from "@features/card/hooks/use-weekly-game-data.ts";
+import { useAirdropPrizePageData as usePrizeData } from "@features/prize/hooks/use-airdrop-prize-page.ts";
 import { getForegroundSession } from "@shared/session/foreground-session.ts";
+
+function useAirdropPrizePageData(live: boolean) {
+  return usePrizeData(live, useWeeklyGameData(live));
+}
 
 afterEach(() => {
   mocks.game = { data: undefined, isPending: false, error: null, dataUpdatedAt: 0, errorUpdatedAt: 0 };

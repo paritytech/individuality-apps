@@ -45,6 +45,7 @@ export interface WeeklyGameBlockProps {
   /** The safe error from a failed sign-up, shown under the button, which
    *  stays available to try again. `null` means nothing to show. */
   registerError?: string | null;
+  registrationNote?: string;
 }
 
 function Shell({ children, tone }: { children: ReactNode; tone?: "caution" }) {
@@ -97,6 +98,7 @@ export function WeeklyGameBlock({
   registering = false,
   registeringLabel = null,
   registerError = null,
+  registrationNote,
 }: WeeklyGameBlockProps) {
   const view = resolveWeeklyGameView(game, pending, unavailable, nowSeconds, firstGame);
   const warnChip = tone === "caution";
@@ -151,7 +153,8 @@ export function WeeklyGameBlock({
           >
             {registering ? (registeringLabel ?? "Registering…") : label}
           </button>
-          <Note text={registerError ?? note} />
+          <Note text={registerError ?? registrationNote} />
+          <Note text={note} />
         </Shell>
       );
     }

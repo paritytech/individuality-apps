@@ -85,6 +85,7 @@ async function readOne(
   source: Source,
   store: GameRegistrationStore,
   now: number,
+  strict: boolean,
 ): Promise<GameRegistration | null> {
   try {
     const record = await withTimeout(
@@ -100,6 +101,7 @@ async function readOne(
     );
     return record;
   } catch (error) {
+    if (strict) throw error;
     if (error instanceof ReadRefused) note(source, "refused", error.reason);
     else note(source, "failed", error instanceof Error ? error.message : String(error));
     return null;
@@ -114,11 +116,12 @@ async function readOne(
  */
 export async function readGameRegistration(
   now: number = Date.now(),
+  strict = false,
 ): Promise<GameRegistration | null> {
   return latestGameRegistration(
     await Promise.all([
-      readOne("jollity", jollity, now),
-      readOne("humanity", ownGameRegistration, now),
+      readOne("jollity", jollity, now, strict),
+      readOne("humanity", ownGameRegistration, now, strict),
     ]),
   );
 }

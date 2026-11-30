@@ -16,20 +16,8 @@ const mocks = vi.hoisted(() => ({
   // `renderToStaticMarkup` reads a zustand store's *initial* state (the server
   // snapshot), so the toggle is mocked rather than set.
   cardHidden: true,
-  useRegisterForGame: vi.fn(
-    (): { register: () => void; registering: boolean; registeringLabel: string | null; error: string | null } => ({
-      register: () => undefined,
-      registering: false,
-      registeringLabel: null,
-      error: null,
-    }),
-  ),
   /** The home's wall clock; the real one unless a test pins it. */
   nowSeconds: vi.fn(() => Math.floor(Date.now() / 1000)),
-}));
-
-vi.mock("@features/card/hooks/use-register-for-game.ts", () => ({
-  useRegisterForGame: mocks.useRegisterForGame,
 }));
 
 vi.mock("@shared/hooks/use-now-seconds.ts", () => ({
@@ -321,39 +309,35 @@ describe("MemberHomeScreen vocabulary", () => {
 });
 
 describe("MemberHomeScreen, registering from here", () => {
-  it("signs the game account up with the sign-up hook and shows a plain Register", () => {
-    mocks.useRegisterForGame.mockClear();
-    const html = render({ kind: "devicehood" }, { game: game(false), seatAccount: "5DIM2Seat" });
+  it("offers the first registration and explains when the next one can happen", () => {
+    const signUp = { register: () => undefined, registering: false, registeringLabel: null, error: null };
+    const html = render({ kind: "devicehood" }, { game: game(false), signUp });
+    expect(html).toContain("when you open Humanity during sign-up");
     expect(html).toContain("Register");
     expect(html).toContain('data-hint="register"');
     expect(html).not.toMatch(/Reserve|seat/i);
-    expect(mocks.useRegisterForGame).toHaveBeenCalledWith(
-      "5DIM2Seat",
-      expect.objectContaining({ kind: "game", registered: false }),
-      expect.any(Function),
-    );
   });
 
   it("holds Register while the sign-up is in flight", () => {
-    mocks.useRegisterForGame.mockReturnValueOnce({
+    const signUp = {
       register: () => undefined,
       registering: true,
       registeringLabel: null,
       error: null,
-    });
-    const html = render({ kind: "devicehood" }, { game: game(false) });
+    };
+    const html = render({ kind: "devicehood" }, { game: game(false), signUp });
     expect(html).toContain("Registering…");
     expect(html).toMatch(/<button[^>]*disabled/);
   });
 
   it("says the seat is getting ready while the bind and the name link land", () => {
-    mocks.useRegisterForGame.mockReturnValueOnce({
+    const signUp = {
       register: () => undefined,
       registering: true,
       registeringLabel: "Getting your seat ready…",
       error: null,
-    });
-    const html = render({ kind: "devicehood" }, { game: game(false) });
+    };
+    const html = render({ kind: "devicehood" }, { game: game(false), signUp });
     expect(html).toContain("Getting your seat ready…");
     expect(html).toMatch(/<button[^>]*disabled/);
   });
@@ -365,13 +349,13 @@ describe("MemberHomeScreen, registering from here", () => {
   });
 
   it("shows a failed sign-up under Register", () => {
-    mocks.useRegisterForGame.mockReturnValueOnce({
+    const signUp = {
       register: () => undefined,
       registering: false,
       registeringLabel: null,
       error: "You cancelled the approval.",
-    });
-    const html = render({ kind: "devicehood" }, { game: game(false) });
+    };
+    const html = render({ kind: "devicehood" }, { game: game(false), signUp });
     expect(html).toContain("You cancelled the approval.");
   });
 });

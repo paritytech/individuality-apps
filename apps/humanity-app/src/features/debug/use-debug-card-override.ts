@@ -58,5 +58,5 @@ export function useDebugCardOverride(query: HumanityCardQueryWithFinalized): Hum
       snapshot,
     };
     return { data: card, error: null, isPending: false, finalizedData: query.finalizedData };
-  }, [scenario, candidateProgress, memberWeeks, query.data, query.error, query.isPending, query.finalizedData]);
+  }, [scenario, candidateProgress, memberWeeks, query.data, query.error, query.isPending, query.finalizedData, query.signedInCard, query.signedInAt]);
 }
