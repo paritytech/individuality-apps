@@ -5,13 +5,12 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { describe, expect, it } from "vitest"
-import { identityFor, loadProfiles, type Profile } from "../profile"
+import { identityFor, isUnfitObserver, loadProfiles, UPLINK_LIFT_PROFILE, type Profile } from "../profile"
 import { allRoles } from "../profiles"
 import { botMatrix } from "../timing"
 import { runNightlyPlanCli } from "./nightly-plan-cli.mts"
 import { invocationFor, isZurichNightlyWindow } from "./nightly-schedule"
 import { buildNightlyPlan } from "./nightly-plan"
-import { isUnfitObserver } from "../gather"
 
 const profiles = loadProfiles()
 const pool = Object.fromEntries(profiles.flatMap((profile) => {
@@ -33,7 +32,7 @@ describe("PreviewNet complete-suite plan", () => {
     expect(planned).not.toContain("issue874-fast-late-join")
     expect(value.waves[0]).toMatchObject({ key: "game-ready", profiles: allRoles(profiles, "previewnet").map(({ profile }) => profile) })
     expect(value.waves[0].profiles).toHaveLength(30)
-    expect(value.waves.filter(({ bootOnly }) => !bootOnly)).toHaveLength(4)
+    expect(value.waves.filter(({ bootOnly }) => !bootOnly)).toHaveLength(5)
     expect(value.waves.at(-2)).toMatchObject({ key: "check-seat-preparing", bootOnly: false })
     expect(value.waves.at(-2)).not.toHaveProperty("freshPoolCheck")
     expect(value.waves.at(-1)).toMatchObject({ key: "check-stale-build", bootOnly: true, bootProfile: "check-stale-build", app: "local", identities: [] })
@@ -77,9 +76,12 @@ describe("PreviewNet complete-suite plan", () => {
     expect(new Set(dropped.identities).size).toBe(6)
   })
 
-  it("keeps at least two clean observers beside the uplink-lift target", () => {
-    const wave = plan().waves.find(({ coverageProfiles }) => coverageProfiles.includes("uplink-lift-pixel6a"))!
-    expect(wave.profiles.filter((name) => name !== "uplink-lift-pixel6a" && !isUnfitObserver(name)).length).toBeGreaterThanOrEqual(2)
+  it("seats the uplink-lift target with at least two clean observers in one group of at most six", () => {
+    const wave = plan().waves.find(({ coverageProfiles }) => coverageProfiles.includes(UPLINK_LIFT_PROFILE))!
+    const bots = JSON.parse(wave.botsInput) as string[]
+    // the proof reads only the target's own group, and the chain seats six players per group at most
+    expect(bots.length).toBeLessThanOrEqual(6)
+    expect(bots.filter((name) => name !== UPLINK_LIFT_PROFILE && !isUnfitObserver(name)).length).toBeGreaterThanOrEqual(2)
   })
 
   it("keeps every playable wave identity-unique and botMatrix-compatible", () => {

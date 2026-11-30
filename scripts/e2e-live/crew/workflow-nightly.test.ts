@@ -70,7 +70,7 @@ describe("complete-suite run, log, stop workflow", () => {
     }))
     const plan = buildNightlyPlan({ suiteId: "manual-suite-run-42", identities })
     expect(plan.waves.flatMap(({ coverageProfiles }) => coverageProfiles)).toHaveLength(46)
-    expect(plan.waves.flatMap(({ profiles }) => profiles)).toHaveLength(50)
+    expect(plan.waves.flatMap(({ profiles }) => profiles)).toHaveLength(54)
     expect(plan.waves.at(-1)).toMatchObject({ key: "check-stale-build", bootOnly: true, bootProfile: "check-stale-build" })
     expect(suite.jobs.checks.with.classification).toBe("harness-check")
     expect(suite.jobs["stale-build"].with.classification).toBe("harness-check")
