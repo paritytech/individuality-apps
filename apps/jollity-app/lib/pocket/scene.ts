@@ -35,7 +35,7 @@ import {
   type Point,
   type Size,
 } from "./book"
-import { FLIGHT, INVITE_AFTER_OPEN, INVITE_LATE, LANDING, confettiFor, coverFall, flightAt, follow, invitation, squash, thud, type Bit } from "./motion"
+import { FLIGHT, LANDING, confettiFor, coverFall, flightAt, follow, invitation, inviteFrom, squash, thud, type Bit } from "./motion"
 import { paintPocketFx } from "./fx"
 import { wrappingExpected } from "../wrapping/availability"
 import { ensureFields } from "../wrapping/fieldCache"
@@ -140,6 +140,9 @@ export interface PocketSceneOptions {
   onReturn: (index: number, opened: boolean) => void
   /** how far the cover has closed, 0 to 1, as it moves */
   onCover: (closed: number) => void
+  /** when the book's own finger (the invitation) may start, on the frame clock in ms, as it changes: the collectables
+   *  screen's hints play out before it */
+  onInviteAt?: (at: number) => void
   /** the player closed the book: past the point, or Claim all */
   onClaim: () => void
 }
@@ -240,8 +243,7 @@ export interface PoseState {
   grab: number | null
   finishing: boolean
   still: boolean
-  /** when a piece was first opened in the scene (s); -1 before: the invitation need not wait INVITE_LATE then,
-   *  only INVITE_AFTER_OPEN after it */
+  /** when a piece was first opened in the scene (s); -1 before: the invitation may then start sooner (./motion inviteFrom) */
   openedAt: number
   /** when the cover landed, and when the book shut (s); -1 before */
   thudAt: number
@@ -260,9 +262,9 @@ export interface Pose {
 
 /**
  * The book at `t`: it comes up from below, peeks, lifts while its cover is in play, and once shut grows into the
- * middle. Every few seconds while nobody holds it, the cover lifts a little and a finger shows where to take it (not
- * before INVITE_LATE, or INVITE_AFTER_OPEN after a piece is first opened: until then the collectables screen's own
- * finger has the stage). After the landing the cover bounces and the book dips (./motion thud).
+ * middle. Every few seconds while nobody holds it, the cover lifts a little and a finger shows where to take it (from
+ * ./motion inviteFrom: until then the collectables screen's own finger has the stage). After the landing the cover
+ * bounces and the book dips (./motion thud).
  */
 export function poseAt(s: PoseState, t: number): Pose {
   const floating = s.shutAt < 0
@@ -272,7 +274,7 @@ export function poseAt(s: PoseState, t: number): Pose {
   let closed = floating ? s.cov : 1
   let dip = 0
   let ghost: { a: number; u: number } | null = null
-  if (floating && !s.still && s.grab === null && !s.finishing && s.cov < 0.02 && bookIn > 0.95 && ((s.openedAt >= 0 && t - s.openedAt >= INVITE_AFTER_OPEN) || t > INVITE_LATE)) {
+  if (floating && !s.still && s.grab === null && !s.finishing && s.cov < 0.02 && bookIn > 0.95 && t >= inviteFrom(s.openedAt)) {
     const invite = invitation(t)
     closed += invite.lift
     ghost = invite.ghost
@@ -412,6 +414,7 @@ export function createPocketScene(els: PocketElements, opts: PocketSceneOptions)
     book: null as Book | null,
     confetti: [] as Bit[],
     said: -1,
+    saidInvite: -1,
     painted: false,
     still: reducedMotion(),
     // the pieces in the order they were taken (the n-th fills cellOrder's n-th cell), and how many have landed
@@ -580,6 +583,12 @@ export function createPocketScene(els: PocketElements, opts: PocketSceneOptions)
     const floating = s.shutAt < 0
     const spots = opts.ring()
     if (s.openedAt < 0 && spots.some((spot) => spot.opened)) s.openedAt = t
+    // when the invitation may start, said on the frame clock (the step's own clock can lag it on a slow frame)
+    const inviteAt = now + (inviteFrom(s.openedAt) - t) * 1000
+    if (floating && Math.abs(inviteAt - s.saidInvite) > 30) {
+      s.saidInvite = inviteAt
+      opts.onInviteAt?.(inviteAt)
+    }
     const takes = [...s.takes.entries()]
 
     // the cover: held, it trails the finger; let go short, it swings back open; past the point it falls shut by

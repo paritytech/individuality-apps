@@ -117,6 +117,9 @@ export interface CollectablesSceneProps {
   openNow?: readonly number[]
   /** how far the Pocket's cover has closed, 0 to 1, read every frame */
   cover?: RefObject<number>
+  /** when the Pocket's book may start its own finger (performance.now ms, PocketClaim onInviteAt): the hints are
+   *  over by then */
+  bookInviteAt?: RefObject<number | null>
   /** the pieces float above this, px down the screen (the Pocket's book, once it is up); none: the scene's own foot */
   floor?: number | null
   className?: string
@@ -179,6 +182,7 @@ export function CollectablesScene({
   taken = NONE_TAKEN,
   openNow = NONE_TAKEN,
   cover,
+  bookInviteAt,
   floor = null,
   canOpen = false,
   className,
@@ -212,6 +216,10 @@ export function CollectablesScene({
   useEffect(() => {
     coverRef.current = cover
   }, [cover])
+  const bookInviteRef = useRef(bookInviteAt)
+  useEffect(() => {
+    bookInviteRef.current = bookInviteAt
+  }, [bookInviteAt])
   // the floor and the ceiling, in the canvas's own px: said to the engine when
   // they change, and when the canvas moves. The ceiling is under the words at
   // the top, so the opened pieces never cover what to do next
@@ -662,6 +670,7 @@ export function CollectablesScene({
           pieces: placementsRef.current.filter((p) => !takenRef.current.has(p.index)).map((p) => ({ index: p.index, x: p.cx, y: p.cy })),
           opened: [...openedRef.current],
           middle: { x: host.clientWidth / 2, y: host.clientHeight / 2 },
+          bookAt: bookInviteRef.current?.current ?? null,
         }
       },
       log: (message, data) => devLog("chest", message, data),

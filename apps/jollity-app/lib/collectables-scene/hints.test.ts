@@ -3,10 +3,10 @@
 
 import fc from "fast-check"
 import { describe, expect, it } from "vitest"
-import { INVITE_AFTER_OPEN, INVITE_LATE } from "@/lib/pocket/motion"
+import { inviteFrom } from "@/lib/pocket/motion"
 import { HINT, fallbackShown, hintWords, nextHint, pickTarget, piecesSettled, type HintLook, type HintState } from "./hints"
 
-/** a screen 20 s in, nobody has pressed for a minute, the pieces floating since 10 s, nothing opened */
+/** a screen 20 s in, nobody has pressed for a minute, the pieces floating for 3 s, nothing opened, no book */
 const state = (over: Partial<HintState> = {}): HintState => ({
   now: 20_000,
   pressedAt: -60_000,
@@ -15,7 +15,7 @@ const state = (over: Partial<HintState> = {}): HintState => ({
   canOpen: false,
   floatingSince: 17_000,
   piecesStill: true,
-  firstOpenedAt: null,
+  bookAt: null,
   zoomed: false,
   zoomedWrapped: false,
   wrapped: 3,
@@ -30,6 +30,8 @@ describe("the collectables screen's hints", () => {
     const bubble = { bubbleUp: true, floatingSince: null }
     expect(nextHint(state({ ...bubble, canOpen: false }))).toBeNull()
     expect(nextHint(state({ ...bubble, canOpen: true }))).toBe("bubble")
+    // the Pocket already up (the slow way), its finger about to start: not now
+    expect(nextHint(state({ ...bubble, canOpen: true, bookAt: 20_000 + HINT.playMs }))).toBeNull()
     expect(nextHint(state({ ...bubble, canOpen: true, pressedAt: 20_000 - HINT.idleMs + 1 }))).toBeNull()
     expect(nextHint(state({ ...bubble, canOpen: true, learned: new Set(["bubble"]) }))).toBeNull()
     expect(nextHint(state({ ...bubble, canOpen: true, shown: { bubble: HINT.plays.bubble } }))).toBeNull()
@@ -40,10 +42,10 @@ describe("the collectables screen's hints", () => {
     expect(nextHint(state({ lastHintAt: 20_000 - HINT.everyMs }))).toBe("look")
   })
 
-  it("shows a wrapped piece only before the book's own finger starts", () => {
-    const lastChance = 20_000 - (INVITE_LATE * 1000 - HINT.playMs)
-    expect(nextHint(state({ floatingSince: lastChance }))).toBe("look")
-    expect(nextHint(state({ floatingSince: lastChance - 1 }))).toBeNull()
+  it("shows a wrapped piece only if it is over before the book's own finger may start", () => {
+    const lastChance = 20_000 + HINT.playMs + HINT.bookGapMs
+    expect(nextHint(state({ bookAt: lastChance }))).toBe("look")
+    expect(nextHint(state({ bookAt: lastChance - 1 }))).toBeNull()
     expect(nextHint(state({ learned: new Set(["look"]) }))).toBeNull()
     expect(nextHint(state({ wrapped: 0 }))).toBeNull()
   })
@@ -52,7 +54,7 @@ describe("the collectables screen's hints", () => {
     expect(nextHint(state({ floatingSince: 20_000 - HINT.settleMs + 1 }))).toBeNull()
     expect(nextHint(state({ floatingSince: 20_000 - HINT.settleMs }))).toBe("look")
     expect(nextHint(state({ piecesStill: false }))).toBeNull()
-    expect(nextHint(state({ opened: 1, wrapped: 2, firstOpenedAt: 19_000, piecesStill: false }))).toBeNull()
+    expect(nextHint(state({ opened: 1, wrapped: 2, piecesStill: false }))).toBeNull()
   })
 
   it("zoomed in on a wrapped piece, shows the tap that unwraps it, sooner", () => {
@@ -60,16 +62,29 @@ describe("the collectables screen's hints", () => {
     expect(nextHint(state(zoomed))).toBe("unwrap")
     expect(nextHint(state({ ...zoomed, zoomedWrapped: false }))).toBeNull()
     expect(nextHint(state({ ...zoomed, learned: new Set(["unwrap"]) }))).toBeNull()
+    // zoomed in, the book is hidden: its finger is no reason to wait
+    expect(nextHint(state({ ...zoomed, bookAt: 20_000 }))).toBe("unwrap")
   })
 
-  it("shows the swap once, after the first piece is opened and before the book's finger starts on it", () => {
+  it("shows the swap once a piece is opened, once, and only if it is over before the book's own finger", () => {
     const opened = { opened: 1, wrapped: 2 }
-    const lastChance = 20_000 - (INVITE_AFTER_OPEN * 1000 - HINT.playMs)
-    expect(nextHint(state({ ...opened, firstOpenedAt: lastChance }))).toBe("swap")
-    expect(nextHint(state({ ...opened, firstOpenedAt: lastChance - 1 }))).toBeNull()
-    expect(nextHint(state({ ...opened, firstOpenedAt: lastChance, shown: { swap: 1 } }))).toBeNull()
-    // opened, so the look lesson is over: the book's finger takes it from there
-    expect(nextHint(state({ ...opened, firstOpenedAt: lastChance - 1, shown: { swap: 1 } }))).toBeNull()
+    const lastChance = 20_000 + HINT.playMs + HINT.bookGapMs
+    expect(nextHint(state({ ...opened, bookAt: lastChance }))).toBe("swap")
+    expect(nextHint(state({ ...opened, bookAt: lastChance - 1 }))).toBeNull()
+    // opened, so the look lesson is over: shown once, the book's finger takes it from there
+    expect(nextHint(state({ ...opened, bookAt: lastChance, shown: { swap: 1 } }))).toBeNull()
+  })
+
+  it("leaves the stage to the book's finger when the first piece is opened late", () => {
+    // Given: the Pocket came up at 10 s; its finger may start at inviteFrom (its own clock, s)
+    const pocketAt = 10_000
+    const bookAt = (openedAt: number) => pocketAt + inviteFrom(openedAt) * 1000
+    const opened = { opened: 1, wrapped: 2, floatingSince: pocketAt + 500 }
+
+    // Then: opened 2 s in, the book waits until 18 s, so at 15 s the swap plays out first
+    expect(nextHint(state({ ...opened, now: 15_000, bookAt: bookAt(2) }))).toBe("swap")
+    // opened 8.5 s in, the book starts at 21 s on INVITE_LATE: a swap at 20 s would still be playing, so none
+    expect(nextHint(state({ ...opened, now: 20_000, bookAt: bookAt(8.5) }))).toBeNull()
   })
 
   it("brings the words back only after a long stillness", () => {
@@ -105,6 +120,7 @@ describe("the hints' words, stillness and targets", () => {
     pieces: [{ index: 0, x: 40, y: 40 }, { index: 1, x: 190, y: 330 }, { index: 2, x: 300, y: 500 }],
     opened: [],
     middle: { x: 195, y: 340 },
+    bookAt: null,
     ...over,
   })
 
@@ -133,7 +149,7 @@ describe("the hints' rules, by property", () => {
       canOpen: fc.boolean(),
       floatingAgo: fc.option(fc.integer({ min: 0, max: 20_000 }), { nil: null }),
       piecesStill: fc.boolean(),
-      openedAgo: fc.option(fc.integer({ min: 0, max: 20_000 }), { nil: null }),
+      bookIn: fc.option(fc.integer({ min: -5_000, max: 20_000 }), { nil: null }),
       zoomed: fc.boolean(),
       zoomedWrapped: fc.boolean(),
       wrapped: fc.integer({ min: 0, max: 10 }),
@@ -149,7 +165,7 @@ describe("the hints' rules, by property", () => {
       canOpen: r.canOpen,
       floatingSince: r.floatingAgo === null ? null : r.now - r.floatingAgo,
       piecesStill: r.piecesStill,
-      firstOpenedAt: r.openedAgo === null ? null : r.now - r.openedAgo,
+      bookAt: r.bookIn === null ? null : r.now + r.bookIn,
       zoomed: r.zoomed,
       zoomedWrapped: r.zoomedWrapped,
       wrapped: r.wrapped,
@@ -182,11 +198,12 @@ describe("the hints' rules, by property", () => {
           expect(s.piecesStill).toBe(true)
         }
         if (kind === "look") {
-          expect(s.opened === 0 || s.firstOpenedAt === null).toBe(true)
-          expect(s.now - s.floatingSince! + HINT.playMs).toBeLessThanOrEqual(INVITE_LATE * 1000)
+          expect(s.opened).toBe(0)
           expect(s.now - s.floatingSince!).toBeGreaterThanOrEqual(HINT.settleMs)
         }
-        if (kind === "swap") expect(s.now - s.firstOpenedAt! + HINT.playMs).toBeLessThanOrEqual(INVITE_AFTER_OPEN * 1000)
+        if (kind === "swap") expect(s.opened).toBeGreaterThan(0)
+        // every hint but the unwrap (the book is hidden then) is over before the book's own finger may start
+        if (kind !== null && kind !== "unwrap" && s.bookAt !== null) expect(s.now + HINT.playMs + HINT.bookGapMs).toBeLessThanOrEqual(s.bookAt)
       }),
     )
   })

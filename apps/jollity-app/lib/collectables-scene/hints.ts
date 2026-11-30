@@ -11,9 +11,9 @@
  * fallback, after a long stillness (HINT.fallbackMs).
  *
  * The book's finger and this one take turns rather than both playing: the
- * book waits for INVITE_LATE before anything is opened (the look hint plays
- * only before it), and for INVITE_AFTER_OPEN after the first piece is opened
- * (the swap hint plays only inside it). Zoomed in, the book is hidden.
+ * Pocket says when its own finger may start (lib/pocket/motion inviteFrom,
+ * through the page), and a hint plays only if it is over by then. Zoomed in,
+ * the book is hidden, so the unwrap waits for nobody.
  *
  * Not a state machine (AGENTS.md, the house rule 1 and 7): the stages the
  * hints follow are the scene's own (the bubble, the float, a zoom, an opened
@@ -23,7 +23,6 @@
  * host (armHints) is framework-free (architecture rule 6): the component says
  * what the screen shows, forwards the engine's events, and renders the finger.
  */
-import { INVITE_AFTER_OPEN, INVITE_LATE } from "@/lib/pocket/motion"
 import { FINGER_MS, type Finger } from "./finger"
 
 export type HintKind = "bubble" | "look" | "unwrap" | "swap"
@@ -37,6 +36,8 @@ export const HINT = {
   everyMs: 4600,
   /** how long one hint plays, ms (the finger's own) */
   playMs: FINGER_MS,
+  /** a hint is over at least this long before the book's own finger may start, ms */
+  bookGapMs: 250,
   /** the pieces out of the pop take this long to reach their places: a piece is shown only once it is there, ms */
   settleMs: 2000,
   /** a piece that moved less than this between two looks has come to rest, px */
@@ -67,8 +68,8 @@ export interface HintState {
   floatingSince: number | null
   /** the pieces have come to rest (a moving piece would carry the target away from the finger) */
   piecesStill: boolean
-  /** when the first piece was opened, ms; null before */
-  firstOpenedAt: number | null
+  /** when the Pocket's book may start its own finger, ms; null while there is no book */
+  bookAt: number | null
   /** zoomed in on a piece, and whether that piece is still wrapped */
   zoomed: boolean
   zoomedWrapped: boolean
@@ -87,17 +88,15 @@ const left = (s: HintState, kind: HintKind) => !s.learned.has(kind) && (s.shown[
 export function nextHint(s: HintState): HintKind | null {
   if (s.now - s.lastHintAt < HINT.everyMs) return null
   const still = s.now - s.pressedAt
+  // zoomed in on a piece the book is hidden: the unwrap waits for nobody
+  if (s.zoomed && !s.bubbleUp && s.floatingSince !== null)
+    return s.zoomedWrapped && still >= HINT.unwrapIdleMs && left(s, "unwrap") ? "unwrap" : null
+  // every other hint is over before the book's own finger may start
+  if (s.bookAt !== null && s.now + HINT.playMs + HINT.bookGapMs > s.bookAt) return null
   if (s.bubbleUp) return s.canOpen && still >= HINT.idleMs && left(s, "bubble") ? "bubble" : null
-  if (s.floatingSince === null) return null
-  if (s.zoomed) return s.zoomedWrapped && still >= HINT.unwrapIdleMs && left(s, "unwrap") ? "unwrap" : null
-  if (still < HINT.idleMs || !s.piecesStill) return null
-  // once something is opened, before the book's finger starts on it
-  if (s.opened > 0 && s.firstOpenedAt !== null)
-    return s.now - s.firstOpenedAt + HINT.playMs <= INVITE_AFTER_OPEN * 1000 && left(s, "swap") ? "swap" : null
-  // nothing opened yet, before the book's finger starts on its own
-  const floating = s.now - s.floatingSince
-  if (s.wrapped > 0 && floating >= HINT.settleMs && floating + HINT.playMs <= INVITE_LATE * 1000 && left(s, "look")) return "look"
-  return null
+  if (s.floatingSince === null || still < HINT.idleMs || !s.piecesStill) return null
+  if (s.opened > 0) return left(s, "swap") ? "swap" : null
+  return s.wrapped > 0 && s.now - s.floatingSince >= HINT.settleMs && left(s, "look") ? "look" : null
 }
 
 /** How much of the fallback words show, 0–1: none until HINT.fallbackMs without a press, then in over 0.6 s. */
@@ -136,6 +135,8 @@ export interface HintLook {
   opened: readonly number[]
   /** the middle of the screen, canvas px */
   middle: { x: number; y: number }
+  /** when the Pocket's book may start its own finger (performance.now ms, PocketClaim onInviteAt); null: no book */
+  bookAt: number | null
 }
 
 export type HintTarget = { kind: "bubble" } | { kind: "piece"; index: number }
@@ -198,7 +199,6 @@ export function armHints(host: HintsHost): Hints {
   let pressedAt = now()
   let lastAt = -Infinity
   let lastKind: HintKind | null = null
-  let firstOpenedAt: number | null = null
   let seen = new Map<number, readonly [number, number]>()
   const learned = new Set<HintKind>()
   const shown: Partial<Record<HintKind, number>> = {}
@@ -213,7 +213,6 @@ export function armHints(host: HintsHost): Hints {
     const look = host.look()
     if (!look) return
     const at = now()
-    if (look.opened.length && firstOpenedAt === null) firstOpenedAt = at
     const still = piecesSettled(seen, look.pieces)
     seen = new Map(look.pieces.map((p) => [p.index, [p.x, p.y] as const]))
     const opened = new Set(look.opened)
@@ -225,7 +224,7 @@ export function armHints(host: HintsHost): Hints {
       canOpen: look.bubble?.canOpen ?? false,
       floatingSince: look.floatingSince,
       piecesStill: still,
-      firstOpenedAt,
+      bookAt: look.bookAt,
       zoomed: look.focused >= 0,
       zoomedWrapped: look.focused >= 0 && !opened.has(look.focused),
       wrapped: look.pieces.filter((p) => !opened.has(p.index)).length,

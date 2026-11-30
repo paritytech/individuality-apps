@@ -58,6 +58,7 @@ describe("armHints, the hints' host", () => {
     pieces,
     opened: [],
     middle: { x: 195, y: 340 },
+    bookAt: null,
     ...over,
   })
 
@@ -92,6 +93,16 @@ describe("armHints, the hints' host", () => {
     expect(f.stops()).toBe(1)
     pass(HINT.everyMs * 3)
     expect(f.played).toHaveLength(1)
+  })
+
+  it("waits its turn: plays nothing that would still be playing when the book's own finger may start", () => {
+    const soon = arm(() => floating({ bookAt: Date.now() + HINT.playMs }))
+    pass(HINT.everyMs * 2)
+    expect(soon.played).toHaveLength(0)
+    hints!.stop()
+    const later = arm(() => floating({ bookAt: 60_000 }))
+    pass(HINT.idleMs + HINT.lookEveryMs)
+    expect(later.played).toHaveLength(1)
   })
 
   it("plays nothing while the screen says no hint may (the picker open, the book's cover moving)", () => {

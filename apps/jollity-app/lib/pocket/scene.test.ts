@@ -5,7 +5,7 @@
 
 import { describe, expect, it, vi } from "vitest"
 import { CLAIM_AT, bookAt, coverFor, type Book } from "./book"
-import { COVER_WAIT, FLIGHT } from "./motion"
+import { COVER_WAIT, FLIGHT, INVITE_AFTER_OPEN, INVITE_LATE } from "./motion"
 import {
   coverLook,
   coverStep,
@@ -101,7 +101,7 @@ describe("the book's pose", () => {
     expect(poseAt(pose({ lift: 1 }), 2).peek).toBe(1)
   })
 
-  it("invites a drag only while nobody holds the cover: not before INVITE_LATE, or INVITE_AFTER_OPEN after a piece was opened", () => {
+  it("invites a drag only while nobody holds the cover: from INVITE_LATE, or INVITE_AFTER_OPEN after a piece was opened if sooner", () => {
     // Given: 3.5 s, 7.2 s and 13.8 s in are inside an invitation (every 3.4 s, for 1.5 s); INVITE_LATE is 11 s,
     // INVITE_AFTER_OPEN 6 s
     const early = 3.5
@@ -116,6 +116,9 @@ describe("the book's pose", () => {
     // a piece opened at 1 s: not 2.5 s after, but 6.2 s after
     expect(poseAt(pose({ openedAt }), early).ghost).toBeNull()
     expect(poseAt(pose({ openedAt }), mid).ghost).not.toBeNull()
+    // a piece opened late, at 9 s: INVITE_LATE comes first (10.5 s is inside an invitation, 13.8 s too)
+    expect(poseAt(pose({ openedAt: 9 }), 10.5).ghost).toBeNull()
+    expect(poseAt(pose({ openedAt: 9 }), at).ghost).not.toBeNull()
     expect(poseAt(pose({ grab: 1 }), at).ghost).toBeNull()
     expect(poseAt(pose({ cov: 0.1 }), at).ghost).toBeNull()
     expect(poseAt(pose({ finishing: true }), at).ghost).toBeNull()
@@ -235,6 +238,7 @@ function scene(spots: RingSpot[]) {
     taken: [] as number[],
     returned: [] as [number, boolean][],
     covers: [] as number[],
+    invites: [] as number[],
     claims: 0,
     shut: 0,
     /** how many had landed when the book shut */
@@ -257,6 +261,7 @@ function scene(spots: RingSpot[]) {
     onTake: (index) => heard.taken.push(index),
     onReturn: (index, opened) => heard.returned.push([index, opened]),
     onCover: (closed) => heard.covers.push(closed),
+    onInviteAt: (at) => heard.invites.push(at),
     onClaim: () => heard.claims++,
   })
   let now = 1000
@@ -376,6 +381,29 @@ describe("the Pocket scene", () => {
     // Then
     expect(heard.covers.at(-1)).toBeCloseTo(coverFor(book.sx, book), 2)
     expect(pocket.holding()).toBe(true)
+  })
+
+  it("tells the collectables screen when its own finger may start, sooner once a piece is opened early", () => {
+    // Given: the scene's clock starts on its first frame, at 1000 + one frame
+    const early = [spot(0, 60), spot(1, 150)]
+    const late = [spot(0, 60), spot(1, 150)]
+    const a = scene(early)
+    const b = scene(late)
+    const start = 1000 + 1000 / 60
+
+    // When: nothing opened yet, then one piece opened 2 s in (early) or 9 s in (late)
+    a.play(2)
+    b.play(9)
+    const before = a.heard.invites.at(-1)!
+    early[0] = { ...early[0]!, opened: true }
+    late[0] = { ...late[0]!, opened: true }
+    a.play(0.5)
+    b.play(0.5)
+
+    // Then: INVITE_LATE after it came up; opened early, INVITE_AFTER_OPEN after that; opened late, still INVITE_LATE
+    expect(before).toBeCloseTo(start + INVITE_LATE * 1000, -1)
+    expect(a.heard.invites.at(-1)!).toBeCloseTo(start + 2000 + INVITE_AFTER_OPEN * 1000, -2)
+    expect(b.heard.invites.at(-1)!).toBeCloseTo(start + INVITE_LATE * 1000, -1)
   })
 
   it("stops its frames on destroy", () => {
