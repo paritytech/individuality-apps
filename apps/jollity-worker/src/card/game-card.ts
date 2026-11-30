@@ -60,8 +60,8 @@ import {
   ACTION_TURN_ON_CAMERA,
 } from "./actions"
 import * as copy from "./copy"
-import { formatCountdown, formatGameDate, formatGameTime, formatPrize, formatPrizeAmount, prizeUnit } from "./format"
-import { payoff, type GameResults, type GameSlot, type Payoff, type SlotCollectable } from "./game-slot"
+import { formatCountdown, formatGameDate, formatGameTime, formatPrize, formatPrizeAmount, formatSpokenTime, prizeUnit } from "./format"
+import { JOIN_WINDOW_S, payoff, type GameResults, type GameSlot, type Payoff, type SlotCollectable } from "./game-slot"
 import { claimRefusalWords } from "@jollity/protocol"
 import { type ClaimFailure } from "@individuality/prize"
 import { JOIN_LEAD_S } from "@individuality/sign-up/reminder"
@@ -271,8 +271,11 @@ export function gameCardNode(slot: GameSlot, ui: CardUi, nowSeconds: number, opt
           ],
           { gamesLeft: slot.gamesToMembership, counting: slot.counting, foot: notice },
         )
-      // The tap shows Left to join at once, and a sign-up that fails puts Register back with its notice.
-      if (ui.busy && !blocked && !off) return withNotice(leftToJoin(slot.startAt, nowSeconds, { gamesLeft: slot.gamesToMembership, counting: slot.counting }), ui)
+      if (ui.busy && !blocked && !off) {
+        const progress = { gamesLeft: slot.gamesToMembership, counting: slot.counting }
+        const face = slot.startAt - nowSeconds > JOIN_WINDOW_S ? seeYouSoon(slot.startAt, nowSeconds, progress) : leftToJoin(slot.startAt, nowSeconds, progress)
+        return withNotice(face, ui)
+      }
       return partyClock(
         [
           ...heading(copy.NEXT_GAME, date),
@@ -311,7 +314,7 @@ export function gameCardNode(slot: GameSlot, ui: CardUi, nowSeconds: number, opt
 
     case "registered":
       return withNotice(
-        leftToJoin(slot.startAt, nowSeconds, {
+        seeYouSoon(slot.startAt, nowSeconds, {
           gamesLeft: slot.gamesToMembership,
           counting: slot.counting,
           foot: ui.camera === "off" ? cameraFoot(ui.busy) : undefined,
@@ -719,6 +722,10 @@ function openingSoon(startAt: number, options: Parameters<typeof partyClock>[1])
 
 function leftToJoin(startAt: number, nowSeconds: number, options: Parameters<typeof partyClock>[1]): RenderNode {
   return partyClock(heading(copy.LEFT_TO_JOIN, formatCountdown(startAt - JOIN_LEAD_S, nowSeconds)), { ...options, caption: copy.GAMES_LEFT })
+}
+
+function seeYouSoon(startAt: number, nowSeconds: number, options: Parameters<typeof partyClock>[1]): RenderNode {
+  return partyClock(heading(text(copy.SEE_YOU_SOON, { style: "body.large.regular", color: "fg.success" }), formatSpokenTime(startAt, nowSeconds)), options)
 }
 
 function votesRow(votes: { received: number; most: number }): RenderNode {

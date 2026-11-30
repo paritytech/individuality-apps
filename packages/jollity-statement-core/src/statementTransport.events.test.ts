@@ -33,7 +33,7 @@ function fakeStore(opts: { submitError?: string; hangSigns?: boolean } = {}) {
 }
 
 const tick = () => new Promise<void>((r) => setImmediate(r))
-const until = async (cond: () => boolean, what: string, maxMs = 15_000) => {
+const until = async (cond: () => boolean, what: string, maxMs = 4_000) => {
   const t0 = performance.now()
   while (!cond()) {
     if (performance.now() - t0 > maxMs) throw new Error(`timed out waiting for ${what}`)

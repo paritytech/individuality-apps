@@ -28,8 +28,9 @@ import { withTimeout } from "../with-timeout"
 import { createChunkStore, type ChunkEntry, type ChunkKV } from "./log-chunks"
 
 export const FLUSH_INTERVAL_MS = 10_000
-/** a release that cannot read the store within this gives up untouched, so a
- *  host read that never answers cannot hold back the flushes queued behind it */
+/** a release that cannot scan the ring within this gives up untouched, so a
+ *  host read that never answers cannot hold back the flushes queued behind it;
+ *  the scan's late answer is then refused by the release's timed-out flag */
 export const RELEASE_READ_MS = 5_000
 /** lines held while the store is unreadable: the memory log caps the same */
 const HOLD_MAX = 5_000
@@ -50,10 +51,11 @@ export interface HostPersist<E extends ChunkEntry & { sessionId: string }> {
   readEarlier(since: number | undefined, until: number | undefined, session: string): Promise<E[] | null>
   /** Empties the store and the queue and switches queueing off. */
   clear(): Promise<void>
-  /** Drops the stored lines older than `before` and keeps the rest, the queue
-   *  and queueing. Leaves the store untouched when it, or any chunk of it,
-   *  cannot be read: a rewrite would make a passing read failure permanent.
-   *  Never rejects. */
+  /** Drops the stored chunks wholly older than `before` and keeps the rest,
+   *  the queue and queueing, by advancing the ring's oldest pointer (ONE
+   *  index write, no chunk rewrite). Leaves the store untouched when it, or
+   *  any chunk of the scanned range, cannot be read: advancing past a gap
+   *  would make a passing read failure permanent. Never rejects. */
   release(before: number): Promise<void>
 }
 
@@ -63,10 +65,14 @@ export function createHostPersist<E extends ChunkEntry & { sessionId: string }>(
   let timer: ReturnType<typeof setTimeout> | undefined
   let loading: Promise<boolean> | null = null
   let active = false
-  /** flushes and releases run one at a time: a batch written in the middle
-   *  of a release's read and rewrite would be lost */
+  /** flushes, releases and clears run one at a time. A release that times out
+   *  frees the lane while its scan keeps reading, so later flushes run beside
+   *  that scan; the release's `timedOut` flag in the commit guard refuses the
+   *  late answer, but an index write already queued on the store's chain may
+   *  still land (clamped, so it can never rewind the index). */
   let serial: Promise<void> = Promise.resolve()
-  /** bumped by every clear: a release that read before it must not rewrite */
+  /** bumped by every clear: a release that scanned before it must not advance
+   *  the pointer */
   let generation = 0
   const serially = (run: () => Promise<void>): Promise<void> => {
     const next = serial.then(run)
@@ -143,23 +149,25 @@ export function createHostPersist<E extends ChunkEntry & { sessionId: string }>(
       // on the same serial lane as flush and release: a release in flight
       // sees the bumped generation and gives up, then this clear runs
       return serially(async () => {
-        if (await load()) await store.clear()
+        // a failed load still reaches the store's clear: it repairs a garbled
+        // index and writes nothing for a read that merely failed
+        await load()
+        await store.clear()
       }).catch(() => {})
     },
     release(before) {
       const started = generation
+      let timedOut = false
       return serially(async () => {
         if (generation !== started) return
-        // only the read is bounded: a late answer is dropped here, so it can
-        // never start a rewrite after the flushes behind it went ahead
-        const read = await withTimeout((async () => ((await load()) ? store.read() : null))(), RELEASE_READ_MS)
-        if (!read?.complete || generation !== started) return
-        const kept = read.entries.filter((entry) => entry.ts >= before)
-        if (kept.length === read.entries.length) return
-        // both on the store's own chain with no await between, so a reader
-        // (which waits for that chain) never sees the emptied ring
-        void store.clear()
-        await store.append(kept)
+        // the advance is ONE index write — no chunk is rewritten — and the
+        // scan's commit guard is checked again before that write lands, so a
+        // late answer can never rewind what the flushes behind it wrote
+        const done = await withTimeout(
+          load().then((ok) => ok && store.advanceOldest(before, () => generation === started && !timedOut)),
+          RELEASE_READ_MS,
+        )
+        if (done === null) timedOut = true
       }).catch(() => {})
     },
   }

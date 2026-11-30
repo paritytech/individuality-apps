@@ -119,7 +119,9 @@ export function submitToBestBlock(
       // a watch that stopped, or ended, never learned whether the tx landed
       error: (error) =>
         done({ ok: false, error: dispatchErrorName(error), ...(isTrackingStopped(error) ? { landingUnknown: true as const } : {}) }),
-      complete: () => done({ ok: false, error: "the transaction watch ended before any block held it", landingUnknown: true }),
+      // the watch ended before any block held the tx: it left the pool for
+      // good, which the caller reads on `code`, never on the message
+      complete: () => done({ ok: false, error: "the transaction watch ended before any block held it", code: "Dropped", landingUnknown: true }),
     })
     if (settled) sub?.unsubscribe()
   })

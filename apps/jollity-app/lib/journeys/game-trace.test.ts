@@ -702,6 +702,34 @@ describe("journey.game", () => {
     expect(recorded.failures).toHaveLength(0)
   })
 
+  it("ends a reconnect span as retired when the roster drops the peer, with the away reason and TURN count", () => {
+    joinWith(true)
+    trace.roundChanged(0)
+    observe({ a: "connected", b: "connected" }, ["a", "b"])
+    observe({ a: "disconnected", b: "connected" }, ["a", "b"])
+    trace.peerAway("a", "said")
+    trace.peerBack("a") // the mesh clears the away state as it drops the peer, before the next tick
+    observe({ b: "connected" }, ["b"]) // the round boundary retired the link to a
+    const reconnect = journeysNamed("game")[0].steps.find((step) => step.name === "rtc.reconnect")
+    expect(reconnect).toMatchObject({
+      ended: true,
+      endAttrs: { "rtc.outcome": "retired", "away.reason": "said", "rtc.turn_servers": 2 },
+    })
+  })
+
+  it("ends a reconnect span as unrecovered when the mesh closes, saying none when the far phone was not away", () => {
+    joinWith(true)
+    trace.roundChanged(0)
+    observe({ a: "connected" }, ["a"])
+    observe({ a: "failed" }, ["a"])
+    trace.meshClosed()
+    const reconnect = journeysNamed("game")[0].steps.find((step) => step.name === "rtc.reconnect")
+    expect(reconnect).toMatchObject({
+      ended: true,
+      endAttrs: { "rtc.outcome": "unrecovered", "away.reason": "none", "rtc.turn_servers": 2 },
+    })
+  })
+
   it("spans each period a peer is away, with who and why", () => {
     joinWith(true)
     trace.roundChanged(0)
@@ -861,6 +889,65 @@ describe("journey.payoff", () => {
     trace.drawShown({ kind: "ready", draw: { userTicket: null, wheel: {}, won: false } as never }, null, 5)
     const draw = journeysNamed("payoff")[0].steps.find((step) => step.name === "draw.show")
     expect(draw?.endAttrs).toEqual({ "draw.invited": "false", "draw.reason": "not-entered", "draw.won": "false" })
+  })
+
+  it("sends the payoff log at the collectables result, with no hand-off (issue 35)", () => {
+    landed()
+    trace.gameSettledFor(5)
+    trace.drawShown({ kind: "none" }, null, 5)
+    trace.payoffSettled()
+    const [payoff] = journeysNamed("payoff")
+    expect(recorded.gameLogs).toEqual([
+      { gameIndex: 5, since: expect.any(Number), trace: payoff.handle.trace, stage: "report" },
+      { gameIndex: 5, since: expect.any(Number), trace: payoff.handle.trace, stage: "payoff" },
+    ])
+  })
+
+  it("sends exactly one payoff log when the result is followed by a hand-off (issue 35)", async () => {
+    landed()
+    trace.gameSettledFor(5)
+    trace.drawShown({ kind: "none" }, null, 5)
+    trace.payoffSettled()
+    await vi.waitFor(() => expect(recorded.gameLogs).toHaveLength(2)) // the settle copy goes
+    await Promise.resolve()
+    await Promise.resolve() // and its success is recorded
+    trace.payoffHandedOff()
+    expect(recorded.gameLogs.map((request) => request.stage)).toEqual(["report", "payoff"])
+  })
+
+  it("falls back to the hand-off's send when the early send did not go (issue 35)", async () => {
+    landed()
+    trace.gameSettledFor(5)
+    trace.drawShown({ kind: "none" }, null, 5)
+    const send = recorded.sendGameLogAnswers
+    send.push(false) // the settle send is refused: a report copy still pending
+    trace.payoffSettled()
+    await Promise.resolve()
+    await Promise.resolve()
+    trace.payoffHandedOff()
+    expect(recorded.gameLogs.map((request) => request.stage)).toEqual(["report", "payoff", "payoff"])
+  })
+
+  it("sends the payoff log once when the result lands twice (a reread)", () => {
+    landed()
+    trace.gameSettledFor(5)
+    trace.drawShown({ kind: "none" }, null, 5)
+    trace.payoffSettled()
+    trace.payoffSettled()
+    expect(recorded.gameLogs.map((request) => request.stage)).toEqual(["report", "payoff"])
+  })
+
+  it("still sends the payoff log at a hand-off with no result (the skip), once", () => {
+    landed()
+    trace.gameSettledFor(5)
+    trace.drawShown({ kind: "none" }, null, 5)
+    trace.payoffHandedOff()
+    expect(recorded.gameLogs.map((request) => request.stage)).toEqual(["report", "payoff"])
+  })
+
+  it("a settle with no payoff journey sends nothing", () => {
+    trace.payoffSettled()
+    expect(recorded.gameLogs).toEqual([])
   })
 
   it("sends the game log the moment the report lands, before any payoff screen", () => {
@@ -1529,6 +1616,16 @@ describe("restart and rebuild detail (#261)", () => {
           round: "1",
         },
       },
+    ])
+  })
+
+  it("sends an ignored statement glare as a counter of 1 and a time, by exit, with the pair and the round", () => {
+    join()
+    trace.recordMeshEvent("amy", { kind: "glare_ignored", exit: "connect_by", ms: 30_500 })
+    const link = { "rtc.pair": "g5:r1:6fc008fbdd24", "rtc.peer": "0", round: "1" }
+    expect(recorded.metrics.filter((point) => point.name.startsWith("rtc.statement_glare_ignored"))).toEqual([
+      { type: "count", name: "rtc.statement_glare_ignored", value: 1, attrs: { "rtc.glare_exit": "connect_by", ...link } },
+      { type: "distribution", name: "rtc.statement_glare_ignored_ms", value: 30_500, unit: "millisecond", attrs: { "rtc.glare_exit": "connect_by", ...link } },
     ])
   })
 

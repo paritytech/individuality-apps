@@ -60,6 +60,8 @@ export type FlowName =
   | "username.reservation-cleanup"
   | "daily-dollar.registration"
   | "daily-dollar.claim"
+  /** The weekly game's sign-up from the card (`game-sign-up.ts`): one tap through the shared flow. */
+  | "game.signup"
   | "coinage.top-up"
   | "pocket.render"
   /** The debug panel's hand-run probe: two stages, nothing read. */

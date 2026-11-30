@@ -6,6 +6,7 @@ import { useQuery } from "@tanstack/react-query";
 
 import { runBoundedChainRead } from "@humanity/shared/chain/bounded-read.ts";
 import { blockingError } from "@shared/chain/query-state.ts";
+import { usernameSigningContext } from "@humanity/shared/chain/username-signing-context.ts";
 import type { QueryView } from "@shared/chain/query-view.ts";
 import type { ResolvedHumanityCard } from "@humanity/shared/card/humanity-card-data.ts";
 import { isHumanityCardStateKind } from "@humanity/shared/card/humanity-card-state.ts";
@@ -46,6 +47,18 @@ let cardReadLanded = false;
 export type HumanityCardQuery = QueryView<HumanityCardResult>;
 
 /**
+ * The card query with one more field: `finalizedData`, the card exactly as the
+ * finalized read (plus the durable snapshot) produced it, before the best-block
+ * overlay. Anything that must not act ahead of finality — the automatic
+ * `Score.register` above all — reads this, not `data`: the overlay exists for
+ * display, and a transaction sent off a best-block record the finalized read has
+ * not confirmed yet is one the chain can refuse.
+ */
+export type HumanityCardQueryWithFinalized = HumanityCardQuery & {
+  finalizedData: HumanityCardResult | undefined;
+};
+
+/**
  * A card the hydrated query cache hands back may predate this build. The
  * persisted cache is busted per network and schema version, not per deploy,
  * so a `state.kind` retired since (`lite`, for one) can arrive
@@ -71,7 +84,7 @@ const ACCOUNT_UNAVAILABLE: AccountUnavailable = { kind: "account-unavailable" };
 /** Finalized card state with a durable fallback until a live card resolves,
  *  showing a name claim or a game sign-up already at best before finality
  *  catches up. */
-export function useHumanityCard(enabled = true): HumanityCardQuery {
+export function useHumanityCard(enabled = true): HumanityCardQueryWithFinalized {
   const identityQuery = useHumanityUserId(enabled);
   const identity = identityQuery.data;
   // Host call, resolved outside the chain read: see `useGameAccount`.
@@ -104,6 +117,7 @@ export function useHumanityCard(enabled = true): HumanityCardQuery {
               return { kind: "account-unavailable" };
             }
             const result = await readHumanityCard({
+              readSigningContext: usernameSigningContext,
               identity,
               gameAccount,
               signal: childSignal,
@@ -213,5 +227,7 @@ export function useHumanityCard(enabled = true): HumanityCardQuery {
   // last shown, the overlay and the cached snapshot included.
   useEffect(() => setIdentityContext(identity), [identity]);
   useEffect(() => setCardContext(data, gameAccount), [data, gameAccount]);
-  return data === resolved.data ? resolved : { ...resolved, data };
+  const result: HumanityCardQueryWithFinalized =
+    data === resolved.data ? { ...resolved, finalizedData: resolved.data } : { ...resolved, data, finalizedData: resolved.data };
+  return result;
 }

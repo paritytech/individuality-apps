@@ -97,21 +97,68 @@ describe("turn-books state-machine model", () => {
     expect(state.books.autoSeals[0]).not.toContain("bob")
   })
 
-  it.fails("#390 known gap 1 (clause 2): a backward T-0 reset drops completion sealing", () => {
+  it("#390 gap 1 (clause 2): completion sealing survives a backward T-0 reset", () => {
     const state = productTrace(["tick-turn-0", "frame-bob", "tick-waiting", "tick-reporting"])
     expect(state.books.sealed.has(0), "completed turn 0 must seal after the clock advances again").toBe(true)
   })
 
-  it.fails("#390 known gap 1 (clause 2): a backward reset also drops sealing at T-1", () => {
+  it("#390 gap 1 (clause 2): completion sealing survives a backward reset at T-1", () => {
     const state = productTrace(["tick-turn-0", "frame-bob", "tick-waiting", "tick-turn-1"])
     expect(state.books.sealed.has(0), "completed turn 0 must seal when the clock returns at turn 1").toBe(true)
   })
 
-  it.fails("#390 known gap 3 (clause 3): a late-join rewind seals a pre-entry turn", () => {
+  it("#390 gap 3 (clause 3): a late-join rewind leaves a pre-entry turn unsealed", () => {
     const state = productTrace(["late-join-turn-1", "tick-turn-0", "frame-bob", "tick-turn-1"])
     expect(
       { sealed: state.books.sealed.has(0), verdict: state.books.turnVotes[0]?.bob },
       "turn 0 ended before entry and must remain unsealed and verdict-free",
     ).toEqual({ sealed: false, verdict: undefined })
+  })
+
+  // archive#1489 R3-R5 (F5-F7), pinned as expected failures until the model
+  // is fixed (#101): the explorer must drive the same cold reconcile the
+  // production order produces (warm tick captures the remount boundary, the
+  // stored read proves the rejoin, the next tick exposes it as coldStartedAt),
+  // and the model must mirror it exactly.
+  const parityTrace = (actions: TurnBooksTestEvent["action"][]) => {
+    let real = turnBooksMachineDefinition.initialReal()
+    let model = turnBooksMachineDefinition.initialModel()
+    let realResult = undefined as ReturnType<typeof turnBooksMachineDefinition.realStep> | undefined
+    let modelResult = undefined as ReturnType<typeof turnBooksMachineDefinition.modelStep> | undefined
+    for (const action of actions) {
+      const event = { action, expected: "transition" as const }
+      realResult = turnBooksMachineDefinition.realStep(real, event)
+      modelResult = turnBooksMachineDefinition.modelStep(model, event)
+      expect(
+        turnBooksMachineDefinition.observeModel(modelResult),
+        `real/model observation mismatch after ${action}`,
+      ).toEqual(turnBooksMachineDefinition.observeReal(realResult))
+      real = realResult.state
+      model = modelResult.state
+    }
+    return { real: realResult!, model: modelResult! }
+  }
+
+  it.fails("archive#1489 R3 (F5): a warm tick before the restore still runs the cold reconcile on the post-restore tick", () => {
+    const { real } = parityTrace(["tick-turn-0", "restore", "tick-turn-1"])
+    // The reconcile opens the missed turn (ban rejects) before sealing it, so
+    // Carol's stored ban lands as a deliberate ban vote, not an auto default.
+    expect([...real.state.books.sealed]).toEqual([0])
+    expect(real.state.books.banVotes[0]).toContain("carol")
+    expect(real.state.books.autoSeals[0] ?? []).not.toContain("carol")
+  })
+
+  it.fails("archive#1489 R4 (F6): the away latch checks every unheld turn in [rejoinFrom, beforeLoad), not only the first opened one", () => {
+    const { real } = parityTrace(["tick-reporting", "restore", "tick-reporting"])
+    // Turn 0 is unheld too but needs no default (Bob's stored tap, Carol's
+    // stored ban); turn 1 is unheld and Bob needs a default there: away.
+    expect(real.output).toContain("away")
+    expect([...real.state.books.sealed].sort((a, b) => a - b)).toEqual([0, 1])
+  })
+
+  it.fails("archive#1489 R5 (F7): the remount reconcile seals through beforeReady, not only the restored first opened turn", () => {
+    const { real } = parityTrace(["tick-turn-1", "restore", "tick-reporting"])
+    expect([...real.state.books.sealed].sort((a, b) => a - b)).toEqual([0, 1])
+    expect(real.output).not.toContain("away")
   })
 })

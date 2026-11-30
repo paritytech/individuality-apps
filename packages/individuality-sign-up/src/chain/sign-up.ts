@@ -32,24 +32,57 @@ import type { BindResult, SignUpDraws, SignUpFlowChain } from "../sign-up-types"
 import { verifyVrf } from "./vrf"
 
 const accountKey = (address: string): PlayerKey => Enum("Account", address)
+const personKey = (alias: string): PlayerKey => Enum("Person", alias)
 const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error))
 
 /** The player's `Score.Participants` row and the threshold, at the best block:
- *  what the draw rule judges a ticket by. */
+ *  what the draw rule judges a ticket by.
+ *
+ *  A participant recognized outside this game is filed under `Person(alias)`,
+ *  not under the account (`apps/humanity-app/STATES.md`, "Two roads to
+ *  Membership"): `Score.Participants[Account]` is empty for them and the row
+ *  is found through the account's `People.AccountToAlias` binding — but only
+ *  when that binding's context is `Score.score_context()`. That context guard
+ *  is Humanity's card read's (`packages/humanity-shared/src/card/read-humanity-card.ts`,
+ *  `readAliasKeyedParticipant`), the twin of this lookup; the SDK's
+ *  `readPersonhoodState` follows the binding without it, so this does not
+ *  reuse the SDK read. A binding under another context (Resources, airdrops)
+ *  is never followed.
+ *
+ *  The alias reads run only when the Account-keyed row is missing. A failed
+ *  alias read rejects, so the caller reads the standing as unreadable and the
+ *  SDK keeps the ticket: with no Account row, a failed read cannot tell a
+ *  first-time player from an externally recognized member, and the member
+ *  must not lose their ticket to an RPC hiccup. No binding, or a binding under
+ *  another context, is a read that succeeded: no row. */
 async function readStanding(client: PeopleClient, address: string): Promise<{ row: ScoreStanding | undefined; threshold: number }> {
   const api = client.api
+  const at = { at: "best" } as const
   const [participant, threshold] = await Promise.all([
-    api.query.Score.Participants.getValue(accountKey(address), { at: "best" }),
-    api.query.Score.PersonhoodThreshold.getValue({ at: "best" }),
+    api.query.Score.Participants.getValue(accountKey(address), at),
+    api.query.Score.PersonhoodThreshold.getValue(at),
   ])
+  // the alias fallback, only for an empty Account row, and never fatal on its own
+  const aliasParticipant = async (): Promise<typeof participant> => {
+    if (participant !== undefined) return undefined
+    const [binding, scoreContext] = await Promise.all([
+      api.query.People.AccountToAlias.getValue(address, at),
+      api.constants.Score.score_context(),
+    ])
+    // no binding (read fine, nothing there) is a first-time player: no row
+    if (binding === undefined) return undefined
+    if (binding.ca.context.toLowerCase() !== scoreContext.toLowerCase()) return undefined
+    return api.query.Score.Participants.getValue(personKey(binding.ca.alias), at)
+  }
+  const raw = participant ?? (await aliasParticipant())
   const row =
-    participant === undefined
+    raw === undefined
       ? undefined
       : {
-          score: participant.score,
-          streak: { type: participant.streak.type, count: participant.streak.value },
-          recognition: { type: participant.recognition.type },
-          reached_personhood: participant.reached_personhood,
+          score: raw.score,
+          streak: { type: raw.streak.type, count: raw.streak.value },
+          recognition: { type: raw.recognition.type },
+          reached_personhood: raw.reached_personhood,
         }
   return { row, threshold }
 }
@@ -96,6 +129,10 @@ export function signUpFlowChain(client: PeopleClient, options: { tld: string }):
       // THE DRAW RULE (#167): a ticket this game can never pay goes nowhere.
       // A standing that cannot be read leaves the tickets to the SDK.
       const standing = await readStanding(client, capabilities.account.address).catch(() => undefined)
+      // Only a standing that could not be READ (`standing` undefined) leaves the
+      // tickets to the SDK. A standing that was read and has no row (a first-time
+      // player: no Score row, no alias binding the guard follows) is judged like
+      // any candidate, five games from the threshold, and gets no ticket.
       const memberYet = !standing || drawTicketCanPay(standing.row, standing.threshold)
       const games = standing && !memberYet ? gamesToMembership(standing.row, standing.threshold) : 0
       // without the ticket signer the SDK enters no account ticket, and says "signature"

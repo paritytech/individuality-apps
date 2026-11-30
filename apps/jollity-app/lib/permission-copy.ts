@@ -22,10 +22,17 @@ export const NO_CAMERA_LINE = "No camera was found on this device. The game is p
 /** The wording of the hosts themselves, whose failure lines open with
  * "Something went wrong." and whose old-version line is "Please update the app." */
 export const HOST_FAILED_LINE = "Something went wrong. Please update the Polkadot app."
+/** Same failure outside the Polkadot app — a plain browser or an iframe host
+ * such as dot.li, where there is no app to update. An old host really is the
+ * usual cause only inside the app, so there the update line stands. */
+export const BROWSER_FAILED_LINE = "Something went wrong talking to the host. Try again."
 export const REFUSED_LINE = "Jollity can't run without it. Turn it on in Settings, then come back."
 
-/** What stands between the player and the game, phrased as what to do. */
-export function guidanceFor(states: Record<PermissionId, PermissionRowState>): string {
+/** What stands between the player and the game, phrased as what to do.
+ * `inApp` says whether this page runs in the Polkadot app itself (a webview
+ * with the bridge marks), where the update advice is right; everywhere else
+ * it is wrong, so the line fits the host instead. */
+export function guidanceFor(states: Record<PermissionId, PermissionRowState>, inApp: boolean): string {
   const camera = states.camera
   if (camera.kind === "denied") {
     if (camera.reason === "denied" || camera.reason === "blocked") return CAMERA_OFF_LINE
@@ -35,5 +42,5 @@ export function guidanceFor(states: Record<PermissionId, PermissionRowState>): s
   const hostFailed = Object.values(states).some(
     (state) => state.kind === "denied" && (state.reason === "host-error" || state.reason === "timeout"),
   )
-  return hostFailed ? HOST_FAILED_LINE : REFUSED_LINE
+  return hostFailed ? (inApp ? HOST_FAILED_LINE : BROWSER_FAILED_LINE) : REFUSED_LINE
 }

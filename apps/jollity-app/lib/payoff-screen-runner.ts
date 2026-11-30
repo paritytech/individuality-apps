@@ -28,6 +28,8 @@ export interface CollectablesCommandHandlers {
   collectablesOpened(): void
   collectablesShown(): void
   payoffStalled(stage: string): void
+  /** the collectables screen has its result: the game's payoff log goes now */
+  payoffSettled(): void
   /** the payoff ended at the hand-off: its journey closes and the game's log goes */
   payoffEnded(): void
   /** leave the game for the player's Humanity card */
@@ -45,6 +47,9 @@ export function executeCollectablesCommands(commands: PayoffCommand[], handlers:
         else if (command.fact === "collectablesShown") handlers.collectablesShown()
         else if (command.fact === "payoffStalled") handlers.payoffStalled(command.stage)
         // drawShown is the draw's, sent before the collectables screen
+        break
+      case "send-game-log":
+        handlers.payoffSettled()
         break
       case "end-payoff":
         // next-game and app-gone end the payoff from the session, not this page

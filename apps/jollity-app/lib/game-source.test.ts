@@ -122,6 +122,7 @@ import { readGameRegistration } from "./host/game-registration"
 import { acceptFallbackGame, getGameSource, heldStatus, makeSource, NOT_READ, statusGate, watchHostChannel, logHostExtrinsic, type GameStatus } from "./game-source"
 import { withExtrinsicLogging } from "./engine"
 import { noteHostChannelLost, noteHostChannelRestored } from "./telemetry/session-record"
+import { failClockWatchOnce } from "./telemetry/clock-fault"
 
 const PLAYER = "5HGjWAeFDfFCWPsjFQdVV2Msvz2XtMktvgocEZcCj68kUMaw"
 const OTHER = "5FHneW46xGXgs5mUiveU4sbTyGBzmstUspZC92UhjJM694ty"
@@ -2237,6 +2238,29 @@ describe("the game clock", () => {
     expect(watchNow).toHaveBeenCalledTimes(2)
   })
 
+  it("registers no clock fault in a build without the harness", async () => {
+    const chain = fakeEngine()
+    makeSource("host", chain.engine)
+    await flush()
+
+    expect(failClockWatchOnce()).toBe(false)
+    vi.advanceTimersByTime(1_000)
+    expect(chain.clockWatchCount()).toBe(1)
+  })
+
+  it("lets the bot harness fail one clock watch without repeating the fault, in a previewnet build", async () => {
+    vi.stubEnv("NEXT_PUBLIC_E2E_HARNESS", "1")
+    const chain = fakeEngine()
+    makeSource("host", chain.engine)
+    await flush()
+
+    expect(failClockWatchOnce()).toBe(true)
+    expect(failClockWatchOnce()).toBe(false)
+    vi.advanceTimersByTime(1_000)
+    expect(chain.clockWatchCount()).toBe(2)
+    vi.unstubAllEnvs()
+  })
+
   it("ignores callbacks from a failed watch generation after its replacement starts (#869)", async () => {
     const chain = fakeEngine()
     makeSource("host", chain.engine)
@@ -3756,7 +3780,9 @@ describe("journey.game-signup", () => {
     await tap(chain)
     await answerReads(chain, 15_000)
     expect(signupJourneys()[0].outcome).toBe("retrying")
-    expect(signupJourneys()[0].attrs["signup.retry_reason"]).toBe("tracking-lost")
+    // the retry reason is the failed re-read's own ("rpc down"), not the
+    // dispatch error's: the re-read is what left the landing unknown (row 3)
+    expect(signupJourneys()[0].attrs["signup.retry_reason"]).toBe("other")
   })
 
   it("continues sign-up after a game-window read hangs, and records the bounded timeout", async () => {
@@ -4347,7 +4373,7 @@ describe("journey.game-signup", () => {
     })
   })
 
-  it("does not hang on a quiet host channel: the attempt times out, the chain is re-read, and it goes again", async () => {
+  it("does not hang on a quiet host channel: the attempt times out, and the pending wire is waited on, not signed over (#82)", async () => {
     const chain = fakeEngine()
     vi.mocked(liteKey).mockResolvedValue(null)
     let call = 0
@@ -4360,10 +4386,17 @@ describe("journey.game-signup", () => {
     })
     const { outcome, source } = await tap(chain)
     await expect(outcome).resolves.toBe("resolved") // on the wire
+    await answerReads(chain, 60_000)
+    // the first tx is still pending (the watch never answered, so it is never
+    // known dropped): the loop waits on the reads and does not sign a second
+    // one while the wire is pending (#82)
+    expect(chain.engine.register).toHaveBeenCalledTimes(1)
+    expect(signupJourneys().every((journey) => journey.outcome === "retrying")).toBe(true)
+    expect(signupJourneys()[0].attrs["signup.retry_reason"]).toBe("timeout")
+    expect(signupJourneys().at(-1)!.attrs["signup.retry_reason"]).toBe("wire-pending")
+    // past the bounded wait the wire is freed and the ladder signs again
     await answerReads(chain, 120_000)
     expect(chain.engine.register).toHaveBeenCalledTimes(2)
-    expect(signupJourneys().map((journey) => journey.outcome)).toEqual(["retrying", "landed"])
-    expect(signupJourneys()[0].attrs["signup.retry_reason"]).toBe("timeout")
     source.cancelRegister!()
   })
 

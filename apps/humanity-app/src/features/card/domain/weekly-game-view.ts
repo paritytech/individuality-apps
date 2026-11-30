@@ -106,7 +106,7 @@ function upcomingView(next: NextGame, nowSeconds: number): WeeklyGameView {
     chip: formatCountdown(next.gameDateSeconds, nowSeconds),
     note:
       opens > nowSeconds
-        ? `Registration opens ${formatGameDate(opens, nowSeconds)}.`
+        ? `Registration opens ${formatGameDate(opens, nowSeconds, "lower")}.`
         : "Registration opens soon.",
   };
 }

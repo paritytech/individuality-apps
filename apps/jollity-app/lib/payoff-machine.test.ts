@@ -12,7 +12,9 @@ const facts = (commands: PayoffCommand[]) =>
         ? [`endPayoff:${command.outcome}`]
         : command.kind === "hand-off"
           ? ["handOff"]
-          : [],
+          : command.kind === "send-game-log"
+            ? ["sendGameLog"]
+            : [],
   )
 
 function run(events: PayoffEvent[], initial: PayoffState = startPayoff(5, "/prize-draw")) {
@@ -30,11 +32,28 @@ const at = (type: PayoffEvent["type"], extra: Record<string, unknown> = {}) =>
   ({ type, gameIndex: 5, epoch: 0, ...extra }) as PayoffEvent
 
 describe("payoff machine", () => {
+  it("sends the payoff log at the collectables result, before the hand-off (issue 35)", () => {
+    const reading = run([at("draw-none")])
+    const shown = payoff(reading.state, at("collectables-result"))
+    expect(facts(shown.commands)).toEqual(["collectablesShown", "sendGameLog"])
+    expect(facts(payoff(shown.state, at("collectables-continue")).commands)).toEqual(["endPayoff:shown", "handOff"])
+  })
+
+  it("the skip, with no result, keeps the log on the hand-off", () => {
+    const events = [at("draw-none"), at("collectables-skip")]
+    expect(facts(run(events).commands)).toEqual(["drawShown", "endPayoff:shown", "handOff"])
+  })
+
+  it("sends the payoff log once for a result that arrives twice", () => {
+    const events = [at("draw-none"), at("collectables-result"), at("collectables-result")]
+    expect(facts(run(events).commands).filter((fact) => fact === "sendGameLog")).toHaveLength(1)
+  })
+
   it.each([
     ["normal", [at("draw-result"), at("draw-continue"), at("collectables-result"), at("collectables-continue")]],
     ["idle advance", [at("draw-result"), at("draw-idle"), at("collectables-result"), at("collectables-continue")]],
   ])("keeps the %s telemetry order identical", (_, events) => {
-    expect(facts(run(events).commands)).toEqual(["drawShown", "collectablesShown", "endPayoff:shown", "handOff"])
+    expect(facts(run(events).commands)).toEqual(["drawShown", "collectablesShown", "sendGameLog", "endPayoff:shown", "handOff"])
   })
 
   it("keeps the stalled telemetry order identical", () => {
@@ -45,19 +64,19 @@ describe("payoff machine", () => {
       at("collectables-result"),
       at("collectables-continue"),
     ]
-    expect(facts(run(events).commands)).toEqual(["drawShown", "payoffStalled", "collectablesShown", "endPayoff:stalled", "handOff"])
+    expect(facts(run(events).commands)).toEqual(["drawShown", "payoffStalled", "collectablesShown", "sendGameLog", "endPayoff:stalled", "handOff"])
   })
 
   it("keeps the unscheduled-draw telemetry order identical", () => {
     const events = [at("draw-none"), at("collectables-result"), at("collectables-continue")]
-    expect(facts(run(events).commands)).toEqual(["drawShown", "collectablesShown", "endPayoff:shown", "handOff"])
+    expect(facts(run(events).commands)).toEqual(["drawShown", "collectablesShown", "sendGameLog", "endPayoff:shown", "handOff"])
   })
 
   it("ends once and absorbs every later event", () => {
     const ended = run([at("draw-none"), at("collectables-result"), at("collectables-continue")])
     const after = payoff(ended.state, at("collectables-continue"))
     expect(after).toEqual({ state: ended.state, commands: [] })
-    expect(facts(ended.commands)).toEqual(["drawShown", "collectablesShown", "endPayoff:shown", "handOff"])
+    expect(facts(ended.commands)).toEqual(["drawShown", "collectablesShown", "sendGameLog", "endPayoff:shown", "handOff"])
   })
 
   it("hands a collectables screen that is taking longer than usual off to Humanity, stalled, and only while it loads", () => {

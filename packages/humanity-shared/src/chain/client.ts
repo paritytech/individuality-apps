@@ -2,31 +2,50 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { people } from "@polkadot-api/descriptors";
+import { paseo } from "../../.papi/paseo-descriptors/dist/index.js";
 import type { PolkadotClient, TypedApi } from "polkadot-api";
 
 import { envConfig } from "@humanity/shared/config/env.ts";
-import { getOrCreateClient } from "./connection.ts";
+import { withTimeout } from "@humanity/shared/utils/with-timeout.ts";
+import { evictClient, getOrCreateClient } from "./connection.ts";
 import { resolveNetwork, type NetworkConfig } from "./networks.ts";
+
+// The worker build folds this branch before bundling generated metadata.
+declare const __WORKER_PASEO__: boolean | undefined;
+
+export type PeopleApi = TypedApi<typeof people> | TypedApi<typeof paseo>;
 
 export interface PeopleClient {
   readonly client: PolkadotClient;
-  readonly api: TypedApi<typeof people>;
+  readonly api: PeopleApi;
   readonly network: NetworkConfig;
   readonly wsUrl: string;
 }
 
+/** The message callers match on to tell a People Chain timeout from other failures. */
+export const PEOPLE_CHAIN_TIMEOUT_MESSAGE = "People Chain did not respond in time.";
+
+/** How long a caller waits for the People client before the connect is given up on. */
+export const PEOPLE_CLIENT_TIMEOUT_MS = 30_000;
+
 /**
- * The typed People-chain client. Types come from descriptors generated off the
- * live runtime metadata (`.papi/metadata/people.scale`) — never from
- * hand-written mirrors of the Rust structs, which drift silently.
+ * Both descriptors are generated at install time from the committed SCALE metadata.
+ * Rejects after PEOPLE_CLIENT_TIMEOUT_MS so a stuck host bridge cannot hang a caller.
  */
 export async function getPeopleClient(): Promise<PeopleClient> {
   const network = resolveNetwork(envConfig.chain.network);
   const wsUrl = envConfig.chain.peopleWsUrl ?? network.peopleChain.wsUrl;
-  const client = await getOrCreateClient(
-    network.peopleChain.genesisHash,
-    wsUrl
-    
+  const genesis = network.peopleChain.genesisHash;
+  const client = await withTimeout(
+    getOrCreateClient(genesis, wsUrl),
+    PEOPLE_CLIENT_TIMEOUT_MS,
+    PEOPLE_CHAIN_TIMEOUT_MESSAGE,
+    // A hung connect must not stay cached, or every retry waits on it too.
+    () => evictClient(genesis),
   );
-  return { client, api: client.getTypedApi(people), network, wsUrl };
+  const usePaseo = typeof __WORKER_PASEO__ === "undefined" ? network.key === "paseo-next-v2" : __WORKER_PASEO__;
+  const api = usePaseo
+    ? client.getTypedApi(paseo)
+    : client.getTypedApi(people);
+  return { client, api, network, wsUrl };
 }

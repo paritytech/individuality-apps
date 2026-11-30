@@ -7,7 +7,7 @@ import {
   deriveHumanityCardState,
 } from "@humanity/shared/card/humanity-card-state.ts";
 import type { ResolvedHumanityCard } from "@humanity/shared/card/humanity-card-data.ts";
-import type { HumanityCardQuery } from "@features/card/hooks/use-humanity-card.ts";
+import type { HumanityCardQueryWithFinalized } from "@features/card/hooks/use-humanity-card.ts";
 import { DEBUG_PANEL } from "@humanity/shared/config/debug-panel.ts";
 
 import { scenarioSnapshot } from "./debug-scenarios.ts";
@@ -17,7 +17,7 @@ import { setDebugContext } from "@humanity/shared/telemetry/app-context.ts";
 const DEBUG_ACCOUNT = "5GrwvaEF5zXb26Fz9rcQpDWS57CtERHpNehXCPcNoHGKutQY";
 const DEBUG_PLAYER = "5FHneW46xGXgs5mUiveU4sbTyGBzmstUspZC92UhjJM694ty";
 
-export function useDebugCardOverride(query: HumanityCardQuery): HumanityCardQuery {
+export function useDebugCardOverride(query: HumanityCardQueryWithFinalized): HumanityCardQueryWithFinalized {
   const scenario = useDebugStore((state) => state.scenario);
   const candidateProgress = useDebugStore((state) => state.candidateProgress);
   const memberWeeks = useDebugStore((state) => state.memberWeeks);
@@ -30,6 +30,7 @@ export function useDebugCardOverride(query: HumanityCardQuery): HumanityCardQuer
     const liveCard = query.data?.kind === "card" ? query.data : null;
     const card: ResolvedHumanityCard = {
       kind: "card",
+      usernameUpgradeSupported: liveCard?.usernameUpgradeSupported === true,
       // A numbered username for every state before Membership: a bare name
       // is what upgrading grants, and `membership-ready` is precisely the
       // state that has not been granted it yet.
@@ -56,6 +57,6 @@ export function useDebugCardOverride(query: HumanityCardQuery): HumanityCardQuer
       },
       snapshot,
     };
-    return { data: card, error: null, isPending: false };
-  }, [scenario, candidateProgress, memberWeeks, query.data, query.error, query.isPending]);
+    return { data: card, error: null, isPending: false, finalizedData: query.finalizedData };
+  }, [scenario, candidateProgress, memberWeeks, query.data, query.error, query.isPending, query.finalizedData]);
 }

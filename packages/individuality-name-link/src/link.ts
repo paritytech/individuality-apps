@@ -8,7 +8,10 @@
  * (./name-gate.ts) and hands in what only it can reach; the steps are these:
  *
  *   1. nothing more if the playing account's store already holds a note signed
- *      for it by the owner of this username;
+ *      for it by the owner of this username; and nothing more either when that
+ *      note is valid and its root has a name but nobody owns the host's
+ *      username (it moved to one the chain never gave the player): the old
+ *      link stands, as `already-linked` with `name_link.kept` (apps#38);
  *   2. the deposit. Asset Hub's contracts take it in PGAS when the account holds
  *      enough (pallet-revive's `PGasDeposit`, falling back to the native coin),
  *      so an account short of both first asks the host for its PGAS allowance,
@@ -94,7 +97,9 @@ export interface NameLink {
    *  `name_link.allowance` (not-needed, allocated, not-allocated) with the
    *  host's own answer in `name_link.allowance_answer`,
    *  `name_link.paid_in` (pgas, native, none), and
-   *  `name_link.nonce_refused` (Stale, Future). */
+   *  `name_link.nonce_refused` (Stale, Future), and
+   *  `name_link.kept` (host-name-unowned: the account's valid link stands
+   *  though nobody owns the host's username; the outcome is `already-linked`). */
   onFacts?(facts: Record<string, string>): void
 }
 
@@ -287,10 +292,29 @@ export async function linkName(link: NameLink): Promise<LinkOutcome> {
       log(`already linked: ${now.name}`)
       return "already-linked"
     }
+    /** The account carries a note its root signed for it, and the root has a
+     *  name; the host's username has no owner, so there is no better link to
+     *  make. The valid link stands (apps#38): a member must not lose games over
+     *  a username the chain never gave them. */
+    const keepsValidLink = () => now.reason === "named"
+    const kept = (): LinkOutcome => {
+      log(`kept the existing link: nobody owns ${link.username} on the People chain`)
+      facts({ "name_link.kept": "host-name-unowned" })
+      return "already-linked"
+    }
     if (ownerRead && "owner" in ownerRead && !ownerRead.owner) {
+      if (keepsValidLink()) return kept()
       // no root can sign for it: the allowance and the signature would only be asked for in vain
       log("no account owns the username on the People chain", undefined, "warn")
       return "unowned"
+    }
+    // A failed owner read: a valid named note never blocks the sign-up (#176),
+    // so the link stands before the allowance, the signature and the deposit.
+    // Relinking to a newer name is best effort and waits for a later link.
+    if (ownerRead && "error" in ownerRead && keepsValidLink()) {
+      log("kept the existing link: the owner read failed", { detail: messageOf(ownerRead.error) })
+      facts({ "name_link.kept": "owner-read-failed" })
+      return "already-linked"
     }
 
     await checkpoint()
@@ -335,7 +359,9 @@ export async function linkName(link: NameLink): Promise<LinkOutcome> {
     const answer = await (signing ?? signRoot())
     if ("error" in answer) {
       log("the root did not sign the note", { detail: messageOf(answer.error) }, "warn")
-      return UNOWNED_USERNAME.test(messageOf(answer.error)) ? "unowned" : "not-signed"
+      if (!UNOWNED_USERNAME.test(messageOf(answer.error))) return "not-signed"
+      // the owner read failed before, so only the signature found that nobody owns the name
+      return keepsValidLink() ? kept() : "unowned"
     }
     const { signed } = answer
     if (!verifyLink(link.product, link.account, signed.root, signed.signature)) {

@@ -83,7 +83,8 @@ describe("masking-safe session-record vocabulary", () => {
 describe("masking-safe page lifecycle and host retry vocabulary", () => {
   const words = [
     "page-lifecycle", "lifecycle.event", "lifecycle.state", "lifecycle.mono_ms", "lifecycle.persisted",
-    ...["visibilitychange", "pagehide", "pageshow", "freeze", "resume", "hidden", "visible"],
+    ...["visibilitychange", "pagehide", "pageshow", "freeze", "resume", "hidden", "visible", "blur", "focus"],
+    ...["page.input_age_ms", "page.input_seen", "ui.input_age_ms", "camera.page_visible", "camera.input_age_ms", "track.muted", "age"],
     "host.retry", "host.retry.operation", "host.retry.attempt", "host.retry.reason", "host.retry.waited_ms",
     ...["host-interrupted", "block-not-pinned", "read-timeout", "read-failed", "turn"],
     ...["host-read", "storage.read", "storage.open", "identity.user-id", "host.system-info", "sdk.accounts", "sdk.truapi", "chain-read.settle", "chain-read.collectables", "turn.ice-servers"],
@@ -105,6 +106,7 @@ describe("masking-safe non-error log attributes", () => {
     "previous.session.turn", "previous.session.live_video", "previous.session.heap_mb",
     "previous.session.open_journeys", "previous.session.open_journey_steps",
     "previous.session.visibility_changes", "failure.open_journeys", "failure.open_journey_steps",
+    "previous.host_relaunched", "previous.device.class", "previous.device.model", "previous.environment",
     "camera.event", "camera.page_ms", "camera.stream_id", "camera.stale",
     "camera.checkpoint", "camera.camera_checkpoint", "camera.age_ms", "camera.reopen_recovered",
     "camera.trigger", "camera.attempt", "camera.deferred", "camera.reason", "camera.open_ms",
@@ -121,6 +123,8 @@ describe("masking-safe non-error log attributes", () => {
     "chain.health.error",
     "game_log.storage", "game_log.pending_chunks", "game_log.pending_full_parts",
     "game_log.memory_only_chunk_ids", "game_log.shed_chunk_ids", "game_log.shed_game_indexes",
+    "game_log.late_decision", "game_log.pending_games", "game_log.pending_stages",
+    "game_log.handover_games", "game_log.sent_games",
   ]
   it.each(keys.map((key) => [key]))("attribute %s", (key) => {
     expect(isMaskSafe(key)).toBe(true)
@@ -163,7 +167,7 @@ describe("masking-safe payoff vocabulary", () => {
 const LANE_WORDS = [
   ...HOST_FAILURE_CLASSES,
   "chain.retries", "chain.retry_reason", "chain.retry_operation", "chain.retry_succeeded", "chain-health", "signup-route", "signup-seat", "signup-tx", "person-bind", "report",
-  "signup-broadcast", "build.check_retries", "signup.route", "signup.attempt", "signup.retry_reason", "signup.error_surfaced", "signup.retries", "signup.landed_ms", "signup.window_check_timeout", "registration.finalized_lag_ms", "bind-pending", "stale-alias", "no-alias", "tracking-lost", "host-chain", "network", "other", "window-closed", "refused", "signup.retrying", "retrying", "closed", "signup.stage", "signup.reason", "signup.taps", "signup.landed_by", "reread", "signup.hidden_ms", "signup.on_return", "page-asleep", "asleep", "expired", "draw.entered", "draw.skipped", "unfunded", "person-route", "seat-preparing",
+  "signup-broadcast", "build.check_retries", "signup.route", "signup.attempt", "signup.retry_reason", "signup.error_surfaced", "signup.retries", "signup.landed_ms", "signup.window_check_timeout", "registration.finalized_lag_ms", "bind-pending", "stale-alias", "no-alias", "tracking-lost", "host-chain", "network", "wire-pending", "other", "window-closed", "refused", "signup.retrying", "retrying", "closed", "signup.stage", "signup.reason", "signup.taps", "signup.landed_by", "reread", "signup.hidden_ms", "signup.on_return", "page-asleep", "asleep", "expired", "draw.entered", "draw.skipped", "unfunded", "person-route", "seat-preparing",
   "person.stage", "person.error", "person.result", "bind-retry", "returning", "deposit", "free",
   "telemetry.grant", "permissions.result", "permissions.step", "permissions.reason", "turn.received", "granted", "refused",
   "camera.blocked", "camera.no-camera", "network.timeout", "network.denied", "statements.allocation", "statements.host-error",
@@ -171,14 +175,16 @@ const LANE_WORDS = [
   "camera.warm", "camera.state", "camera.reason", "ready", "unavailable", "denied", "no-camera", "busy", "timeout", "unknown",
   "turn.ok", "turn.cached", "rtc.path", "rtc.outcome", "rtc.ice", "direct", "stun", "relay", "connected",
   "failed", "pending", "join.connected", "game.index", "peer.all",
-  "round.1", "round.2", "round.3", "game.late", "rtc.layer", "rtc.from", "game.peer.away", "away.reason", "said", "reconnected", "peer-reconnect", "camera-recover",
+  "round.1", "round.2", "round.3", "game.late", "rtc.layer", "rtc.from", "game.peer.away", "away.reason", "said", "reconnected", "retired", "unrecovered", "rtc.turn_servers", "peer-reconnect", "camera-recover",
   "track-ended", "still-muted", "ended-while-away", "report.outcome", "report-retry", "store-write", "turn-issue",
   "game-log", "game_log.late", "render", "render-crash", "clock-drift", "span-clock", "drift_ms", "journey", "component_stack",
   "ui.moment_frame_ms", "moment", "avg", "max", ...MOMENTS, "rtc.quality_limited_s",
   // the pair id (#255)
   "rtc.pair", "rtc.peer", "g12:r2:5fd9d742609d",
   // coverage (#256)
-  "rtc.coverage_pct", "rtc.coverage_s", "rtc.unsupported", "coverage", "unsupported",
+  "rtc.coverage_pct", "rtc.coverage_s", "rtc.in_app_s", "rtc.unsupported", "coverage", "unsupported",
+  // the measured span of a round's readings (archive#829)
+  "rtc.span_first_ms", "rtc.span_last_ms", "rtc.span_readings",
   // the connection funnel (#257)
   "rtc.funnel_ms", "rtc.role", "rtc.last_stage", ...FUNNEL_STAGES, "initiator", "answerer", "none", "stage",
   // the selected path (#258)
@@ -196,6 +202,9 @@ const LANE_WORDS = [
   "rtc.heal_ms", "rtc.heal", "rtc.heal_trigger", "rtc.heal_action", "rtc.heal_detail", "rtc.heal_attempt", "rtc.healed", "rtc.heal_end",
   "disconnected", "never_connected", "media_stall", "rejoin_offer", "ice_restart", "rebuild", "answer",
   "next_attempt", "peer_left", "mesh_closed", "media_flowing", "network_change", "answer_timeout",
+  // an ignored statement glare and how its wait ended (archive#1798's class)
+  "rtc.statement_glare_ignored", "rtc.statement_glare_ignored_ms", "rtc.glare_exit",
+  "answer_received", "connect_by", "answer_timeout", "rebuild", "peer_left", "mesh_closed",
   // one terminal row for all attempts in a heal episode (Q14/Q15)
   "rtc.heal_episode", "rtc.heal_ladder", "rtc.heal_steps", "rtc.heal_steps_dropped", "rtc.heal_episode_healed", "rtc.heal_episode_result", "rtc.heal_episode_ms",
   "disconnected", "failed", "never_connected", "media_stall", "rejoin_offer", "peer_no_video", "negotiation_error", "network_change", "answer_timeout", "glare_rebuild",
@@ -262,7 +271,7 @@ const LANE_WORDS = [
   "probe-no-verdict", "no-verdict", "no-frames", "probe.stage", "probe.attempts", "countdown", "late",
   // the name link and the names on the wheel (#456)
   "name-link-failed", "name_link.surface", "name_link.stage", "name_link.why", "name_link.lookup_reason", "name_link.already_linked", "name_link.store", "name_link.allowance", "name_link.allowance_answer",
-  "name_link.paid_in", "name_link.sign_ms", "name_link.trigger", "background", "register", "name-pending", "name-preparing", "name-unowned", "unowned", "not-linked", "name-not-linked", "app", "chat", "setup", "skipped", "no-host", "no-username", "no-chain", "existing", "not-needed", "allocated",
+  "name_link.paid_in", "name_link.sign_ms", "name_link.kept", "host-name-unowned", "name_link.trigger", "background", "register", "name-pending", "name-preparing", "name-unowned", "unowned", "not-linked", "name-not-linked", "app", "chat", "setup", "skipped", "no-host", "no-username", "no-chain", "existing", "not-needed", "allocated",
   "not-allocated", "pgas", "native", "draw.name_lookup", "draw.name_lookup_ms", "name.outcome", "name.ticket", "winner", "named", "no-store", "no-note",
   "not-for-account", "no-holder", "no-dotns", "read-failed",
   "draw.name_shown", "draw.name_wait_ms", "draw.ticket_tap", "name.via", "name.shown", "name.error", "tap", "name", "fallback",

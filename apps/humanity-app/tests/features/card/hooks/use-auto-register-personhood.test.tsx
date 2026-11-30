@@ -291,4 +291,15 @@ describe("useAutoRegisterPersonhood", () => {
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(mocks.registerPersonhood).toHaveBeenCalledTimes(1);
   });
+
+  it("never fires off a best-block overlay: the gate reads the finalized card only", async () => {
+    // PrizePage hands the hook the FINALIZED card (HumanityCardQuery.finalizedData),
+    // so a candidate whose deciding game is scored at best but not finalized
+    // stays candidate here and no Score.register goes out ahead of finality.
+    // The displayed card would already be membership-ready via the overlay.
+    const finalized = candidate(3); // score 3 of 6: below the threshold
+    renderHook(() => useAutoRegisterPersonhood(finalized, true), { wrapper });
+    await Promise.resolve();
+    expect(mocks.registerPersonhood).not.toHaveBeenCalled();
+  });
 });

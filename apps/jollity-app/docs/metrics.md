@@ -45,7 +45,8 @@ A link is the WebRTC connection between this device and one co-player.
 
 Points marked **link** below carry `rtc.pair`, `rtc.peer` and `round` (some
 also `rtc.role`: `initiator` or `answerer`). Points marked **round summary**
-carry the link attributes plus the link's path and codec:
+carry the link attributes, the measured span (`rtc.span_first_ms`,
+`rtc.span_last_ms`, `rtc.span_readings`) and the link's path and codec:
 `rtc.path`, `rtc.relay_protocol` (on a relay), `rtc.encoder`, `rtc.decoder`,
 `rtc.encoder_efficient`, `rtc.decoder_efficient`, `rtc.encoder_kind`,
 `rtc.decoder_kind` (hardware or software), `rtc.codec`, `rtc.codec_fmtp`,
@@ -84,12 +85,14 @@ Sent when a round closes, one set per co-player, from
 | `rtc.path_changes` | counter | | round summary | Times the selected candidate pair changed. Sent only when above 0. |
 | `rtc.coverage_s` | distribution | second | round summary | Seconds of the round with live inbound video: the link was connected and frames decoded. 0 included. |
 | `rtc.coverage_pct` | distribution | percent | round summary | The same, as a share of the round. |
+| `rtc.span_first_ms`, `rtc.span_last_ms`, `rtc.span_readings` | attributes | — | round summary | The measured span of the round's summary: the stats timestamps (epoch ms from the device's wall clock; a backward clock step can leave span_last below span_first) of the first and last counted 3 s reading behind the round's points, and how many readings that was. The span runs from the reading the first window opens from to the last counted reading: the previous reading is used only when it is on the same link and at most 6 s earlier, else the first counted reading. The opening interval applies to the windowed rates (loss, decoded fps, bitrates, freeze); point-in-time stats such as RTT start at the first counted reading. The count covers only timestamped counted readings (the opening one not included), so a link whose readings carry none has no span. Lets a report compare the same stretch on both ends of a link. Not sent for a link the round never measured. |
 | `rtc.link` | counter | | round summary, `rtc.role`, `rtc.outcome`, `rtc.last_stage`, `rtc.seen`, `rtc.rtx`, `rtc.red`, `rtc.ulpfec`, `rtc.flexfec`, `rtc.rebuilds` | The link row: one per peer per round, also for a link that never connected. `rtc.outcome` is `video`, `connected-no-video`, `connected-unmeasured`, `not-connected` or `standby`. `rtc.rebuilds` is 0, 1, 2 or `3+`. Built in `lib/journeys/rtc-link.ts`. |
 | `rtc.link.ttff_ms` | distribution | millisecond | as `rtc.link` | First offer to first frame. |
 | `rtc.link.freeze_ms` | distribution | millisecond | as `rtc.link` | Inbound freeze time, 0 included. Not sent for a link with no frame counter. |
 | `rtc.link.path_ms` | distribution | millisecond | round summary, with the `rtc.path` and `rtc.relay_protocol` of that path | Connected time on one path, one point per path the link used in the round. |
 | `rtc.video_ms` | distribution | millisecond | `round`, `rtc.peer`, `rtc.pair` | Reload-safe slice: time with live inbound video since the last slice. Sent from the first stats poll after 10 s, at the round's end and when the page hides. |
 | `rtc.present_ms` | distribution | millisecond | `round`, `rtc.peer`, `rtc.pair` | Reload-safe slice: time the peer was in the room since the last slice. |
+| `rtc.in_app_s` | distribution | second | `round`, `rtc.peer`, `rtc.pair` | This client's own seconds in the app (page visible) with the peer known, from the peer's first stats reading to the round's end, on the device's monotonic clock. One point per peer at the round's end. Not sent for a round this page session did not see open (a reload) or when the pair id is unknown: absent means unknown, not zero. |
 | `rtc.decoding_streams` | distribution | none | `round`, `stat` p50, p95, `rtc.decode_load` ok, unsupported | Device-wide, once per round: video streams decoding at the same time. |
 | `rtc.decoded_pixels_per_s` | distribution | none | `round`, `stat` p50, p95, `rtc.decode_load` ok, partial | Device-wide, once per round: width × height × fps summed over decoding streams. Not sent when no stream size or rate is known. |
 
@@ -106,6 +109,8 @@ calls in `lib/journeys/`.
 | `rtc.ice_errors` | counter | | link, `rtc.error_code`, `rtc.error_host` | ICE candidate errors of a gathering. `rtc.error_host` is the STUN or TURN server's host name, never a URL or a player's address. 701 means the server could not be reached. | `rtc-gather.ts` |
 | `rtc.heal_ms` | distribution | millisecond | link, `rtc.heal_trigger`, `rtc.heal_action`, `rtc.heal_detail`, `rtc.heal_attempt`, `rtc.healed`, `rtc.heal_end` | One recovery attempt (ICE restart or rebuild), from its start to its end, healed or not. | `rtc-heal.ts` |
 | `rtc.heal_episode_ms` | distribution | millisecond | link, `rtc.heal_episode_result` healed, unhealed, `rtc.heal_end` | A whole recovery episode, all attempts included. | `game-trace.ts` |
+| `rtc.statement_glare_ignored` | counter | | link, `rtc.glare_exit` answer_received, connect_by, answer_timeout, rebuild, peer_left, mesh_closed | The impolite side ignored the peer's statement offer as glare, and the wait ended. One point of 1 per episode (a second ignore before the end counts once), so `sum()` by `rtc.glare_exit` adds up. Diagnostic only: it changes nothing in the game. A page that dies loses its open episode. | `rtc-glare.ts` |
+| `rtc.statement_glare_ignored_ms` | distribution | millisecond | link, `rtc.glare_exit` | The same episode's time, from the first ignore to the end of the wait. | `rtc-glare.ts` |
 | `rtc.away_ms` | distribution | millisecond | link | How long a co-player was away (backgrounded or link down). | `game-trace.ts` |
 | `rtc.resume_ms` | distribution | millisecond | link, `side` self, peer, `keyframe.method`, `keyframe.verified` | From a return from the background (this phone, or the co-player's away flag clearing) to the link's next decoded frame. | `rtc-quality.ts` |
 | `rtc.stall_ms` | distribution | millisecond | `round`, `rtc.layer`, `rtc.recovered_via` | How long a connection stall of the health ladder lasted. | `rtc-stall.ts` |
@@ -142,7 +147,7 @@ transport's submit hook, which carries no frame contents.
 
 | Name | Kind | Unit | Attributes | Meaning | Source |
 | :-- | :-- | :-- | :-- | :-- | :-- |
-| `rtc.return_local_candidates` | distribution | none | `app.screen`, `game.stage`, `app.reloaded` | Local ICE candidates gathered in the 5 s after a long return from the background. | `lib/resume-reload.ts` |
+| `rtc.return_local_candidates` | distribution | none | `app.screen`, `game.stage`, `app.reloaded` | Local ICE candidates gathered in the 5 s after the first local description of the first connection made after a long return from the background (before the #165 release the 5 s ran from the connection's creation, so earlier points read lower and are not comparable). A sample whose connection closed or was rebuilt inside the window is dropped. | `lib/resume-reload.ts` |
 | `turn.durable_wait_ms` | distribution | millisecond | `turn.durable_result` hit, miss, error, timeout, none | Time spent waiting for TURN credentials stored by an earlier page before asking for new ones. | `lib/webrtc/ice.ts` |
 | `net.changes` | counter | | `net.event`, `net.type` | The page went online or offline, or its connection changed. | `lib/journeys/game-trace.ts` |
 

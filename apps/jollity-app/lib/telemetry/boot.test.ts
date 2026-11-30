@@ -5,6 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest"
 
 const calls = vi.hoisted(() => ({
   closeExpiredDeliveryHealth: vi.fn(async () => {}),
+  reportGameLogBoot: vi.fn(async () => {}),
   uploadLateGameLog: vi.fn(async () => false),
   uploadLateTelemetryHealth: vi.fn(async () => false),
 }))
@@ -17,6 +18,7 @@ vi.mock("./game-log", () => ({
   closeExpiredDeliveryHealth: calls.closeExpiredDeliveryHealth,
   installHandoverSink: () => () => {},
   LATE_UPLOAD_DELAY_MS: 15_000,
+  reportGameLogBoot: calls.reportGameLogBoot,
   uploadLateGameLog: calls.uploadLateGameLog,
 }))
 vi.mock("./health-event", () => ({ uploadLateTelemetryHealth: calls.uploadLateTelemetryHealth }))
@@ -46,6 +48,34 @@ it("starts the late game log even when closing expired health never settles", as
 
   expect(calls.closeExpiredDeliveryHealth).toHaveBeenCalledOnce()
   expect(calls.uploadLateTelemetryHealth).not.toHaveBeenCalled()
+  expect(calls.uploadLateGameLog).toHaveBeenCalledOnce()
+})
+
+it("reports the outbox boot state before the late game log decides (issue 35)", async () => {
+  const order: string[] = []
+  calls.reportGameLogBoot.mockImplementationOnce(async () => void order.push("boot"))
+  calls.uploadLateGameLog.mockImplementationOnce(async () => (order.push("late"), false))
+  const { startTelemetry } = await import("./boot")
+  startTelemetry()
+  await vi.advanceTimersByTimeAsync(15_000)
+  expect(order).toEqual(["boot", "late"])
+})
+
+it("starts the late game log even when the boot report's storage reads never answer (issue 35)", async () => {
+  calls.reportGameLogBoot.mockImplementationOnce(() => new Promise<void>(() => {}))
+  const { startTelemetry } = await import("./boot")
+  startTelemetry()
+  await vi.advanceTimersByTimeAsync(15_000)
+  expect(calls.uploadLateGameLog).not.toHaveBeenCalled()
+  await vi.advanceTimersByTimeAsync(3_000)
+  expect(calls.uploadLateGameLog).toHaveBeenCalledOnce()
+})
+
+it("still runs the late game log when the boot report fails", async () => {
+  calls.reportGameLogBoot.mockRejectedValueOnce(new Error("storage"))
+  const { startTelemetry } = await import("./boot")
+  startTelemetry()
+  await vi.advanceTimersByTimeAsync(15_000)
   expect(calls.uploadLateGameLog).toHaveBeenCalledOnce()
 })
 

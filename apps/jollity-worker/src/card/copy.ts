@@ -32,8 +32,10 @@ export const HOW_TO_PLAY = "How to play"
 export const OPENING_SOON = "Opening soon"
 /** Heads the countdown of the last five minutes, on the pill of a host or on the card. */
 export const GAME_STARTING_IN = "Game starting in"
-/** Heads the countdown to the join on the card of a registered player. */
+/** Heads the countdown to the join on the card of a registered player, in the join window. */
 export const LEFT_TO_JOIN = "Left to join"
+/** Heads the start time on the card of a registered player, from the sign-up until the join window. */
+export const SEE_YOU_SOON = "See you soon - the next game is at"
 /** It stands where the date was once registration has shut. */
 export const REGISTRATION_CLOSED = "Registration closed"
 export const GAME_CANCELLED = "Game cancelled"
@@ -115,6 +117,11 @@ export const MISSED_OR_FAILED = "You missed the game or didn't pass."
 export const MISSED_PLAY_N_MORE = (count: number) =>
   `Play ${count} more ${count === 1 ? "game" : "games"} to get your Membership.`
 export const MISSED = "You missed the game."
+/**
+ * The one line a player who missed several games they never saw gets, in place
+ * of one card per game. Posted as plain text, since it is no card.
+ */
+export const MISSED_N_GAMES = (count: number) => `You missed ${count} ${count === 1 ? "game" : "games"}.`
 export const PLAYED_NOT_PASSED = "You played but didn't pass."
 export const PLAYED_EARNED = (count: number) => `You earned ${count} ${count === 1 ? "collectible" : "collectibles"}.`
 export const PLAYED_CLAIM_IN_STASH = (count: number) => `Open your Stash to claim ${count === 1 ? "it" : "them"}.`

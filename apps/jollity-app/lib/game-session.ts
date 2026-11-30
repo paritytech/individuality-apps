@@ -1679,7 +1679,8 @@ export function useGameSession(): GameSessionView {
   // NO HOST, NO SPOTLIGHT. A host whose feed is not here as their intro
   // begins is not zoomed to centre stage — their tile is static, there is no
   // gesture to show — so the grid stays put and the no-host pill tells the
-  // players to copy each other instead. Decided ONCE, as the intro begins, on
+  // players to tap who is human (the seal rejects every co-player left
+  // untapped; there is nobody to copy). Decided ONCE, as the intro begins, on
   // the live reading, and kept for the whole intro: a link that lands or drops
   // midway never zooms the tile in late or out early.
   const introKey = isIntro && phase === "live" && inRound ? hostTurn : null

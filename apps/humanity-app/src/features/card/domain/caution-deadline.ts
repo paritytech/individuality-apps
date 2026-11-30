@@ -4,7 +4,7 @@
 /** The Caution window's deadline. Everything is timed from the real next
  *  game: no game the player can still act on means no deadline. */
 import type { CurrentGameResult } from "./current-game.ts";
-import { formatRemaining } from "./game-schedule.ts";
+import { calendarDaysBetween, formatRemaining } from "./game-schedule.ts";
 import { resolveWeeklyGameView } from "./weekly-game-view.ts";
 
 /** What the player can still do about the next game, in the weekly block's
@@ -21,15 +21,6 @@ export interface CautionDeadline {
   action: CautionAction;
   /** Time left to register, for a player who has not; `null` otherwise. */
   registrationCloses: string | null;
-}
-
-const DAY_MS = 86_400_000;
-
-/** Whole local calendar days from `now` to `then`. Rounded, so a daylight
- *  saving change inside the span still counts as one day. */
-function calendarDaysBetween(nowSeconds: number, thenSeconds: number): number {
-  const startOfDay = (seconds: number) => new Date(seconds * 1000).setHours(0, 0, 0, 0);
-  return Math.round((startOfDay(thenSeconds) - startOfDay(nowSeconds)) / DAY_MS);
 }
 
 /** Only advertise an action while the real game still accepts it. */
