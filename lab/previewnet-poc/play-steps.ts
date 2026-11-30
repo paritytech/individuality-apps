@@ -37,6 +37,10 @@ const AFTER_GAME_WAIT_MS = Math.max(1, Number(process.env.PREVIEWNET_POC_AFTER_G
 // Her collectables say "players are still voting" until the game is settled, which is after its `report_ends` on chain
 // (an hour after the game on Paseo Next V2): a person who earned nothing reads the page's last word only then.
 const SETTLE_NEEDS_MS = 5 * 60_000, AFTER_GAME_LIMIT_MS = 80 * 60_000;
+// How long her open book is kept open before its cover is taken: claims that come while the game settles still fly
+// in then, and a book shut at once is counted too early (after-game.ts). `PREVIEWNET_POC_BOOK_OPEN_SECONDS` names
+// another length; 0 shuts it at once.
+const BOOK_OPEN_MS = Math.max(0, Number(process.env.PREVIEWNET_POC_BOOK_OPEN_SECONDS ?? 45) || 0) * 1000;
 
 /** One person at the game: her page and her game account, asked for once. */
 type Seat = { player: Player; name: string; id: string; page: BrowserPage; account: string };
@@ -368,7 +372,7 @@ step('{actor} holds on the draw and closes the book on her collectables', async 
     if (png) writeFileSync(join(shots, `after-${String(++taken).padStart(2, '0')}-${who.name}-${label}-${new Date().toISOString().slice(11, 19).replace(/:/g, '')}.png`), png);
   };
   const wait = await afterGameWait(state);
-  const went = await goOnAfterGame(page, { waitMs: wait.ms, signal: state.signal, shot });
+  const went = await goOnAfterGame(page, { waitMs: wait.ms, signal: state.signal, bookOpenMs: BOOK_OPEN_MS, shot });
   afterGames.set(who.id, went);
   await shot('end');
   await lab.attach(jsonEvidence({ afterGame: went, waited: { minutes: Math.round(wait.ms / 6_000) / 10, why: wait.why }, screenshots: shots }));

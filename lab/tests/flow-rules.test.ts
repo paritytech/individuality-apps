@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { describe, expect, it } from 'vitest';
-import { judgeAttendance, judgeDrawWalk, judgeMinted, judgePieces, lastWhere, type Credit, type DrawPart, type Standing } from '../previewnet-poc/flow-rules.ts';
+import { bookWaitSaid, judgeAttendance, judgeDrawWalk, judgeMinted, judgePieces, lastWhere, type Credit, type DrawPart, type Standing } from '../previewnet-poc/flow-rules.ts';
 
 // Facts as Paseo Next V2 held them on 30 November 2026 (ci/paseo-facts.mts), for games the bots played.
 const credit = (awardedAt: string, state: Credit['state'] = 'claimable'): Credit => ({ hash: '0x7d922e35', awardBlock: 3758361, awardedAt, state });
@@ -24,6 +24,19 @@ describe("the book's pieces against the chain's credits", () => {
   });
   it('passes on an empty book for a game that earned nothing (game 378)', () => {
     expect(judgePieces(0, [], 378)).toEqual([]);
+  });
+});
+
+describe('the open book in words', () => {
+  it('says what came while the book lay open, and what the bubble had counted', () => {
+    expect(bookWaitSaid({ pieces: 4, piecesAtOpen: 2, found: 2, bookOpenMs: 45_300 })).toBe('the book lay open 45 s: 2 pieces in the screen\'s list at first, 4 pieces at the end; the bubble\'s line last said "Found 2"');
+  });
+  it('says so when nothing changed, and when the line was never read', () => {
+    expect(bookWaitSaid({ pieces: 1, piecesAtOpen: 1, found: null, bookOpenMs: 45_000 })).toBe('the book lay open 45 s: 1 piece in the screen\'s list from first to last; the bubble\'s line was not read');
+    expect(bookWaitSaid({ pieces: 3, piecesAtOpen: 3, found: 0, bookOpenMs: 44_600 })).toContain('last said "Finding your collectables"');
+  });
+  it('says that the cover was taken at once when the book was not kept open (the walk before 30 November 2026)', () => {
+    expect(bookWaitSaid({ pieces: 2, piecesAtOpen: 2, found: 2, bookOpenMs: 0 })).toBe('the book\'s cover was taken as soon as it lay still, with 2 pieces in the screen\'s list; the bubble\'s line last said "Found 2"');
   });
 });
 

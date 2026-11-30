@@ -58,6 +58,21 @@ export function judgePieces(pieces: number, credits: readonly Credit[], game: nu
   return [`her book shows ${pieces} piece${pieces === 1 ? '' : 's'} for game ${game}, the chain awarded her ${credits.length} credit${credits.length === 1 ? '' : 's'}${credits.length > due ? ` (the screen lays out ${due})` : ''} (${credits.map(credit => `${credit.awardedAt ?? credit.awardBlock}: ${credit.state}`).join(', ') || 'none'})`];
 }
 
+/** What the walk read of her book while it lay open (after-game.ts), for the evidence and for a failure's words. */
+export type BookWait = { pieces: number | null; piecesAtOpen: number | null; found: number | null; bookOpenMs: number };
+
+/**
+ * The open book in words. The numbers are the screen's list of pieces, which is what the page knows of: a piece in
+ * it may still be flying in. "Found N" is the bubble's running count from before the book came, never a total.
+ */
+export function bookWaitSaid(wait: BookWait): string {
+  const n = (count: number | null) => count === null ? 'pieces not counted' : `${count} piece${count === 1 ? '' : 's'}`;
+  const line = wait.found === null ? 'the bubble\'s line was not read' : wait.found === 0 ? 'the bubble\'s line last said "Finding your collectables"' : `the bubble's line last said "Found ${wait.found}"`;
+  if (wait.bookOpenMs <= 0) return `the book's cover was taken as soon as it lay still, with ${n(wait.pieces)} in the screen's list; ${line}`;
+  const came = wait.pieces !== null && wait.piecesAtOpen !== null && wait.pieces !== wait.piecesAtOpen ? `${n(wait.piecesAtOpen)} in the screen's list at first, ${n(wait.pieces)} at the end` : `${n(wait.pieces)} in the screen's list from first to last`;
+  return `the book lay open ${Math.round(wait.bookOpenMs / 1000)} s: ${came}; ${line}`;
+}
+
 /** Whether the chain counted her present in the game: the score's last attended game is this one. */
 export function judgeAttendance(standing: Standing, game: number): string[] {
   const participant = standing.participant;

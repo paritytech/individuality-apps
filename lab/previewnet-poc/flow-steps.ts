@@ -8,7 +8,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { fail } from '@parity/product-lab';
 import { step } from '@parity/product-lab/steps';
 import { jsonEvidence } from '../shared/observations.ts';
-import { judgeAttendance, judgeDrawWalk, judgePieces, lastWhere } from './flow-rules.ts';
+import { bookWaitSaid, judgeAttendance, judgeDrawWalk, judgePieces, lastWhere } from './flow-rules.ts';
 import { afterGames, gamesPlayed } from './flow-state.ts';
 import { paseoChains, readCredits, readDrawPart, readStanding } from './paseo-facts.ts';
 import { playerOf, world } from './people.ts';
@@ -105,8 +105,10 @@ step("{actor}'s part in the draw is what the chain holds", async ({ lab }, name)
   } finally { chains.close(); }
 }, { timeoutMs: 120_000 });
 
-// Her book against the chain: a piece for each credit the game awarded her. The awards are in blocks a few seconds
-// before the book comes up; a count that differs is read again for three minutes before it is called wrong.
+// Her book against the chain: a piece for each credit the game awarded her. The count is the screen's list when the
+// book's cover was taken, after the book was kept open (after-game.ts); what it held at first and the bubble's
+// "Found N" go into the evidence and fail nothing. The awards are in blocks a few seconds before the book comes up;
+// a count that differs is read again for three minutes before it is called wrong.
 step("{actor}'s book held a piece for each collectable the chain awarded her", async ({ lab }, name) => {
   const { state, who, game, account, chains } = await after(lab, name);
   try {
@@ -120,8 +122,9 @@ step("{actor}'s book held a piece for each collectable the chain awarded her", a
       state.signal.throwIfAborted();
       const read = await readCredits(chains, account, game.index), wrong = judgePieces(pieces, read.credits, game.index);
       if (!wrong.length || Date.now() >= deadline) {
-        await lab.attach(jsonEvidence({ collectables: { name: who.name, account, game: game.index, pieces, book: went.book, chain: read, wrong } }));
-        if (wrong.length) fail('screen-mismatch', wrong.join('; '));
+        const open = { pieces: went.pieces, piecesAtOpen: went.piecesAtOpen, found: went.found, bookOpenMs: went.bookOpenMs }, said = went.book === 'closed' ? bookWaitSaid(open) : null;
+        await lab.attach(jsonEvidence({ collectables: { name: who.name, account, game: game.index, pieces, book: went.book, open: went.book === 'closed' ? { ...open, said } : null, chain: read, wrong } }));
+        if (wrong.length) fail('screen-mismatch', `${wrong.join('; ')}${said ? ` (${said})` : ''}`);
         return;
       }
       await delay(20_000, undefined, { signal: state.signal });
