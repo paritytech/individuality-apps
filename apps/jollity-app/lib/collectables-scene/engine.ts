@@ -36,7 +36,8 @@
  *
  * API: createCollectablesScene(canvas, { count, onEvent, onDiscs, canOpen, carried, onCarriedShown }) ->
  *   { replay, tap, press, move, release, setSprites, openPiece, addPiece, open,
- *     setSpriteHidden, setFloor, resize, destroy }
+ *     setSpriteHidden, setFloor, setCeiling, bubbleAt, pulseBubble, nudge, focused,
+ *     resize, destroy }
  */
 import { floatLayout } from './float';
 
@@ -259,6 +260,10 @@ function makeDisc(i) {
     fu: 0, fv: 0,
     // its rarity's colour (the orb it came in as), and the light it trails as it rises
     tint: '#ffffff', trail: [],
+    // opened elsewhere (the Pocket's book gave it back): it floats home with no light behind it
+    quiet: false,
+    // a nudge (the hints' tap, lib/collectables-scene/hints): a quick rock that dies away
+    jiggle: 0, jiggleAt: 0,
   };
 }
 for (let i = 0; i < BALL_COUNT; i++) discs.push(makeDisc(i));
@@ -279,12 +284,44 @@ function arrivalPoint(b, index) {
    it stays where it is as its plain art, and turns light — its new spot is
    with the opened ones at the top, and it floats up past the unopened ones
    to it. The camera eases back out if it was the focus, so the rise is seen. */
-function openPiece(index) {
+function openPiece(index, quiet = false) {
   const b = discs[index];
   if (!b || b.opened) return;
   b.opened = true;
+  b.quiet = !!quiet;
   if (focusDisc === b) setFocus(false);
   relayout();
+}
+
+/* THE HINTS' HOOKS (lib/collectables-scene/hints): where the bubble is, a
+   breath of it, a piece's rock and hop, and which piece the view is on */
+
+/** the bubble's centre while it is blown and has not popped, canvas px; null otherwise */
+function bubbleAt() {
+  if (bub.born < 0 || bub.popAt >= 0 || seq.burstAt >= 0 || bub.r <= 0) return null;
+  const c = project(0, BUBBLE_Y + seq.bob, 0, { x: 0, y: 0, d: 0 });
+  return { x: c.x, y: c.y };
+}
+
+/** half a catch: it swells and rings back, as if tapped */
+function pulseBubble() {
+  if (bub.born < 0 || bub.popAt >= 0) return;
+  bub.vel += 0.35;
+  bub.triVel += 0.12;
+}
+
+/** a piece rocks and hops a little, as if tapped */
+function nudge(index) {
+  const b = discs[index];
+  if (!b || !b.live) return;
+  b.jiggle = 1;
+  b.jiggleAt = clock;
+  b.vv += 0.55;
+}
+
+/** the piece the view is zoomed in on, or -1 */
+function focused() {
+  return focusOn && focusDisc ? discs.indexOf(focusDisc) : -1;
 }
 
 /* ── THE FLOAT: a spot for every piece, then a spring to it ───────────────
@@ -320,6 +357,16 @@ function setFloor(px) {
   floorPx = next;
   if (seq.burstAt >= 0) relayout();
 }
+/* THE CEILING: the words at the top of the screen (what to do next) keep their
+   line, and the pieces float below it, never over it (setCeiling: px from the
+   canvas's top; null, the canvas's own top) */
+let ceilPx = null;
+function setCeiling(px) {
+  const next = px == null || !Number.isFinite(px) ? null : px;
+  if (next === ceilPx || (next !== null && ceilPx !== null && Math.abs(next - ceilPx) < 1)) return;
+  ceilPx = next;
+  if (seq.burstAt >= 0) relayout();
+}
 
 /* THE SCREEN'S EDGES: every piece stays on the screen, whole. Running into
    an edge it stops there and comes back off it a little, as off a wall: the
@@ -335,8 +382,9 @@ function keepOnScreen(b) {
   if (b.u < cu - hw) { b.u = cu - hw; if (b.vu < 0) b.vu *= -EDGE_BOUNCE; }
   else if (b.u > cu + hw) { b.u = cu + hw; if (b.vu > 0) b.vu *= -EDGE_BOUNCE; }
   const low = floorPx === null ? cv - hh : Math.max(cv - hh, cv + (VH / 2 - floorPx) / viewScale + r);
+  const high = Math.max(low, ceilPx === null ? cv + hh : Math.min(cv + hh, cv + (VH / 2 - ceilPx) / viewScale - r));
   if (b.v < low) { b.v = low; if (b.vv < 0) b.vv *= -EDGE_BOUNCE; }
-  else if (b.v > cv + hh) { b.v = cv + hh; if (b.vv > 0) b.vv *= -EDGE_BOUNCE; }
+  else if (b.v > high) { b.v = high; if (b.vv > 0) b.vv *= -EDGE_BOUNCE; }
 }
 
 /** the piece in the camera's plane, from where it is in the world */
@@ -354,7 +402,12 @@ function relayout() {
   const halfW = VW / 2 / s, halfH = VH / 2 / s;
   const spots = floatLayout(
     live.map((b) => ({ u: b.u, v: b.v, r: BALL_R, opened: b.opened, lift: b.lift })),
-    { left: -halfW, right: halfW, bottom: floorPx === null ? -halfH : Math.min(halfH * 0.5, Math.max(-halfH, (VH / 2 - floorPx) / s)), top: halfH },
+    {
+      left: -halfW,
+      right: halfW,
+      bottom: floorPx === null ? -halfH : Math.min(halfH * 0.5, Math.max(-halfH, (VH / 2 - floorPx) / s)),
+      top: ceilPx === null ? halfH : Math.max(-halfH * 0.5, Math.min(halfH, (VH / 2 - ceilPx) / s)),
+    },
   );
   live.forEach((b, i) => { b.tu = spots[i].u; b.tv = spots[i].v; });
 }
@@ -365,7 +418,7 @@ function burst() {
   const rnd = mulberry32(hashSeed(SEED + ':burst'));
   // a replay starts every piece unopened and still
   for (const b of discs) {
-    b.opened = false; b.vu = 0; b.vv = 0; b.trail.length = 0;
+    b.opened = false; b.quiet = false; b.jiggle = 0; b.vu = 0; b.vv = 0; b.trail.length = 0;
   }
   const from = { x: 0, y: 0, z: 0 };
   for (const b of discs) {
@@ -1131,6 +1184,11 @@ function stepDiscs(dt, t) {
     // no rotation — just a slight wiggle: a rock around upright plus the
     // usual breathing tilt
     b.roll = Math.sin(t * b.wob[2] * 1.2 + b.wob[5]) * 0.07;
+    // nudged: a quick rock on top, dying away
+    if (b.jiggle > 0.002) {
+      b.roll += Math.sin((t - b.jiggleAt) * 26) * 0.2 * b.jiggle;
+      b.jiggle *= Math.exp(-dt * 4.5);
+    } else b.jiggle = 0;
     b.tiltX = Math.sin(t * b.wob[0] * 1.3 + b.wob[3]) * b.tilt * 0.6;
     b.tiltY = Math.cos(t * b.wob[1] * 1.1 + b.wob[4]) * b.tilt * 0.6;
   }
@@ -1190,7 +1248,9 @@ function floatDiscs(dt, t) {
     b.x = RIGHT.x * b.u + UP.x * b.v + EYE.x * b.dep;
     b.y = FLOAT_Y + RIGHT.y * b.u + UP.y * b.v + EYE.y * b.dep;
     b.z = RIGHT.z * b.u + UP.z * b.v + EYE.z * b.dep;
-    if (b.opened && b !== held && Math.hypot(b.vu, b.vv) > 0.5) b.trail.push({ x: b.x, y: b.y, z: b.z, t });
+    // a quiet one (given back by the Pocket) trails nothing until it has settled at its spot
+    if (b.quiet && Math.hypot(b.vu, b.vv) < 0.05 && Math.hypot(b.tu - b.u, b.tv - b.v) < RISING) b.quiet = false;
+    if (b.opened && !b.quiet && b !== held && Math.hypot(b.vu, b.vv) > 0.5) b.trail.push({ x: b.x, y: b.y, z: b.z, t });
     while (b.trail.length && t - b.trail[0].t > TRAIL_TIME) b.trail.shift();
   }
 }
@@ -1891,6 +1951,16 @@ return {
   openPiece,
   /** the pieces float above this, px from the canvas's top (the Pocket's book); null: the canvas's foot */
   setFloor,
+  /** the pieces float below this, px from the canvas's top (the words at the top); null: the canvas's top */
+  setCeiling,
+  /** the bubble's centre while blown, canvas px ({ x, y }), or null */
+  bubbleAt,
+  /** a breath of the bubble, as if tapped */
+  pulseBubble,
+  /** a piece rocks and hops, as if tapped */
+  nudge,
+  /** the piece the view is zoomed in on, or -1 */
+  focused,
   /** the wrapping layer draws this piece now — stop painting its flat art */
   setSpriteHidden(index, hidden) {
     if (hidden) spriteHidden.add(index);

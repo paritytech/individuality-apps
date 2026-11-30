@@ -74,6 +74,8 @@ export default function CollectablesPage() {
   // pieces opened in the Pocket's book and given back: open in the scene too
   const [openNow, setOpenNow] = useState<number[]>([])
   const cover = useRef(0)
+  // when the Pocket's book may start its own finger: the scene's hints are over by then
+  const bookInviteAt = useRef<number | null>(null)
   const [focused, setFocused] = useState(false)
   // the bubble has popped: the stars drift back in where it was
   const [popped, setPopped] = useState(false)
@@ -151,6 +153,7 @@ export default function CollectablesPage() {
               taken={taken}
               openNow={openNow}
               cover={cover}
+              bookInviteAt={bookInviteAt}
               floor={floor}
               onFocus={setFocused}
               inspected={pickerFor?.index ?? null}
@@ -222,6 +225,9 @@ export default function CollectablesPage() {
           }}
           onCover={(closed) => {
             cover.current = closed
+          }}
+          onInviteAt={(at) => {
+            bookInviteAt.current = at
           }}
           hidden={(focused || pickerFor !== null) && closing === null}
           claimed={closing !== null}

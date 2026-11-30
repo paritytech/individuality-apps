@@ -37,6 +37,7 @@ export function PocketClaim({
   onTake,
   onReturn,
   onCover,
+  onInviteAt,
   hidden,
   claimed,
   refusals,
@@ -52,6 +53,8 @@ export function PocketClaim({
   onReturn?: (index: number, opened: boolean) => void
   /** how far the cover has closed, 0 to 1, as it moves */
   onCover?: (closed: number) => void
+  /** when the book's own finger (the invitation) may start, performance.now ms, as it changes */
+  onInviteAt?: (at: number) => void
   hidden: boolean
   claimed: boolean
   refusals: number
@@ -76,15 +79,15 @@ export function PocketClaim({
   const slotRefs = useRef<(HTMLDivElement | null)[]>([])
   const spriteRefs = useRef<(HTMLImageElement | null)[]>([])
   const scene = useRef<PocketScene | null>(null)
-  const callbacks = useRef({ onClaim, onDone, onTake, onCover, onReturn })
+  const callbacks = useRef({ onClaim, onDone, onTake, onCover, onInviteAt, onReturn })
   const hiddenRef = useRef(hidden)
   useEffect(() => {
     hiddenRef.current = hidden
   }, [hidden])
 
   useEffect(() => {
-    callbacks.current = { onClaim, onDone, onTake, onCover, onReturn }
-  }, [onClaim, onDone, onTake, onCover, onReturn])
+    callbacks.current = { onClaim, onDone, onTake, onCover, onInviteAt, onReturn }
+  }, [onClaim, onDone, onTake, onCover, onInviteAt, onReturn])
 
   const art = pieces
     .slice(0, 10)
@@ -121,6 +124,7 @@ export function PocketClaim({
         onTake: (index) => callbacks.current.onTake(index),
         onReturn: (index, opened) => callbacks.current.onReturn?.(index, opened),
         onCover: (closed) => callbacks.current.onCover?.(closed),
+        onInviteAt: (at) => callbacks.current.onInviteAt?.(at),
         onClaim: () => callbacks.current.onClaim(),
       },
     )
