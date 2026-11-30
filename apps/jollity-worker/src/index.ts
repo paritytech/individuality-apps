@@ -2519,7 +2519,7 @@ async function recordLateHold(host: WorkerHost, beforeJoining: ChainRead, gamePl
   // the retry; the tap that timed out stands as `failed` and does not.
   const inFlight = (record: GameRegistration | null) =>
     record !== null && record.gameIndex === running.index && record.phase !== "failed"
-  if (inFlight(registration) || inFlight(humanity)) return
+  if (inFlight(registration) || inFlight(humanity.live)) return
   signupAfterLateHold?.(running.index)
 }
 
@@ -2540,10 +2540,10 @@ function asJoining(read: ChainRead): ChainRead {
  * lets Humanity cancel none of the pushes of this product, so its sign-ups
  * reach them only here.
  *
- * A `sent` record of this product past its lifetime leaves the chain the
+ * A `sent` record of either product past its lifetime leaves the chain the
  * answer, but its sign-up may still land, so no opening notice is pushed for
- * it. Only the newest record of this product is stored, so a later `failed`
- * or a newer sign-up replaces it.
+ * it. Each product stores only its newest record, so a later `failed` or a
+ * newer sign-up replaces it.
  */
 async function signUpView(host: WorkerHost, read: ChainRead, joining: boolean): Promise<{ view: ChainRead; sentPastItsLifetime: boolean }> {
   const view = (read: ChainRead) => ({ view: read, sentPastItsLifetime: false })
@@ -2555,25 +2555,26 @@ async function signUpView(host: WorkerHost, read: ChainRead, joining: boolean): 
     record.gameIndex === index &&
     record.phase !== "failed" &&
     (record.phase !== "registering" || record.surface === "app")
+  const sentForThisGame = (record: Partial<GameRegistration> | null) => record?.phase === "sent" && record.gameIndex === index
   const [stored, humanity] = await Promise.all([readJSON<unknown>(host, GAME_REGISTRATION_KEY), humanityRegistration(host)])
-  if (joins(humanity)) return view(asJoining(read))
+  if (joins(humanity.live)) return view(asJoining(read))
   if (stored === undefined) return view({ ...read, running: { ...read.running, registered: null } })
   if (joins(liveGameRegistration(stored, Date.now()))) return view(asJoining(read))
   const raw = stored as Partial<GameRegistration> | null
-  return { view: read, sentPastItsLifetime: raw?.phase === "sent" && raw.gameIndex === index }
+  return { view: read, sentPastItsLifetime: sentForThisGame(raw) || sentForThisGame(humanity.stored) }
 }
 
 /**
- * The live record of a sign-up from Humanity, or null.
+ * The record of a sign-up from Humanity, live and as stored.
  *
  * A read Humanity storage refuses leaves the chain the answer, as no record
  * does: unknown would hold every booking of a host that grants no such read.
  */
-async function humanityRegistration(host: WorkerHost): Promise<GameRegistration | null> {
+async function humanityRegistration(host: WorkerHost): Promise<{ live: GameRegistration | null; stored: GameRegistration | null }> {
   try {
-    return await humanityRecords(host).read()
+    return await humanityRecords(host).readStored()
   } catch {
-    return null
+    return { live: null, stored: null }
   }
 }
 

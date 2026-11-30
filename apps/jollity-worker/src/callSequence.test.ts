@@ -3687,6 +3687,44 @@ describe("reminder booking works", () => {
     expect(bookedNotices(host).moments[opening]).toMatchObject({ id: 41, at: opensAt })
   })
 
+  it("books no opening notice again once the sent sign-up of Humanity is past its lifetime", async () => {
+    // Given
+    const { chain, game, host, opening, opensAt, tick } = await chatHoldingTheOpeningNotice()
+    vi.mocked(chain.readGame).mockResolvedValueOnce(chainRead({ running: game }))
+    const sent = { ...appRegistration(game.index, "sent"), surface: "humanity" as const }
+    vi.mocked(host.storage.readProductJSON).mockResolvedValue(sent)
+    await tick(host)
+    expect(host.notifications.cancel).toHaveBeenCalledWith(41)
+    vi.mocked(host.storage.readProductJSON).mockResolvedValue({ ...sent, at: Date.now() - SENT_TTL_MS - 1_000 })
+    vi.mocked(host.notifications.push).mockClear()
+
+    // When
+    await tick(host)
+
+    // Then
+    expect(host.notifications.push).not.toHaveBeenCalledWith(expect.objectContaining({ scheduledAt: opensAt }))
+    expect(bookedNotices(host).registered).toBe(false)
+    expect(Object.keys(bookedNotices(host).moments)).not.toContain(opening)
+  })
+
+  it.each([
+    ["failed", 0, "failed"],
+    ["sent for another game", 1, "sent"],
+  ] as const)("books the opening notice again for a sign-up of Humanity %s past its lifetime", async (_case, gameAhead, phase) => {
+    // Given
+    const { game, host, opening, opensAt, tick } = await chatHoldingTheOpeningNotice()
+    const { [opening]: cancelled, ...moments } = bookedNotices(host).moments
+    host.store.set("jollity.wg.notifs", { ...bookedNotices(host), moments, ids: bookedNotices(host).ids.filter((id) => id !== cancelled!.id) })
+    vi.mocked(host.storage.readProductJSON).mockResolvedValue({ ...appRegistration(game.index + gameAhead, phase), surface: "humanity", at: Date.now() - SENT_TTL_MS - 1_000 })
+
+    // When
+    await tick(host)
+
+    // Then
+    expect(bookedNotices(host).registered).toBe(false)
+    expect(bookedNotices(host).moments[opening]).toMatchObject({ id: 1, at: opensAt })
+  })
+
   it("cancels the opening notice for a sign-up of Humanity while the record of the app cannot be read", async () => {
     // Given
     const { game, host, opening, tick } = await chatHoldingTheOpeningNotice()
