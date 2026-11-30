@@ -29,6 +29,9 @@ import { POCKET_CARD_ID } from "@humanity/shared/pocket/pocket-card-link.ts";
 import { loggerFor } from "@humanity/shared/logging/logger.ts";
 import { runFlow } from "@humanity/shared/telemetry/flow.ts";
 
+import { materialFace } from "./material-face.ts";
+import { watchMaterialSupport, type PaperInk } from "./material-support.ts";
+
 const logger = loggerFor("worker", "pocket");
 
 /**
@@ -147,8 +150,9 @@ export function createPocketCardRenderer(deps: PocketCardDeps): PocketCardRender
             faceReadAt = startedAt;
             keep(read.face, startedAt);
           }
+          const floorChanged = onFloor !== read.floor;
           onFloor = read.floor;
-          if (sameFace(read.face, face)) return false;
+          if (sameFace(read.face, face)) return floorChanged && paperInk !== null;
           face = read.face;
           return true;
         };
@@ -165,12 +169,22 @@ export function createPocketCardRenderer(deps: PocketCardDeps): PocketCardRender
           void writeLastFill(share);
         };
 
+        let paperInk: PaperInk | null = null;
         const paint = () => {
           // A read that lands after the card left draws nothing.
           if (released) return;
           const current = override == null ? face : { ...face, state: override };
           clearTimeout(tween);
           const state = current.state;
+          if (paperInk !== null && !onFloor) {
+            const material = materialFace(current, paperInk);
+            if (material) {
+              // Do not re-send all the artwork on each frame of a progress tween.
+              settle(state.kind === "candidate" ? progressShare(state.score, state.threshold) : 0);
+              send(material);
+              return;
+            }
+          }
           if (state.kind !== "candidate") {
             // No stripe on this face, and that is what the host will show next time.
             settle(0);
@@ -198,6 +212,11 @@ export function createPocketCardRenderer(deps: PocketCardDeps): PocketCardRender
         };
 
         paint();
+        const stopMaterials = watchMaterialSupport((ink) => {
+          if (ink === paperInk || released) return;
+          paperInk = ink;
+          paint();
+        });
         if (firstHint != null) {
           own
             .then((read) => {
@@ -226,8 +245,9 @@ export function createPocketCardRenderer(deps: PocketCardDeps): PocketCardRender
               // twice within one card read, and both writes carry its time.
               if (released || hint == null || hint.readAt < faceReadAt) return;
               faceReadAt = hint.readAt;
+              const wasOnFloor = onFloor;
               onFloor = false;
-              if (sameFace(hint.face, face)) return;
+              if (sameFace(hint.face, face) && !(wasOnFloor && paperInk !== null)) return;
               face = hint.face;
               logger.info("pocket card drawing a newer stored read {kind}", { kind: face.state.kind });
               paint();
@@ -253,6 +273,7 @@ export function createPocketCardRenderer(deps: PocketCardDeps): PocketCardRender
         // faces into a render nobody is watching.
         return () => {
           released = true;
+          stopMaterials();
           clearInterval(refresh);
           clearInterval(poll);
           clearTimeout(tween);

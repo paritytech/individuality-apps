@@ -165,3 +165,15 @@ view is visible. Between those, the host shows the last face it stored.
 Storage has no change notification and the SDK has no product-initiated redraw, so the poll is
 the fastest the app can reach the card. A face changes only when one of the two reads changes
 it, and an unchanged face is never sent again: the host stores every face it is sent.
+
+## Materials on the live card
+
+When the host supports Materials v1, Devicehood uses the paper finish and Candidate adds
+flame relief and a foil strip. The worker draws the resolved username and standing as native
+text above the artwork. The Candidate's progress still follows the score and threshold.
+The other standings keep their existing finishes, including the membership tiers and warning
+ribbons. The host's approval sheet uses the generated plain faces.
+
+The canonical IDs live in `src/material-ids.ts`. The worker supplies the masks and printed
+artwork alongside the material arguments. A capability error, renderer failure or interrupted
+failure stream leaves the current registration on its plain face.

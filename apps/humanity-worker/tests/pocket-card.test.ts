@@ -17,6 +17,7 @@ const host = vi.hoisted(() => ({
 }));
 
 vi.mock("@humanity/shared/chain/host-api.ts", () => ({
+  getTruApi: () => Promise.resolve(null),
   getPocketManager: () =>
     Promise.resolve({
       drawCard: (_cardId: string, draw: Draw) => {

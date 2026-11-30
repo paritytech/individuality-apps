@@ -539,10 +539,17 @@ function edge({ ink, width: size }: NonNullable<Material["edge"]>): RendererNode
   });
 }
 
+/** The candidate's score, in the same position on either finish. */
+export function candidateProgressLayer(state: Extract<PocketFaceState, { kind: "candidate" }>, fill?: number): RendererNode {
+  const standing = progressShare(state.score, state.threshold);
+  return layer(stripe(standing, fill ?? standing), "BottomStart", [
+    paddingEach({ top: 0, end: EDGE, bottom: 8, start: EDGE }),
+  ]);
+}
+
 export function humanityFace({ name, state, fill }: PocketFace): RendererNode {
   const material = materialOf(state);
   const candidate = state.kind === "candidate" ? state : null;
-  const standing = candidate == null ? 0 : progressShare(candidate.score, candidate.threshold);
 
   return box(
     [
@@ -557,13 +564,7 @@ export function humanityFace({ name, state, fill }: PocketFace): RendererNode {
       ...(material.ribbon === undefined
         ? []
         : [layer(ribbon(material.ribbon), "TopEnd", [paddingEach({ top: RIBBON_TOP, end: 0, bottom: 0, start: 0 })])]),
-      ...(candidate == null
-        ? []
-        : [
-            layer(stripe(standing, fill ?? standing), "BottomStart", [
-              paddingEach({ top: 0, end: EDGE, bottom: 8, start: EDGE }),
-            ]),
-          ]),
+      ...(candidate == null ? [] : [candidateProgressLayer(candidate, fill)]),
       ...(material.edge === undefined ? [] : [edge(material.edge)]),
     ],
     {
