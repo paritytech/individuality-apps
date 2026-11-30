@@ -1094,9 +1094,10 @@ export function lanePeerFaultScript(kind: "glare-forcer" | "dropped-answer"): st
   // The glare needs a lane offer to reach a polite peer that already negotiated video, but a link's first media negotiation is
   // its first lane offer and its earlier SDP has no m=video (run 46183699152: three offers declined no-video-negotiated). So once
   // the polite peers decode, this page asks its own mesh to renegotiate every lane: the links it answers get an offer from the
-  // other side, and those offers meet the hook above with video negotiated. Up to 3 requests in total.
+  // other side, and those offers meet the hook above with video negotiated. A refusal retries every second until 60 s after the first request: the app refuses while any link it holds is still connecting or its lane is not open yet, and those clear on their own.
   const pcs = new Set()
-  let glareRequests = 0, glareRequesting = false, glareRequested = false, glarePolling = false
+  let glareRequests = 0, glareRequesting = false, glareRequested = false, glarePolling = false, glareDeadline = 0, glareGaveUp = false
+  const glareExpired = () => glareDeadline > 0 && Date.now() > glareDeadline
   // The app counts every link it holds (a later round\'s standby ones too, run 46295375626: "peer count 7, expected 5"), the mesh snapshot
   // only the active roster. A refusal names the app\'s own count; the next request asks for exactly that, so the forced renegotiation still
   // covers every lane the app holds.
@@ -1104,11 +1105,11 @@ export function lanePeerFaultScript(kind: "glare-forcer" | "dropped-answer"): st
   const maybeRequestGlare = (pc) => {
     if (${JSON.stringify(kind)} !== "glare-forcer") return
     if (pc) pcs.add(pc)
-    if (glareRequested || glareRequesting || glarePolling || fired > 0 || glareRequests >= 3) return
+    if (glareRequested || glareRequesting || glarePolling || fired > 0 || glareExpired()) return
     glarePolling = true
     const check = () => {
       glarePolling = false
-      if (glareRequested || glareRequesting || fired > 0 || glareRequests >= 3) return
+      if (glareRequested || glareRequesting || fired > 0) return
       const harness = globalThis.__jollityHarness
       const mesh = harness?.peerFaultMesh?.()
       const polite = [...pcs].filter((owner) => owner.__jollityE2EPolite === true && owner.connectionState === "connected")
@@ -1121,13 +1122,18 @@ export function lanePeerFaultScript(kind: "glare-forcer" | "dropped-answer"): st
         setTimeout(check, 500)
         return
       }
-      glareRequesting = true
-      glareRequests += 1
       const note = (text) => {
         const message = "[e2e-peer-fault] glare-forcer lane-renegotiation " + text
         console.log(message)
         harness?.devLog?.("rtc", message)
       }
+      if (glareExpired()) {
+        if (!glareGaveUp) { glareGaveUp = true; note("gave up after 60 s of refusals") }
+        return
+      }
+      if (glareDeadline === 0) glareDeadline = Date.now() + 60000
+      glareRequesting = true
+      glareRequests += 1
       Promise.resolve(harness.forceLaneRenegotiationOnce("glare-forcer-" + glareRequests, appPeerCount ?? mesh.peers.length)).then((result) => {
         glareRequesting = false
         if (result && result.rejectedPeers?.length === 0) {
