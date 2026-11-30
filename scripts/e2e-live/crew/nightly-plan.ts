@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import type { Profile } from "../profile"
-import { identityFor, loadProfiles } from "../profile"
+import { identityFor, isUnfitObserver, loadProfiles, UPLINK_LIFT_PROFILE } from "../profile"
 import { profileIsolationGap } from "../network"
 import { allRoles } from "../profiles"
 
@@ -60,6 +60,12 @@ export const NIGHTLY_SUPPORT_PROFILES = [
   "tap-storm-pixel7",
 ] as const
 
+/** The uplink-lift proof (gather.ts adaptiveUploadProof) counts only observers seated in the target's own group, and
+ * it needs two clean ones. The chain seats at most the default max_group_size (6, apps/jollity-app/CONTEXT.md) players per
+ * group, so the target's wave holds no more players than that and everyone is necessarily in one group. */
+export const UPLINK_LIFT_WAVE_PLAYERS = 6
+const UPLINK_LIFT_CLEAN_OBSERVERS = 2
+
 export function buildNightlyPlan(options: BuildNightlyPlanOptions): NightlyPlan {
   const profiles = options.profiles ?? loadProfiles()
   const pool = options.identities ?? {}
@@ -79,7 +85,7 @@ export function buildNightlyPlan(options: BuildNightlyPlanOptions): NightlyPlan 
   }
   for (const check of ["check-stale-build", "check-seat-preparing"]) if (!names.has(check)) throw new Error(`catalogue is missing ${check}`)
 
-  const makeWave = (key: string, kind: NightlyWaveKind, selected: Profile[], supportPool: Profile[] = []): NightlyWave => {
+  const makeWave = (key: string, kind: NightlyWaveKind, selected: Profile[], supportPool: Profile[] = [], fillTo = 0): NightlyWave => {
     const missingProfiles: MissingPoolProfile[] = []
     const available: string[] = []
     const availableProfiles: Profile[] = []
@@ -98,7 +104,7 @@ export function buildNightlyPlan(options: BuildNightlyPlanOptions): NightlyPlan 
     }
     const requiredPlayers = availableProfiles.length === 0
       ? 0
-      : Math.max(1, ...availableProfiles.map((profile) => profile.minPlayers ?? 1))
+      : Math.max(1, fillTo, ...availableProfiles.map((profile) => profile.minPlayers ?? 1))
     const supportProfiles: Profile[] = []
     for (const profile of supportPool) {
       if (available.length >= requiredPlayers) break
@@ -111,6 +117,12 @@ export function buildNightlyPlan(options: BuildNightlyPlanOptions): NightlyPlan 
     }
     if (available.length > 0 && available.length < requiredPlayers) {
       throw new Error(`${key} needs ${requiredPlayers} available players for ${selected.filter((profile) => (profile.minPlayers ?? 1) === requiredPlayers).map(({ name }) => name).join(", ")}, found ${available.length}`)
+    }
+    if (availableProfiles.some(({ name }) => name === UPLINK_LIFT_PROFILE)) {
+      const players = [...availableProfiles, ...supportProfiles]
+      const clean = players.filter(({ name }) => name !== UPLINK_LIFT_PROFILE && !isUnfitObserver(name)).length
+      if (players.length > UPLINK_LIFT_WAVE_PLAYERS) throw new Error(`${key} seats ${players.length} players; the uplink-lift group holds at most ${UPLINK_LIFT_WAVE_PLAYERS}`)
+      if (clean < UPLINK_LIFT_CLEAN_OBSERVERS) throw new Error(`${key} has ${clean} clean observers for ${UPLINK_LIFT_PROFILE}; need ${UPLINK_LIFT_CLEAN_OBSERVERS} (the pool is missing support identities)`)
     }
     return {
       key, kind,
@@ -139,10 +151,16 @@ export function buildNightlyPlan(options: BuildNightlyPlanOptions): NightlyPlan 
     }
     return waves.map((entries, index) => makeWave(`${prefix}-${String(index + 1).padStart(2, "0")}`, "specialist", entries, supportPool))
   }
-  const ordinary = profiles.filter((profile) => profile.acceptanceOnly && !profile.manualOnly && !profile.telemetryTorture && !profileIsolationGap(profile, "previewnet"))
-  const covered = [...gameReady, ...ordinary].map(({ name }) => name)
+  // The uplink-lift target plays in its own wave, filled with benign companions up to one group, so the observers
+  // the proof counts are seated with it; the other specialists keep their own waves and numbering.
+  const uplink = profiles.filter((profile) => profile.name === UPLINK_LIFT_PROFILE && !profile.manualOnly && !profile.telemetryTorture && !profileIsolationGap(profile, "previewnet"))
+  const ordinary = profiles.filter((profile) => profile.name !== UPLINK_LIFT_PROFILE && profile.acceptanceOnly && !profile.manualOnly && !profile.telemetryTorture && !profileIsolationGap(profile, "previewnet"))
+  const covered = [...gameReady, ...ordinary, ...uplink].map(({ name }) => name)
   if (new Set(covered).size !== covered.length) throw new Error("nightly catalogue schedules a profile more than once")
   for (const profile of profiles) if (!profile.manualOnly && !profile.telemetryTorture && !profileIsolationGap(profile, "previewnet") && !covered.includes(profile.name) && !profile.name.startsWith("check-")) throw new Error(`profile ${profile.name} is unrunnable in the nightly catalogue`)
+
+  const specialists = coloured(ordinary, "specialist")
+  if (uplink.length) specialists.push(makeWave(`specialist-${String(specialists.length + 1).padStart(2, "0")}`, "specialist", uplink, supportPool, UPLINK_LIFT_WAVE_PLAYERS))
 
   const seat: NightlyWave = {
     key: "check-seat-preparing", kind: "check", coverageProfiles: ["check-seat-preparing"], supportProfiles: [], profiles: ["check-seat-preparing"], identities: [],
@@ -158,6 +176,6 @@ export function buildNightlyPlan(options: BuildNightlyPlanOptions): NightlyPlan 
   }
   return {
     schemaVersion: 1, suiteId: options.suiteId, classification: options.classification ?? "manual",
-    waves: [makeWave("game-ready", "game-ready", gameReady), ...coloured(ordinary, "specialist"), seat, stale],
+    waves: [makeWave("game-ready", "game-ready", gameReady), ...specialists, seat, stale],
   }
 }

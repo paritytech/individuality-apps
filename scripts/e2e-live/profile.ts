@@ -876,3 +876,16 @@ export const unmeasuredStress = (profile: Profile): string[] => {
   if (profile.clockJumps?.length) reasons.push(`clock jumps at turns ${profile.clockJumps.map((j) => j.atTurn).join(", ")}`)
   return reasons
 }
+
+/** A persona that cannot be a clean observer of the shaped uplink: it changes the network mid-game, or the bot itself
+ * disturbs the page or link (the shared unmeasuredStress class: role act, peer fault, data-channel fault, telemetry torture,
+ * camera delay, clock; run 46322180716: bot 10 one-way-video). A name that is not in profiles.json fails closed; the reserved baseline is clean. */
+export const isUnfitObserver = (name: string | undefined): boolean => {
+  const key = (name ?? "").trim() || "baseline"
+  if (key === "baseline") return false
+  const profile = loadProfiles().find((candidate) => candidate.name === key)
+  if (!profile) return true
+  return profile.network.switchAtTurn !== undefined
+    || Boolean(profile.network.timeline?.length)
+    || unmeasuredStress(profile).length > 0
+}
