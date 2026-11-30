@@ -305,14 +305,14 @@ describe("adaptive upload proof", () => {
       reasons: [],
       eligibleObservers: [2, 3, 4, 5],
       decodedObservers: [3, 4, 5],
-      nonDecodedObservers: ["observer 2 has no shaped-interval decoded-video growth", "observer 2 has no post-lift decoded-video growth"],
+      nonDecodedReasons: ["observer 2 has no shaped-interval decoded-video growth", "observer 2 has no post-lift decoded-video growth"],
     })
     const oneOfFour = withFaultPersona.map((result) => result.slot === 2 || result.slot === 6 ? result : stalled(result))
     expect(adaptiveUploadProof([target, ...oneOfFour])).toMatchObject({
       status: "inconclusive",
       eligibleObservers: [2, 3, 4, 5],
       decodedObservers: [2],
-      reasons: ["only 1 decoded observer; need 3"],
+      reasons: expect.arrayContaining(["observer 3 has no shaped-interval decoded-video growth", "observer 5 has no post-lift decoded-video growth", "only 1 decoded observer; need 3"]),
     })
     // The rest of the unmeasuredStress class is excluded the same way: a reload role act, and a profile not in profiles.json (fail closed).
     for (const profile of ["reload-mid-game", "no-such-persona"]) {
@@ -683,21 +683,31 @@ describe("adaptive upload proof", () => {
     observers[2].adaptiveUpload!.page!.peers[0].decodedSamples = decodedSamples().map((sample) =>
       sample.turn < 4 ? { ...sample, firstFramesDecoded: 1, lastFramesDecoded: 1 } : sample,
     )
-    // A quorum (3 of 5 here, 4 of 5 grew) passes; the observer that did not grow is listed, not failed.
+    // Starvation under shaping is never forgiven by the quorum: an observer that decoded the target after the lift but not inside the
+    // shaped interval (or the reverse) still blocks, even though the other four grew.
     expect(adaptiveUploadProof([target, ...observers])).toMatchObject({
-      status: "pass",
-      decodedObservers: [2, 3, 5, 6],
-      nonDecodedObservers: ["observer 4 has no shaped-interval decoded-video growth"],
-      reasons: [],
+      status: "inconclusive",
+      reasons: ["observer 4 has no shaped-interval decoded-video growth"],
     })
     observers[2].adaptiveUpload!.page!.peers[0].decodedSamples = decodedSamples().map((sample) =>
       sample.turn >= 4 ? { ...sample, firstFramesDecoded: 10, lastFramesDecoded: 10 } : sample,
     )
     expect(adaptiveUploadProof([target, ...observers])).toMatchObject({
-      status: "pass",
-      decodedObservers: [2, 3, 5, 6],
-      nonDecodedObservers: ["observer 4 has no post-lift decoded-video growth"],
+      status: "inconclusive",
+      reasons: ["observer 4 has no post-lift decoded-video growth"],
     })
+    // The 6-player wave: observers 5 and 6 decode nothing before the lift and grow after it. Three others grew, but this is starvation.
+    observers[2].adaptiveUpload!.page!.peers[0].decodedSamples = decodedSamples(75_000)
+    for (const index of [3, 4])
+      observers[index].adaptiveUpload!.page!.peers[0].decodedSamples = decodedSamples().map((sample) =>
+        sample.turn < 4 ? { ...sample, firstFramesDecoded: 1, lastFramesDecoded: 1 } : sample,
+      )
+    expect(adaptiveUploadProof([target, ...observers])).toMatchObject({
+      status: "inconclusive",
+      decodedObservers: [2, 3, 4],
+      reasons: ["observer 5 has no shaped-interval decoded-video growth", "observer 6 has no shaped-interval decoded-video growth"],
+    })
+    for (const index of [3, 4]) observers[index].adaptiveUpload!.page!.peers[0].decodedSamples = decodedSamples((index) * 75_000)
     observers[2].adaptiveUpload!.page!.peers[0].decodedSamples = decodedSamples(75_000)
     observers[2].adaptiveUpload!.page!.peers[0].connected = false
     observers[2].adaptiveUpload!.page!.peers[0].away = true
@@ -705,7 +715,7 @@ describe("adaptive upload proof", () => {
 
     // This persona's proof is authoritative: incomplete evidence must turn
     // gather red rather than merely appear in the informational section.
-    // Fewer growing observers than the quorum of 3 turns it inconclusive.
+    // Fewer growing observers than the quorum of 3 turns it inconclusive, with each observer's reason in the guard line.
     for (const index of [0, 1, 2]) observers[index].adaptiveUpload!.page!.peers[0].decodedSamples = []
     const merged = mergeResults({
       bots: [1, 2, 3, 4, 5, 6],
@@ -714,7 +724,7 @@ describe("adaptive upload proof", () => {
       links,
     })
     expect(merged.adaptiveUpload?.status).toBe("inconclusive")
-    expect(merged.guardFailures).toEqual(expect.arrayContaining([expect.stringMatching(/adaptive upload proof: only 2 decoded observers; need 3/)]))
+    expect(merged.guardFailures).toEqual(expect.arrayContaining([expect.stringMatching(/adaptive upload proof: .*observer 2 has no shaped-interval decoded-video growth.*only 2 decoded observers; need 3/)]))
   })
 })
 
