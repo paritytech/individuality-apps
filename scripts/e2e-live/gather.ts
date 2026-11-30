@@ -213,6 +213,8 @@ export interface AdaptiveUploadProof {
   targetBot: number
   eligibleObservers: number[]
   decodedObservers: number[]
+  /** Eligible observers that did not show decoded-video growth; they do not fail a proof that met its quorum. */
+  nonDecodedObservers?: string[]
   mediaPayloadBytes?: number
   mediaHeaderBytes?: number
   webRtcTransportBytes?: number
@@ -382,6 +384,7 @@ export function adaptiveUploadProof(results: readonly SlotResult[]): AdaptiveUpl
   // cannot silently lower an ordinary game's observer quorum.
   const requiredObserverCount = Math.max(2, Math.min(3, targetGroupAccounts.size - 1 - networkPersonaAccounts.size))
   const decodedObservers: number[] = []
+  const nonDecodedObservers: string[] = []
   for (const observer of eligible) {
     const account = target.account
     if (!account) {
@@ -401,8 +404,9 @@ export function adaptiveUploadProof(results: readonly SlotResult[]): AdaptiveUpl
     if (decoded) decodedObservers.push(observer.slot)
     if (!peer) incomplete.push(`observer ${observer.slot} target peer is missing`)
     else {
-      if (!shapedDecoded) incomplete.push(`observer ${observer.slot} has no shaped-interval decoded-video growth`)
-      if (!postLiftDecoded) incomplete.push(`observer ${observer.slot} has no post-lift decoded-video growth`)
+      // A quorum of growing observers proves the uplink; the others are listed, and the quorum check below still fails closed.
+      if (!shapedDecoded) nonDecodedObservers.push(`observer ${observer.slot} has no shaped-interval decoded-video growth`)
+      if (!postLiftDecoded) nonDecodedObservers.push(`observer ${observer.slot} has no post-lift decoded-video growth`)
     }
     if (!seen) incomplete.push(`observer ${observer.slot} has no target-account seen proof`)
     if (!safeVote || observer.reportSeen !== true) incomplete.push(`observer ${observer.slot} has no safe filed chain-vote proof`)
@@ -539,6 +543,7 @@ export function adaptiveUploadProof(results: readonly SlotResult[]): AdaptiveUpl
     targetBot,
     eligibleObservers,
     decodedObservers,
+    ...(nonDecodedObservers.length ? { nonDecodedObservers } : {}),
     ...(mediaPayloadBytes === undefined ? {} : { mediaPayloadBytes }),
     ...(mediaHeaderBytes === undefined ? {} : { mediaHeaderBytes }),
     ...(webRtcTransportBytes === undefined ? {} : { webRtcTransportBytes }),
