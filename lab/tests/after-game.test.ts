@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { describe, expect, it } from 'vitest';
-import { coverDrag } from '../previewnet-poc/after-game.ts';
+import { coverDrag, goOnAfterGame } from '../previewnet-poc/after-game.ts';
 
 describe("the drag that closes the collectables' book", () => {
   // The book as a phone showed it (Paseo game 376, 27 November 2026): its right page at 206,652, 171 wide, on a 412 x 820 page.
@@ -23,5 +23,16 @@ describe("the drag that closes the collectables' book", () => {
     const { from, to } = coverDrag({ left: 160, top: 500, width: 171 }, { width: 320, height: 640 });
     expect(from).toBeGreaterThanOrEqual(4);
     expect(to).toBe(316);
+  });
+});
+
+describe('the way on after a game, on a page that is gone', () => {
+  // A CI runner's emulator after Paseo game 380 (28 November 2026): the webview stopped answering as the draw opened.
+  it('ends with the page unreadable, so that the step can fail instead of passing on nothing', async () => {
+    const gone = { evaluate: () => Promise.reject(Error('PageReplacedError: Runtime.evaluate: the WebView connection is not open')) };
+    const went = await goOnAfterGame(gone as never, { waitMs: 50, signal: new AbortController().signal });
+    expect(went).toMatchObject({ coin: 'not-asked', hold: 'not-offered', book: 'not-shown', trail: [] });
+    expect('unreadable' in went.last && went.last.unreadable).toContain('the WebView connection is not open');
+    expect(went.ended).toContain('the page could not be read');
   });
 });

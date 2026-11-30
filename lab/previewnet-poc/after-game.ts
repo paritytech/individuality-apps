@@ -118,8 +118,9 @@ export type AfterGame = {
 
 /**
  * Walks from the screen a game ended on to the end of its collectables: holds on the draw, closes the book. Returns
- * what happened and throws nothing of its own; the caller decides what fails. `waitMs` is how long the collectables
- * may take to come (they wait for the votes), `shot` takes a picture where the host can.
+ * what happened and throws nothing of its own; the caller decides what fails. Every ending it reaches leaves the page
+ * it read in `last`; `last.unreadable` means the wait ran out on a page that no longer answered. `waitMs` is how long
+ * the collectables may take to come (they wait for the votes), `shot` takes a picture where the host can.
  */
 export async function goOnAfterGame(page: Page, options: { waitMs: number; signal: AbortSignal; shot?: (name: string) => Promise<unknown> }): Promise<AfterGame> {
   const { signal } = options, deadline = Date.now() + options.waitMs, trail: AfterGame['trail'] = [];
@@ -223,6 +224,6 @@ export async function goOnAfterGame(page: Page, options: { waitMs: number; signa
     else { ended = `the page is on ${seen.path}, not on a screen after a game`; break; }
     await pause(1_500);
   }
-  if (ended === 'the wait ran out' && !('unreadable' in last)) ended = `the wait ran out on ${last.path} ("${last.text.slice(0, 140)}")`;
+  if (ended === 'the wait ran out') ended = 'unreadable' in last ? `the wait ran out and the page could not be read (${last.unreadable})` : `the wait ran out on ${last.path} ("${last.text.slice(0, 140)}")`;
   return { coin, hold, book, ended, trail, last };
 }

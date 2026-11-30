@@ -339,7 +339,8 @@ step("{actor}'s Jollity can be read as a game is read", async ({ lab }, name) =>
 // The way on after the game, as a person takes it (after-game.ts): her coin into the draw's slot where she is in the
 // draw, a hold on the draw, then the book's cover dragged across. It fails where a gesture was made and the page did
 // not answer it, and where her collectables never came to their last word (a book to close, or why there is nothing):
-// a page still waiting when the game is settled is a failure, not a pass. A game without a draw passes.
+// a page still waiting when the game is settled is a failure, not a pass, and so is a page that can no longer be read
+// (the app or its webview is gone: nothing was held or closed). A game without a draw passes.
 /** How long her collectables may take: the wait a run names (`PREVIEWNET_POC_AFTER_GAME_MINUTES`), else to the game's
  *  `report_ends` on chain and the settle after it, read from the chain since each network has its own. */
 async function afterGameWait(state: ReturnType<typeof world>): Promise<{ ms: number; why: string }> {
@@ -371,6 +372,7 @@ step('{actor} holds on the draw and closes the book on her collectables', async 
   if (went.coin === 'stayed') throw Error(`${who.name}'s drag of her coin into the draw's slot did not start the draw (${went.ended}); trail: ${JSON.stringify(went.trail)}`);
   if (went.hold === 'did-nothing') throw Error(`${who.name}'s hold on the draw did not take the page on (${went.ended}); trail: ${JSON.stringify(went.trail)}`);
   if (went.book === 'still-open') throw Error(`${who.name}'s drag of the book's cover did not shut it (${went.ended}); trail: ${JSON.stringify(went.trail)}`);
+  if ('unreadable' in went.last) throw Error(`${who.name}'s page could not be read at the end of her way on after the game (${went.last.unreadable}): ${went.ended}; trail: ${JSON.stringify(went.trail)}`);
   if (went.book === 'not-shown' && 'collectables' in went.last && went.last.collectables === 'waiting')
     throw Error(`${who.name}'s collectables never came to their last word in ${Math.round(wait.ms / 60_000)} minutes (${wait.why}): ${went.ended}; trail: ${JSON.stringify(went.trail)}`);
 }, { timeoutMs: Math.max(AFTER_GAME_WAIT_MS, AFTER_GAME_LIMIT_MS) + 3 * 60_000 });
