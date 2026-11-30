@@ -1,0 +1,196 @@
+{
+  "version": 1,
+  "key": "r-46378981727-a-1-artifact-1-da0ac2c9af271b6b-16d36bdb7d13a652-c2cf986c33677c8d-04f0c6d980c52a19",
+  "runId": 46378981727,
+  "attempt": 1,
+  "artifactAttempt": 1,
+  "executionKey": "manual",
+  "suiteId": null,
+  "wave": null,
+  "classification": "manual",
+  "repository": "paritytech/individuality-apps",
+  "ref": "refs/heads/main",
+  "commit": "69fcc2f93a45f72a72b0b835700eb791b447115a",
+  "actor": "EnderOfWorlds007",
+  "source": {
+    "workflowPath": ".github/workflows/e2e-live.yml",
+    "event": "workflow_dispatch",
+    "defaultBranch": "main",
+    "artifactId": 15358462968,
+    "jobId": 141714041876
+  },
+  "network": "previewnet",
+  "app": "local",
+  "game": 258,
+  "appCid": null,
+  "bot": 1,
+  "identity": {
+    "key": "chainless-charlie",
+    "username": "jollitypv.32",
+    "displayName": "Chainless Charlie",
+    "portraitFile": "chainless-charlie.webp",
+    "portraitSha256": "6bec1c18dd386e9b1a166f5340bb731e276d0fc6a466ac81ad86350a84304178",
+    "portraitPath": "assets/portraits/by-sha256/6bec1c18dd386e9b1a166f5340bb731e276d0fc6a466ac81ad86350a84304178.webp",
+    "tagline": "Finds out what survives when the chain goes quiet.",
+    "backstory": "Charlie cuts the People-chain route for a bounded interval. He watches the app explain, wait, and recover without embellishment.",
+    "speciality": "People-chain outages",
+    "palette": {
+      "primary": "#531320",
+      "secondary": "#E7B555",
+      "ink": "#FFFFFF"
+    }
+  },
+  "scenario": {
+    "profile": "chain-outage",
+    "title": "Chain Outage",
+    "purpose": "Chainless Charlie: at turn 4 take people-rpc offline for 10 seconds. Test setup: Pixel 6a on wifi.",
+    "expected": "Evidence for Chain Outage must show event rtc.heal with {\"rtc.healed\":\"false\"} never seen, event rtc.peer with {\"rtc.last_stage\":\"offer\"} never seen, metric rtc.signal_problems is recorded, metric rtc.signal_rtt_ms every point <= 30000, and page never shows \"Voting has closed\"; absent evidence remains a failure and pending guards stay visibly pending.",
+    "criteria": [
+      "event rtc.heal with {\"rtc.healed\":\"false\"} never seen",
+      "event rtc.peer with {\"rtc.last_stage\":\"offer\"} never seen",
+      "metric rtc.signal_problems is recorded",
+      "metric rtc.signal_rtt_ms every point <= 30000",
+      "page never shows \"Voting has closed\""
+    ],
+    "parameters": {
+      "device": "Pixel 6a",
+      "cpuThrottle": 1,
+      "cameraResolution": "720p",
+      "cameraDelayMs": 0,
+      "cameraMode": "ok",
+      "clockOffsetS": 0,
+      "networkProfile": "wifi",
+      "relayOnly": false,
+      "role": "baseline",
+      "network1AtTurn": 4,
+      "network1ForS": 10,
+      "network1Outage": "people-rpc"
+    },
+    "phases": {
+      "preparing": "Chainless Charlie is preparing Chain Outage on Pixel 6a on wifi.",
+      "verifying": "Chainless Charlie finished the actions; the run is checking 5 evidence requirements.",
+      "passed": "Chain Outage recorded every required observation.",
+      "failed": "Chain Outage is missing or contradicted by required evidence."
+    },
+    "actions": {
+      "network.1": {
+        "active": "at turn 4, Chainless Charlie will take people-rpc offline for 10 seconds.",
+        "recovered": "Chainless Charlie's network phase has ended (take people-rpc offline for 10 seconds); recovery evidence is now being checked.",
+        "failed": "The run could not prove Chainless Charlie's network phase: at turn 4, take people-rpc offline for 10 seconds."
+      }
+    }
+  },
+  "startedAt": "2026-11-30T08:09:10.000Z",
+  "finishedAt": "2026-11-30T08:23:36.000Z",
+  "result": "inconclusive",
+  "productResult": "inconclusive",
+  "infrastructure": "complete",
+  "supersededBy": null,
+  "expected": [
+    "Evidence for Chain Outage must show event rtc.heal with {\"rtc.healed\":\"false\"} never seen, event rtc.peer with {\"rtc.last_stage\":\"offer\"} never seen, metric rtc.signal_problems is recorded, metric rtc.signal_rtt_ms every point <= 30000, and page never shows \"Voting has closed\"; absent evidence remains a failure and pending guards stay visibly pending."
+  ],
+  "diagnostics": [
+    {
+      "criterion": "event rtc.heal with {\"rtc.healed\":\"false\"} never seen",
+      "status": "not-met",
+      "detail": "No event evidence was available, so this criterion was not met."
+    },
+    {
+      "criterion": "event rtc.peer with {\"rtc.last_stage\":\"offer\"} never seen",
+      "status": "not-met",
+      "detail": "No event evidence was available, so this criterion was not met."
+    },
+    {
+      "criterion": "metric rtc.signal_problems is recorded",
+      "status": "not-met",
+      "detail": "No metric evidence was available, so this criterion was not met."
+    },
+    {
+      "criterion": "metric rtc.signal_rtt_ms every point <= 30000",
+      "status": "not-met",
+      "detail": "No metric evidence was available, so this criterion was not met."
+    },
+    {
+      "criterion": "page never shows \"Voting has closed\"",
+      "status": "met",
+      "detail": "The prohibited text did not appear during page observation."
+    }
+  ],
+  "timeline": [
+    {
+      "at": "2026-11-30T08:11:12.273Z",
+      "state": "preparing",
+      "source": "journey",
+      "action": null,
+      "text": "Chainless Charlie is preparing Chain Outage on Pixel 6a on wifi."
+    },
+    {
+      "at": "2026-11-30T08:11:12.604Z",
+      "state": "active",
+      "source": "journey",
+      "action": null,
+      "text": "Chainless Charlie: at turn 4 take people-rpc offline for 10 seconds. Test setup: Pixel 6a on wifi."
+    },
+    {
+      "at": "2026-11-30T08:20:36.041Z",
+      "state": "preparing",
+      "source": "network",
+      "action": "network.1",
+      "text": "Chainless Charlie is preparing Chain Outage on Pixel 6a on wifi."
+    },
+    {
+      "at": "2026-11-30T08:20:38.968Z",
+      "state": "active",
+      "source": "network",
+      "action": "network.1",
+      "text": "at turn 4, Chainless Charlie will take people-rpc offline for 10 seconds."
+    },
+    {
+      "at": "2026-11-30T08:20:54.635Z",
+      "state": "recovered",
+      "source": "network",
+      "action": "network.1",
+      "text": "Chainless Charlie's network phase has ended (take people-rpc offline for 10 seconds); recovery evidence is now being checked."
+    },
+    {
+      "at": "2026-11-30T08:22:47.604Z",
+      "state": "verifying",
+      "source": "outcome",
+      "action": null,
+      "text": "Chainless Charlie finished the actions; the run is checking 5 evidence requirements."
+    },
+    {
+      "at": "2026-11-30T08:23:24.894Z",
+      "state": "passed",
+      "source": "outcome",
+      "action": null,
+      "text": "Chain Outage recorded every required observation."
+    }
+  ],
+  "recovery": [],
+  "failures": [
+    "A required product guard was not fully evaluated."
+  ],
+  "links": [
+    {
+      "label": "Workflow run attempt 1",
+      "url": "https://github.com/paritytech/individuality-apps/actions/runs/46378981727/attempts/1",
+      "visibility": "organization"
+    },
+    {
+      "label": "Bot 1 job",
+      "url": "https://github.com/paritytech/individuality-apps/actions/runs/46378981727/job/141714041876",
+      "visibility": "organization"
+    }
+  ],
+  "recording": {
+    "state": "available",
+    "artifactUrl": "https://github.com/paritytech/jollity-tests/releases/download/crew-run-46378981727-a1/run-46378981727-a1-bot01-chainless-charlie.mp4",
+    "artifactUrls": [
+      "https://github.com/paritytech/jollity-tests/releases/download/crew-run-46378981727-a1/run-46378981727-a1-bot01-chainless-charlie.mp4"
+    ],
+    "visibility": "public",
+    "uploadedAt": "2026-11-30T08:37:16.000Z",
+    "expiresAt": "2026-12-14T08:37:16.000Z"
+  }
+}
