@@ -17,7 +17,7 @@ describe("payoff screen runner", () => {
   it("emits each collectables fact once and hands off to Humanity", () => {
     const runner = createPayoffScreenRunner(5, "/collectables")
     expect(runner.send({ type: "collectables-opened" })).toEqual([{ kind: "telemetry", fact: "collectablesOpened" }])
-    expect(runner.send({ type: "collectables-result" })).toEqual([{ kind: "telemetry", fact: "collectablesShown" }])
+    expect(runner.send({ type: "collectables-result" })).toEqual([{ kind: "telemetry", fact: "collectablesShown" }, { kind: "send-game-log" }])
     expect(runner.send({ type: "collectables-result" })).toEqual([])
     expect(runner.send({ type: "collectables-continue" })).toEqual(HANDOFF)
     expect(runner.send({ type: "collectables-continue" })).toEqual([])
@@ -28,7 +28,7 @@ describe("payoff screen runner", () => {
     const first = runner.capture()
     expect(runner.send({ type: "collectables-reread-due" })).toEqual([{ kind: "load-collectables" }])
     expect(runner.send({ type: "collectables-result" }, first)).toEqual([])
-    expect(runner.send({ type: "collectables-result" })).toEqual([{ kind: "telemetry", fact: "collectablesShown" }])
+    expect(runner.send({ type: "collectables-result" })).toEqual([{ kind: "telemetry", fact: "collectablesShown" }, { kind: "send-game-log" }])
   })
 
   it("keeps the restart fact current when it cancels an in-flight reread", () => {
@@ -44,7 +44,7 @@ describe("payoff screen runner", () => {
 
     // When restart cancels that read, the page reports the current failure,
     // not the stale retrying view. Only then is Continue eligible.
-    expect(sendCollectablesPageResult(runner, firstRead, true)).toEqual([{ kind: "telemetry", fact: "collectablesShown" }])
+    expect(sendCollectablesPageResult(runner, firstRead, true)).toEqual([{ kind: "telemetry", fact: "collectablesShown" }, { kind: "send-game-log" }])
     expect(runner.send({ type: "collectables-continue" })).toEqual(HANDOFF)
   })
 
@@ -72,6 +72,7 @@ describe("payoff screen runner", () => {
     const handlers = {
       collectablesOpened: vi.fn(),
       collectablesShown: vi.fn(),
+      payoffSettled: vi.fn(),
       payoffStalled: vi.fn(),
       payoffEnded: vi.fn(),
       handOff: vi.fn(),

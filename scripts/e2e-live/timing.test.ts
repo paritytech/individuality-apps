@@ -3,8 +3,9 @@
 
 import { describe, expect, it } from "vitest"
 import { identityFor, loadProfiles } from "./profile"
+import { profileIsolationGap } from "./network"
 import { USERNAME_RE } from "./players"
-import { botMatrix, CI_SETUP_S, coldSuiteCandidateMinLeftS, MIN_WINDOW_S, planTiming, reportEndsFor, SETTLE_MARGIN_S, SIGNUP_SLACK_S } from "./timing"
+import { botMatrix, CI_SETUP_S, coldSuiteCandidateMinLeftS, MIN_WINDOW_S, planTiming, reportEndsFor, REGISTRATION_CLOSE_BEFORE_GAME_S, SETTLE_MARGIN_S, SIGNUP_FINALITY_MARGIN_S, SIGNUP_SLACK_S } from "./timing"
 
 // a game 60 min out: registration opens at +3300, closes at +3480 (180 s), plays
 // at +3600 (shuffle 90 + margin 30), reports end 180 s later.
@@ -75,9 +76,9 @@ describe("cold-suite pre-game deadline", () => {
     expect(coldSuiteCandidateMinLeftS([null], previewPhases)).toBe(CI_SETUP_S + MIN_WINDOW_S)
   })
 
-  it("leaves enough registration time for the earliest T-300 action", () => {
+  it("leaves enough registration time for the earliest T-240 action", () => {
     const profile = loadProfiles().find(({ name }) => name === "host-stuck-waiting")!
-    expect(coldSuiteCandidateMinLeftS([profile], previewPhases)).toBe(600)
+    expect(coldSuiteCandidateMinLeftS([profile], previewPhases)).toBe(540)
   })
 })
 
@@ -326,9 +327,10 @@ describe("profiles.json on previewnet", () => {
         return identity ? [[identity, `account-${identity}`]] : []
       }),
     )
-    for (const acceptance of profiles.filter((profile) => profile.acceptanceOnly)) {
+    // a profile PreviewNet can not isolate is refused outright (network.test.ts, nightly-plan.test.ts), so it has no pair to test
+    for (const acceptance of profiles.filter((profile) => profile.acceptanceOnly && !profileIsolationGap(profile, "previewnet"))) {
       const identity = identityFor(acceptance, "previewnet")
-      const owners = profiles.filter((profile) => profile.name !== acceptance.name && identityFor(profile, "previewnet") === identity)
+      const owners = profiles.filter((profile) => profile.name !== acceptance.name && !profileIsolationGap(profile, "previewnet") && identityFor(profile, "previewnet") === identity)
       expect(owners.length, `${acceptance.name} must share a previewnet identity`).toBeGreaterThan(0)
       for (const owner of owners) {
         const pair = JSON.stringify([acceptance.name, owner.name])
@@ -336,5 +338,25 @@ describe("profiles.json on previewnet", () => {
       }
     }
     expect(botMatrix('["host-stuck-waiting","host-stuck-in-game"]', undefined, profiles, previewnetPool, "previewnet").map(({ identity }) => identity)).toEqual(["jollitypv.20", "jollitypv.25"])
+  })
+})
+
+describe("waiting-room faults are armed after the sign-up can land", () => {
+  // The first tap aims SIGNUP_SLACK_S before registration closes; the waiting-room
+  // timeline is armed only once the sign-up stage finishes (run 46143137392, game 129).
+  const latestLandingBeforeGameS = REGISTRATION_CLOSE_BEFORE_GAME_S + SIGNUP_SLACK_S - SIGNUP_FINALITY_MARGIN_S
+
+  it("derives the expected landing from the slack, the close offset and a finality margin of at least 60 s", () => {
+    expect(SIGNUP_FINALITY_MARGIN_S).toBeGreaterThanOrEqual(60)
+    expect(latestLandingBeforeGameS).toBe(REGISTRATION_CLOSE_BEFORE_GAME_S + SIGNUP_SLACK_S - SIGNUP_FINALITY_MARGIN_S)
+  })
+
+  it("has no waiting-room step (one before registration closes) earlier than the latest sign-up landing", () => {
+    const early = loadProfiles().flatMap((profile) =>
+      (profile.network.timeline ?? []).flatMap((step) =>
+        step.atBeforeGameS !== undefined && step.atBeforeGameS > REGISTRATION_CLOSE_BEFORE_GAME_S && step.atBeforeGameS > latestLandingBeforeGameS
+          ? [`${profile.name}: T-${step.atBeforeGameS}`]
+          : []))
+    expect(early).toEqual([])
   })
 })

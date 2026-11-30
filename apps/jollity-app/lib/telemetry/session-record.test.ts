@@ -21,6 +21,7 @@ const session = new Map<string, string>()
 import { enterScene, leaveAllScenes } from "./smoothness"
 import { SESSION_ID } from "../debug/session-id"
 import { resetJourneysForTests } from "./journeys"
+import { resetDeviceIdentityForTests, setDeviceIdentity } from "./device"
 import { captureLaunchLocation } from "./launch-source"
 import {
   HEARTBEAT_MS,
@@ -33,6 +34,7 @@ import {
   clearGameSessionState,
   noteHostChannelLost,
   noteHostChannelRestored,
+  hostRelaunchedOf,
   noteSessionChange,
   resetSessionRecordForTests,
   setSessionProbe,
@@ -110,6 +112,7 @@ beforeEach(() => {
   leaveAllScenes()
   resetSessionRecordForTests()
   resetJourneysForTests()
+  resetDeviceIdentityForTests()
   vi.stubGlobal("localStorage", storage(local))
   vi.stubGlobal("sessionStorage", storage(session))
   vi.stubGlobal("window", {
@@ -431,6 +434,33 @@ describe("synchronous evidence", () => {
     expect(lifecycleRecord.mock.calls.every(([data]) => typeof data.monoMs === "number")).toBe(true)
   })
 
+  it("logs the window gaining and losing focus as lifecycle edges, because the page stays visible behind a covering screen", async () => {
+    await start()
+
+    listeners.get("window:blur")?.()
+    listeners.get("window:focus")?.()
+
+    expect(lifecycleRecord.mock.calls.map(([data]) => [data.event, data.state])).toEqual([
+      ["blur", "visible"],
+      ["focus", "visible"],
+    ])
+  })
+
+  it("carries the age of the last touch in the in-game heartbeat sample", async () => {
+    const sample = vi.fn()
+    pathname = "/game"
+    setSessionProbe(() => ({ inGame: true, gameIndex: 248, turn: 1, liveVideo: 1 }))
+    await startSessionRecord({ record, sample })
+
+    vi.stubGlobal("performance", { timeOrigin: NOW - 1000, now: () => 5_000, getEntriesByType: () => [] })
+    listeners.get("document:pointerdown")?.()
+    vi.stubGlobal("performance", { timeOrigin: NOW - 1000, now: () => 17_000, getEntriesByType: () => [] })
+    vi.setSystemTime(NOW + HEARTBEAT_MS)
+    await vi.advanceTimersByTimeAsync(HEARTBEAT_MS)
+
+    expect(sample).toHaveBeenCalledWith(expect.objectContaining({ inputAgeMs: 12_000, inputSeen: true }))
+  })
+
   it("logs resume and pageshow as hidden while the document stays hidden", async () => {
     // Given
     await start()
@@ -608,5 +638,65 @@ describe("interrupted journey recovery", () => {
     previous({ lastSeenAt: NOW - STALE_AFTER_MS, openJourneys: recovery })
     await startSessionRecord({ record, recover })
     expect(recover).not.toHaveBeenCalled()
+  })
+})
+
+describe("the ended page's own host session, device and environment (apps#29)", () => {
+  const HOST_A = "123e4567-e89b-42d3-a456-426614174000"
+  const HOST_B = "223e4567-e89b-42d3-a456-426614174001"
+
+  it("says the host app relaunched when the host session differs", async () => {
+    previous({ hostSessionId: HOST_A })
+    vi.stubGlobal("__trinityHostTelemetry", { hostSessionId: HOST_B })
+    await expect(start()).resolves.toMatchObject({ classification: "crash-or-kill-foreground", hostRelaunched: "true" })
+  })
+
+  it("says it did not for an own reload inside the same host session", async () => {
+    previous({ hostSessionId: HOST_A, ownReload: true })
+    vi.stubGlobal("__trinityHostTelemetry", { hostSessionId: HOST_A })
+    await expect(start()).resolves.toMatchObject({ classification: "own-reload", hostRelaunched: "false" })
+  })
+
+  it("reads an old record that lacks the new fields, and reports unknown", async () => {
+    previous()
+    vi.stubGlobal("__trinityHostTelemetry", { hostSessionId: HOST_B })
+    const diagnostic = await start()
+    expect(diagnostic).toMatchObject({ classification: "crash-or-kill-foreground", hostRelaunched: "unknown", deviceClass: "unknown" })
+    expect(diagnostic.deviceModel).toBeUndefined()
+    expect(diagnostic.environment).toBeUndefined()
+  })
+
+  it("reports unknown when this page has no native host id", async () => {
+    previous({ hostSessionId: HOST_A })
+    await expect(start()).resolves.toMatchObject({ hostRelaunched: "unknown" })
+  })
+
+  it("takes the killed page's model and class, not the reporting page's", async () => {
+    previous({ deviceModel: "sdk_gphone64_x86_64", deviceClass: "emulator", environment: "dim2.paseo" })
+    setDeviceIdentity({ os: "ios", model: "iphone-6.1in" })
+    const diagnostic = await start()
+    expect(diagnostic).toMatchObject({ deviceModel: "sdk_gphone64_x86_64", deviceClass: "emulator", environment: "dim2.paseo" })
+  })
+
+  it("writes this page's host session, device and environment into the record it leaves behind", async () => {
+    vi.stubGlobal("__trinityHostTelemetry", { hostSessionId: HOST_A })
+    vi.stubGlobal("location", { hostname: "app.dim2.testnet.li", protocol: "https:" })
+    setDeviceIdentity({ os: "android", model: "Pixel 10a" })
+    await start()
+    expect(saved()).toMatchObject({ hostSessionId: HOST_A, deviceModel: "Pixel 10a", deviceClass: "android", environment: "dim2.testnet" })
+  })
+
+  it("picks the device up at the next refresh when the profile resolves after the page opened", async () => {
+    await start()
+    expect(saved().deviceClass).toBeUndefined()
+    setDeviceIdentity({ os: "ios", model: "iphone-6.3in" })
+    await vi.advanceTimersByTimeAsync(HEARTBEAT_MS)
+    expect(saved()).toMatchObject({ deviceClass: "ios", deviceModel: "iphone-6.3in" })
+  })
+
+  it("hostRelaunchedOf is unknown without both ids", () => {
+    expect(hostRelaunchedOf(undefined, HOST_A)).toBe("unknown")
+    expect(hostRelaunchedOf(HOST_A, undefined)).toBe("unknown")
+    expect(hostRelaunchedOf("", "")).toBe("unknown")
   })
 })

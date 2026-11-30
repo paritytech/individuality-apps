@@ -113,7 +113,8 @@ function modelStep(before: ModelState, event: TestEvent): { state: ModelState; o
     // stays terminal (#1539 Q3)
     if (event === "tap-error") {
       const attempt = before.failures + 1
-      return { state: { ...after, failures: attempt, alarm: attempt }, output: [`episode-end:${reason}`, `schedule:busy:${attempt}:12000:force`] }
+      // it runs as a retry and does not count against the backoff (#97)
+      return { state: { ...after, alarm: attempt }, output: [`episode-end:${reason}`, `schedule:busy:${attempt}:12000:retry`] }
     }
     return { state: after, output: [`episode-end:${reason}`] }
   }
@@ -141,7 +142,7 @@ function modelStep(before: ModelState, event: TestEvent): { state: ModelState; o
     if (before.alarm === undefined) return none
     if (event === "fire-unheld") return { state: { ...before, alarm: undefined }, output: [] }
     if (event === "fire-hidden") return { state: { ...before, behind: true, alarm: undefined }, output: [] }
-    return { state: { ...before, alarm: undefined }, output: [`recover:retry ${before.failures}:retry`] }
+    return { state: { ...before, alarm: undefined }, output: [`recover:retry ${before.alarm}:retry`] }
   }
   if (event === "stale-fire") return none
   if (!before.behind && event !== "shown-unavailable") return none
@@ -222,6 +223,7 @@ export const cameraRegressionCorpus: NamedSequence<TestEvent, CameraRecoveryStat
   { name: "live resets backoff without cancelling a scheduled retry", events: ["other", "live", "fire"] },
   { name: "host camera muting: fresh tracks keep muting, offer after three at the 3 s cadence, tap gets frames", events: ["still-muted-quick", "live", "still-muted-quick", "live", "still-muted-quick", "tap", "live", "tap-frames"] },
   { name: "host camera muting: a tap that mutes again shows the restart notice, no second offer", events: ["still-muted-quick", "live", "still-muted-quick", "live", "still-muted-quick", "tap", "still-muted-quick", "tap-muted", "still-muted-quick", "still-muted-quick", "still-muted-quick"] },
+  { name: "a retry after a busy tap error is logged as its scheduled attempt and the next failure repeats attempt 1 at the busy wait (#97)", events: ["still-muted-quick", "still-muted-quick", "still-muted-quick", "tap", "tap-error", "fire", "busy"] },
   { name: "host camera muting: 3 s until the offer (~9 s), then 6 s, then the 12 s cap while offered or spent (#1539)", events: ["still-muted-quick", "still-muted-quick", "still-muted-quick", "still-muted-quick", "still-muted-slow", "tap", "still-muted-quick", "tap-muted", "still-muted-quick", "still-muted-slow"] },
   { name: "a busy tap error retries once at the 12 s cap, a denied one stays terminal (#1539 Q3)", events: ["still-muted-quick", "still-muted-quick", "still-muted-quick", "tap", "tap-error", "fire", "hidden", "still-muted-quick", "still-muted-quick", "still-muted-quick", "tap", "tap-error-denied"] },
 ]
@@ -237,7 +239,7 @@ const invariants: Inv[] = [
     realObservation.commands.filter((word) => word.startsWith("schedule:")).forEach((word) => {
       const [, reason, , wait, trigger] = word.split(":")
       // the one retry after a non-denied tap error waits the 12 s cap (#1539 Q3)
-      if (event === "tap-error") { assert(wait === "12000" && trigger === "force", `tap-error retry ${word}`); return }
+      if (event === "tap-error") { assert(wait === "12000" && trigger === "retry", `tap-error retry ${word}`); return }
       assert(Number(wait) <= 10_000, `unbounded ${word}`)
       if (reason === "busy") assert(wait === "2000", `busy cadence ${word}`)
     })

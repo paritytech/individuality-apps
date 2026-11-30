@@ -1364,7 +1364,7 @@ describe("the chain poll works", () => {
     expect(postedAlts(host, "jollity.gamecard")).toEqual([cardCopy.GAME_CARD_ALT])
   })
 
-  it("posts the cards of the games since the first one that the chat does not have, oldest first, played or missed by the attendance list", async () => {
+  it("posts a card per played past game and one line for the missed ones, oldest first, by the attendance list", async () => {
     // Given
     const game = running()
     const chain = await withChain(chainRead({ running: game }))
@@ -1375,8 +1375,9 @@ describe("the chain poll works", () => {
     // When
     await tick(host)
 
-    // Then
-    expect(postedCards(host)).toEqual([3, 4, 5].map((index) => ({ gamePlayTime: pastPlayTime(index) })))
+    // Then: game 4 is the only missed one, so it gets the one line, not a card.
+    expect(postedCards(host)).toEqual([3, 5].map((index) => ({ gamePlayTime: pastPlayTime(index) })))
+    expect(postedRules(host)).toEqual([cardCopy.MISSED_N_GAMES(1)])
     expect(host.store.get(pastRecap(3))).toMatchObject({ gameIndex: 3, registered: true, results: { endedAt: pastPlayTime(3), earned: 0 } })
     expect(host.store.get(pastRecap(4))).toMatchObject({ gameIndex: 4, registered: false, results: null })
     expect(host.store.get(pastRecap(5))).toMatchObject({ gameIndex: 5, registered: true, results: { endedAt: pastPlayTime(5) } })
@@ -1384,7 +1385,44 @@ describe("the chain poll works", () => {
     expect(host.store.get("jollity.wg.backfilled")).toBe(5)
   })
 
-  it("posts every past game when no game is running", async () => {
+  it("posts one line for a run of missed games, not one card each", async () => {
+    // Given
+    const game = running()
+    const chain = await withChain(chainRead({ running: game }))
+    vi.mocked(chain.readPastGames).mockResolvedValue(pastGames([3, 4, 5, 6], 3))
+    const { tick } = await import("./index")
+    const host = announcedHost(game)
+
+    // When
+    await tick(host)
+
+    // Then
+    expect(postedCards(host)).toEqual([])
+    expect(postedRules(host)).toEqual([cardCopy.MISSED_N_GAMES(4)])
+    for (const index of [3, 4, 5, 6]) {
+      expect(host.store.get(pastRecap(index))).toMatchObject({ gameIndex: index, registered: false, results: null })
+    }
+    expect(host.store.get("jollity.wg.backfilled")).toBe(6)
+  })
+
+  it("posts the missed line between the cards of the played games around it", async () => {
+    // Given
+    const game = running()
+    const chain = await withChain(chainRead({ running: game }))
+    vi.mocked(chain.readPastGames).mockResolvedValue(pastGames([3, 4, 5, 6, 7], 3, [3, 6]))
+    const { tick } = await import("./index")
+    const host = announcedHost(game)
+
+    // When
+    await tick(host)
+
+    // Then: 3 and 6 played (cards), 4 and 5 missed (one line), in order.
+    expect(postedCards(host)).toEqual([3, 6].map((index) => ({ gamePlayTime: pastPlayTime(index) })))
+    expect(postedRules(host)).toEqual([cardCopy.MISSED_N_GAMES(2)])
+    expect(host.store.get("jollity.wg.backfilled")).toBe(6)
+  })
+
+  it("posts the missed line for a past game the player never attended, with no game running", async () => {
     // Given
     const chain = await withChain(chainRead({ running: null }))
     vi.mocked(chain.readPastGames).mockResolvedValue(pastGames([3], 3))
@@ -1395,14 +1433,15 @@ describe("the chain poll works", () => {
     await tick(host)
 
     // Then
-    expect(postedCards(host)).toEqual([{ gamePlayTime: pastPlayTime(3) }])
+    expect(postedCards(host)).toEqual([])
+    expect(postedRules(host)).toEqual([cardCopy.MISSED_N_GAMES(1)])
   })
 
   it("posts no past card for a game the worker already announced or recorded, nor for the running one", async () => {
     // Given
     const game = running({ index: 7 })
     const chain = await withChain(chainRead({ running: game }))
-    const history = pastGames([3, 4, 5, 6], 3)
+    const history = pastGames([3, 4, 5, 6], 3, [6])
     history.history.set(7, game.gamePlayTime)
     vi.mocked(chain.readPastGames).mockResolvedValue(history)
     const { tick } = await import("./index")
@@ -1416,12 +1455,13 @@ describe("the chain poll works", () => {
     // When
     await tick(host)
 
-    // Then
+    // Then: 6 played, so it gets the card; the already-posted ones get nothing.
     expect(postedCards(host)).toEqual([{ gamePlayTime: pastPlayTime(6) }])
+    expect(postedRules(host)).toEqual([])
     expect(host.store.get("jollity.wg.backfilled")).toBe(6)
   })
 
-  it("posts each past card once across polls and restarts", async () => {
+  it("posts a missed run's line once across polls and restarts", async () => {
     // Given
     const game = running()
     const chain = await withChain(chainRead({ running: game }), chainRead({ running: game }))
@@ -1439,14 +1479,15 @@ describe("the chain poll works", () => {
     await second.tick(host)
 
     // Then
-    expect(postedCards(host)).toEqual([3, 4].map((index) => ({ gamePlayTime: pastPlayTime(index) })))
+    expect(postedCards(host)).toEqual([])
+    expect(postedRules(host)).toEqual([cardCopy.MISSED_N_GAMES(2)])
   })
 
   it("posts at most three past cards a poll, and the rest on the next", async () => {
     // Given
     const game = running({ index: 8 })
     const chain = await withChain(chainRead({ running: game }), chainRead({ running: game }))
-    vi.mocked(chain.readPastGames).mockResolvedValue(pastGames([3, 4, 5, 6, 7], 3))
+    vi.mocked(chain.readPastGames).mockResolvedValue(pastGames([3, 4, 5, 6, 7], 3, [3, 4, 5, 6, 7]))
     const { tick } = await import("./index")
     const host = announcedHost(game)
 
@@ -1535,15 +1576,16 @@ describe("the chain poll works", () => {
     expect(postedWhileFailing).toBe(0)
     expect(readsAfterFailedWatermark).toBe(pastReads)
     expect(watermarkWrites).toEqual([])
-    expect(postedCards(host)).toEqual([{ gamePlayTime: pastPlayTime(3) }])
+    expect(postedCards(host)).toEqual([])
+    expect(postedRules(host)).toEqual([cardCopy.MISSED_N_GAMES(1)])
     expect(host.store.get("jollity.wg.backfilled")).toBe(3)
   })
 
-  it("reads the outcome of the last attended game from the chain and makes up the older ones", async () => {
+  it("reads the outcome of the last attended game from the chain and posts the missed line for the older ones", async () => {
     // Given
     const game = running()
     const chain = await withChain(chainRead({ running: game }), chainRead({ running: game }))
-    vi.mocked(chain.readPastGames).mockResolvedValue(pastGames([3, 4], 3, [3], 4))
+    vi.mocked(chain.readPastGames).mockResolvedValue(pastGames([3, 4], 3, [4], 4))
     const outcome = { cancelled: false, gamesToMembership: null, gameIndex: 4, registered: true, memberBefore: null, results: { ...RESULTS, endedAt: pastPlayTime(4), passed: false, earned: 5 } }
     vi.mocked(chain.readOutcome).mockResolvedValue(outcome)
     const { tick } = await import("./index")
@@ -1554,10 +1596,12 @@ describe("the chain poll works", () => {
     const recapBeforeSettle = host.store.has(pastRecap(4))
     await tick(host)
 
-    // Then
-    expect(postedCards(host)).toEqual([3, 4].map((index) => ({ gamePlayTime: pastPlayTime(index) })))
+    // Then: game 4 is the last attended one, so its card is posted and handed
+    // to settleOutcome; game 3 was missed, so it gets the one line.
+    expect(postedCards(host)).toEqual([{ gamePlayTime: pastPlayTime(4) }])
+    expect(postedRules(host)).toEqual([cardCopy.MISSED_N_GAMES(1)])
     expect(recapBeforeSettle).toBe(false)
-    expect(host.store.get(pastRecap(3))).toMatchObject({ gameIndex: 3, results: { earned: 0 } })
+    expect(host.store.get(pastRecap(3))).toMatchObject({ gameIndex: 3, results: null })
     expect(host.store.get(pastRecap(4))).toEqual(outcome)
     expect(chain.readOutcome).toHaveBeenCalledWith(
       expect.anything(),
@@ -1567,7 +1611,7 @@ describe("the chain poll works", () => {
     expect(host.store.get("jollity.wg.backfilled")).toBe(4)
   })
 
-  it("posts no past card for a listed game whose play time has not come by the chain clock, with no game running", async () => {
+  it("posts no past line for a listed game whose play time has not come by the chain clock, with no game running", async () => {
     // Given
     const chain = await withChain(chainRead({ running: null, clockOffsetMs: 7_200_000 }))
     const playedByChainClock = nowSeconds() + 3600
@@ -1582,7 +1626,8 @@ describe("the chain poll works", () => {
     await tick(host)
 
     // Then
-    expect(postedCards(host)).toEqual([{ gamePlayTime: playedByChainClock }])
+    expect(postedCards(host)).toEqual([])
+    expect(postedRules(host)).toEqual([cardCopy.MISSED_N_GAMES(1)])
   })
 
   it("moves the watermark past a closing run of skipped games in one write", async () => {
@@ -3995,7 +4040,70 @@ describe("reminder booking works", () => {
 })
 
 describe("the card works", () => {
-  it("Register hands the player to the app while the card knows no game", async () => {
+  /** A card for `cardTime` whose index the worker cannot resolve, tapped Register on, over a chain whose fresh read is `fresh`. */
+  async function tapRegisterOnUnresolvedCard(cardTime: number, fresh: ChainRead) {
+    const chain = await withChain(chainRead({ running: null, upcoming: [{ gamePlayTime: cardTime, registrationStarts: cardTime - 7200, registrationEnds: cardTime - 90, reportingEnds: cardTime + 600 }] }))
+    // The tap's own read, which the gate's refresh read has already used up.
+    vi.mocked(chain.readGame).mockResolvedValue(fresh)
+    const engine = await signupEngineWith(async (options) => {
+      options.onBroadcast?.()
+      return { ok: true }
+    })
+    const host = welcomedHost({ accounts: signingAccounts(), entropy: vi.fn().mockResolvedValue(new Uint8Array(32).fill(3)) })
+    vi.mocked(host.game.remindNextGame).mockResolvedValue("held")
+    host.store.set("jollity.wg.host-reminder", { gamePlayTime: cardTime, startsAt: cardTime * 1000 - 60_000, outcome: "held", at: Date.now() })
+    const handler = await renderHandler(host)
+    const send = vi.fn()
+    let press: ActionListener | undefined
+    const teardown = handler(
+      { messageId: "m1", messageType: "jollity.gamecard", payload: encPayload({ gamePlayTime: cardTime }) },
+      send,
+      (listener) => {
+        press = listener
+        return () => {}
+      },
+    )
+    await flush()
+    return { host, engine, send, press: press!, teardown, card: () => JSON.stringify(send.mock.calls.at(-1)![0]) }
+  }
+
+  it("Register signs up for the card's own game, which a fresh read finds running, when the card has no stored index yet", async () => {
+    // Given: a card whose game the worker cannot resolve an index for — here a
+    // scheduled game the chain has not created yet (the payload carries only
+    // the play time) — while the chain runs that same game by the time of the
+    // tap, as when the 15 s poll is a block behind the chain's creation.
+    const game = running()
+    const { host, engine, press, teardown, card } = await tapRegisterOnUnresolvedCard(game.gamePlayTime, chainRead({ running: game }))
+
+    // When
+    press("jollity.register", undefined)
+    await flush()
+    await vi.waitFor(() => expect(engine.register).toHaveBeenCalled())
+
+    // Then: the tap signs up for the card's game (index 7), not opens the app, and the card shows it.
+    expect(host.navigate).not.toHaveBeenCalled()
+    expect(host.store.get(GAME_REGISTRATION_KEY)).toMatchObject({ gameIndex: game.index, surface: "chat" })
+    expect(card()).toContain("See you soon - the next game is at")
+    teardown?.()
+  })
+
+  it("Register opens the app when a fresh read holds a different game running than the card's", async () => {
+    // Given: a card for a game the chain no longer runs, while another one runs.
+    const scheduled = nowSeconds() + 3600
+    const other = running()
+    const { host, engine, press, teardown } = await tapRegisterOnUnresolvedCard(scheduled, chainRead({ running: other }))
+
+    // When
+    press("jollity.register", undefined)
+    await flush()
+    await vi.waitFor(() => expect(host.navigate).toHaveBeenCalledWith("/"))
+
+    // Then: no sign-up for a game the card is not about.
+    expect(engine.register).not.toHaveBeenCalled()
+    teardown?.()
+  })
+
+  it("Register opens the app when neither the poll nor a fresh read resolves the card's game", async () => {
     // Given
     const host = welcomedHost()
     const handler = await renderHandler(host)
@@ -4018,7 +4126,92 @@ describe("the card works", () => {
     teardown?.()
   })
 
-  it("Register signs up from the chat for the game of the card, which says Left to join once the sign-up is on the wire", async () => {
+  it("a second Register tap during the tap's re-read joins it instead of starting a parallel chain read", async () => {
+    // Given
+    const game = running()
+    const chain = await withChain(chainRead({ running: null, upcoming: [{ gamePlayTime: game.gamePlayTime, registrationStarts: game.registrationStarts, registrationEnds: game.registrationEnds, reportingEnds: game.reportingEnds }] }))
+    let releaseRead: () => void = () => {}
+    const gate = new Promise<void>((resolve) => (releaseRead = resolve))
+    vi.mocked(chain.readGame).mockImplementation(async () => {
+      await gate
+      return chainRead({ running: game })
+    })
+    const engine = await signupEngineWith(async (options) => {
+      options.onBroadcast?.()
+      return { ok: true }
+    })
+    const host = welcomedHost({ accounts: signingAccounts(), entropy: vi.fn().mockResolvedValue(new Uint8Array(32).fill(3)) })
+    vi.mocked(host.game.remindNextGame).mockResolvedValue("held")
+    host.store.set("jollity.wg.host-reminder", { gamePlayTime: game.gamePlayTime, startsAt: game.gamePlayTime * 1000, outcome: "held", at: Date.now(), outSeen: true })
+    const handler = await renderHandler(host)
+    const send = vi.fn()
+    let press: ActionListener | undefined
+    const teardown = handler(
+      { messageId: "m1", messageType: "jollity.gamecard", payload: encPayload({ gamePlayTime: game.gamePlayTime }) },
+      send,
+      (listener) => {
+        press = listener
+        return () => {}
+      },
+    )
+    await flush()
+    const readsBefore = vi.mocked(chain.readGame).mock.calls.length
+    // When: the first tap starts the read, the second taps while it is still out
+    press!("jollity.register", undefined)
+    await vi.waitFor(() => expect(vi.mocked(chain.readGame).mock.calls.length).toBeGreaterThan(readsBefore))
+    const readsAfterFirstTap = vi.mocked(chain.readGame).mock.calls.length
+    press!("jollity.register", undefined)
+    await flush()
+    // Then: the second tap joined the in-flight read rather than starting another.
+    expect(vi.mocked(chain.readGame).mock.calls.length).toBe(readsAfterFirstTap)
+    releaseRead()
+    await vi.waitFor(() => expect(engine.register).toHaveBeenCalled())
+
+    // And: one sign-up, no app open.
+    expect(engine.register).toHaveBeenCalledTimes(1)
+    expect(host.navigate).not.toHaveBeenCalled()
+    teardown?.()
+  })
+
+  it("the card shows the sign-up's failure notice once the tap resolved its game", async () => {
+    // Given: a card with an unresolved index whose tap resolves it, while the
+    // sign-up the tap started fails on the chain (HostRejected), as the existing
+    // "does not remember an optimistic sent state…" test does for a resolved one.
+    const game = running({ registered: false })
+    const chain = await withChain(chainRead({ running: null, upcoming: [{ gamePlayTime: game.gamePlayTime, registrationStarts: game.registrationStarts, registrationEnds: game.registrationEnds, reportingEnds: game.reportingEnds }] }))
+    vi.mocked(chain.readGame).mockResolvedValue(chainRead({ running: game }))
+    await signupEngineWith(async (options) => {
+      options.onBroadcast?.()
+      return { ok: false, error: "HostRejected" } as never
+    })
+    const host = welcomedHost({ accounts: signingAccounts(), entropy: vi.fn().mockResolvedValue(new Uint8Array(32).fill(3)) })
+    vi.mocked(host.game.remindNextGame).mockResolvedValue("held")
+    const handler = await renderHandler(host)
+    const send = vi.fn()
+    let press: ActionListener | undefined
+    const teardown = handler(
+      { messageId: "m1", messageType: "jollity.gamecard", payload: encPayload({ gamePlayTime: game.gamePlayTime }) },
+      send,
+      (listener) => {
+        press = listener
+        return () => {}
+      },
+    )
+    await flush()
+
+    // When
+    press!("jollity.register", undefined)
+    for (let step = 0; step < 10; step++) await flush()
+    await vi.waitFor(() => expect(JSON.stringify(send.mock.calls.at(-1)![0])).toContain("Couldn't sign you up"))
+
+    // Then: the resolved index lets the card draw the sign-up's failure notice, and the record names the card's game.
+    expect(JSON.stringify(send.mock.calls.at(-1)![0])).toContain("I'll be there")
+    expect(host.store.get(GAME_REGISTRATION_KEY)).toMatchObject({ gameIndex: game.index, phase: "failed", surface: "chat" })
+    expect(host.navigate).not.toHaveBeenCalled()
+    teardown?.()
+  })
+
+  it("Register signs up from the chat for the game of the card, which says See you soon once the sign-up is on the wire", async () => {
     // Given
     const game = running()
     await withChain(chainRead({ running: game }))
@@ -4048,7 +4241,7 @@ describe("the card works", () => {
       expect.anything(),
     )
     expect(host.navigate).not.toHaveBeenCalled()
-    expect(JSON.stringify(send.mock.calls.at(-1)![0])).toContain("Left to join")
+    expect(JSON.stringify(send.mock.calls.at(-1)![0])).toContain("See you soon - the next game is at")
   })
 
   it("Register signs up when the host refuses a past reminder, while preserving the refusal record", async () => {
@@ -4080,7 +4273,7 @@ describe("the card works", () => {
     // Then
     expect(engine.register).toHaveBeenCalled()
     expect(host.store.get("jollity.wg.host-reminder")).toMatchObject({ gamePlayTime: game.gamePlayTime, outcome: "starts-in-past" })
-    expect(JSON.stringify(send.mock.calls.at(-1)![0])).toContain("Left to join")
+    expect(JSON.stringify(send.mock.calls.at(-1)![0])).toContain("See you soon - the next game is at")
     expect(JSON.stringify(send.mock.calls)).not.toContain("You just missed this one")
   })
 
@@ -4111,7 +4304,7 @@ describe("the card works", () => {
     const last = JSON.stringify(send.mock.calls.at(-1)![0])
     expect(last).toContain("Couldn't sign you up")
     expect(last).toContain("I'll be there")
-    expect(last).not.toContain("Left to join")
+    expect(last).not.toContain("See you soon")
   })
 
   it("keeps the host reminder while a sign-up is on its way, though the chain still reads the player as out", async () => {
@@ -4357,6 +4550,195 @@ describe("the card works", () => {
       vi.useRealTimers()
     }
   })
+
+  it("sends the sign-up a slow Allow dropped, once the host's late held lands while registration is still open (#74)", async () => {
+    // Given: the host holds the reminder call while it asks the player for the
+    // alarm, and answers "held" only after the worker's 45 s deadline
+    const game = running({ registered: false })
+    await withChain(...Array.from({ length: 6 }, () => chainRead({ running: game })))
+    const engine = await signupEngineWith(async () => ({ ok: true }))
+    const host = welcomedHost({ accounts: signingAccounts(), entropy: vi.fn().mockResolvedValue(new Uint8Array(32).fill(3)) })
+    vi.mocked(host.game.remindNextGame).mockImplementation(
+      () => new Promise((resolve) => setTimeout(() => resolve("held"), 80_000)),
+    )
+    vi.mocked(host.game.cancelNextGame).mockResolvedValue("dropped")
+    const handler = await renderHandler(host)
+    let press: ActionListener | undefined
+    handler({ messageId: "m74", messageType: "jollity.gamecard", payload: encPayload({ gamePlayTime: game.gamePlayTime }) }, vi.fn(), (listener) => {
+      press = listener
+      return () => {}
+    })
+    await flush()
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] })
+
+    try {
+      // When: the tap's ask times out at 45 s and the sign-up ends blocked, then the host answers held
+      press!("jollity.register", undefined)
+      await vi.advanceTimersByTimeAsync(50_000)
+      expect(engine.register).not.toHaveBeenCalled()
+      await vi.advanceTimersByTimeAsync(40_000)
+      for (let step = 0; step < 8; step++) await vi.advanceTimersByTimeAsync(1_000)
+      await vi.advanceTimersByTimeAsync(200_000)
+      // Then: the late held re-runs the sign-up for the still-open game, and the
+      // retry's gate does not re-ask the host (the record already reads held)
+      expect(workerLogTexts(host).some((t) => t.includes("held after its deadline"))).toBe(true)
+      expect(host.store.get("jollity.wg.host-reminder")).toMatchObject({ gamePlayTime: game.gamePlayTime, outcome: "held" })
+      expect(vi.mocked(host.game.remindNextGame).mock.calls.length).toBe(2)
+      expect(engine.register).toHaveBeenCalledTimes(1)
+    } finally {
+      vi.useRealTimers()
+    }
+  }, 20_000)
+
+  it("sends the sign-up a late held dropped even when the poll has no read of the game, using the read from before the sign-up marked it joining (#198)", async () => {
+    // Given: the first poll read fails (latest is null), so the tap's gate takes a
+    // fresh read, and only the first two reads (the tap's, the retry's) answer
+    const game = running({ registered: false })
+    const chain = await withChain()
+    vi.mocked(chain.readGame).mockResolvedValueOnce(null as never).mockResolvedValueOnce(chainRead({ running: game })).mockResolvedValueOnce(chainRead({ running: game })).mockResolvedValueOnce(chainRead({ running: game }))
+    const engine = await signupEngineWith(async () => ({ ok: true }))
+    const host = welcomedHost({ accounts: signingAccounts(), entropy: vi.fn().mockResolvedValue(new Uint8Array(32).fill(3)) })
+    vi.mocked(host.game.remindNextGame).mockImplementation(
+      () => new Promise((resolve) => setTimeout(() => resolve("held"), 80_000)),
+    )
+    vi.mocked(host.game.cancelNextGame).mockResolvedValue("dropped")
+    const handler = await renderHandler(host)
+    let press: ActionListener | undefined
+    handler({ messageId: "m198", messageType: "jollity.gamecard", payload: encPayload({ gamePlayTime: game.gamePlayTime }) }, vi.fn(), (listener) => {
+      press = listener
+      return () => {}
+    })
+    await flush()
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] })
+
+    try {
+      // When: the tap's ask times out and the host answers held after the deadline
+      press!("jollity.register", undefined)
+      await vi.advanceTimersByTimeAsync(50_000)
+      expect(engine.register).not.toHaveBeenCalled()
+      await vi.advanceTimersByTimeAsync(40_000)
+      for (let step = 0; step < 8; step++) await vi.advanceTimersByTimeAsync(1_000)
+      await vi.advanceTimersByTimeAsync(200_000)
+
+      // Then: the re-run still happens
+      expect(workerLogTexts(host).some((t) => t.includes("held after its deadline"))).toBe(true)
+      expect(engine.register).toHaveBeenCalledTimes(1)
+    } finally {
+      vi.useRealTimers()
+    }
+  }, 20_000)
+
+  it("sends no sign-up after a late held once registration has closed on the chain clock (#74)", async () => {
+    // Given: the same slow Allow, on a game whose registration ends before the late answer
+    const now = nowSeconds()
+    const game = running({ registered: false, registrationEnds: now + 30 })
+    await withChain(...Array.from({ length: 6 }, () => chainRead({ running: game })))
+    const engine = await signupEngineWith(async () => ({ ok: true }))
+    const host = welcomedHost({ accounts: signingAccounts(), entropy: vi.fn().mockResolvedValue(new Uint8Array(32).fill(3)) })
+    vi.mocked(host.game.remindNextGame).mockImplementation(
+      () => new Promise((resolve) => setTimeout(() => resolve("held"), 80_000)),
+    )
+    vi.mocked(host.game.cancelNextGame).mockResolvedValue("dropped")
+    const handler = await renderHandler(host)
+    let press: ActionListener | undefined
+    handler({ messageId: "m74-closed", messageType: "jollity.gamecard", payload: encPayload({ gamePlayTime: game.gamePlayTime }) }, vi.fn(), (listener) => {
+      press = listener
+      return () => {}
+    })
+    await flush()
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] })
+
+    try {
+      // When: same slow Allow, advanced as far as the open-window test so the
+      // guard, not the flow's own window check, is what keeps register uncalled
+      press!("jollity.register", undefined)
+      await vi.advanceTimersByTimeAsync(50_000)
+      await vi.advanceTimersByTimeAsync(40_000)
+      for (let step = 0; step < 8; step++) await vi.advanceTimersByTimeAsync(1_000)
+      await vi.advanceTimersByTimeAsync(200_000)
+
+      // Then: the late held is recorded, but no sign-up goes out for a closed game
+      expect(workerLogTexts(host).some((t) => t.includes("held after its deadline"))).toBe(true)
+      expect(host.store.get("jollity.wg.host-reminder")).toMatchObject({ gamePlayTime: game.gamePlayTime, outcome: "held" })
+      expect(engine.register).not.toHaveBeenCalled()
+    } finally {
+      vi.useRealTimers()
+    }
+  }, 20_000)
+
+  it("sends no sign-up after a late held while the registration read is unknown (#74)", async () => {
+    // Given: the same slow Allow, on a poll read that could not say whether the player is in
+    const game = running({ registered: null })
+    await withChain(...Array.from({ length: 6 }, () => chainRead({ running: game })))
+    const engine = await signupEngineWith(async () => ({ ok: true }))
+    const host = welcomedHost({ accounts: signingAccounts(), entropy: vi.fn().mockResolvedValue(new Uint8Array(32).fill(3)) })
+    vi.mocked(host.game.remindNextGame).mockImplementation(
+      () => new Promise((resolve) => setTimeout(() => resolve("held"), 80_000)),
+    )
+    vi.mocked(host.game.cancelNextGame).mockResolvedValue("dropped")
+    const handler = await renderHandler(host)
+    let press: ActionListener | undefined
+    handler({ messageId: "m74-null", messageType: "jollity.gamecard", payload: encPayload({ gamePlayTime: game.gamePlayTime }) }, vi.fn(), (listener) => {
+      press = listener
+      return () => {}
+    })
+    await flush()
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] })
+
+    try {
+      // When
+      press!("jollity.register", undefined)
+      await vi.advanceTimersByTimeAsync(50_000)
+      await vi.advanceTimersByTimeAsync(40_000)
+      for (let step = 0; step < 8; step++) await vi.advanceTimersByTimeAsync(1_000)
+      await vi.advanceTimersByTimeAsync(200_000)
+
+      // Then: the late held is recorded, but an unknown registration does not start a sign-up
+      expect(workerLogTexts(host).some((t) => t.includes("held after its deadline"))).toBe(true)
+      expect(host.store.get("jollity.wg.host-reminder")).toMatchObject({ gamePlayTime: game.gamePlayTime, outcome: "held" })
+      expect(engine.register).not.toHaveBeenCalled()
+    } finally {
+      vi.useRealTimers()
+    }
+  }, 20_000)
+
+  it("sends no sign-up after a late held while Humanity's sign-up for the game is on its way (#74)", async () => {
+    // Given: the same slow Allow, with a live Humanity registration record for the game
+    const game = running({ registered: false })
+    await withChain(...Array.from({ length: 6 }, () => chainRead({ running: game })))
+    const engine = await signupEngineWith(async () => ({ ok: true }))
+    const host = welcomedHost({ accounts: signingAccounts(), entropy: vi.fn().mockResolvedValue(new Uint8Array(32).fill(3)) })
+    vi.mocked(host.game.remindNextGame).mockImplementation(
+      () => new Promise((resolve) => setTimeout(() => resolve("held"), 80_000)),
+    )
+    vi.mocked(host.game.cancelNextGame).mockResolvedValue("dropped")
+    const humanityRecord = { gameIndex: game.index, phase: "sent", surface: "humanity", at: Date.now(), attempt: 1 } as GameRegistration
+    const handler = await renderHandler(host)
+    let press: ActionListener | undefined
+    handler({ messageId: "m74-humanity", messageType: "jollity.gamecard", payload: encPayload({ gamePlayTime: game.gamePlayTime }) }, vi.fn(), (listener) => {
+      press = listener
+      return () => {}
+    })
+    await flush()
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] })
+
+    try {
+      // When: Humanity's sign-up lands while the tap's ask is still held
+      press!("jollity.register", undefined)
+      await vi.advanceTimersByTimeAsync(50_000)
+      vi.mocked(host.storage.readProductJSON).mockResolvedValue(humanityRecord as never)
+      await vi.advanceTimersByTimeAsync(40_000)
+      for (let step = 0; step < 8; step++) await vi.advanceTimersByTimeAsync(1_000)
+      await vi.advanceTimersByTimeAsync(200_000)
+
+      // Then: the late held is recorded, but Humanity's in-flight sign-up holds the retry
+      expect(workerLogTexts(host).some((t) => t.includes("held after its deadline"))).toBe(true)
+      expect(host.store.get("jollity.wg.host-reminder")).toMatchObject({ gamePlayTime: game.gamePlayTime, outcome: "held" })
+      expect(engine.register).not.toHaveBeenCalled()
+    } finally {
+      vi.useRealTimers()
+    }
+  }, 20_000)
 
   it("a hand-off to the app keeps the reminder the gate asked for", async () => {
     // Given: a host that hands over no signer, so the app takes the sign-up over
@@ -4859,7 +5241,7 @@ describe("the card works", () => {
       const { card } = await registeredCard(host)
 
       // Then
-      expect(card()).toContain("Left to join")
+      expect(card()).toContain("See you soon - the next game is at")
       expect(card()).toContain("Camera is off. Turn it on to play.")
       expect(card()).toContain("Turn on")
       expect(card()).toContain("jollity.turn-on-camera")
@@ -4878,7 +5260,7 @@ describe("the card works", () => {
       const { card } = await registeredCard(host)
 
       // Then
-      expect(card()).toContain("Left to join")
+      expect(card()).toContain("See you soon - the next game is at")
       expect(card()).not.toContain("Camera is off")
     })
 
@@ -4896,8 +5278,27 @@ describe("the card works", () => {
       const { card } = await registeredCard(host)
 
       // Then
-      expect(card()).toContain("Left to join")
+      expect(card()).toContain("See you soon - the next game is at")
       expect(card()).not.toContain("Camera is off")
+    })
+
+    it("sends the card once while its face holds no seconds", async () => {
+      vi.useFakeTimers({ now: new Date(2026, 9, 7, 12).getTime(), toFake: ["setInterval", "clearInterval", "Date"] })
+      try {
+        // Given
+        const { send, card } = await registeredCard(welcomedHost())
+        const sentAfterTheFirstDraw = send.mock.calls.length
+
+        // When
+        await vi.advanceTimersByTimeAsync(5_000)
+        await flush()
+
+        // Then
+        expect(card()).toContain("See you soon - the next game is at")
+        expect(send.mock.calls.length).toBe(sentAfterTheFirstDraw)
+      } finally {
+        vi.useRealTimers()
+      }
     })
 
     it("keeps the line it last read when a later sync cannot read storage", async () => {
@@ -5271,7 +5672,7 @@ describe("the card works", () => {
       expect(engine.register).toHaveBeenCalledTimes(1)
       const card = send.mock.calls.at(-1)![0] as DrawnNode
       expect(draws(card, NOTICE)).toBe(false)
-      expect(JSON.stringify(card)).toContain("Left to join")
+      expect(JSON.stringify(card)).toContain("See you soon - the next game is at")
     })
   })
 })
@@ -6688,7 +7089,7 @@ describe("the worker's telemetry is sent", () => {
     // Then
     expect(claimPrize).toHaveBeenCalledTimes(1)
     expect(engine.register).toHaveBeenCalledTimes(2)
-    expect(JSON.stringify(send.mock.calls.at(-1)![0])).toContain("Left to join")
+    expect(JSON.stringify(send.mock.calls.at(-1)![0])).toContain("See you soon - the next game is at")
     expect(events.filter((record) => record.tags["failure.kind"] === "signup-failed")).toEqual([])
   })
 
@@ -7224,7 +7625,7 @@ describe("the worker's telemetry is sent", () => {
   })
 
   describe("while the camera is asked", () => {
-    const BUSY_REGISTER = "Left to join"
+    const BUSY_REGISTER = "See you soon - the next game is at"
 
     async function registerCard() {
       let answer: (granted: boolean | undefined) => void = () => {}
@@ -7678,7 +8079,8 @@ describe("a claim the storage refuses is kept in memory", () => {
     await flush()
 
     // Then
-    expect(postedCards(host)).toEqual([{ gamePlayTime: pastPlayTime(3) }])
+    expect(postedCards(host)).toEqual([])
+    expect(postedRules(host)).toEqual([cardCopy.MISSED_N_GAMES(1)])
     expect(metrics(events, "chat.post.memory_claim").map((event) => event.tags.what)).toEqual(["card"])
     expect(metrics(events, "chat.card.backfilled").map((event) => event.tags.outcome)).toEqual(["missed"])
   })
@@ -7756,7 +8158,7 @@ describe("a claim the storage refuses is kept in memory", () => {
     expect(postedCards(host)).toEqual([{ gamePlayTime: pastPlayTime(3) }])
   })
 
-  it("never posts again a past card whose post hit its deadline", async () => {
+  it("never posts again a missed line whose post hit its deadline", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
     try {
       // Given
@@ -7766,7 +8168,7 @@ describe("a claim the storage refuses is kept in memory", () => {
       vi.mocked(chain.readPastGames).mockResolvedValue(pastGames([3], 3))
       const { tick } = await import("./index")
       const host = announcedHost(game)
-      vi.mocked(host.chat.postMessage).mockImplementationOnce(() => new Promise(() => {}))
+      vi.mocked(host.chat.postText).mockImplementationOnce(() => new Promise(() => {}))
 
       // When
       const first = tick(host)
@@ -7777,12 +8179,64 @@ describe("a claim the storage refuses is kept in memory", () => {
       await flush()
 
       // Then
-      expect(postedCards(host)).toEqual([{ gamePlayTime: pastPlayTime(3) }])
+      expect(postedCards(host)).toEqual([])
+      expect(postedRules(host)).toEqual([cardCopy.MISSED_N_GAMES(1)])
       expect(host.store.get("jollity.wg.backfilled")).toBe(3)
       expect(metrics(events, "chat.card.backfilled").map((event) => event.tags.outcome)).toEqual(["timed-out"])
     } finally {
       vi.useRealTimers()
     }
+  })
+
+  it("posts a refused missed line again on the next poll", async () => {
+    // Given
+    const events = await capture()
+    const game = running()
+    const chain = await withChain(chainRead({ running: game }), chainRead({ running: game }))
+    vi.mocked(chain.readPastGames).mockResolvedValue(pastGames([3, 4], 3))
+    const { tick } = await import("./index")
+    const host = announcedHost(game)
+    vi.mocked(host.chat.postText).mockRejectedValueOnce(new Error("busy"))
+
+    // When
+    await tick(host)
+    const watermarkAfterRefusal = host.store.get("jollity.wg.backfilled")
+    const recapAfterRefusal = host.store.get(pastRecap(3))
+    await tick(host)
+    await flush()
+
+    // Then: the refused line gives its claim back, so the whole run posts again.
+    expect(watermarkAfterRefusal).toBe(0)
+    expect(recapAfterRefusal).toBeNull()
+    expect(postedRules(host)).toEqual([cardCopy.MISSED_N_GAMES(2), cardCopy.MISSED_N_GAMES(2)])
+    expect(host.store.get("jollity.wg.backfilled")).toBe(4)
+    expect(metrics(events, "chat.card.backfilled").map((event) => event.tags.outcome)).toEqual(["failed", "missed"])
+    expect(logs(events, "chat.card.backfilled")[0]!.contexts!.detail!.error).toBe("Error: busy")
+  })
+
+  it("rolls the watermark back to the one before a refused missed run, even with a gap in the indices", async () => {
+    // Given: games 7 and 9 are missed, 8 is not in the history at all, and the
+    // watermark already stands at 6, so the run starts after 6, not after 7.
+    const events = await capture()
+    const game = running({ index: 10 })
+    const chain = await withChain(chainRead({ running: game }), chainRead({ running: game }))
+    vi.mocked(chain.readPastGames).mockResolvedValue(pastGames([7, 9], 7))
+    const { tick } = await import("./index")
+    const host = announcedHost(game)
+    host.store.set("jollity.wg.backfilled", 6)
+    vi.mocked(host.chat.postText).mockRejectedValueOnce(new Error("busy"))
+
+    // When
+    await tick(host)
+    const watermarkAfterRefusal = host.store.get("jollity.wg.backfilled")
+    await tick(host)
+    await flush()
+
+    // Then: the refusal restores 6, so game 7 is posted again with 9, not dropped.
+    expect(watermarkAfterRefusal).toBe(6)
+    expect(postedRules(host)).toEqual([cardCopy.MISSED_N_GAMES(2), cardCopy.MISSED_N_GAMES(2)])
+    expect(host.store.get("jollity.wg.backfilled")).toBe(9)
+    expect(metrics(events, "chat.card.backfilled").map((event) => event.tags.outcome)).toEqual(["failed", "missed"])
   })
 
   it("holds a past card until its outcome can be stored, and gives the claim back", async () => {

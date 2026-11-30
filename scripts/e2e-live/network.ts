@@ -43,7 +43,10 @@ export const OUTAGE_TARGETS: Record<RunNetwork, Record<string, string>> = {
     "statement-store": "previewnet.substrate.dev",
     // no "turn-issuer": previewnet serves it at previewnet.substrate.dev/dub/, on the host of the chains, and netem cuts by
     // host, so an outage of it would cut the chains too (see ISOLATION_GAPS)
-    "turn-relay": "turn.cloudflare.com",
+    // The relay previewnet's issuer hands out is turn:previewnet.substrate.dev:3478 (and turns:...:5349 over TLS, which the app falls back to once UDP is blocked), on the chains' host too, so only its ports
+    // are cut (netem.sh host:port). Cutting turn.cloudflare.com there hit nothing: run 46167011827's waiting-room check
+    // allocated a previewnet relay throughout the "outage".
+    "turn-relay": "previewnet.substrate.dev:3478,5349",
   },
   "paseo-next-v2": {
     "people-rpc": "paseo-people-next-system-rpc.polkadot.io",
@@ -67,6 +70,15 @@ export const outageHost = (target: string, network: RunNetwork): string => {
   const gap = ISOLATION_GAPS[network][target]
   if (gap !== undefined) throw new Error(`outage "${target}" can not run on ${network}: ${gap}`)
   return OUTAGE_TARGETS[network][target] ?? target
+}
+
+/** Why `profile` can not run on `network`: its timeline cuts an outage target the network can not isolate (ISOLATION_GAPS), as
+ *  that gap's own text, or undefined when it can run. The one place "runnable on a network" asks this: allRoles (so the nightly
+ *  planner and the all/rotate presets) and botMatrix (an explicit dispatch) both use it. */
+export const profileIsolationGap = (profile: Pick<Profile, "network">, network: RunNetwork | string): string | undefined => {
+  const gaps = ISOLATION_GAPS[network as RunNetwork] ?? {}
+  for (const step of profile.network.timeline ?? []) if (step.outage !== undefined && gaps[step.outage] !== undefined) return `outage "${step.outage}" can not run on ${network}: ${gaps[step.outage]}`
+  return undefined
 }
 
 export type NetemCall = [verb: "apply" | "swap" | "custom" | "spike" | "outage" | "host-chain-cut" | "host-chain-hang" | "udp-cut" | "video-stall" | "blackout" | "block-udp" | "allow-udp" | "clear" | "show" | "stats", ...args: string[]]
@@ -363,6 +375,17 @@ export function postOpenBurstChecks(
     proofByPeer.set(fields.peer, stages)
   }
   const expectedPeers = [...peers.keys()].slice(0, expected.count)
+  // A sender with no video at all (the one-way-video persona removed its video sender) can never send fresh video, so it
+  // is no proof of recovery: run 46183699152's bot 10 failed bot 7's 5/5. It is told apart only by its absence of video
+  // anywhere in the log (not just before the burst: a peer still decoding under loss is not excused) while the other peers had it: some peer reached first-video, this one never did (a log with no
+  // first-video line at all leaves every peer required, so a missing log still fails closed).
+  const firstVideoSeen = new Set<string>()
+  for (const line of lines) {
+    if (line.tag !== "rtc" || !line.message.includes("[jollity-rtc] round-link")) continue
+    const fields = Object.fromEntries([...line.message.matchAll(/(?:^|\s)([a-zA-Z][\w-]*)=([^\s]+)/g)].map((match) => [match[1], match[2]]))
+    if (fields.stage === "first-video" && fields.peer) firstVideoSeen.add(fields.peer)
+  }
+  const noVideoPeers = new Set(firstVideoSeen.size > 0 && expectedPeers.some((peerId) => firstVideoSeen.has(peerId)) ? expectedPeers.filter((peerId) => !firstVideoSeen.has(peerId)) : [])
   const recoveryDeadline = restored.endMs + 20_000
   const offerDeadline = restored.endMs + 5_000
   const bad = expectedPeers.flatMap((peerId) => {
@@ -372,8 +395,9 @@ export function postOpenBurstChecks(
     const answer = stages?.get("answer") ?? []
     const fresh = stages?.get("fresh-video") ?? []
     const dropped = stages?.get("request-dropped") ?? []
-    const exact = [requested, offer, answer, fresh].every((values) => values.length === 1) && dropped.length === 0
-    const ordered = exact && requested[0] >= burst.endMs && offer[0] >= requested[0] && offer[0] <= offerDeadline && answer[0] >= offer[0] && fresh[0] > answer[0] && fresh[0] <= recoveryDeadline
+    const noVideo = noVideoPeers.has(peerId)
+    const exact = [requested, offer, answer, ...(noVideo ? [] : [fresh])].every((values) => values.length === 1) && dropped.length === 0
+    const ordered = exact && requested[0] >= burst.endMs && offer[0] >= requested[0] && offer[0] <= offerDeadline && answer[0] >= offer[0] && (noVideo || (fresh[0] > answer[0] && fresh[0] <= recoveryDeadline))
     return exact && ordered ? [] : [peerId]
   })
   return [order, {
@@ -384,7 +408,7 @@ export function postOpenBurstChecks(
     name: proofName,
     status: bad.length === 0 && proofByPeer.size === expected.count ? "pass" : "fail",
     detail: bad.length === 0 && proofByPeer.size === expected.count
-      ? `exactly one request, offer, answer, and post-answer fresh-video proof for peers ${expectedPeers.join(", ")}`
+      ? `exactly one request, offer, answer, and post-answer fresh-video proof for peers ${expectedPeers.filter((peerId) => !noVideoPeers.has(peerId)).join(", ")}${noVideoPeers.size ? `; request, offer and answer only for ${[...noVideoPeers].join(", ")}, which sent no video at any point in the log` : ""}`
       : `NOT PROVEN: missing, duplicate, or late forced renegotiation evidence for ${bad.join(", ") || "unexpected peers"}`,
   }]
 }

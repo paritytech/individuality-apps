@@ -89,6 +89,8 @@ export const recorded = {
   signupBroadcasts: [] as RecordedSignupBroadcast[],
   previousSessionEnds: [] as Array<{ classification: string }>,
   gameLogs: [] as GameLogRequestLike[],
+  /** answers sendGameLog gives next, oldest first; true once they run out */
+  sendGameLogAnswers: [] as boolean[],
   noVideoChoiceLogs: [] as Array<{ choice: "default-notperson" | "flipped-person"; everFlipped: boolean }>,
   healCohorts: [] as HealCohortEvent[],
   linkFailures: [] as Array<{ event: LinkFailure; attrs: Record<string, string> }>,
@@ -109,6 +111,7 @@ export function resetRecorded(): void {
   recorded.signupBroadcasts.length = 0
   recorded.previousSessionEnds.length = 0
   recorded.gameLogs.length = 0
+  recorded.sendGameLogAnswers.length = 0
   recorded.noVideoChoiceLogs.length = 0
   recorded.healCohorts.length = 0
   recorded.linkFailures.length = 0
@@ -214,7 +217,7 @@ export function fakeTelemetryModule() {
     },
     sendGameLog: async (request: GameLogRequestLike) => {
       recorded.gameLogs.push(request)
-      return true
+      return recorded.sendGameLogAnswers.shift() ?? true
     },
     reportNoVideoChoice: (choice: "default-notperson" | "flipped-person", everFlipped: boolean) => {
       recorded.noVideoChoiceLogs.push({ choice, everFlipped })

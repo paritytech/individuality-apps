@@ -55,9 +55,10 @@ export function executePrizeDrawCommands(commands: PayoffCommand[], handlers: Pr
         handlers.loadCollectables()
         break
       case "hand-off":
+      case "send-game-log":
       case "end-payoff":
-        // the hand-off and the payoff's end follow the collectables screen (collectables-continue,
-        // collectables-skip) or the session (next-game, app-gone), never this page's inputs
+        // the payoff log, the hand-off and the payoff's end follow the collectables screen
+        // (collectables-result, collectables-continue, collectables-skip) or the session (next-game, app-gone), never this page's inputs
         break
       default: {
         const unhandled: never = command

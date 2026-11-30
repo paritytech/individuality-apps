@@ -20,10 +20,13 @@ import { isOpenJourneyRecord, openJourneyRecoveryRecords, setOpenJourneyListener
 import { currentScene, heapMbNow, setSceneListener } from "./smoothness"
 import { pageHidden } from "./util"
 import { readHostTelemetryContext } from "./host-context"
+import { readDeviceIdentity, type DeviceClass } from "./device"
+import { environmentFor } from "./environment"
 import { readLaunchSource } from "./launch-source"
 import { chainNowMs } from "../chain-clock"
 import { readPageResourceCounters, type PageResourceCounters } from "./resource-counters"
 import { pageLifecycleRecord, type PageLifecycleEvent } from "./index"
+import { inputAgeMs, inputSeen, resetInputAgeForTests, watchInput } from "./input-age"
 
 export const LAST_SESSION_KEY = "jollity.telemetry.last-session"
 export const SESSION_LINEAGE_KEY = "jollity.telemetry.session-lineage"
@@ -67,6 +70,13 @@ interface SessionRecord {
   visibilityChanges?: number
   ownReload?: boolean
   hostChannelLost?: boolean
+  /** The native host's launch id (host-context.ts). Older stored records lack the four
+   *  fields below, and then report "unknown". */
+  hostSessionId?: string
+  deviceModel?: string
+  deviceClass?: DeviceClass
+  /** The Sentry environment this page ran in (dim2.paseo, dim2.testnet, local ...) */
+  environment?: string
   openJourneys?: OpenJourneyRecord[]
   gameState?: GameStateRecord
 }
@@ -78,7 +88,21 @@ export interface GameStateRecord {
   hiddenSinceMs?: number
   chainTimeMs?: number
   sampledAtMs: number
+  /** ms since the player's last touch (since the page start before any) */
+  inputAgeMs: number
+  /** false: no touch yet on this page, so inputAgeMs counts from its start */
+  inputSeen: boolean
   counters: PageResourceCounters
+}
+
+/** Did the whole host app start again between the ended page and this one?
+ *  "unknown" when either side has no host session id (older record, a browser). */
+export type HostRelaunched = "true" | "false" | "unknown"
+
+export function hostRelaunchedOf(previousHostSessionId: string | undefined, currentHostSessionId: string | undefined): HostRelaunched {
+  if (typeof previousHostSessionId !== "string" || !previousHostSessionId) return "unknown"
+  if (typeof currentHostSessionId !== "string" || !currentHostSessionId) return "unknown"
+  return previousHostSessionId === currentHostSessionId ? "false" : "true"
 }
 
 export interface PreviousSessionDiagnostic {
@@ -99,6 +123,11 @@ export interface PreviousSessionDiagnostic {
   openJourneys: string[]
   openJourneySteps: string[]
   gameState?: GameStateRecord
+  /** All four come from the ended page's own record, never from the reporting page. */
+  hostRelaunched?: HostRelaunched
+  deviceClass?: DeviceClass
+  deviceModel?: string
+  environment?: string
 }
 
 export interface GameFacts {
@@ -222,6 +251,8 @@ function refresh(over: Partial<SessionRecord> = {}, sample = false): boolean {
           ...(hidden ? { hiddenSinceMs: current.gameState?.visibility === "hidden" ? current.gameState.hiddenSinceMs ?? Date.now() : Date.now() } : {}),
           ...(chainTimeMs === null ? {} : { chainTimeMs }),
           sampledAtMs: Date.now(),
+          inputAgeMs: inputAgeMs(),
+          inputSeen: inputSeen(),
           counters: counters as PageResourceCounters,
         }
       : undefined
@@ -235,6 +266,7 @@ function refresh(over: Partial<SessionRecord> = {}, sample = false): boolean {
       liveVideo: facts.liveVideo,
       heapMb: roundedHeap(),
       openJourneys: openJourneyRecoveryRecords(),
+      ...deviceFields(),
       ...(gameState ? { gameState } : {}),
       ...over,
     }
@@ -254,6 +286,21 @@ function refresh(over: Partial<SessionRecord> = {}, sample = false): boolean {
     return written
   } catch {
     return false
+  }
+}
+
+/** The device the page runs on, once init.ts has resolved it (a refresh before that omits it). */
+function deviceFields(): Pick<SessionRecord, "deviceModel" | "deviceClass"> {
+  const identity = readDeviceIdentity()
+  return identity ? { deviceClass: identity.deviceClass, ...(identity.deviceModel ? { deviceModel: identity.deviceModel } : {}) } : {}
+}
+
+function pageEnvironment(): string | undefined {
+  try {
+    if (typeof location === "undefined") return undefined
+    return environmentFor({ hostname: location.hostname, protocol: location.protocol }).environment
+  } catch {
+    return undefined
   }
 }
 
@@ -341,8 +388,13 @@ function install(): void {
     window.addEventListener("pageshow", (event) => {
       logLifecycle("pageshow", !!(event as PageTransitionEvent | undefined)?.persisted)
     })
+    // The page can stay "visible" while another screen of the host covers it:
+    // focus and blur are the edges of that, which visibilitychange never fires.
+    window.addEventListener("blur", () => logLifecycle("blur"))
+    window.addEventListener("focus", () => logLifecycle("focus"))
   }
   if (typeof document !== "undefined" && typeof document.addEventListener === "function") {
+    watchInput(document)
     document.addEventListener("visibilitychange", () => {
       const visibilityChanges = (current?.visibilityChanges ?? 0) + 1
       refresh(
@@ -371,7 +423,7 @@ function recoverable(previous: SessionRecord): OpenJourneyRecord[] {
   return Array.isArray(previous.openJourneys) ? previous.openJourneys.filter(isOpenJourneyRecord) : []
 }
 
-function classify(previous: SessionRecord | null, now: number, currentLineage: string): PreviousSessionDiagnostic {
+function classify(previous: SessionRecord | null, now: number, currentLineage: string, currentHostSessionId?: string): PreviousSessionDiagnostic {
   if (!previous)
     return {
       classification: "unknown",
@@ -413,6 +465,10 @@ function classify(previous: SessionRecord | null, now: number, currentLineage: s
     openJourneys: openJourneys.map((journey) => journey.name),
     openJourneySteps: openJourneys.map((journey) => `${journey.name}:${journey.lastStep}`),
     ...(previous.gameState ? { gameState: previous.gameState } : {}),
+    hostRelaunched: hostRelaunchedOf(previous.hostSessionId, currentHostSessionId),
+    deviceClass: previous.deviceClass ?? "unknown",
+    ...(previous.deviceModel ? { deviceModel: previous.deviceModel } : {}),
+    ...(previous.environment ? { environment: previous.environment } : {}),
   }
 }
 
@@ -436,7 +492,8 @@ export async function startSessionRecord(options: StartOptions): Promise<Previou
     const now = Date.now()
     const previous = readPrevious()
     const currentLineage = lineage()
-    const diagnostic = classify(previous, now, currentLineage)
+    const hostTelemetry = readHostTelemetryContext()
+    const diagnostic = classify(previous, now, currentLineage, hostTelemetry?.hostSessionId)
     sampleSink = options.sample
     const openJourneys = previous && diagnostic.classification !== "clean-close" && diagnostic.classification !== "unknown" ? recoverable(previous) : []
     current = {
@@ -452,10 +509,11 @@ export async function startSessionRecord(options: StartOptions): Promise<Previou
       visibilityChanges: 0,
       ownReload: false,
       hostChannelLost: false,
+      ...(hostTelemetry?.hostSessionId ? { hostSessionId: hostTelemetry.hostSessionId } : {}),
+      ...(pageEnvironment() ? { environment: pageEnvironment() } : {}),
       openJourneys: [],
     }
     const established = refresh()
-    const hostTelemetry = readHostTelemetryContext()
     // the launch URL is the one captured at module load, before FrontDoor's
     // redirect; the navigation type decides whether a query is a deep link
     const launch = readLaunchSource({ now })
@@ -513,6 +571,7 @@ export function resetSessionRecordForTests(): void {
   payoffSamplePhase = undefined
   payoffSampleCount = 0
   cappedPayoffPhase = undefined
+  resetInputAgeForTests()
   if (timer) clearInterval(timer)
   timer = undefined
   setSceneListener(null)

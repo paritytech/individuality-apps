@@ -25,8 +25,19 @@ const chainNowMs = vi.hoisted(() => vi.fn((): number | null => 1_792_912_812_450
 const readChainClock = vi.hoisted(() => vi.fn(() => ({ offset: -7.25, block: 539_116 })))
 vi.mock("../chain-clock", () => ({ chainNowMs, readChainClock }))
 vi.mock("../debug/clock", () => ({ getClockSnapshot: () => ({ offsetMs: -7_250, method: "peer", peers: 5 }) }))
+const forceLaneRenegotiationOnce = vi.hoisted(() => vi.fn(async (requestId: string) => ({
+  requestId, round: 0, generation: 1, requestedPeers: ["peer"], rejectedPeers: [], duplicate: false,
+})))
+const forceStatementGenerationsOnce = vi.hoisted(() => vi.fn(async (requestId: string) => ({
+  requestId, peerId: "peer", replacements: 2, rejectedReason: null, duplicate: false,
+})))
+const forcePeerRebuildOnce = vi.hoisted(() => vi.fn(async (requestId: string) => ({
+  requestId, peerId: "peer", rebuilt: true, rejectedReason: null, duplicate: false,
+})))
+vi.mock("./mesh-fault", () => ({ forceLaneRenegotiationOnce, forceStatementGenerationsOnce, forcePeerRebuildOnce }))
 
-import { HARNESS_HOOK, harnessEnabled, installHarnessHook, type HarnessHook } from "./harness"
+import { registerClockWatchFault } from "./clock-fault"
+import { HARNESS_HOOK, e2eFaultsEnabled, harnessEnabled, installHarnessHook, type HarnessHook } from "./harness"
 
 function installed(): HarnessHook {
   const target: Record<string, unknown> = {}
@@ -73,12 +84,48 @@ describe("the live E2E's read-only hook", () => {
     expect(installed().mesh()).toEqual({ turnServers: 2, peers: 1 })
   })
 
-  it("is frozen and carries no fault seams", () => {
+  it("is frozen, and an untagged page gets no mesh fault seams", () => {
     const hook = installed()
     expect(Object.isFrozen(hook)).toBe(true)
     expect(Object.keys(hook).sort()).toEqual([
-      "devLog", "exportLogs", "flushGameLog", "gameClock", "gameLogTailDurable", "gameLogTailState", "mesh", "sendAdaptation", "smoothness",
+      "devLog", "exportLogs", "failClockWatchOnce", "flushGameLog", "gameClock", "gameLogTailDurable", "gameLogTailState", "mesh", "sendAdaptation", "smoothness",
     ])
+  })
+
+  it("lets a bot fail the current clock watch exactly once", () => {
+    const hook = installed()
+    expect(hook.failClockWatchOnce()).toBe(false)
+    const fail = vi.fn(() => true)
+    const unregister = registerClockWatchFault(fail)
+    expect(hook.failClockWatchOnce()).toBe(true)
+    expect(hook.failClockWatchOnce()).toBe(false)
+    expect(fail).toHaveBeenCalledOnce()
+    unregister()
+  })
+
+  it("hands a test-tagged page the registered mesh seams and the peer evidence", async () => {
+    const target: Record<string, unknown> = {}
+    installHarnessHook(target, true, true)
+    const hook = target[HARNESS_HOOK] as HarnessHook
+    await expect(hook.forceLaneRenegotiationOnce!("game259-round-1-burst", 1)).resolves.toMatchObject({ requestedPeers: ["peer"], duplicate: false })
+    await expect(hook.forceStatementGenerationsOnce!("late-signal-two-generations", "peer")).resolves.toMatchObject({ replacements: 2 })
+    await expect(hook.forcePeerRebuildOnce!("dropped-answer-first", "peer")).resolves.toMatchObject({ rebuilt: true })
+    expect(forceLaneRenegotiationOnce).toHaveBeenCalledWith("game259-round-1-burst", 1)
+    expect(forceStatementGenerationsOnce).toHaveBeenCalledWith("late-signal-two-generations", "peer")
+    expect(forcePeerRebuildOnce).toHaveBeenCalledWith("dropped-answer-first", "peer")
+    expect(hook.peerFaultMesh!()).toEqual({ selfId: "self", at: 9, peers: [{ id: "peer", conn: "connected", frames: 17, statsLink: undefined }] })
+  })
+
+  it("keeps the mesh fault seams off an untagged development page", () => {
+    configFromEnvironment.mockReturnValueOnce({ testTag: "" })
+    expect(e2eFaultsEnabled()).toBe(false)
+    configFromEnvironment.mockReturnValueOnce({ testTag: "e2e-run" })
+    expect(e2eFaultsEnabled()).toBe(true)
+    const hook = installed()
+    expect(hook.forceLaneRenegotiationOnce).toBeUndefined()
+    expect(hook.forceStatementGenerationsOnce).toBeUndefined()
+    expect(hook.forcePeerRebuildOnce).toBeUndefined()
+    expect(hook.peerFaultMesh).toBeUndefined()
   })
 
   it("installs nothing when it is not enabled", () => {

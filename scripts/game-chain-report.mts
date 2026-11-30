@@ -264,6 +264,13 @@ export function checkAttendance(rows: readonly { account: string; sentReport: bo
     .map((r) => `${r.account}: Score after says attended=${r.attended}, but the rule (reported ${r.sentReport}, yes ${r.yesPerson}, no ${r.noNotPerson}) says ${!r.attended}`)
 }
 
+/** A warning for every scheduled draw that ended with no tickets (#68): a draw nobody entered pays nobody, and a game report must flag it rather than read as a draw that never happened. An empty `draws` (no draw scheduled, or an interim read) yields nothing. */
+export function checkDraws(draws: readonly { eventId: string; tickets: number }[]): string[] {
+  return draws
+    .filter((draw) => draw.tickets === 0)
+    .map((draw) => `prize draw ${draw.eventId} was scheduled but holds no tickets`)
+}
+
 export type PlayerIn = {
   account: string
   player: PlayerRec
@@ -604,6 +611,7 @@ export function assembleStagedReport(staged: StagedCapture) {
     }
   }).sort((a, b) => a.account.localeCompare(b.account))
   warnings.push(...checkAttendance(accounts))
+  warnings.push(...checkDraws(settlement.draws ?? []))
   const required = { record: kickoff.record, accounts, settlement: settlement.settlement }
   return {
     game: staged.game,
@@ -1080,6 +1088,7 @@ async function main() {
       }),
     )
     if (airdrops === 0 && !interim) warnings.push("the game scheduled no prize draw")
+    if (!interim) warnings.push(...checkDraws(draws))
 
     const result = {
       game,

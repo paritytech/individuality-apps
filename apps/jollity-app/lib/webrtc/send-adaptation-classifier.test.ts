@@ -190,6 +190,29 @@ describe("page-wide upload classification", () => {
     expect(classifySendWindow(summary({ bandwidthShare: 1, queueMsPerPacket: 10, rttMs: 300, baselineRttMs: 280, targetBitrateCoverage: 1, targetNearCapShare: 1 }))).toMatchObject({ pressure: "bandwidth" })
   })
 
+  it("reads a 250 ms+ window healthy when the queue is empty, targets are complete near cap and there is no bandwidth share (#227)", () => {
+    const nearCap = { targetBitrateCoverage: 1, targetNearCapShare: 1 }
+    // suite 6: RTT p50 278.5 ms, queue 0, targets near cap
+    expect(classifySendWindow(summary({ noneShare: 1, queueMsPerPacket: 0, rttMs: 278.5, baselineRttMs: 280, ...nearCap }))).toMatchObject({ pressure: "healthy" })
+    expect(classifySendWindow(summary({ noneShare: 1, queueMsPerPacket: 0, rttMs: 250, ...nearCap }))).toMatchObject({ pressure: "healthy" })
+    // controls: a queue, any bandwidth share, or incomplete / low targets keep it not healthy
+    expect(classifySendWindow(summary({ noneShare: 1, queueMsPerPacket: 10, rttMs: 278.5, ...nearCap }))).not.toMatchObject({ pressure: "healthy" })
+    expect(classifySendWindow(summary({ noneShare: 0.8, bandwidthShare: 0.2, queueMsPerPacket: 0, rttMs: 278.5, ...nearCap }))).not.toMatchObject({ pressure: "healthy" })
+    expect(classifySendWindow(summary({ noneShare: 1, queueMsPerPacket: 0, rttMs: 278.5, targetBitrateCoverage: 1, targetNearCapShare: 0.5 }))).not.toMatchObject({ pressure: "healthy" })
+    expect(classifySendWindow(summary({ noneShare: 1, queueMsPerPacket: 0, rttMs: 278.5 }))).not.toMatchObject({ pressure: "healthy" })
+    // the relative ceiling still applies
+    expect(classifySendWindow(summary({ noneShare: 1, queueMsPerPacket: 0, rttMs: 400, baselineRttMs: 100, ...nearCap }))).not.toMatchObject({ pressure: "healthy" })
+  })
+
+  it("bounds the waiver: no baseline needs RTT under 600 ms, a baseline needs it within its ceiling, and a waived window says so (#227)", () => {
+    const nearCap = { noneShare: 1, queueMsPerPacket: 0, targetBitrateCoverage: 1, targetNearCapShare: 1 }
+    expect(classifySendWindow(summary({ ...nearCap, rttMs: 5_000 }))).not.toMatchObject({ pressure: "healthy" })
+    expect(classifySendWindow(summary({ ...nearCap, rttMs: 600 }))).not.toMatchObject({ pressure: "healthy" })
+    expect(classifySendWindow(summary({ ...nearCap, rttMs: 599 }))).toMatchObject({ pressure: "healthy", rttWaived: true })
+    expect(classifySendWindow(summary({ ...nearCap, rttMs: 5_000, baselineRttMs: 4_500 }))).toMatchObject({ pressure: "healthy", rttWaived: true })
+    expect(classifySendWindow(summary({ ...nearCap, rttMs: 80 })).rttWaived).toBeUndefined()
+  })
+
   it("requires a bandwidth reason before queue or target can corroborate pressure", () => {
     expect(classifySendWindow(summary({ bandwidthShare: 1, bandwidthLowTargetShare: 1, queueMsPerPacket: 1 })).pressure).toBe("bandwidth")
     expect(classifySendWindow(summary({ bandwidthShare: 1, bandwidthLowTargetShare: 0, queueMsPerPacket: 10 })).pressure).toBe("bandwidth")

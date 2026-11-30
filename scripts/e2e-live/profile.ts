@@ -35,7 +35,7 @@
 //                                                      min..max times, read off the host's own replies on
 //                                                      the page's websocket (store-wire.ts); default min 1,
 //                                                      max 0 = never
-//              devlog      { match, tag?, min?, max? } lines of the app's own devLog (the page's export,
+//              devlog      { match, matchAny?, tag?, min?, max? } lines of the app's own devLog (the page's export,
 //                                                      snapshots before a kill or reload included) whose
 //                                                      message contains `match` (and whose tag is `tag`),
 //                                                      min..max times; default min 1, max 0 = never. Needs
@@ -72,6 +72,9 @@ import profilesJson from "./profiles.json"
 import { USERNAME_RE } from "./players"
 
 export const UPLINK_LIFT_PROFILE = "uplink-lift-pixel6a"
+
+/** A Substrate SS58 account: what a profile must not pin a co-player by (validateGuard). */
+const SS58_ACCOUNT_RE = /^[1-9A-HJ-NP-Za-km-z]{47,48}$/
 
 export const ROLE_KINDS = ["baseline", "late-join", "video-return", "background", "kill-relaunch", "seat-preparing", "tap-storm", "host-crash", "reload", "hidden-step", "freeze"] as const
 export type RoleKind = (typeof ROLE_KINDS)[number]
@@ -119,7 +122,7 @@ export type Guard = GuardBase &
     | { kind: "text-cleared-any"; texts: string[] }
     | { kind: "chain-report"; matchesVoteTrail: true }
     | { kind: "store-rejection"; reason: string; min?: number; max?: number }
-    | { kind: "devlog"; match: string; tag?: string; fields?: Record<string, string>; has?: string[]; min?: number; max?: number }
+    | { kind: "devlog"; match: string; matchAny?: string[]; tag?: string; fields?: Record<string, string>; has?: string[]; min?: number; max?: number }
     | { kind: "late-join-proof"; round: number; maxFirstVideoMs: number }
     | { kind: "synchronized-pc-failure"; withinMs: number; minPeers?: number }
     | { kind: "reload-video-back"; maxVideoBackMs: number }
@@ -394,7 +397,7 @@ const GUARD_KEYS: Record<GuardKind, string[]> = {
   "text-cleared-any": ["texts"],
   "chain-report": ["matchesVoteTrail"],
   "store-rejection": ["reason", "min", "max"],
-  devlog: ["match", "tag", "fields", "has", "min", "max"],
+  devlog: ["match", "matchAny", "tag", "fields", "has", "min", "max"],
   "late-join-proof": ["round", "maxFirstVideoMs"],
   "synchronized-pc-failure": ["withinMs", "minPeers"],
   "reload-video-back": ["maxVideoBackMs"],
@@ -465,10 +468,19 @@ export function validateGuard(where: string, raw: unknown): Guard {
     }
     case "devlog": {
       const g: Guard = { ...base, kind, match: str(`${where}.match`, raw.match), ...(raw.tag !== undefined && { tag: str(`${where}.tag`, raw.tag) }), ...bounds(true) }
+      if (raw.matchAny !== undefined) {
+        if (!Array.isArray(raw.matchAny) || raw.matchAny.length === 0) fail(`${where}.matchAny`, "expected a non-empty array of strings")
+        g.matchAny = (raw.matchAny as unknown[]).map((m, i) => str(`${where}.matchAny[${i}]`, m))
+      }
       if (raw.fields !== undefined) {
         const fields = raw.fields
         if (!isObj(fields)) fail(`${where}.fields`, "expected an object")
         g.fields = Object.fromEntries(Object.entries(fields as Record<string, unknown>).map(([key, value]) => [key, str(`${where}.fields.${key}`, value)]))
+        // A co-player pinned by account goes stale with every identity remap, and the room a bot lands in is decided at
+        // run time, so the pin either fails on a stranger's game or passes on a peer who was never there (run 46167011827).
+        for (const [key, value] of Object.entries(g.fields)) {
+          if (SS58_ACCOUNT_RE.test(value)) fail(`${where}.fields.${key}`, `pins one account (${value.slice(0, 8)}…); a guard can not know who shares this bot's room: count peers with "has": ["peer"] instead`)
+        }
       }
       if (raw.has !== undefined) {
         const has = raw.has
@@ -822,7 +834,7 @@ export function describeGuard(g: Guard): string {
       const fields = g.fields ? ` with fields ${JSON.stringify(g.fields)}` : ""
       const has = g.has?.length ? ` with ${g.has.map((key) => `${key} present`).join(" and ")}` : ""
       const seen = g.max === 0 ? "never" : bound(g) ? `${bound(g)} times` : "at least once"
-      return `${pending}devLog${g.tag ? ` [${g.tag}]` : ""} line containing ${JSON.stringify(g.match)}${fields}${has} ${seen}`
+      return `${pending}devLog${g.tag ? ` [${g.tag}]` : ""} line containing ${[g.match, ...(g.matchAny ?? [])].map((m) => JSON.stringify(m)).join(" or ")}${fields}${has} ${seen}`
     }
     case "late-join-proof":
       return `${pending}cold late join opens only round ${g.round}, receives co-player video within ${g.maxFirstVideoMs} ms, and never taps or seals before clock ready`
@@ -835,3 +847,45 @@ export function describeGuard(g: Guard): string {
 
 /** Guards the app has no signal for yet: the evaluator reports them as skipped, never as passed. */
 export const pendingGuards = (p: Profile): Guard[] => p.expect.filter((g) => g.pending)
+
+/** Stressed by what the bot DOES rather than by what the netem applied:
+ *  freezing the page, killing the host, storming taps, stepping the clock, a
+ *  delayed camera. The journey's own guards judge these; this reader cannot, so
+ *  it must not score them as "no impact" either (lane S2: 15 such personas were
+ *  being called controls while their journey.log proved the act fired).
+ *
+ *  The clock is the case that hid behind `role.kind: baseline`: `clock-jumps`,
+ *  `clock-wrong-then-corrected` and `clock-ahead-then-corrected` carry their fault
+ *  in `clockOffsetS` / `clockJumps`, which nothing here looked at, so they were
+ *  printed as plain controls ("nothing was applied that should change the app")
+ *  while their journey logged `ROLE ACT … page clock set to +30 s, read back +30 s`.
+ *  They were also counted in the run's control reference, which shifted it. */
+export const unmeasuredStress = (profile: Profile): string[] => {
+  const reasons: string[] = []
+  if (profile.role.kind !== "baseline") reasons.push(`role ${profile.role.kind}`)
+  // Faults injected INSIDE the peer connection rather than on the link: the page drops
+  // offers, replaces a video track, or serves a telemetry torture. None of them moves
+  // the network record this reader reads, and all of them were being scored as plain
+  // "no impact" controls — feeding the run's own rtt/loss/frame reference.
+  if (profile.peerFault) reasons.push(`peer fault ${profile.peerFault.kind}`)
+  if (profile.dataChannelFault) reasons.push(`data-channel fault: ${profile.dataChannelFault.dropRenegotiationOffers} dropped offer(s)`)
+  if (profile.telemetryTorture) reasons.push("telemetry torture")
+  if ((profile.camera?.delayMs ?? 0) > 0) reasons.push(`camera delay ${profile.camera.delayMs}ms`)
+  const clock = profile.clockOffsetS ?? 0
+  if (clock !== 0) reasons.push(`clock ${clock > 0 ? "+" : ""}${clock} s from boot`)
+  if (profile.clockJumps?.length) reasons.push(`clock jumps at turns ${profile.clockJumps.map((j) => j.atTurn).join(", ")}`)
+  return reasons
+}
+
+/** A persona that cannot be a clean observer of the shaped uplink: it changes the network mid-game, or the bot itself
+ * disturbs the page or link (the shared unmeasuredStress class: role act, peer fault, data-channel fault, telemetry torture,
+ * camera delay, clock; run 46322180716: bot 10 one-way-video). A name that is not in profiles.json fails closed; the reserved baseline is clean. */
+export const isUnfitObserver = (name: string | undefined): boolean => {
+  const key = (name ?? "").trim() || "baseline"
+  if (key === "baseline") return false
+  const profile = loadProfiles().find((candidate) => candidate.name === key)
+  if (!profile) return true
+  return profile.network.switchAtTurn !== undefined
+    || Boolean(profile.network.timeline?.length)
+    || unmeasuredStress(profile).length > 0
+}

@@ -110,10 +110,12 @@ describe("camera tap recovery (host bug #174)", () => {
     expect(state.tap).toBe("tapping")
 
     const busy = cameraRecoveryStep(state, { kind: "tap-error", reason: "busy" })
-    expect(busy.state).toMatchObject({ tap: "spent", retries: 1, scheduledAttempt: 1, mutedChecks: 3 })
+    // the retry is a retry (#97): logged as one, and it does not count against
+    // the backoff of the next failure
+    expect(busy.state).toMatchObject({ tap: "spent", retries: 0, scheduledAttempt: 1, mutedChecks: 3 })
     expect(busy.commands).toEqual([
       { kind: "episode-end", reason: "error" },
-      { kind: "schedule", reason: "busy", trigger: "force", attempt: 1, waitMs: 12_000 },
+      { kind: "schedule", reason: "busy", trigger: "retry", attempt: 1, waitMs: 12_000 },
     ])
 
     // a refusal stays terminal: a timed retry would prompt the host's camera

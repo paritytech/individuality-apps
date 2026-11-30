@@ -224,12 +224,14 @@ export function cameraRecoveryStep(
     if (event.kind === "tap-error" && event.reason === "denied")
       return { state: { ...state, mutedStreak: 0, mutedChecks, tap }, commands: [{ kind: "episode-end", reason }] }
     if (event.kind === "tap-error") {
+      // it runs as a retry, so it is logged as one, and it does not count
+      // against the backoff of the next failure (#97)
       const attempt = state.retries + 1
       return {
-        state: { ...state, mutedStreak: 0, mutedChecks, tap, retries: attempt, scheduledAttempt: attempt },
+        state: { ...state, mutedStreak: 0, mutedChecks, tap, scheduledAttempt: attempt },
         commands: [
           { kind: "episode-end", reason },
-          { kind: "schedule", reason: event.reason, trigger: "force", attempt, waitMs: MUTED_GRACE_BACKOFF_MS[MUTED_GRACE_BACKOFF_MS.length - 1]! },
+          { kind: "schedule", reason: event.reason, trigger: "retry", attempt, waitMs: MUTED_GRACE_BACKOFF_MS[MUTED_GRACE_BACKOFF_MS.length - 1]! },
         ],
       }
     }
@@ -272,7 +274,7 @@ export function cameraRecoveryStep(
       return { state: { ...state, deferred: true, scheduledAttempt: null }, commands: [] }
     return {
       state: { ...state, scheduledAttempt: null },
-      commands: [{ kind: "recover", reason: `retry ${state.retries}`, trigger: "retry" }],
+      commands: [{ kind: "recover", reason: `retry ${event.attempt}`, trigger: "retry" }],
     }
   }
   if (event.kind !== "shown" || !event.held || event.hidden || (!state.deferred && !event.unavailable)) return stay
@@ -340,8 +342,11 @@ let noFrameIncident: {
 } | null = null
 const noFrameReopens: number[] = []
 let terminalNoFrameGeneration = -1
-/** recovery has given up on a camera that sends no frames (#1338): the player
- *  must restart the Polkadot app. Cleared when any frame is presented. */
+/** recovery has given up on the camera (#1338): the player must restart the
+ *  Polkadot app. Two paths raise it, both through markNoFramesTerminal: a
+ *  camera that sends no frames, and a tap whose open fails (the one retry
+ *  that follows a non-denied error runs under the notice, #97). Cleared when
+ *  any frame is presented. */
 let cameraGaveUp = false
 let pageWasSuspended = false
 let pageActivityPaused = false
@@ -495,6 +500,9 @@ function freshAttempt(
       // a refusal waits for the player: a timed retry would prompt again
       if (options.tapped) {
         markNoFramesTerminal()
+        // the notice goes when a frame is presented (onFirstFrame), not when
+        // the 12 s retry merely opens an unmuted track: a stuck camera
+        // reopens unmuted and mutes again (#97)
         stepRecovery({ kind: "tap-error", reason })
       }
       if (options.retryFailure !== false && reason !== "denied") scheduleRetry(reason)

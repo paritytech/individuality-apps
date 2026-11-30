@@ -21,7 +21,7 @@
 
 import { NOTIFICATION_MOMENTS, NOTIFICATION_PARAM, REMINDER_VALUE, MOMENT_PARAM } from "./notification-url"
 
-export type LaunchSource = "notification" | "deeplink" | "unknown"
+export type LaunchSource = (typeof LAUNCH_SOURCES)[number]
 
 let launchUrl: { search: string; pathname: string } | null = null
 
@@ -57,6 +57,22 @@ const HOST_OPEN_SOURCES = {
 /** An open older than this is a stale value, not the open this page load answers. */
 const MAX_OPEN_AGE_MS = 5 * 60 * 1000
 
+/** Every launch source word, from which the LaunchSource type is derived so the
+ *  masking vocabulary below cannot drift apart from the type. */
+const LAUNCH_SOURCES = ["notification", "deeplink", "unknown"] as const
+
+/** Every literal this module can send as an attribute value, for the masking
+ *  lane test: the source words, the known host open sources, the fallback
+ *  details and the notification moments. */
+export const LAUNCH_SOURCE_LITERALS: readonly string[] = [
+  ...LAUNCH_SOURCES,
+  ...Object.keys(HOST_OPEN_SOURCES),
+  "host-other",
+  "other",
+  "reload",
+  ...NOTIFICATION_MOMENTS,
+]
+
 /** Read the host's open claim from its bootstrap. The session id is not needed
  *  here, so a bootstrap without a valid one still counts as a host open when
  *  its open fields are fresh. */
@@ -67,8 +83,12 @@ function hostOpen(root: typeof globalThis, now: number): LaunchSourceReading | n
     const bootstrap = value as Record<string, unknown>
     const openSource = bootstrap.openSource
     if (typeof openSource !== "string" || openSource === "") return null
-    const openedAt = bootstrap.openedAtEpochMs
-    if (typeof openedAt === "number" && Number.isFinite(openedAt) && (openedAt > now || now - openedAt >= MAX_OPEN_AGE_MS)) return null
+    const openedAtRaw = bootstrap.openedAtEpochMs
+    // hosts may serialise the number as a string; coerce before the checks, and
+    // no timestamp at all means no proof of freshness: a bootstrap that never
+    // reported one is stale, so a later reload does not count as the open again
+    const openedAt = typeof openedAtRaw === "string" ? Number(openedAtRaw) : openedAtRaw
+    if (typeof openedAt !== "number" || !Number.isFinite(openedAt) || openedAt > now || now - openedAt >= MAX_OPEN_AGE_MS) return null
     const mapped = (HOST_OPEN_SOURCES as Record<string, LaunchSource>)[openSource]
     if (mapped === "notification") return { source: "notification", detail: openSource }
     if (mapped) return { source: mapped, detail: null }

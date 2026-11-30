@@ -48,11 +48,14 @@ function fakeChains(
     claimedMeanwhile?: boolean
     refusesWrites?: unknown[]
     ownerReadFails?: boolean
+    /** the stored note was signed for another playing account */
+    noteForOtherAccount?: boolean
   } = {},
 ) {
   const STORE = "0x5100000000000000000000000000000000000051"
   const linkedKey = opts.linkedTo && toHex(opts.linkedTo) === toHex(OTHER.publicKey) ? OTHER : ROOT
-  let stored: Uint8Array | null = opts.linkedTo ? encodeNote(opts.linkedTo, linkedKey.sign(wrapBytes(linkMessage(PRODUCT, JOLLITY.publicKey)))) : null
+  const noteAccount = opts.noteForOtherAccount ? OTHER.publicKey : JOLLITY.publicKey
+  let stored: Uint8Array | null = opts.linkedTo ? encodeNote(opts.linkedTo, linkedKey.sign(wrapBytes(linkMessage(PRODUCT, noteAccount)))) : null
   let claimed = opts.linkedTo !== undefined
   // with finality lagging, a DotNS read anywhere but the best block still sees the starting store
   const initial = { stored, claimed }
@@ -612,6 +615,77 @@ describe("linkName", () => {
     expect(allowance).not.toHaveBeenCalled()
     expect(signAsRoot).not.toHaveBeenCalled()
     expect(chains.sent).toEqual([])
+  })
+
+  describe("a host username nobody owns (apps#38)", () => {
+    // the account carries a note its root signed for it, and the root still has a name:
+    // the host now reports alice.07, which no account owns on the People chain
+    const keptChains = (extra: Parameters<typeof fakeChains>[0] = {}) =>
+      fakeChains({ linkedTo: ROOT.publicKey, names: { [ROOT.ss58]: "alice.06" }, usernameOwners: {}, ...extra })
+
+    it("keeps the valid link, asking for nothing, when the owner read answers none", async () => {
+      // Given
+      const chains = keptChains({ pgas: 0n })
+      const stages: string[] = []
+      const facts: Record<string, string> = {}
+      const allowance = vi.fn(async () => "Allocated")
+      const { link, signAsRoot } = linkWith(chains, {
+        username: "alice.07",
+        allowance,
+        onStage: (stage) => stages.push(stage),
+        onFacts: (found) => Object.assign(facts, found),
+      })
+
+      // When
+      const outcome = await linkName(link)
+
+      // Then
+      expect(outcome).toBe("already-linked")
+      expect(stages).toEqual(["lookup"])
+      expect(allowance).not.toHaveBeenCalled()
+      expect(signAsRoot).not.toHaveBeenCalled()
+      expect(chains.sent).toEqual([])
+      expect(facts).toMatchObject({ "name_link.lookup_reason": "named", "name_link.kept": "host-name-unowned" })
+    })
+
+    it("still ends unowned for an account with no note at all (#1115)", async () => {
+      const chains = fakeChains({ usernameOwners: {} })
+      const { link } = linkWith(chains, { username: "alice.07" })
+
+      await expect(linkName(link)).resolves.toBe("unowned")
+    })
+
+    it("does not keep a note that was signed for another account", async () => {
+      const chains = keptChains({ noteForOtherAccount: true })
+      const { link } = linkWith(chains, { username: "alice.07" })
+
+      await expect(linkName(link)).resolves.toBe("unowned")
+    })
+
+    it("does not keep a note whose root has no name", async () => {
+      const chains = keptChains({ names: {} })
+      const { link } = linkWith(chains, { username: "alice.07" })
+
+      await expect(linkName(link)).resolves.toBe("unowned")
+    })
+
+    it("keeps the valid link before the funds stage when the owner read failed", async () => {
+      // Given: the owner read throws, and the account cannot pay the deposit
+      const chains = keptChains({ ownerReadFails: true, pgas: 0n })
+      const stages: string[] = []
+      const allowance = vi.fn(async () => "Allocated")
+      const { link, signAsRoot } = linkWith(chains, { username: "alice.07", allowance, onStage: (stage) => stages.push(stage) })
+
+      // When
+      const outcome = await linkName(link)
+
+      // Then: a valid named note never blocks the sign-up, and nothing is asked for
+      expect(outcome).toBe("already-linked")
+      expect(stages).toEqual(["lookup"])
+      expect(allowance).not.toHaveBeenCalled()
+      expect(signAsRoot).not.toHaveBeenCalled()
+      expect(chains.sent).toEqual([])
+    })
   })
 
   it("reads the owner at the best block, so a username claimed a few blocks ago is not unowned", async () => {

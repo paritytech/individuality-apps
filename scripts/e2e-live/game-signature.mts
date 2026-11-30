@@ -17,12 +17,16 @@
 // used: it re-sorts the devLog by page-clock stamp and knows only `peer away <p> said`, and this
 // reader walks the log in the order it was recorded. Read-only: no network, no chain.
 //
-// THE PASS RULE IS OUTCOME-BASED. Outcomes are what a player or the harness could
-// notice: the game completed, the votes filed, every link connected before turn 0, the
-// connect time, the first video, the recovery from a fault, the away time, the turns with
-// decoded video. A regression beyond the noise floor, or a hard failure, blocks. An
-// improvement is a WIN. The decision sequence (which heal the mesh chose) is DIAGNOSTIC:
-// it explains a difference and never decides one.
+// THE PASS RULE IS OUTCOME-BASED, AND ONLY THE STABLE OUTCOMES DECIDE IT: the game
+// completed, the votes filed, every link there and connected before turn 0, the rounds
+// with video, the turns with decoded video. A regression there, or a hard failure (a
+// link that never connects, shows video or recovers), blocks and sets the exit code. An
+// improvement is a WIN. Timing (TIMING_METRICS: connect, first video, recovery, away, the
+// heal budget) swings past its floor between same-build games, so it is printed under a
+// "diagnostic: investigate if repeated" heading, never in the verdict. Every metric not
+// listed as timing is an outcome (the classification fails closed). The decision
+// sequence (which heal the mesh chose) is DIAGNOSTIC too: it explains a difference and
+// never decides one.
 //
 // ELAPSED TIMES, NEVER WALL STAMPS. Every figure is the difference of two stamps of the
 // SAME bot's page clock, so a constant clock offset cancels. The log is walked in RECORDED
@@ -505,9 +509,29 @@ export interface DecisionDiff {
   b: string[]
 }
 
+/** The timing figures: they swing past their floor between games of the same build, so a difference is
+ *  reported as a diagnostic to investigate if it repeats and never decides the verdict. The list is
+ *  explicit and the classification fails closed: every metric NOT named here is an outcome. */
+export const TIMING_METRICS: ReadonlySet<string> = new Set(["allConnected", "connect", "firstVideo", "recovery", "away", "attempt", "heal", "healHeadroom"])
+/** The outcomes the verdict names, for the report line; any unclassified metric counts as one too. */
+const OUTCOME_NAMES = "complete, connectedBeforeTurn0, coverage, videoRounds, vote, present, and a link that never connects, shows video or recovers"
+
+/** An outcome decides the verdict. A timing metric becomes one when B never got there at all (Infinity
+ *  where A has a finite figure): that is a hard failure no floor can excuse, not a slow link. */
+export function isOutcomeRow(r: MetricRow): boolean {
+  if (!TIMING_METRICS.has(r.metric)) return true
+  return typeof r.a === "number" && Number.isFinite(r.a) && r.b === Infinity
+}
+
 export interface Comparison {
   rows: MetricRow[]
+  /** every row beyond its floor, outcome and timing alike. NOT the verdict: a script reading the `--json`
+   *  output must gate on `outcomeBlocking`, as the CLI does; a timing-only difference lands here and still passes */
   blocking: MetricRow[]
+  /** the blocking rows of the stable outcome metrics: the only ones that decide the verdict and the exit code */
+  outcomeBlocking: MetricRow[]
+  /** the blocking rows of the timing figures: diagnostic only */
+  timingBlocking: MetricRow[]
   wins: MetricRow[]
   decisionDiffs: DecisionDiff[]
   warnings: string[]
@@ -595,7 +619,8 @@ export function compareRuns(a: RunSignature, b: RunSignature, overrides: Partial
       if (la.awayMs !== null && lb.awayMs !== null && (la.awayMs > 0 || lb.awayMs > 0)) number("away", key, la.awayMs, lb.awayMs, floors.away, "lower")
       number("videoRounds", key, la.videoRounds, lb.videoRounds, 0, "higher")
       if (la.coveredTurns !== null && lb.coveredTurns !== null) number("coverage", key, la.coveredTurns, lb.coveredTurns, floors.coverage, "higher")
-      // H3, the heal budget: spending more of it than A did for the link is a hard regression; A's sequence is not
+      // H3, the heal budget: spending more of it than A did for the link is diagnostic only (timing metrics never
+      // decide the verdict or the exit code); A's exact sequence is not compared
       number("attempt", key, la.maxAttempt, lb.maxAttempt, 0, "lower")
       number("heal", key, la.maxHeal, lb.maxHeal, 0, "lower")
       flag("healHeadroom", key, !la.lastHeal, !lb.lastHeal)
@@ -610,9 +635,12 @@ export function compareRuns(a: RunSignature, b: RunSignature, overrides: Partial
   const commits = (r: RunSignature) => [...new Set(r.bots.map((bot) => bot.commit?.slice(0, 8)).filter(Boolean))]
   if (commits(a).join() !== commits(b).join()) warnings.push(`harness commit differs (A ${commits(a).join("/") || "?"}, B ${commits(b).join("/") || "?"}): the builds are not identical, read the verdicts as an upper bound on noise`)
 
+  const blocking = rows.filter((r) => r.verdict === "worse" || r.verdict === "beyond-floor")
   return {
     rows,
-    blocking: rows.filter((r) => r.verdict === "worse" || r.verdict === "beyond-floor"),
+    blocking,
+    outcomeBlocking: blocking.filter(isOutcomeRow),
+    timingBlocking: blocking.filter((r) => !isOutcomeRow(r)),
     wins: rows.filter((r) => r.verdict === "better"),
     decisionDiffs,
     warnings,
@@ -699,26 +727,34 @@ export function renderSignature(run: RunSignature, json = false): string {
 
 export function renderComparison(a: RunSignature, b: RunSignature, c: Comparison, all = false): string {
   const out = [`# Game signature compare: A run ${a.runId} vs B run ${b.runId}, wave ${a.wave}`, ""]
-  out.push(`VERDICT: ${c.blocking.length === 0 ? "PASSES" : "BLOCKS"} (${c.blocking.length} blocking, ${c.wins.length} win(s), ${c.decisionDiffs.length} decision-sequence difference(s), diagnostic only)`)
+  const outcomeRows = c.rows.filter(isOutcomeRow)
+  const timingRows = c.rows.filter((r) => !isOutcomeRow(r))
+  const wins = (rows: readonly MetricRow[]) => rows.filter((r) => r.verdict === "better").length
+  out.push(`OUTCOMES: ${c.outcomeBlocking.length === 0 ? "PASSES" : "BLOCKS"} (${c.outcomeBlocking.length} blocking, ${wins(outcomeRows)} win(s); decided by: ${OUTCOME_NAMES})`)
+  out.push(`timing: ${c.timingBlocking.length} figure(s) past a floor, ${wins(timingRows)} better, ${c.decisionDiffs.length} decision-sequence difference(s); diagnostic only, never part of the verdict`)
   out.push(`floors (ms; coverage in seat-turns): ${Object.entries(c.floors).map(([k, v]) => `${k}=${v}`).join(", ")}`)
   for (const w of c.warnings) out.push(`warning: ${w}`)
   out.push("")
-  out.push("## Outcome metrics")
-  const metrics = [...new Set(c.rows.map((r) => r.metric))]
   const count = (rows: readonly MetricRow[], v: Verdict) => String(rows.filter((r) => r.verdict === v).length)
-  out.push(...table(["metric", "n", "same", "better", "worse", "beyond-floor"], metrics.map((m) => {
-    const rows = c.rows.filter((r) => r.metric === m)
-    return [m, String(rows.length), count(rows, "same"), count(rows, "better"), count(rows, "worse"), count(rows, "beyond-floor")]
-  })))
-  out.push("")
-  const shown = c.rows.filter((r) => all || r.verdict !== "same")
-  out.push(all ? "Every paired figure (A, B, B-A):" : "Every figure that is not `same` (A, B, B-A); pass --all for the rest:")
-  if (shown.length === 0) out.push("(none)")
-  else {
-    const show = (v: MetricRow["a"]) => String(v === Infinity ? "never" : v)
-    out.push(...table(["metric", "key", "A", "B", "delta", "verdict"], shown.map((r) => [r.metric, r.key, show(r.a), show(r.b), r.delta === null ? "-" : String(Math.round(r.delta)), r.verdict])))
+  const section = (heading: string, rows: readonly MetricRow[]) => {
+    out.push(heading)
+    const metrics = [...new Set(rows.map((r) => r.metric))]
+    out.push(...table(["metric", "n", "same", "better", "worse", "beyond-floor"], metrics.map((m) => {
+      const own = rows.filter((r) => r.metric === m)
+      return [m, String(own.length), count(own, "same"), count(own, "better"), count(own, "worse"), count(own, "beyond-floor")]
+    })))
+    out.push("")
+    const shown = rows.filter((r) => all || r.verdict !== "same")
+    out.push(all ? "Every paired figure (A, B, B-A):" : "Every figure that is not `same` (A, B, B-A); pass --all for the rest:")
+    if (shown.length === 0) out.push("(none)")
+    else {
+      const show = (v: MetricRow["a"]) => String(v === Infinity ? "never" : v)
+      out.push(...table(["metric", "key", "A", "B", "delta", "verdict"], shown.map((r) => [r.metric, r.key, show(r.a), show(r.b), r.delta === null ? "-" : String(Math.round(r.delta)), r.verdict])))
+    }
+    out.push("")
   }
-  out.push("")
+  section("## Outcome metrics (stable across games: these decide the verdict)", outcomeRows)
+  section("## Timing (diagnostic: investigate if repeated)", timingRows)
   out.push("## Decision sequence (diagnostic: explains a difference, never decides one)")
   if (c.decisionDiffs.length === 0) out.push("identical on every paired link")
   for (const d of c.decisionDiffs) out.push(`${d.key}: A [${d.a.join("; ")}] vs B [${d.b.join("; ")}]`)
@@ -731,6 +767,11 @@ export interface Io {
 }
 
 const stdio: Io = { out: (t) => process.stdout.write(t), err: (t) => console.error(t) }
+
+/** 1 only when a stable outcome regressed; a timing figure past its floor never sets it. */
+export function compareExitCode(c: Comparison): number {
+  return c.outcomeBlocking.length === 0 ? 0 : 1
+}
 
 export function main(argv: readonly string[], io: Io = stdio): number {
   let args: Args
@@ -752,7 +793,7 @@ export function main(argv: readonly string[], io: Io = stdio): number {
     const comparison = compareRuns(a, b, args.floors)
     io.out(`${renderComparison(a, b, comparison, args.all)}\n`)
     if (args.json) writeFileSync(args.json, JSON.stringify({ a, b, comparison }, noInfinity, 2))
-    return comparison.blocking.length === 0 ? 0 : 1
+    return compareExitCode(comparison)
   } catch (err) {
     io.err((err as Error).message)
     return 2

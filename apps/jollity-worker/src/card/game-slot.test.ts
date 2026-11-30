@@ -4,7 +4,7 @@
 import { describe, expect, it, vi } from "vitest"
 import { gameSlot, payoff, type GameResults } from "./game-slot"
 import { galleryLayout, gameCardNode, IDLE_UI, resultsCard } from "./game-card"
-import { formatGameDate, formatGameTime } from "./format"
+import { formatGameDate, formatGameTime, formatSpokenTime } from "./format"
 import { openFailed } from "./copy"
 import {
   ACTION_OPEN_GAME,
@@ -862,8 +862,8 @@ describe("game card before the game works", () => {
       expect(column.value.children[1]).toMatchObject({ tag: "Spacer", value: { modifiers: [{ tag: "height", value: 2 }] } })
       expect(column.value.children[2]).toMatchObject({ tag: "Text", value: { props: { style: "title.medium.regular" } } })
     }
-    expect(strings(registeredSlab.value.children[0]!)).toEqual(["Left to join"])
-    expect(propsOf(registeredSlab, "Left to join")).toEqual({ style: "body.large.regular", color: "fg.secondary" })
+    expect(strings(registeredSlab.value.children[0]!)).toEqual(["See you soon - the next game is at"])
+    expect(propsOf(registeredSlab, "See you soon - the next game is at")).toEqual({ style: "body.large.regular", color: "fg.success" })
   })
 
   it("draws a circle for each game a candidate has left, with the count in words, and none for a member", () => {
@@ -918,7 +918,7 @@ describe("game card before the game works", () => {
     // Then
     for (const [kind, json] of drawn) {
       expect({ kind, circles: json.split('"tag":"padding","value":[2,2,2,2]').length - 1 }).toEqual({ kind, circles: 3 })
-      const caption = kind === "registered" || kind === "starting" ? "3 games left" : "3 games to Membership"
+      const caption = kind === "starting" ? "3 games left" : "3 games to Membership"
       expect({ kind, caption: json.includes(caption) }).toEqual({ kind, caption: true })
     }
     expect(pendingJson).not.toContain('"tag":"padding","value":[2,2,2,2]')
@@ -993,22 +993,42 @@ describe("game card before the game works", () => {
     expect(drawn).toEqual([[{ alignment: "center", fills: true, centred: true }]])
   })
 
-  it("counts a registered player down to the join, a minute ahead of the start, with no button, from an hour out to the last minute", () => {
+  it("tells a registered player the start in words, with no seconds and no button, before the join window", () => {
     // Given
     const registered = { kind: "registered" as const, startAt: START }
+    const spoken = formatSpokenTime(START, START - 3660)
+    const twoDaysOut = START - 2 * 86_400
+    const spokenTwoDaysOut = formatSpokenTime(START, twoDaysOut)
+
+    // When
+    const hourOut = gameCardNode(registered, IDLE_UI, START - 3660)
+    const aSecondLater = gameCardNode(registered, IDLE_UI, START - 3659)
+    const daysAhead = gameCardNode(registered, IDLE_UI, twoDaysOut)
+
+    // Then
+    expect(strings(hourOut)).toEqual(["See you soon - the next game is at", spoken])
+    expect(strings(daysAhead)).toEqual(["See you soon - the next game is at", spokenTwoDaysOut])
+    expect(spokenTwoDaysOut).not.toBe(spoken)
+    expect(propsOf(hourOut, "See you soon - the next game is at")).toEqual({ style: "body.large.regular", color: "fg.success" })
+    expect(propsOf(hourOut, spoken)).toEqual({ style: "title.medium.regular", color: "fg.primary" })
+    expect(aSecondLater).toEqual(hourOut)
+    expect(actions(hourOut)).toEqual([])
+    expect(images(hourOut)).toEqual([])
+  })
+
+  it("counts a registered player down to the join, a minute ahead of the start, with no button, in the join window", () => {
+    // Given
     const starting = { kind: "starting" as const, startAt: START }
 
     // When
-    const hourOut = gameCardNode(registered, IDLE_UI, START - 60 - 3600)
     const lastFive = gameCardNode(starting, IDLE_UI, START - 200)
     const lastMinute = gameCardNode(starting, IDLE_UI, START - 60 - 13)
 
     // Then
-    expect(strings(hourOut)).toEqual(["Left to join", "1:00:00"])
     expect(strings(lastFive)).toEqual(["Left to join", "2:20"])
     expect(strings(lastMinute)).toEqual(["Left to join", "0:13"])
     expect(propsOf(lastMinute, "0:13")).toEqual({ style: "title.medium.regular", color: "fg.primary" })
-    for (const face of [hourOut, lastFive, lastMinute]) {
+    for (const face of [lastFive, lastMinute]) {
       expect(actions(face)).toEqual([])
       expect(images(face)).toEqual([])
     }
@@ -1038,7 +1058,7 @@ describe("game card before the game works", () => {
     expect(strings(withNotice)).toEqual(expect.arrayContaining(["Start playing", "The Polkadot app couldn't open Jollity. Update it to the latest version."]))
   })
 
-  it("draws Left to join at once while the sign-up runs, with no button and no picture", () => {
+  it("draws the registered face at once while the sign-up runs, with no button and no picture", () => {
     // Given
     const register = { kind: "register" as const, startAt: START, closesAt: START - 300, gamesToMembership: 2 }
 
@@ -1046,20 +1066,47 @@ describe("game card before the game works", () => {
     const busy = gameCardNode(register, { busy: true, notice: null }, START - 1200)
 
     // Then
-    expect(strings(busy)).toEqual(["2 games left", "Left to join", "19:00"])
+    expect(strings(busy)).toEqual(["2 games to Membership", "See you soon - the next game is at", formatSpokenTime(START, START - 1200)])
     expect(buttons(busy)).toEqual([])
     expect(images(busy)).toEqual([])
   })
 
-  it("counts one game left in the singular on Left to join", () => {
+  it("draws Left to join at once while a sign-up tapped in the join window runs", () => {
     // Given
-    const register = { kind: "register" as const, startAt: START, closesAt: START - 300, gamesToMembership: 1 }
+    const register = { kind: "register" as const, startAt: START, closesAt: START - 90, gamesToMembership: 2 }
 
     // When
-    const busy = gameCardNode(register, { busy: true, notice: null }, START - 1200)
+    const beforeWindow = gameCardNode(register, { busy: true, notice: null }, START - 301)
+    const inWindow = gameCardNode(register, { busy: true, notice: null }, START - 300)
 
     // Then
-    expect(strings(busy)[0]).toBe("1 game left")
+    expect(strings(beforeWindow)).toContain("See you soon - the next game is at")
+    expect(strings(inWindow)).toEqual(["2 games left", "Left to join", "4:00"])
+    expect(buttons(inWindow)).toEqual([])
+  })
+
+  it("counts one game left in the singular on Left to join", () => {
+    // Given
+    const starting = { kind: "starting" as const, startAt: START, gamesToMembership: 1 }
+
+    // When
+    const face = gameCardNode(starting, IDLE_UI, START - 200)
+
+    // Then
+    expect(strings(face)[0]).toBe("1 game left")
+  })
+
+  it("turns the registered face into Left to join as the join window opens", () => {
+    // Given
+    const registeredPlayer = { game: { id: "7", status: "scheduled" as const, startAt: START }, registered: true, results: null }
+
+    // When
+    const beforeWindow = gameCardNode(gameSlot({ ...registeredPlayer, nowSeconds: START - 301 }), IDLE_UI, START - 301)
+    const inWindow = gameCardNode(gameSlot({ ...registeredPlayer, nowSeconds: START - 300 }), IDLE_UI, START - 300)
+
+    // Then
+    expect(strings(beforeWindow)).toEqual(["See you soon - the next game is at", formatSpokenTime(START, START - 301)])
+    expect(strings(inWindow)).toEqual(["Left to join", "4:00"])
   })
 
   it("says Live now over its start once the game has started, with the way in", () => {
@@ -1258,10 +1305,10 @@ describe("game card before the game works", () => {
     const registered = { kind: "registered" as const, startAt: START }
 
     // When
-    const off = gameCardNode(registered, { busy: false, notice: null, camera: "off" }, START - 200)
+    const off = gameCardNode(registered, { busy: false, notice: null, camera: "off" }, START - 1200)
 
     // Then
-    expect(strings(off)).toEqual(["Left to join", "2:20", "Camera is off. Turn it on to play.", "Turn on"])
+    expect(strings(off)).toEqual(["See you soon - the next game is at", formatSpokenTime(START, START - 1200), "Camera is off. Turn it on to play.", "Turn on"])
     expect(propsOf(off, "Camera is off. Turn it on to play.")).toEqual({ style: "body.small.regular", color: "fg.secondary" })
     expect(propsOf(off, "Turn on")).toEqual({ style: "body.large.regular", color: "fg.warning" })
     expect(actions(off)).toEqual([ACTION_TURN_ON_CAMERA])

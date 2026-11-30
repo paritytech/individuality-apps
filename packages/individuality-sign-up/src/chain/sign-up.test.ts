@@ -30,19 +30,60 @@ const PLAYER = "5GameAccount"
 const ok = <T>(value: T) => ({ ok: true as const, value })
 const err = (error: unknown) => ({ ok: false as const, error })
 
-/** a People client whose player has `participant` for a score row, under a threshold of 10 */
-function client(participant?: Record<string, unknown> | "fails") {
+const SCORE_CONTEXT = "0x1111111111111111111111111111111111111111111111111111111111111111"
+const ALIAS = "0xabababababababababababababababababababababababababababababababab"
+const OTHER_CONTEXT = "0x2222222222222222222222222222222222222222222222222222222222222222"
+const externallyRecognized = { score: 21, streak: { type: "Attended", value: 3 }, recognition: { type: "ExternallyRecognized", value: 1n }, reached_personhood: true }
+
+/** the kinds the flow's onDraws saw, across every call */
+const drawKinds = (onDraws: ReturnType<typeof vi.fn>) => onDraws.mock.calls.map(([draws]) => (draws as { kind?: string }).kind)
+
+/** a People client whose player has `participant` for a score row, under a threshold of 10.
+ *  `aliasBinding` is the `People.AccountToAlias[player]` row: when given, an empty
+ *  Account-keyed participant falls through to the `Person(alias)` row (the fallback
+ *  Humanity's card read applies for externally-recognized people), but only when the
+ *  binding's context is `Score.score_context()`. `aliasFails` makes the binding and
+ *  context reads reject, as an RPC hiccup would. */
+function client(
+  participant?: Record<string, unknown> | "fails",
+  aliasBinding?: { alias: string; context: string },
+  aliasParticipant?: Record<string, unknown>,
+  aliasFails = false,
+) {
   const read = (value: unknown) => vi.fn(async () => (value === "fails" ? Promise.reject(new Error("no answer")) : value))
+  const aliasRead = vi.fn(async () => {
+    if (aliasFails) throw new Error("no answer")
+    return aliasBinding && { revision: 1, ring: 0, ca: aliasBinding }
+  })
+  const scoreContext = vi.fn(async () => {
+    if (aliasFails) throw new Error("no answer")
+    return SCORE_CONTEXT
+  })
+  const participants = vi.fn(async (key: { type?: string; value?: unknown }) => {
+    if (participant === "fails") throw new Error("no answer")
+    if (key.type === "Person") {
+      // the alias the binding names, never any other Person key
+      expect(key.value).toBe(aliasBinding?.alias)
+      return aliasParticipant
+    }
+    return participant
+  })
   return {
     client: {},
     api: {
       query: {
-        Score: { Participants: { getValue: read(participant) }, PersonhoodThreshold: { getValue: read(10) } },
+        Score: { Participants: { getValue: participants }, PersonhoodThreshold: { getValue: read(10) } },
+        People: {
+          AccountToAlias: {
+            getValue: aliasRead,
+          },
+        },
         Game: {
           Players: { getValue: vi.fn(async () => ({ registered: true })) },
           Game: { getValue: vi.fn(async () => ({ index: 7, state: { type: "Registration" }, registration_ends: 900 })) },
         },
       },
+      constants: { Score: { score_context: scoreContext } },
     },
   } as unknown as PeopleClient
 }
@@ -152,6 +193,7 @@ describe("the sign-up", () => {
 describe("the draw rule (#167)", () => {
   /** a player this game cannot make a member: a score of 0, five games short */
   const candidate = { score: 0, streak: { type: "Absent", value: 0 }, recognition: { type: "NotRecognized" }, reached_personhood: false }
+  const candidateRow = candidate
 
   it("signs up a player this game cannot make a member without a ticket, and says why", async () => {
     const onDraws = vi.fn()
@@ -178,6 +220,74 @@ describe("the draw rule (#167)", () => {
   it("leaves the tickets to the SDK when the standing cannot be read", async () => {
     await signUpFlowChain(client("fails"), { tld: "paseo" }).register(capabilities(), new Uint8Array(65))
     expect(registered().caps.signVrf).toBe(signVrf)
+  })
+
+  it("signs up a first-time player (no Score row, no alias binding) without a ticket, as the draw rule always did", async () => {
+    const onDraws = vi.fn()
+    await signUpFlowChain(client(undefined), { tld: "paseo" }).register(capabilities(), new Uint8Array(65), { onDraws })
+    expect(registered().caps.signVrf).toBeUndefined()
+    registered().options.onDraws?.({ entered: 0, scheduled: 2, skipped: "no VRF signer", kind: "signature", waitedMs: 0, retries: 0 })
+    expect(onDraws).toHaveBeenCalledWith(expect.objectContaining({ kind: "not-member-yet", skipped: "this game cannot make the player a member (4 games to go)" }))
+  })
+
+  it("reads a Person(alias)-keyed participant through the score-context alias binding, so an externally recognized member keeps their ticket", async () => {
+    // Given: no Account-keyed row, a score-context binding, and an ExternallyRecognized Person(alias) row
+    const onDraws = vi.fn()
+
+    // When
+    await signUpFlowChain(client(undefined, { alias: ALIAS, context: SCORE_CONTEXT }, externallyRecognized), { tld: "paseo" }).register(capabilities(), new Uint8Array(65), { onDraws })
+    registered().options.onDraws?.({ entered: 0, scheduled: 2, skipped: "no VRF signer", kind: "signature", waitedMs: 0, retries: 0 })
+
+    // Then: the ticket goes with the sign-up, and the SDK's reason passes through unchanged
+    expect(registered().caps.signVrf).toBe(signVrf)
+    expect(drawKinds(onDraws)).toEqual(["signature"])
+  })
+
+  it("ignores an alias binding in another context: the standing reads as no row, and the player gets no ticket", async () => {
+    // Given: no Account-keyed row, a binding under a foreign context, and a Person(alias) row behind it
+    const onDraws = vi.fn()
+
+    // When
+    await signUpFlowChain(client(undefined, { alias: ALIAS, context: OTHER_CONTEXT }, externallyRecognized), { tld: "paseo" }).register(capabilities(), new Uint8Array(65), { onDraws })
+    registered().options.onDraws?.({ entered: 0, scheduled: 2, skipped: "no VRF signer", kind: "signature", waitedMs: 0, retries: 0 })
+
+    // Then: the foreign-context binding is not followed, so the read standing has no row, and a player with no row is a candidate
+    expect(registered().caps.signVrf).toBeUndefined()
+    expect(drawKinds(onDraws)).toEqual(["not-member-yet"])
+  })
+
+  it("reads no alias binding when the Account-keyed row is already there", async () => {
+    // Given: a candidate Account-keyed row; the alias reads would reject if asked
+    const onDraws = vi.fn()
+
+    // When
+    await signUpFlowChain(client(candidateRow, { alias: ALIAS, context: SCORE_CONTEXT }, externallyRecognized, true), { tld: "paseo" }).register(capabilities(), new Uint8Array(65), { onDraws })
+    registered().options.onDraws?.({ entered: 0, scheduled: 2, skipped: "no VRF signer", kind: "signature", waitedMs: 0, retries: 0 })
+
+    // Then: the Account row alone judged the ticket — the candidate stays out of the draw, reason recorded
+    expect(registered().caps.signVrf).toBeUndefined()
+    expect(drawKinds(onDraws)).toContain("not-member-yet")
+  })
+
+  it("treats a failed alias read, with no Account row, as an unreadable standing: an externally recognized member keeps the ticket", async () => {
+    const onDraws = vi.fn()
+    await signUpFlowChain(client(undefined, { alias: ALIAS, context: SCORE_CONTEXT }, externallyRecognized, true), { tld: "paseo" }).register(capabilities(), new Uint8Array(65), { onDraws })
+    registered().options.onDraws?.({ entered: 0, scheduled: 2, skipped: "no VRF signer", kind: "signature", waitedMs: 0, retries: 0 })
+    expect(registered().caps.signVrf).toBe(signVrf)
+    expect(drawKinds(onDraws)).toEqual(["signature"])
+  })
+
+  it("withholds the ticket of a non-member when the alias reads fail, rather than handing one out", async () => {
+    // Given: a candidate Account-keyed row, and the alias binding and score_context reads reject
+    const onDraws = vi.fn()
+
+    // When: the sign-up goes out
+    await signUpFlowChain(client(candidateRow, { alias: ALIAS, context: SCORE_CONTEXT }, externallyRecognized, true), { tld: "paseo" }).register(capabilities(), new Uint8Array(65), { onDraws })
+    registered().options.onDraws?.({ entered: 0, scheduled: 2, skipped: "no VRF signer", kind: "signature", waitedMs: 0, retries: 0 })
+
+    // Then: the Account row still judged the ticket (#167 holds despite the RPC failure), and not-member-yet is recorded
+    expect(registered().caps.signVrf).toBeUndefined()
+    expect(drawKinds(onDraws)).toContain("not-member-yet")
   })
 })
 

@@ -844,6 +844,23 @@ describe("recovery", () => {
       await vi.advanceTimersByTimeAsync(1)
       expect(opens()).toBe(afterTap + 1)
       expect(cameraState().kind).toBe("live")
+      // a retry that merely opens an unmuted track is not health (#97): a
+      // stuck camera reopens unmuted and mutes again ~500 ms later, so the
+      // notice stays up until a frame is presented
+      expect(cameraRecoveryGaveUp()).toBe(true)
+      const retried = current()!
+      await vi.advanceTimersByTimeAsync(500)
+      trackOf(retried).muted = true
+      trackOf(retried).dispatchEvent(new Event("mute"))
+      await vi.advanceTimersByTimeAsync(100)
+      expect(cameraRecoveryGaveUp()).toBe(true)
+      trackOf(retried).muted = false
+      trackOf(retried).dispatchEvent(new Event("unmute"))
+      const view = preview(retried)
+      const detach = attachCameraPreview(view.video as unknown as HTMLVideoElement, retried, "open")
+      view.frame()
+      expect(cameraRecoveryGaveUp()).toBe(false)
+      detach()
       // the spent tap gives no second offer in the same episode: only 12 s
       // of unmuted quiet (healthy) ends it, so the next mutes start afresh
       await vi.advanceTimersByTimeAsync(12_000)
@@ -859,6 +876,56 @@ describe("recovery", () => {
       await vi.advanceTimersByTimeAsync(60_000)
       expect(opens()).toBe(afterDenied)
       expect(cameraState()).toEqual({ kind: "unavailable", reason: "denied" })
+    } finally {
+      release()
+    }
+  })
+
+  const offerTapNotice = async () => {
+    await openCamera()
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      const stream = current()!
+      await vi.advanceTimersByTimeAsync(500)
+      trackOf(stream).muted = true
+      trackOf(stream).dispatchEvent(new Event("mute"))
+      await vi.advanceTimersByTimeAsync(3_000)
+    }
+    expect(cameraTapState().tap).toBe("offered")
+  }
+
+  it("keeps the restart notice up when the retry after a busy tap error fails too (#97)", async () => {
+    vi.useFakeTimers()
+    const release = holdCamera()
+    try {
+      await offerTapNotice()
+      failNext.push("busy")
+      tapCamera()
+      await vi.advanceTimersByTimeAsync(0)
+      expect(cameraRecoveryGaveUp()).toBe(true)
+      failNext.push("busy")
+      const afterTap = vi.mocked(getLocalMedia).mock.calls.length
+      await vi.advanceTimersByTimeAsync(12_000)
+      expect(vi.mocked(getLocalMedia).mock.calls.length).toBe(afterTap + 1)
+      expect(cameraState()).toEqual({ kind: "unavailable", reason: "busy" })
+      expect(cameraRecoveryGaveUp()).toBe(true)
+    } finally {
+      release()
+    }
+  })
+
+  it("keeps the restart notice up after a denied tap, with no reopen (#97)", async () => {
+    vi.useFakeTimers()
+    const release = holdCamera()
+    try {
+      await offerTapNotice()
+      failNext.push("denied")
+      tapCamera()
+      await vi.advanceTimersByTimeAsync(0)
+      expect(cameraRecoveryGaveUp()).toBe(true)
+      const afterDenied = vi.mocked(getLocalMedia).mock.calls.length
+      await vi.advanceTimersByTimeAsync(60_000)
+      expect(vi.mocked(getLocalMedia).mock.calls.length).toBe(afterDenied)
+      expect(cameraRecoveryGaveUp()).toBe(true)
     } finally {
       release()
     }

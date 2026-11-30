@@ -3,7 +3,7 @@
 
 import { describe, expect, it, vi } from "vitest"
 import type { LoadedApp } from "./build-refresh"
-import { appRefreshLoader, isVersionDocument, mayRefreshApp, pinnedReleaseDocument, pinnedUpdateGateWarning, pinSourceForLoad, selectAppPin } from "./app-pin"
+import { appRefreshLoader, isVersionDocument, mayRefreshApp, pinnedReleaseDocument, pinnedUpdateGateWarning, pinSourceForLoad, refuseLocalPin, selectAppPin } from "./app-pin"
 
 const CID = `bafy${"a".repeat(40)}`
 const loaded: LoadedApp = {
@@ -81,5 +81,17 @@ describe("the input-pinned release document", () => {
     expect(isVersionDocument("https://gist.githubusercontent.com/o/id/raw/dim2-version.json?t=123")).toBe(true)
     expect(isVersionDocument("https://example.test/other.json")).toBe(false)
     expect(isVersionDocument("not a url")).toBe(false)
+  })
+})
+
+describe("refuseLocalPin", () => {
+  it("refuses an input pin on a local app before anything boots", () => {
+    expect(() => refuseLocalPin("local", "input")).toThrow(/app_cid cannot be used with app=local/)
+  })
+
+  it("lets a deployed input pin and every unpinned run through", () => {
+    expect(() => refuseLocalPin("dim2.testnet", "input")).not.toThrow()
+    expect(() => refuseLocalPin("local", undefined)).not.toThrow()
+    expect(() => refuseLocalPin("local", "resolved")).not.toThrow()
   })
 })

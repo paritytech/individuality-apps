@@ -110,7 +110,10 @@ export function PrizePage({ demo, demoHint = false, routeScreen = "home" }: Priz
   );
   // Beside the promotion it feeds: once the card clears the threshold this
   // sends `Score.register`, and its landing is what turns the card member.
-  const membershipNote = useAutoRegisterPersonhood(live.cardQuery.data, isLive);
+  // Driven from the FINALIZED card only: the best-block overlay is display
+  // only, and a registration sent off an unfinalized score can be refused by
+  // the chain (and then held for a minute) — see HumanityCardQuery.finalizedData.
+  const membershipNote = useAutoRegisterPersonhood(live.cardQuery.finalizedData, isLive);
   // And once the card shows a full username, the dotNS half of the claim:
   // `DotnsGateway.register_name`, for a name claimed here a moment ago or
   // one People has held since before the app registered names in dotNS.

@@ -54,6 +54,7 @@ import {
   communicationKeyFrom,
   communicationKeyRecord,
   drawResult,
+  type Permanent,
   reusableCommunicationKey,
   signupFailureReason,
 } from "@individuality/sign-up"
@@ -125,14 +126,6 @@ export interface Signup {
   /** Signs up for the game, unless a sign-up is already on its way. */
   register(gameIndex: number): Promise<void>
 }
-
-/**
- * The dispatch errors of a sign-up that came after registration closed, by the
- * names of the Game pallet's own errors, which is what `engine.register`
- * reports. The SDK's seat blocker tags (NotInRegistration and the like) never
- * come back from a dispatch.
- */
-const CLOSED_CODES: ReadonlySet<string> = new Set(["NoRegistration", "NoGame", "GameOngoing"])
 
 /**
  * How long one host or chain call of a sign-up may take before the sign-up
@@ -371,7 +364,8 @@ export function createSignup(dependencies: SignupDependencies): Signup {
       else if (next.kind === "failed") mark(next.gameIndex, "failed", attrs?.["signup.stage"] ?? outcome)
       // handed to the app, which writes its own, or left to the poll — unless
       // the sign-up went out and no chain read has answered: its sent record
-      // then stands and lapses through SENT_TTL_MS (closed-unverified, #95).
+      // then stands and lapses through SENT_TTL_MS (closed-unverified, #95,
+      // explained at landedAfterFailure).
       // A resend rewrites the record as registering on its way out, so keep
       // the record only when it really is this game's sent; otherwise write
       // sent again, since the first send of this attempt did broadcast.
@@ -388,8 +382,7 @@ export function createSignup(dependencies: SignupDependencies): Signup {
   /** The card goes back to what the chain says, and the poll's two-read rule
    * keeps or drops the reminder: the outcome is unknown, not failed. A sign-up
    * that was on the wire and whose landing no chain read has answered keeps
-   * its sent record (`keepSent`), so the card shows the pending state and the
-   * record lapses through SENT_TTL_MS (closed-unverified, #95). */
+   * its sent record (`keepSent`, #95). */
   const leaveToPoll = (trace: Trace, gameIndex: number, stage: string, keepSent = false) =>
     endJourney(trace, "unknown", { kind: "idle", unsettled: gameIndex }, { "signup.stage": stage }, undefined, keepSent)
 
@@ -407,10 +400,12 @@ export function createSignup(dependencies: SignupDependencies): Signup {
    * The exception is registration closed itself (#95, Ionut 27 Nov): a tap
    * that broadcast and then met a closed-window error is verified like any
    * other wired failure — the window may have closed after its transaction
-   * went out, and only a chain read that answers may end it. */
-  const landedAfterFailure = async (trace: Trace, errorText: string, thrown?: unknown): Promise<boolean | "unknown"> => {
+   * went out, and only a chain read that answers may end it. When that read
+   * fails, the closed window is left to the poll as closed-unverified: the
+   * card shows the unknown state, no window-closed failure is filed, and the
+   * sent record is kept until SENT_TTL_MS (#95). */
+  const landedAfterFailure = async (trace: Trace, errorText: string, permanent: Permanent | null): Promise<boolean | "unknown"> => {
     if (!trace.wired || !trace.reread || signupFailureReason(errorText, trace.stage) === "signing-refused") return false
-    const permanent = thrown ? null : classifyPermanent(errorText)
     if (permanent === "registered") return true
     if (permanent !== null && permanent !== "closed") return false
     await new Promise((resolve) => setTimeout(resolve, LANDING_WAIT_MS))
@@ -421,18 +416,16 @@ export function createSignup(dependencies: SignupDependencies): Signup {
 
   /** Ends the journey for a post-broadcast failure whose landing a chain read
    * settled (the player is on the chain) or could not (unknown, left to the
-   * poll); null when the sign-up failed for good. A throw is `thrown`.
-   * `closed` marks a closed-window failure: with a failed read it is left to
-   * the poll as closed-unverified — the sent record stands (#95). */
+   * poll); null when the sign-up failed for good. */
   const settledAfterFailure = async (
     trace: Trace,
     gameIndex: number,
     errorText: string,
+    permanent: Permanent | null,
     route?: string,
-    thrown?: unknown,
   ): Promise<SignupState | null> => {
-    const closed = !thrown && classifyPermanent(errorText) === "closed"
-    const landed = await landedAfterFailure(trace, errorText, thrown)
+    const closed = permanent === "closed"
+    const landed = await landedAfterFailure(trace, errorText, permanent)
     if (landed === true) {
       // A closed dispatch error refused this tap's own transaction, so the
       // registration the re-read found is another surface's or an earlier
@@ -443,10 +436,8 @@ export function createSignup(dependencies: SignupDependencies): Signup {
     if (landed === "unknown") {
       // The broadcast went out and no chain read has answered: the sign-up
       // may have landed all the same. Leave it to the poll, as a watch that
-      // never settles does, rather than tell the player it failed (#37). A
-      // closed window is the same while unverified: the card shows the
-      // unknown state, not "registration closed", no window-closed failure
-      // is filed, and the sent record lapses through SENT_TTL_MS (#95).
+      // never settles does, rather than tell the player it failed (#37);
+      // a closed window is the same while unverified (#95, see landedAfterFailure).
       dependencies.log?.("info", `${route ? `The ${route} sign-up` : "The sign-up"} from the chat is on the wire, but the chain read that would confirm it failed: ${errorText}`)
       return leaveToPoll(trace, gameIndex, closed ? "closed-unverified" : "reread-failed", closed)
     }
@@ -658,7 +649,8 @@ export function createSignup(dependencies: SignupDependencies): Signup {
         dependencies.linkName?.()
         return endJourney(trace, "sent", { kind: "sent", gameIndex })
       }
-      if (classifyPermanent(result.error) === "registered") {
+      const permanent = classifyPermanent(result.error)
+      if (permanent === "registered") {
         // the player is in, but maybe by another surface's sign-up: no name
         // link for tickets this attempt may not own
         return endJourney(trace, "sent", { kind: "sent", gameIndex }, { "signup.landed_by": "already-registered" })
@@ -684,10 +676,10 @@ export function createSignup(dependencies: SignupDependencies): Signup {
         journey.set({ "signup.resend": result.code })
         continue
       }
-      const settled = await settledAfterFailure(trace, gameIndex, result.error, route)
+      const settled = await settledAfterFailure(trace, gameIndex, result.error, permanent, route)
       if (settled) return settled
       dependencies.log?.("error", `The ${route} sign-up from the chat failed: ${result.error}`)
-      const closed = CLOSED_CODES.has(result.code ?? result.error)
+      const closed = permanent === "closed"
       const reason = closed ? "window-closed" : signupFailureReason(result.error, "register")
       reportSignupFailure(reason, route, result.error)
       const notice = closed ? cardCopy.REGISTRATION_CLOSED_NOTICE : cardCopy.SIGN_UP_FAILED
@@ -734,7 +726,7 @@ export function createSignup(dependencies: SignupDependencies): Signup {
         await signUp(gameIndex, trace)
       } catch (error) {
         const text = describeError(error)
-        const settled = await settledAfterFailure(trace, gameIndex, text, trace.route, trace.wired ? error : undefined)
+        const settled = await settledAfterFailure(trace, gameIndex, text, null, trace.route)
         if (settled) return
         dependencies.log?.("error", `The sign-up from the chat failed: ${messageOf(error)}`)
         const reason = signupFailureReason(text, trace.stage)

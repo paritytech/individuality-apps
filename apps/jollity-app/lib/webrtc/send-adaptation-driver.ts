@@ -88,6 +88,7 @@ let latestSnapshot: SendAdaptationSnapshot = {
   roundTransportCoveredSenderSecondsByRung: {},
   roundTransportExpectedSenderSecondsByRung: {},
   droppedChangeTransactions: 0,
+  windows: [],
   peers: [],
 }
 
@@ -348,12 +349,15 @@ export class SendAdaptationDriver {
     this.evidence.observe(actionable)
     // Never teach the baseline from a sample already proven pressured. A
     // congested first window otherwise normalises multi-second RTT inflation.
-    for (const link of summary.pressure === "healthy" ? links : []) {
+    // A window healthy only through the 250 ms waiver never teaches it either:
+    // otherwise a slow path's RTT becomes the baseline and bounds nothing.
+    for (const link of summary.pressure === "healthy" && !summary.rttWaived ? links : []) {
       if (!link.active || !link.valid || link.rttMs === undefined) continue
       const samples = [...(this.rttSamples.get(link.id) ?? []), link.rttMs].slice(-10)
       this.rttSamples.set(link.id, samples)
     }
     const transition = this.controller.observe(actionable)
+    this.evidence.noteHealthyWindows(this.controller.state().healthyWindows)
     if (transition) await this.applyTransition(transition)
     else this.reapplyCurrentRung()
     this.publish()

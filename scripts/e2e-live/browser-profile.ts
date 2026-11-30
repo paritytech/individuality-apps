@@ -757,6 +757,12 @@ const wireScriptPrelude = `
     return values
   }`
 
+/** The app's deflated bundle, copied from packages/jollity-statement-core/src/statementTransport.ts (DEFLATED,
+ *  DEFLATE_FROM_BYTES, MAX_BUNDLE_INFLATED_BYTES): the page script runs before the app boots and imports nothing. */
+const DEFLATED_BUNDLE_BYTE = 0x01
+const DEFLATE_BUNDLE_FROM_BYTES = 1_024
+const MAX_BUNDLE_INFLATED_BYTES = 256 * 1024
+
 /** Deliver an older SDP page after a newer SDP page for the same directed
  * peer link. Trait 14/method 0/type 1 is the generated statement-store
  * Receive frame; every other host message passes through synchronously. */
@@ -773,9 +779,57 @@ export function lateStatementSignalScript(): string {
     const header = wireHeader(value)
     return header?.trait === 14 && header.method === 0 && header.type === 1
   }
-  const descriptions = (value) => {
+  // The app sends a bundle of ${DEFLATE_BUNDLE_FROM_BYTES} bytes or more deflated: the statement's data is the byte
+  // ${DEFLATED_BUNDLE_BYTE}, then deflate-raw of the JSON (statementTransport.ts DEFLATED, sendBundle). Any bundle that
+  // carries an offer is that long, so the JSON is not in the wire frame as text and must be inflated first.
+  // This reads the Receive item: V1 tag, the statements, each SignedStatement in the generated field order
+  // (proof, decryptionKey, expiry, channel, topics, data), and returns the data of those that start deflated.
+  const deflatedDatas = (value) => {
+    const header = wireHeader(value)
+    if (!header) return []
+    const b = header.bytes
+    let at = header.valueAt
     const found = []
-    for (const payload of jsonPayloads(value)) {
+    const option = (size) => {
+      if (at >= b.length || b[at] > 1) return false
+      const some = b[at++] === 1
+      if (some) at += size
+      return true
+    }
+    if (b[at++] !== 0) return []
+    const count = compact(b, at)
+    if (!count) return []
+    at += count.prefix
+    for (let index = 0; index < count.length; index += 1) {
+      const proof = b[at++]
+      const proofSize = proof === 0 || proof === 1 ? 96 : proof === 2 ? 98 : proof === 3 ? 72 : -1
+      if (proofSize < 0) return found
+      at += proofSize
+      if (!option(32) || !option(8) || !option(32)) return found
+      const topics = compact(b, at)
+      if (!topics) return found
+      at += topics.prefix + 32 * topics.length
+      if (at >= b.length || b[at] > 1) return found
+      if (b[at++] === 1) {
+        const size = compact(b, at)
+        if (!size) return found
+        at += size.prefix
+        if (at + size.length > b.length) return found
+        if (size.length > 0 && b[at] === ${DEFLATED_BUNDLE_BYTE}) found.push(b.subarray(at + 1, at + size.length))
+        at += size.length
+      }
+    }
+    return found
+  }
+  const inflateBundle = async (data) => {
+    const stream = new Blob([data]).stream().pipeThrough(new DecompressionStream("deflate-raw"))
+    const out = new Uint8Array(await new Response(stream).arrayBuffer())
+    if (out.length > ${MAX_BUNDLE_INFLATED_BYTES}) throw new Error("bundle inflates too far")
+    return out
+  }
+  const descriptionsIn = (payloads) => {
+    const found = []
+    for (const payload of payloads) {
       // jsonPayloads deliberately scans every opening brace to recover JSON
       // from an opaque wire frame. Only the outer bundle owns directed slots;
       // nested description objects have no target and must never become the
@@ -801,6 +855,20 @@ export function lateStatementSignalScript(): string {
   let completedPeer = null
   let replayEvidence = null
   let reported = false
+  let inflating = 0
+  let inflateChain = Promise.resolve()
+  let receives = 0
+  let deflatedSeen = 0
+  let plainBundlesSeen = 0
+  let inflateFailed = 0
+  // One line, counts only and no ids, when the persona still has no target after
+  // 8, 32 and 128 statement Receives: it tells a page that reads no bundle at
+  // all from one whose bundles name nobody connected. It is not the fire marker.
+  const observe = () => {
+    const message = "[e2e-peer-fault] late-signal observed receives=" + receives + " deflated=" + deflatedSeen + " plain-bundles=" + plainBundlesSeen + " inflate-failed=" + inflateFailed + " keys=" + descriptionsByKey.size + " selected=0"
+    console.log(message)
+    globalThis.__jollityHarness?.devLog?.("rtc", message)
+  }
   const maybeReport = () => {
     if (reported || completedPeer !== generationPeer || !replayEvidence || replayEvidence.key !== generationKey || !localId || !replayEvidence.key.endsWith(">" + localId)) return
     reported = true
@@ -864,9 +932,40 @@ export function lateStatementSignalScript(): string {
     get() { return descriptor.get.call(this) },
     set(handler) {
       if (typeof handler !== "function") return descriptor.set.call(this, handler)
+      // A deflated bundle can only be inflated asynchronously, so a Receive
+      // that needs it, and every Receive behind it, goes through one ordered
+      // chain: delivery order stays the wire order. A page with this persona
+      // is a test page, so the few milliseconds of delay are acceptable, and
+      // a frame with no deflated bundle still goes straight through while the
+      // chain is empty. A bundle that fails to inflate is delivered unread.
       const wrapped = (event) => {
-        if (reordered > 0 || !isStatementReceive(event.data)) return handler.call(this, event)
-        const descs = descriptions(event.data)
+        if (!isStatementReceive(event.data)) return handler.call(this, event)
+        if (reordered > 0 && inflating === 0) return handler.call(this, event)
+        const deflated = deflatedDatas(event.data)
+        const plain = jsonPayloads(event.data)
+        plainBundlesSeen += plain.filter((payload) => payload?.t === "b").length
+        if (deflated.length === 0 && inflating === 0) return route(event, descriptionsIn(plain))
+        inflating += 1
+        inflateChain = inflateChain.then(async () => {
+          const descs = descriptionsIn(plain)
+          for (const data of deflated) {
+            try {
+              descs.push(...descriptionsIn(jsonPayloads(await inflateBundle(data))))
+              deflatedSeen += 1
+            } catch {
+              inflateFailed += 1
+            }
+          }
+          // The app's own handler may throw. The plain path lets that reach the
+          // page as an uncaught error, so rethrow it outside the chain (which
+          // must keep going) the same way, never swallow it.
+          try { route(event, descs) } catch (error) { queueMicrotask(() => { throw error }) } finally { inflating -= 1 }
+        }).catch(() => {})
+      }
+      const route = (event, descs) => {
+        receives += 1
+        if (!generationPeer && (receives === 8 || receives === 32 || receives === 128)) observe()
+        if (reordered > 0) return handler.call(this, event)
         for (const description of descs) descriptionsByKey.set(description.key, description)
         selectDirectedPeer()
         if (!held) {
@@ -901,7 +1000,7 @@ export function lateStatementSignalScript(): string {
       descriptor.set.call(this, wrapped)
     },
   })
-  globalThis.__e2ePeerFault = { facts: () => ({ kind: "late-signal", held: held !== null, reordered, generationRequest, generationPeer, observedKeys: [...descriptionsByKey.keys()] }) }
+  globalThis.__e2ePeerFault = { facts: () => ({ kind: "late-signal", held: held !== null, reordered, generationRequest, generationPeer, deflatedSeen, plainBundlesSeen, inflateFailed, observedKeys: [...descriptionsByKey.keys()] }) }
 })()`
 }
 
@@ -956,6 +1055,17 @@ export function lanePeerFaultScript(kind: "glare-forcer" | "dropped-answer"): st
     }
     return false
   }
+  // The decline line deliberately carries neither the "fired" nor the
+  // "recovered" marker, so it can never satisfy a guard.
+  const declined = new Set()
+  const decline = (pc, reason) => {
+    const id = typeof pc?.__jollityE2EPeerId === "string" ? pc.__jollityE2EPeerId : "unknown"
+    if (declined.has(id + " " + reason)) return
+    declined.add(id + " " + reason)
+    const message = "[e2e-peer-fault] " + ${JSON.stringify(kind)} + " declined peer=" + id + " reason=" + reason
+    console.log(message)
+    globalThis.__jollityHarness?.devLog?.("rtc", message)
+  }
   const maybeRecovered = (pc) => {
     const link = remoteLink(pc)
     if (fired > 0 && recovered === 0 && pc !== droppedOwner && link && link === droppedLink && pc.connectionState === "connected") {
@@ -981,20 +1091,91 @@ export function lanePeerFaultScript(kind: "glare-forcer" | "dropped-answer"): st
       if (result?.rebuilt === true) started = true
     }, () => { starting = false })
   }
+  // The glare needs a lane offer to reach a polite peer that already negotiated video, but a link's first media negotiation is
+  // its first lane offer and its earlier SDP has no m=video (run 46183699152: three offers declined no-video-negotiated). So once
+  // the polite peers decode, this page asks its own mesh to renegotiate every lane: the links it answers get an offer from the
+  // other side, and those offers meet the hook above with video negotiated. A refusal retries every second until 60 s after the first request: the app refuses while any link it holds is still connecting or its lane is not open yet, and those clear on their own.
+  const pcs = new Set()
+  let glareRequests = 0, glareRequesting = false, glareRequested = false, glarePolling = false, glareDeadline = 0, glareGaveUp = false
+  const glareExpired = () => glareDeadline > 0 && Date.now() > glareDeadline
+  // The app counts every link it holds (a later round\'s standby ones too, run 46295375626: "peer count 7, expected 5"), the mesh snapshot
+  // only the active roster. A refusal names the app\'s own count; the next request asks for exactly that, so the forced renegotiation still
+  // covers every lane the app holds.
+  let appPeerCount = null
+  const maybeRequestGlare = (pc) => {
+    if (${JSON.stringify(kind)} !== "glare-forcer") return
+    if (pc) pcs.add(pc)
+    if (glareRequested || glareRequesting || glarePolling || fired > 0 || glareExpired()) return
+    glarePolling = true
+    const check = () => {
+      glarePolling = false
+      if (glareRequested || glareRequesting || fired > 0) return
+      const harness = globalThis.__jollityHarness
+      if (glareExpired()) {
+        if (!glareGaveUp) {
+          glareGaveUp = true
+          const message = "[e2e-peer-fault] glare-forcer lane-renegotiation gave up after 60 s of refusals"
+          console.log(message)
+          harness?.devLog?.("rtc", message)
+        }
+        return
+      }
+      const mesh = harness?.peerFaultMesh?.()
+      const polite = [...pcs].filter((owner) => owner.__jollityE2EPolite === true && owner.connectionState === "connected")
+      const decoding = polite.some((owner) => {
+        const frames = mesh?.peers?.find((peer) => peer.id === owner.__jollityE2EPeerId)?.frames
+        return typeof frames === "number" && frames > 0
+      })
+      if (typeof harness?.forceLaneRenegotiationOnce !== "function" || !mesh?.peers?.length || !decoding) {
+        glarePolling = true
+        setTimeout(check, 500)
+        return
+      }
+      const note = (text) => {
+        const message = "[e2e-peer-fault] glare-forcer lane-renegotiation " + text
+        console.log(message)
+        harness?.devLog?.("rtc", message)
+      }
+      if (glareDeadline === 0) glareDeadline = Date.now() + 60000
+      glareRequesting = true
+      glareRequests += 1
+      Promise.resolve(harness.forceLaneRenegotiationOnce("glare-forcer-" + glareRequests, appPeerCount ?? mesh.peers.length)).then((result) => {
+        glareRequesting = false
+        if (result && result.rejectedPeers?.length === 0) {
+          glareRequested = true
+          appPeerCount = null
+          note("requested peers=" + (result.requestedPeers?.length ?? 0))
+        } else {
+          note("refused " + JSON.stringify(result?.rejectedPeers ?? "no-hook"))
+          const held = (result?.rejectedPeers ?? []).map((rejected) => /^peer count (\\d+), expected \\d+$/.exec(rejected?.reason ?? "")?.[1]).find((count) => count !== undefined)
+          if (held !== undefined) appPeerCount = Number(held)
+          glarePolling = true
+          setTimeout(check, 1000)
+        }
+      }, (error) => {
+        glareRequesting = false
+        note("failed " + (error?.name || "error"))
+        glarePolling = true
+        setTimeout(check, 1000)
+      })
+    }
+    check()
+  }
   class PeerConnection extends NativePC {
     constructor(...args) {
       super(...args)
       this.addEventListener("datachannel", (event) => {
         owners.set(event.channel, this)
       })
-      this.addEventListener("connectionstatechange", () => { maybeStartDroppedAnswer(this); maybeRecovered(this) })
+      this.addEventListener("connectionstatechange", () => { maybeStartDroppedAnswer(this); maybeRecovered(this); maybeRequestGlare(this) })
       this.addEventListener("signalingstatechange", () => { maybeStartDroppedAnswer(this); maybeRecovered(this) })
-      this.addEventListener("track", () => { maybeStartDroppedAnswer(this); maybeRecovered(this) })
+      this.addEventListener("track", () => { maybeStartDroppedAnswer(this); maybeRecovered(this); maybeRequestGlare(this) })
     }
     async setRemoteDescription(...args) {
       const result = await super.setRemoteDescription(...args)
       maybeStartDroppedAnswer(this)
       maybeRecovered(this)
+      maybeRequestGlare(this)
       return result
     }
     createDataChannel(...args) {
@@ -1011,6 +1192,8 @@ export function lanePeerFaultScript(kind: "glare-forcer" | "dropped-answer"): st
   }
   Object.setPrototypeOf(PeerConnection, NativePC)
   globalThis.RTCPeerConnection = PeerConnection
+  // console only: the app's devLog does not exist yet when an init script runs
+  console.log("[e2e-peer-fault] " + ${JSON.stringify(kind)} + " armed")
   if (${JSON.stringify(kind)} === "dropped-answer") {
     const send = DC.prototype.send
     DC.prototype.send = function(value) {
@@ -1037,11 +1220,23 @@ export function lanePeerFaultScript(kind: "glare-forcer" | "dropped-answer"): st
       set(handler) {
         if (typeof handler !== "function") return descriptor.set.call(this, handler)
         const wrapped = (event) => {
+          if (fired > 0 || attempting || signalTag(event.data, lane) !== 0) return handler.call(this, event)
+          // A lane offer the hook passes on says why, once per peer and reason:
+          // run 46167011827 saw four lane offers reach a polite glare-forcer and
+          // logged nothing, so which gate dropped them was unknowable.
           const owner = owners.get(this)
-          const negotiatedVideo = sendsVideo(owner?.remoteDescription?.sdp)
-          if (fired > 0 || attempting || signalTag(event.data, lane) !== 0 || !owner || owner.__jollityE2EPolite !== true || owner.connectionState !== "connected" || !negotiatedVideo || !peerDecoding(owner)) {
+          const why = !owner
+            ? "no-owner"
+            : owner.__jollityE2EPolite !== true
+              ? "impolite"
+              : owner.connectionState !== "connected"
+                ? "connection-" + owner.connectionState
+                : !sendsVideo(owner.remoteDescription?.sdp) ? "no-video-negotiated" : null
+          if (why) {
+            decline(owner, why)
             return handler.call(this, event)
           }
+          if (!peerDecoding(owner)) return handler.call(this, event)
           // Game 1426 reached the intended collision before this hook could
           // manufacture one: the lane offer arrived while the polite peer was
           // already in have-local-offer. Count that real glare and let the app
@@ -1052,7 +1247,10 @@ export function lanePeerFaultScript(kind: "glare-forcer" | "dropped-answer"): st
             provePeerRecovered(owner.__jollityE2EPeerId, true)
             return handler.call(this, event)
           }
-          if (owner.signalingState !== "stable") return handler.call(this, event)
+          if (owner.signalingState !== "stable") {
+            decline(owner, "signaling-" + owner.signalingState)
+            return handler.call(this, event)
+          }
           attempting = true
           void Promise.resolve(owner.setLocalDescription()).then(() => {
             fired = 1
@@ -1060,8 +1258,9 @@ export function lanePeerFaultScript(kind: "glare-forcer" | "dropped-answer"): st
             report("glare-1", "local-offer-before-remote-offer video-negotiated")
             provePeerRecovered(owner.__jollityE2EPeerId, true)
             handler.call(this, event)
-          }, () => {
+          }, (error) => {
             attempting = false
+            decline(owner, "local-offer-failed-" + (error?.name || "error"))
             handler.call(this, event)
           })
         }

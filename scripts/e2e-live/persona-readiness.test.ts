@@ -14,7 +14,7 @@ const clock = (nowMs: number, readAtMs = nowMs): AppClockReading => ({
 })
 
 describe("nightly persona readiness from the 26 October artifact excerpts", () => {
-  it("keeps the T-300 warning assertion alive up to the saved run's handover", () => {
+  it("keeps the waiting-room warning assertion alive up to the saved run's handover", () => {
     // The saved run fired the outage at 1_792_988_100_001 and did not log its
     // blocked result until 1_792_988_321_066. The old 30 s wait ended first.
     const outageAtMs = 1_792_988_100_001

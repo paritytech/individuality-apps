@@ -63,6 +63,7 @@ import { describeError } from "../host/error-detail"
 import { pageHidden } from "../telemetry/util"
 import { keyFramesEncoded, readStats, resolvedRelay, type RtcSample } from "./rtc-stats"
 import { sdpVideoFeatures, type SdpVideo } from "./sdp-video"
+import { GlareTracker, glareExitOfRebuild } from "./glare-ignored"
 import { HealTracker, type HealTrigger } from "./heal"
 import { HealCohortTracker, linkFailKind, type HealCohortPath, type LinkFailure } from "./heal-cohort"
 import { AwayPeriods, offererOfLocal, offererOfReceived, type AwayOfferer, type AwayReturn } from "./away-period"
@@ -70,6 +71,7 @@ import { isInitiator, type FunnelStage } from "./funnel"
 import { GatherTracker, candidateType, gatheredAttr, iceErrorInfo, type GatherSnapshot } from "./gather"
 import { iceConfigFor } from "./path-mode"
 import { OfferClock } from "./offer-clock"
+import type { LaneOfferExpectation, MeshE2E } from "./mesh-e2e"
 import { safely, type KeyframeMethod, type NegotiationErrorEvent, type ResumeEvent, type RtcEvent } from "./rtc-events"
 import {
   FULL_VIDEO_RUNG,
@@ -79,7 +81,7 @@ import {
   type VideoRungField,
   type VideoRungSenderResult,
 } from "./send-adaptation-classifier"
-import { takeReturnCandidateProbe } from "../resume-reload"
+import { currentReturnCandidateProbe, takeReturnCandidateProbe } from "../resume-reload"
 import { readRtcpClockEvidence, type RtcpClockEvidence } from "./rtcp-clock"
 import { registerPagePeerConnection } from "../telemetry/resource-counters"
 import { observeLegacyDecision } from "./legacy-decision-capture"
@@ -234,7 +236,8 @@ export type AwayReason = "said" | "timeout"
 
 /** How long a link that was up may stay down before the peer reads as away.
  *  The supervisor lets a drop mend by itself for its disconnect grace and then
- *  tries a restart; 8 s covers that first try and the next backoff step, so a
+ *  tries a restart; 8 s covers that first try and the rebuild a sweep after it
+ *  (#48), so a
  *  blip that ICE mends never flashes "Away", while a backgrounded phone (game
  *  160: gone for 100 s) shows within a few seconds of the link dropping. The
  *  supervisor sweeps every 3 s, so the mark lands between 8 and 11 s. */
@@ -796,6 +799,12 @@ interface CodecGuardWork {
   done: (current: boolean) => void
 }
 
+/** A bot-requested lane offer (mesh-e2e.ts), run by the actor's send-offer. */
+interface LaneOfferContext {
+  expected: LaneOfferExpectation
+  work?: Promise<PeerCommandResult>
+}
+
 /** restart-ice's cause to the site it runs at (the actor's rejection rule reads it). */
 const RESTART_SITES: Readonly<Record<string, PeerCommandSite>> = {
   "soft-disconnect": "supervisor-recovery",
@@ -844,6 +853,10 @@ export class Mesh {
   private standbyPeers = new Set<string>()
   /** Per-peer, per-round live proof markers. A rebuild cannot inflate counts. */
   private roundLinkProofs = new Set<string>()
+  /** The live E2E fault personas' seams (mesh-e2e.ts): null for every real
+   *  player, so each `this.e2e?.` hook below does nothing. */
+  private e2e: MeshE2E | null = null
+  private laneOfferContexts = new Map<string, LaneOfferContext>()
   private round: number | null | undefined
   private roundGeneration = 0
   private decisionConnectionEpochs = new Map<string, number>()
@@ -855,6 +868,8 @@ export class Mesh {
   /** the funnel stages each peer has reached. Kept per mesh, not per conn, so a
    *  rebuilt peer does not stamp them again: the funnel is the FIRST time. */
   private reached = new Map<string, Set<FunnelStage>>()
+  /** the statement offers this side ignored as glare, and how each wait ended (glare-ignored.ts; telemetry only) */
+  private glare = new GlareTracker((peerId, event) => this.emit(peerId, { kind: "glare_ignored", ...event }))
   /** the self-heal attempts, per peer, across rebuilds (heal.ts) */
   private heal = new HealTracker(
     (peerId, event) => this.emit(peerId, { kind: "heal", ...event }),
@@ -967,6 +982,9 @@ export class Mesh {
       /** relay only: the transports a relay answered on in the network
        *  check (PathProbe.relayProtocols), the TURN servers the links keep */
       relayProtocols?: readonly string[]
+      /** The live E2E fault personas' seams: only a development or previewnet
+       *  build's test-tagged page passes them (useMesh, mesh-e2e.ts). */
+      e2e?: MeshE2E
       /** Stable room identity: the actors' game, and the roster capture. */
       decisionRoom?: string
       /** useMesh lifecycle generation for this room instance. */
@@ -993,6 +1011,7 @@ export class Mesh {
         rtcLog("[jollity-rtc] peer actor effect failed", peerId, describeError(error))
       },
     })
+    if (opts.e2e) this.attachE2E(opts.e2e)
     if (this.relayOnly()) this.logIcePolicy()
     // self-healing: keep every present peer connected, indefinitely.
     this.superviseTimer = setInterval(() => this.supervise(), SUPERVISE_MS)
@@ -1035,12 +1054,44 @@ export class Mesh {
     this.emit(peerId, { kind: "stage", stage, ms })
   }
 
+  /** The fault personas' seams get what they may touch of this mesh, and no more. */
+  private attachE2E(e2e: MeshE2E): void {
+    this.e2e = e2e
+    e2e.attach({
+      myId: this.myId,
+      conns: this.conns,
+      round: () => this.round ?? null,
+      roundGeneration: () => this.roundGeneration,
+      closed: () => this.closed,
+      laneOpen: (conn) => this.laneOpen(conn as Conn),
+      send: (peerId, conn, bytes) => !!conn.channel && this.write(peerId, conn.channel, bytes),
+      rebuild: (peerId) => {
+        if (!isInitiator(this.myId, peerId)) this.answererMayOffer.add(peerId)
+        this.rebuildPeer(peerId, true, true)
+      },
+      requestLaneOffer: (peerId, conn, expected) => this.requestLaneOffer(peerId, conn as Conn, expected),
+      log: (message) => rtcLog(message),
+    })
+  }
+
+  /** A bot-requested lane offer (mesh-e2e.ts), made by the actor's send-offer. */
+  private async requestLaneOffer(peerId: string, conn: Conn, expected: LaneOfferExpectation): Promise<void> {
+    const observe = () => this.observePeerInput(peerId, "lane-offer-requested", conn, (roomEpoch, connectionEpoch) => ({
+      type: "local-offer-requested", lane: true, roomEpoch, connectionEpoch,
+    }))
+    const context: LaneOfferContext = { expected }
+    this.withStash(this.laneOfferContexts, peerId, context, observe)
+    await context.work
+  }
+
   private markRoundLink(peerId: string, stage: "channel-open" | "first-video") {
     const key = `${this.roundGeneration}:${peerId}:${stage}`
     if (this.roundLinkProofs.has(key)) return
     this.roundLinkProofs.add(key)
     const round = this.round === null || this.round === undefined ? "none" : String(this.round + 1)
-    rtcLog(`[jollity-rtc] round-link stage=${stage} round=${round} peer=${peerId}`)
+    // ` fault=<id>` only while an injected offer fault is armed for this round's link
+    const faultPart = this.e2e?.roundLinkFault(peerId) ?? ""
+    rtcLog(`[jollity-rtc] round-link stage=${stage} round=${round}${faultPart} peer=${peerId}`)
   }
 
   /** Tell the observer; one that throws must not break the mesh. */
@@ -1289,6 +1340,7 @@ export class Mesh {
     for (const [peerId, conn] of this.conns) {
       this.observePeerInput(peerId, "round-changed", conn, (roomEpoch, connectionEpoch) => ({ type: "round-changed", roundGeneration: this.roundGeneration, roomEpoch, connectionEpoch }))
     }
+    this.e2e?.roundChanged()
     this.roundLinkProofs.clear()
     for (const [peerId, conn] of this.conns) if (this.laneOpen(conn)) this.markRoundLink(peerId, "channel-open")
   }
@@ -1312,8 +1364,9 @@ export class Mesh {
       this.onState(peerId, "failed")
       return
     }
+    this.e2e?.peerCreated(peerId, pc)
     rtcLog("[jollity-rtc] addPeer", peerId, isInitiator(this.myId, peerId) ? "(initiator)" : "(answerer)")
-    const returnCandidateProbe = takeReturnCandidateProbe(peerId)
+    const returnCandidateProbe = takeReturnCandidateProbe(peerId) ?? currentReturnCandidateProbe()
     const now = monoNow()
     const hist = this.history.get(peerId) // restore across-conn state on rejoin/rebuild
     const conn: Conn = {
@@ -1369,6 +1422,7 @@ export class Mesh {
     // keeps the first, so one it dropped (an older connection) is told again
     pc.onsignalingstatechange = () => {
       if (!pc.localDescription || pc.signalingState === "closed") return
+      returnCandidateProbe?.localDescriptionSet(() => pc.signalingState === "closed")
       this.observePeerInput(peerId, "local-description-set", conn, (roomEpoch, connectionEpoch) => ({ type: "local-description-set", roomEpoch, connectionEpoch }))
     }
     pc.onicecandidate = ({ candidate }) => {
@@ -1656,6 +1710,13 @@ export class Mesh {
       }
       if (frame?.id === USE_CASE_KEYFRAME_REQUEST) {
         this.onKeyframeRequest(peerId, conn)
+        return
+      }
+      // the fault personas' control frames (mesh-e2e.ts E2E_RENEGOTIATION_USE_CASE):
+      // a previewnet build swallows them even on a real player's page, which a
+      // bot may share a game with; every other build has none of this
+      if ((process.env.NEXT_PUBLIC_E2E_HARNESS === "1" || process.env.NODE_ENV === "development") && frame?.id === "jollity-e2e-renegotiation-v1") {
+        void this.e2e?.controlFrame(peerId, conn, frame.data)
         return
       }
       const view = decodeViewFrame(bytes)
@@ -2010,7 +2071,7 @@ export class Mesh {
   /** A full-SDP offer down the lane: media, or an ICE restart with the channel
    *  still up. No gathering wait — ICE is already established, and a restart
    *  trickles its candidates down the same lane. */
-  private async offerOnLane(peerId: string, conn: Conn): Promise<PeerCommandResult> {
+  private async offerOnLane(peerId: string, conn: Conn, expected?: LaneOfferExpectation): Promise<PeerCommandResult> {
     const { pc } = conn
     const generation = this.roundGeneration
     // the offer set: the actor ends its statement answer wait on the completion too
@@ -2027,8 +2088,15 @@ export class Mesh {
       if (!(await this.guardOfferRtxByActor(peerId, conn, generation))) {
         return done({ outcome: "stale", site: "lane" })
       }
+      if (expected && !this.laneOfferStillExpected(peerId, conn, expected)) {
+        // a bot-requested offer the round or the room moved past: never sent
+        await this.rollbackExpectedLaneOffer(peerId, pc)
+        return done({ outcome: "stale", site: "lane" })
+      }
       rtcLog(`[jollity-rtc] → lane offer to ${peerId} (video-dir ${videoDir(pc.localDescription?.sdp)}, rtx ${rtxIn(pc.localDescription?.sdp)})`)
+      if (expected) this.e2e?.laneOfferSending(peerId, conn, expected)
       this.sendLane(peerId, conn, { tag: "Offer", value: pc.localDescription!.sdp })
+      if (expected) this.e2e?.negotiation(peerId, conn, "offer-sent")
       conn.offer.sent("channel", monoNow())
       this.markStage(peerId, "offer")
       return done({ outcome: "resolved" })
@@ -2037,6 +2105,24 @@ export class Mesh {
       return done({ outcome: "rejected", site: "lane", reason: sdpRejection(err), roundGeneration: generation })
     } finally {
       conn.makingOffer = false
+    }
+  }
+
+  /** A bot-requested lane offer (mesh-e2e.ts) still belongs to this room,
+   *  round and connection. */
+  private laneOfferStillExpected(peerId: string, conn: Conn, expected: LaneOfferExpectation): boolean {
+    return !this.closed && this.roundGeneration === expected.generation && (this.round ?? null) === expected.round && this.conns.get(peerId) === conn
+  }
+
+  /** Roll back a bot-requested lane offer that went stale before it was sent
+   *  (mesh-e2e.ts only). */
+  private async rollbackExpectedLaneOffer(peerId: string, pc: RTCPeerConnection): Promise<void> {
+    if (pc.signalingState !== "have-local-offer") return
+    try {
+      await pc.setLocalDescription({ type: "rollback" })
+      rtcLog("[jollity-rtc] a stale requested lane offer to", peerId, "rolled back, not sent")
+    } catch (err) {
+      rtcLog("[jollity-rtc] rollback of the stale requested lane offer to", peerId, "failed", describeError(err))
     }
   }
 
@@ -2112,6 +2198,7 @@ export class Mesh {
     try {
       await pc.setRemoteDescription({ type: "offer", sdp })
       conn.offersApplied++
+      this.e2e?.laneOfferApplied(peerId, conn)
       return { outcome: "resolved" }
     } catch (err) {
       this.laneNegotiationFailed(peerId, conn, err, "offer", "set-remote", generation)
@@ -2136,6 +2223,7 @@ export class Mesh {
       // a throw: the catch below hands it to laneNegotiationFailed, and the actor's lane rule
       const sent = this.sendLane(peerId, conn, { tag: "Answer", value: pc.localDescription!.sdp })
       // a closed channel or a failed write sends nothing, and completes as a stale answer
+      this.e2e?.negotiation(peerId, conn, "answer-sent")
       this.markStage(peerId, "answer")
       return sent ? { outcome: "resolved" } : { outcome: "stale", site: "lane" }
     } catch (err) {
@@ -2150,7 +2238,9 @@ export class Mesh {
     this.laneRemoteAnswerPending.add(conn)
     try {
       await pc.setRemoteDescription({ type: "answer", sdp })
+      this.e2e?.negotiation(peerId, conn, "answer-received")
       this.answered(peerId, conn)
+      this.glare.ended(peerId, "answer_received", monoNow())
       this.markStage(peerId, "answer")
       rtcLog(`[jollity-rtc] lane answer from ${peerId} (video-dir ${videoDir(sdp)}, rtx ${rtxIn(sdp)})`)
       return { outcome: "resolved" }
@@ -2588,7 +2678,12 @@ export class Mesh {
    *  actor is told with connection-replaced-externally. */
   private rebuildPeer(peerId: string, initiate = true, external = false) {
     this.endAnswering(peerId) // nothing waits on the connection this replaces
+    // an ignored glare's wait ends in any rebuild; the actor's own ended it with its cause already (telemetry only)
+    this.glare.ended(peerId, "rebuild", monoNow())
     const old = this.conns.get(peerId)
+    // the fault personas' offer fault on the channel this replaces names the
+    // replacement's round-link line, whichever end won the rebuild race
+    this.e2e?.noteChannelFault(peerId, old?.channel)
     const lastSignal = old ? old.lastSignalAt : NEVER
     // The queued frames belong to the PERSON, not to the connection carrying
     // them, so a rebuild hands them to the fresh conn. `closeChannel` below
@@ -3120,6 +3215,7 @@ export class Mesh {
     conn.framesStalls = 0
     this.videoAt.set(peerId, now)
     this.markRoundLink(peerId, "first-video")
+    this.e2e?.negotiation(peerId, conn, "fresh-video")
     this.answererMayOffer.delete(peerId)
     this.heal.mediaFlowing(peerId, now)
   }
@@ -3255,6 +3351,7 @@ export class Mesh {
     for (const held of [this.statementInbound, this.laneInbound, this.statementAnswering, this.laneAnswering, this.refusedOffers, this.lastWire]) held.delete(peerId)
     this.endAnswering(peerId)
     this.codecGuards.delete(peerId)
+    this.laneOfferContexts.delete(peerId)
     // remember state so a rejoin reads "reconnecting", not "never connected";
     // the actor forgets the peer's failures with it (peer-removed)
     this.saveHistory(peerId)
@@ -3269,6 +3366,7 @@ export class Mesh {
     this.opts.onLinkChange?.(peerId)
     this.notifyActiveVideoSendersChanged()
     this.heal.leave(peerId, monoNow())
+    this.glare.ended(peerId, "peer_left", monoNow())
     this.healCohort.left(peerId)
   }
 
@@ -3419,7 +3517,9 @@ export class Mesh {
    *  video came (beginRecoveryRebuild follows). */
   private beginNoVideoRebuild(peerId: string, conn: Conn, now: number) {
     conn.lastMediaHealAt = now
-    rtcLog(`[jollity-rtc] media-stall: no-video-rebuild peer=${peerId} signalingState=${conn.pc.signalingState} round=${this.roundLabel()} connected channel open but no inbound video → rebuild`)
+    // ` fault=<id>` only on a channel the fault personas tagged
+    const fault = this.e2e?.noteChannelFault(peerId, conn.channel)
+    rtcLog(`[jollity-rtc] media-stall: no-video-rebuild peer=${peerId}${fault ? ` fault=${fault}` : ""} signalingState=${conn.pc.signalingState} round=${this.roundLabel()} connected channel open but no inbound video → rebuild`)
   }
 
   /** The media-stall heal: restart-ice, or (`rebuild`) replace-connection,
@@ -3628,6 +3728,8 @@ export class Mesh {
       case "ignore-offer": {
         const lane = this.lastWire.get(peerId) === "lane"
         conn.ignoreOffer = true
+        // an episode is a wait on OUR offer: only a statement glare, while this side holds one
+        if (!command.lane && (conn.makingOffer || conn.pc.signalingState === "have-local-offer")) this.glare.ignored(peerId, monoNow())
         rtcLog(lane ? "[jollity-rtc] glare on lane: ignoring offer from" : "[jollity-rtc] glare: ignoring offer from", peerId)
         return
       }
@@ -3747,6 +3849,8 @@ export class Mesh {
     const old: Conn | undefined = current
     // the attempt time Mesh stamped on the fact the actor decided on
     const now = command.at ?? monoNow()
+    // the wait of an ignored statement glare ends in this rebuild (telemetry only)
+    this.glare.ended(peerId, glareExitOfRebuild(cause), monoNow())
     const attempt = command.attempt ?? 0
     let rejoin = false
     let stranded = false
@@ -3933,6 +4037,7 @@ export class Mesh {
     }
     if (this.conns.get(from) !== conn) return { outcome: "stale" }
     this.answered(from, conn)
+    this.glare.ended(from, "answer_received", monoNow())
     this.markStage(from, "answer")
     rtcLog(`[jollity-rtc] remote answer video-dir ${from}: ${videoDir(desc.sdp)}`)
     await this.flushPendingCands(from, conn)
@@ -3977,7 +4082,12 @@ export class Mesh {
       guard.offered = true
       return this.guardOfferForActor(peerId, conn, guard)
     }
-    return this.offerOnLane(peerId, conn)
+    // a bot-requested offer (mesh-e2e.ts) carries what it was requested for
+    const context = this.laneOfferContexts.get(peerId)
+    this.laneOfferContexts.delete(peerId)
+    const work = this.offerOnLane(peerId, conn, context?.expected)
+    if (context) context.work = work
+    return work
   }
 
   /** rollback: implicit in applying the peer's offer (glare), the codec
@@ -4048,6 +4158,8 @@ export class Mesh {
 
   close() {
     this.closed = true
+    this.e2e?.closed()
+    this.laneOfferContexts.clear()
     for (const peerId of [...this.answering.keys()]) this.endAnswering(peerId)
     this.actorSummary.close()
     for (const [peerId, conn] of [...this.conns]) {
@@ -4060,6 +4172,7 @@ export class Mesh {
       this.actorSummary.write(inFlight)
     } catch { /* telemetry cannot abort teardown */ }
     this.heal.closeAll(monoNow(), (peerId) => this.conns.get(peerId)?.pc.connectionState === "connected")
+    this.glare.closeAll(monoNow())
     this.awayPeriods.closeAll(monoNow())
     this.awayReturns.clear()
     this.healCohort.close()

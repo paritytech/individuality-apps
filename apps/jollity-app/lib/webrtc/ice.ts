@@ -1054,7 +1054,13 @@ export async function retryIceServers(signal?: AbortSignal): Promise<RTCIceServe
 export function retryIceServersAfterHostReconnect(
   signal?: AbortSignal,
 ): Promise<RTCIceServer[]> {
-  return fetchIceServers(signal, "host-reconnect")
+  // On a fresh page the host-storage read of the last pass may still be in
+  // flight: a fetch started now would make a proof and redeem credentials
+  // beside the pass about to be adopted. The wait is bounded and happens once
+  // per page: with the read finished (or timed out) or no account bound the
+  // fetch starts at once, in the same tick, as before.
+  if (!activeCacheKey || durableCacheWaitFinished) return fetchIceServers(signal, "host-reconnect")
+  return waitForDurableCache().then(() => fetchIceServers(signal, "host-reconnect"))
 }
 
 function logTurnRerun(source: TurnSource): void {
@@ -1110,7 +1116,8 @@ export function retryIceServersOnForegroundReturn(): void {
       // last pass has settled (a WebView replacement wipes only the browser
       // copy): wait out that read, so a pass held in storage is not answered
       // with a fresh fetch that then reports a cache hit (#1326).
-      await withTimeout(hydrateDurableCache(), DURABLE_CACHE_WAIT_MS)
+      // A read that already finished or timed out is not waited for again.
+      await waitForDurableCache()
       if (generation !== foregroundRetryGeneration || !stunOnlyMeshOpen()) return
       // a player flicking between apps must not turn into a fetch each time
       if (deviceNowMs() - lastForegroundRetryAt < FOREGROUND_RETRY_MIN_MS) return

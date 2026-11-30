@@ -2,9 +2,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import vm from "node:vm"
-import { mkdtempSync, writeFileSync } from "node:fs"
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { deflateRawSync } from "node:zlib"
+import { lanePeerCountReason } from "../../apps/jollity-app/lib/webrtc/mesh-e2e"
 import { describe, expect, it, vi } from "vitest"
 import { encodeChannelMessage, encodePeerConnectionSignal } from "@jollity/statement-core"
 import {
@@ -232,7 +234,11 @@ describe("init scripts", () => {
     }
     const flushTimers = async () => {
       for (let pass = 0; pass < 4; pass += 1) {
-        while (timers.length > 0) timers.shift()?.()
+        // Bounded: a poller that queues itself again would otherwise hang the test.
+        for (let run = 0; timers.length > 0; run += 1) {
+          if (run >= 200) throw new Error("flushTimers: timers keep re-queuing")
+          timers.shift()?.()
+        }
         await Promise.resolve()
       }
     }
@@ -299,12 +305,131 @@ describe("init scripts", () => {
       reordered: 1,
       generationRequest: "complete",
       generationPeer: "peer-a",
+      deflatedSeen: 0,
+      plainBundlesSeen: 10,
+      inflateFailed: 0,
       observedKeys: ["me>peer-a", "peer-outside-mesh>me", "peer-a>someone-else", "peer-a>me", "peer-b>me"],
     })
     expect(logs).toEqual([
       "[e2e-peer-fault] late-signal fired fault=store-sdp-order-1 peer=peer-a link=peer-a>me newer=g3 older=g2",
       "[e2e-peer-fault] late-signal recovered peer=peer-a connected frames=8",
     ])
+  })
+  describe("late-signal reads the app's deflated bundles", () => {
+    class MessagePort {
+      private handler: ((event: { data: Uint8Array }) => void) | null = null
+      get onmessage() { return this.handler }
+      set onmessage(value) { this.handler = value }
+      postMessage(data: Uint8Array) { void data }
+      deliver(data: Uint8Array) { this.handler?.({ data }) }
+    }
+    const wire = (value: Uint8Array) => encodeWireMessage({
+      requestId: "subscribe",
+      payload: { traitId: 14, methodId: 0, messageType: MESSAGE_TYPE_RECEIVE, value },
+    })._unsafeUnwrap()
+    const received = (marker: number, ...datas: Uint8Array[]) => new Uint8Array([
+      ...wire(VersionedRemoteStatementStoreSubscribeItem.enc({
+        tag: "V1",
+        value: {
+          statements: datas.map((data): SignedStatement => ({
+            proof: { tag: "OnChain", value: { who: `0x${"11".repeat(32)}`, blockHash: `0x${"22".repeat(32)}`, event: 1n } },
+            topics: [],
+            data: `0x${Buffer.from(data).toString("hex")}`,
+          })),
+          isComplete: true,
+        },
+      })),
+      marker,
+    ])
+    /** A bundle as sendBundle of statementTransport.ts sends it at 1,024 bytes or more: the DEFLATED byte, then deflate-raw of the JSON. Ids are made up. */
+    const deflatedBundle = (from: string, target: string, gen: string) => {
+      const json = JSON.stringify({ t: "b", from, sid: "s", f: {
+        p: { t: "hello", from, sid: "s", name: "x".repeat(1_100) },
+        [`d:${target}`]: { t: "d", from, gen },
+      } })
+      expect(json.length).toBeGreaterThanOrEqual(1_024)
+      return new Uint8Array([0x01, ...deflateRawSync(Buffer.from(json))])
+    }
+    const plainBundle = (from: string, target: string, gen: string) => new TextEncoder().encode(JSON.stringify({ t: "b", from, f: { [`d:${target}`]: { t: "d", from, gen } } }))
+    const setup = (peers: Array<{ id: string; conn: string }>) => {
+      const logs: string[] = []
+      const uncaught: unknown[] = []
+      const devLog = vi.fn()
+      const timers: Array<() => void> = []
+      const forceStatementGenerationsOnce = vi.fn().mockResolvedValue({ requestId: "late-signal-two-generations", peerId: "peer-a", replacements: 2, rejectedReason: null, duplicate: false })
+      let at = 1
+      const ctx = vm.createContext({
+        globalThis: undefined as unknown,
+        MessagePort, Uint8Array, ArrayBuffer, TextDecoder, Object, Promise, Blob, Response, DecompressionStream, Error,
+        setTimeout: (callback: () => void) => { timers.push(callback); return timers.length },
+        // what the page would report as an uncaught error is collected here
+        queueMicrotask: (callback: () => void) => queueMicrotask(() => { try { callback() } catch (error) { uncaught.push(error) } }),
+        console: { log: (line: string) => logs.push(line) },
+        __jollityHarness: { forceStatementGenerationsOnce, devLog, peerFaultMesh: () => ({ selfId: "me", at: at++, peers: peers.map((peer) => ({ ...peer, frames: 5, statsLink: 1 })) }) },
+      })
+      ;(ctx as { globalThis: unknown }).globalThis = ctx
+      vm.runInContext(lateStatementSignalScript(), ctx)
+      const port = new MessagePort()
+      const delivered: number[] = []
+      port.onmessage = ({ data }) => delivered.push(data.at(-1)!)
+      const facts = () => vm.runInContext("globalThis.__e2ePeerFault.facts()", ctx) as Record<string, unknown>
+      const runTimers = () => { for (let run = 0; timers.length > 0; run += 1) { if (run >= 200) throw new Error("timers keep re-queuing"); timers.shift()?.() } }
+      return { port, delivered, logs, uncaught, devLog, forceStatementGenerationsOnce, facts, runTimers }
+    }
+    it("picks the connected sender from a deflated bundle and forces its generations", async () => {
+      const t = setup([{ id: "peer-a", conn: "connected" }])
+      t.port.deliver(received(1, deflatedBundle("peer-a", "me", "g1")))
+      await vi.waitFor(() => expect(t.delivered).toEqual([1]))
+      expect(t.facts()).toMatchObject({ deflatedSeen: 1, plainBundlesSeen: 0, inflateFailed: 0, generationPeer: "peer-a", observedKeys: ["peer-a>me"] })
+      t.runTimers()
+      expect(t.forceStatementGenerationsOnce).toHaveBeenCalledWith("late-signal-two-generations", "peer-a")
+    })
+    it("lets an exception of the app's handler on the inflate path reach the page, as on the plain path, and keeps going", async () => {
+      const t = setup([{ id: "peer-a", conn: "connected" }])
+      const seen: number[] = []
+      t.port.onmessage = ({ data }) => {
+        seen.push(data.at(-1)!)
+        if (data.at(-1) === 1) throw new Error("handler failed")
+      }
+      t.port.deliver(received(1, deflatedBundle("peer-a", "me", "g1")))
+      t.port.deliver(received(2, plainBundle("peer-a", "me", "g1")))
+      await vi.waitFor(() => expect(seen).toEqual([1, 2]))
+      await vi.waitFor(() => expect(t.uncaught).toHaveLength(1))
+      expect((t.uncaught[0] as Error).message).toBe("handler failed")
+    })
+    it("keeps the wire order when a plain frame follows a deflated one", async () => {
+      const t = setup([{ id: "peer-a", conn: "connected" }])
+      t.port.deliver(received(1, deflatedBundle("peer-a", "me", "g1")))
+      t.port.deliver(received(2, plainBundle("peer-a", "me", "g1")))
+      t.port.deliver(received(3, deflatedBundle("peer-a", "me", "g1")))
+      await vi.waitFor(() => expect(t.delivered).toEqual([1, 2, 3]))
+    })
+    it("still reads a plain bundle, and delivers a bundle that will not inflate unread", async () => {
+      const t = setup([{ id: "peer-a", conn: "connected" }])
+      t.port.deliver(received(1, plainBundle("peer-a", "me", "g1")))
+      expect(t.delivered).toEqual([1])
+      expect(t.facts()).toMatchObject({ plainBundlesSeen: 1, deflatedSeen: 0, generationPeer: "peer-a" })
+      const broken = setup([{ id: "peer-a", conn: "connected" }])
+      broken.port.deliver(received(1, new Uint8Array([0x01, 0xff, 0xff, 0xff])))
+      await vi.waitFor(() => expect(broken.delivered).toEqual([1]))
+      expect(broken.facts()).toMatchObject({ inflateFailed: 1, generationPeer: null })
+    })
+    it("tells with counts alone, at 8, 32 and 128 Receives, that it still has no target", async () => {
+      const t = setup([])
+      for (let marker = 1; marker <= 128; marker += 1) t.port.deliver(received(marker % 256, plainBundle("peer-a", "me", "g1")))
+      expect(t.logs).toEqual([
+        "[e2e-peer-fault] late-signal observed receives=8 deflated=0 plain-bundles=8 inflate-failed=0 keys=1 selected=0",
+        "[e2e-peer-fault] late-signal observed receives=32 deflated=0 plain-bundles=32 inflate-failed=0 keys=1 selected=0",
+        "[e2e-peer-fault] late-signal observed receives=128 deflated=0 plain-bundles=128 inflate-failed=0 keys=1 selected=0",
+      ])
+      expect(t.devLog).toHaveBeenCalledTimes(3)
+    })
+    it("matches the deflate constants of the transport", () => {
+      const source = readFileSync(new URL("../../packages/jollity-statement-core/src/statementTransport.ts", import.meta.url), "utf8")
+      expect(source).toMatch(/const DEFLATED = 0x01\b/)
+      expect(source).toMatch(/const DEFLATE_FROM_BYTES = 1_024\b/)
+      expect(source).toMatch(/const MAX_BUNDLE_INFLATED_BYTES = 256 \* 1024\b/)
+    })
   })
   it("blocks only outgoing video and proves a real video sender was suppressed across direct sender replacements", async () => {
     const audioSender = { track: { kind: "audio" } }
@@ -351,6 +476,158 @@ describe("init scripts", () => {
       "[e2e-peer-fault] one-way-video fired fault=outgoing-video-1 sender-track=null initiator-peer=peer-z",
       "[e2e-peer-fault] one-way-video recovered peer=peer-z connected frames=2",
     ])
+  })
+  // Run 46183699152 (bot 9): every lane offer a polite glare-forcer saw was a link's first media negotiation, so all were declined
+  // no-video-negotiated. Once its polite peers decode, it renegotiates the lanes itself so the next offers find video.
+  it("asks its own mesh to renegotiate the lanes once a polite peer decodes, and only once", async () => {
+    const devLog = vi.fn()
+    const logs: string[] = []
+    class RTCDataChannel { send() {} }
+    class RTCPeerConnection {
+      __jollityE2EPeerId = "peer-g"
+      __jollityE2EPolite = true
+      connectionState = "connected"
+      signalingState = "stable"
+      remoteDescription = { sdp: "v=0\r\n" }
+      listeners: Record<string, Array<() => void>> = {}
+      addEventListener(type: string, listener: () => void) { (this.listeners[type] ??= []).push(listener) }
+      createDataChannel() { return new RTCDataChannel() }
+      close() {}
+    }
+    let frames = 0
+    const force = vi.fn(async () => ({ requestedPeers: ["peer-g"], rejectedPeers: [] }))
+    const timers: Array<() => void> = []
+    const ctx = vm.createContext({
+      globalThis: undefined as unknown, RTCPeerConnection, RTCDataChannel, Uint8Array, ArrayBuffer, TextDecoder, Object, Promise, JSON, Set, WeakMap, Math, Date,
+      setTimeout: (callback: () => void) => { timers.push(callback); return timers.length },
+      console: { log: (m: string) => logs.push(m) },
+      __jollityHarness: { devLog, forceLaneRenegotiationOnce: force, peerFaultMesh: () => ({ selfId: "me", at: 1, peers: [{ id: "peer-g", conn: "connected", frames }] }) },
+    })
+    ;(ctx as { globalThis: unknown }).globalThis = ctx
+    vm.runInContext(lanePeerFaultScript("glare-forcer"), ctx)
+    expect(logs).toContain("[e2e-peer-fault] glare-forcer armed")
+    const Wrapped = (ctx as unknown as { RTCPeerConnection: new () => InstanceType<typeof RTCPeerConnection> }).RTCPeerConnection
+    const pc = new Wrapped()
+    pc.listeners.connectionstatechange![0]!()
+    expect(force).not.toHaveBeenCalled()
+    frames = 4
+    timers.shift()?.()
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(force).toHaveBeenCalledTimes(1)
+    expect(force).toHaveBeenCalledWith("glare-forcer-1", 1)
+    pc.listeners.connectionstatechange![0]!()
+    timers.shift()?.()
+    expect(force).toHaveBeenCalledTimes(1)
+    expect(devLog).toHaveBeenCalledWith("rtc", "[e2e-peer-fault] glare-forcer lane-renegotiation requested peers=1")
+    expect(devLog).not.toHaveBeenCalledWith("rtc", expect.stringContaining("glare-forcer fired"))
+  })
+  it("retries a refused lane renegotiation with the app's own link count", async () => {
+    const devLog = vi.fn()
+    const logs: string[] = []
+    class RTCDataChannel { send() {} }
+    class RTCPeerConnection {
+      __jollityE2EPeerId = "peer-g"
+      __jollityE2EPolite = true
+      connectionState = "connected"
+      signalingState = "stable"
+      remoteDescription = { sdp: "v=0\r\n" }
+      listeners: Record<string, Array<() => void>> = {}
+      addEventListener(type: string, listener: () => void) { (this.listeners[type] ??= []).push(listener) }
+      createDataChannel() { return new RTCDataChannel() }
+      close() {}
+    }
+    let frames = 0
+    const force = vi.fn()
+      .mockResolvedValueOnce({ requestedPeers: [], rejectedPeers: [{ peerId: "*", reason: lanePeerCountReason(3, 1) }] })
+      .mockResolvedValue({ requestedPeers: ["peer-g"], rejectedPeers: [] })
+    const timers: Array<() => void> = []
+    const ctx = vm.createContext({
+      globalThis: undefined as unknown, RTCPeerConnection, RTCDataChannel, Uint8Array, ArrayBuffer, TextDecoder, Object, Promise, JSON, Set, WeakMap, Math, Date,
+      setTimeout: (callback: () => void) => { timers.push(callback); return timers.length },
+      console: { log: (m: string) => logs.push(m) },
+      __jollityHarness: { devLog, forceLaneRenegotiationOnce: force, peerFaultMesh: () => ({ selfId: "me", at: 1, peers: [{ id: "peer-g", conn: "connected", frames }] }) },
+    })
+    ;(ctx as { globalThis: unknown }).globalThis = ctx
+    vm.runInContext(lanePeerFaultScript("glare-forcer"), ctx)
+    expect(logs).toContain("[e2e-peer-fault] glare-forcer armed")
+    const Wrapped = (ctx as unknown as { RTCPeerConnection: new () => InstanceType<typeof RTCPeerConnection> }).RTCPeerConnection
+    const pc = new Wrapped()
+    pc.listeners.connectionstatechange![0]!()
+    expect(force).not.toHaveBeenCalled()
+    frames = 4
+    timers.shift()?.()
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(force).toHaveBeenCalledTimes(1)
+    expect(force).toHaveBeenCalledWith("glare-forcer-1", 1)
+    timers.shift()?.()
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(force).toHaveBeenCalledTimes(2)
+    expect(force).toHaveBeenLastCalledWith("glare-forcer-2", 3)
+    expect(devLog).toHaveBeenCalledWith("rtc", "[e2e-peer-fault] glare-forcer lane-renegotiation requested peers=1")
+  })
+  const glareHarness = (force: ReturnType<typeof vi.fn>, clock: { now: number }) => {
+    const logs: string[] = []
+    class RTCDataChannel { send() {} }
+    class RTCPeerConnection {
+      __jollityE2EPeerId = "peer-g"
+      __jollityE2EPolite = true
+      connectionState = "connected"
+      signalingState = "stable"
+      remoteDescription = { sdp: "v=0\r\n" }
+      listeners: Record<string, Array<() => void>> = {}
+      addEventListener(type: string, listener: () => void) { (this.listeners[type] ??= []).push(listener) }
+      createDataChannel() { return new RTCDataChannel() }
+      close() {}
+    }
+    const timers: Array<() => void> = []
+    const ctx = vm.createContext({
+      globalThis: undefined as unknown, RTCPeerConnection, RTCDataChannel, Uint8Array, ArrayBuffer, TextDecoder, Object, Promise, JSON, Set, WeakMap, Math,
+      Date: { now: () => clock.now },
+      setTimeout: (callback: () => void) => { timers.push(callback); return timers.length },
+      console: { log: (m: string) => logs.push(m) },
+      __jollityHarness: { devLog: vi.fn(), forceLaneRenegotiationOnce: force, peerFaultMesh: () => ({ selfId: "me", at: 1, peers: [{ id: "peer-g", conn: "connected", frames: 4 }] }) },
+    })
+    ;(ctx as { globalThis: unknown }).globalThis = ctx
+    vm.runInContext(lanePeerFaultScript("glare-forcer"), ctx)
+    const Wrapped = (ctx as unknown as { RTCPeerConnection: new () => InstanceType<typeof RTCPeerConnection> }).RTCPeerConnection
+    const pc = new Wrapped()
+    pc.listeners.connectionstatechange![0]!()
+    const settle = async () => { for (let i = 0; i < 4; i++) await Promise.resolve() }
+    return { logs, timers, settle }
+  }
+  it("keeps retrying lane renegotiation refusals about links still connecting, past 3 requests", async () => {
+    const clock = { now: 1_000 }
+    const force = vi.fn()
+      .mockResolvedValueOnce({ requestedPeers: [], rejectedPeers: [{ peerId: "peer-a", reason: "connection connecting" }] })
+      .mockResolvedValueOnce({ requestedPeers: [], rejectedPeers: [{ peerId: "peer-a", reason: "lane not open" }] })
+      .mockResolvedValueOnce({ requestedPeers: [], rejectedPeers: [{ peerId: "peer-a", reason: "connection connecting" }] })
+      .mockResolvedValue({ requestedPeers: ["peer-g"], rejectedPeers: [] })
+    const { logs, timers, settle } = glareHarness(force, clock)
+    for (let i = 0; i < 4; i++) {
+      await settle()
+      clock.now += 1_000
+      timers.shift()?.()
+    }
+    await settle()
+    expect(force).toHaveBeenCalledTimes(4)
+    expect(force).toHaveBeenLastCalledWith("glare-forcer-4", 1)
+    expect(logs).toContain("[e2e-peer-fault] glare-forcer lane-renegotiation requested peers=1")
+  })
+  it("gives up on lane renegotiation 60 s after the first request and says so once", async () => {
+    const clock = { now: 1_000 }
+    const force = vi.fn().mockResolvedValue({ requestedPeers: [], rejectedPeers: [{ peerId: "peer-a", reason: "lane not open" }] })
+    const { logs, timers, settle } = glareHarness(force, clock)
+    await settle()
+    clock.now += 61_000
+    timers.shift()?.()
+    await settle()
+    timers.shift()?.()
+    await settle()
+    expect(force).toHaveBeenCalledTimes(1)
+    expect(logs.filter((line) => line.includes("gave up after 60 s of refusals"))).toHaveLength(1)
   })
   it("forces a local offer only on the polite incoming-channel side with sendrecv video", async () => {
     const devLog = vi.fn()
@@ -502,6 +779,77 @@ describe("init scripts", () => {
     statsLink = 4
     timers.shift()?.()
     expect(devLog).toHaveBeenCalledWith("rtc", "[e2e-peer-fault] glare-forcer recovered peer=peer-nulled connected frames=5")
+  })
+  it("says once per peer and reason why it passed a lane offer on, and never with a guard's marker", async () => {
+    const devLog = vi.fn()
+    const log = vi.fn()
+    class RTCDataChannel {
+      private handler: ((event: { data: Uint8Array }) => void) | null = null
+      get onmessage() { return this.handler }
+      set onmessage(value) { this.handler = value }
+      send() {}
+      deliver(data: Uint8Array) { this.handler?.({ data }) }
+    }
+    class RTCPeerConnection {
+      __jollityE2EPeerId = "peer-d"
+      __jollityE2EPolite = false
+      connectionState = "connected"
+      signalingState = "stable"
+      remoteDescription = { sdp: "v=0\r\nm=video 9 UDP/TLS/RTP/SAVPF 96\r\na=recvonly\r\n" }
+      private dataListeners: Array<(event: { channel: RTCDataChannel }) => void> = []
+      addEventListener(type: string, listener: (event: { channel: RTCDataChannel }) => void) { if (type === "datachannel") this.dataListeners.push(listener) }
+      createDataChannel() { return new RTCDataChannel() }
+      receiveDataChannel() { const channel = new RTCDataChannel(); for (const listener of this.dataListeners) listener({ channel }); return channel }
+      async setLocalDescription() { throw Object.assign(new Error("wrong state"), { name: "InvalidStateError" }) }
+      close() {}
+    }
+    const ctx = vm.createContext({
+      globalThis: undefined as unknown,
+      RTCPeerConnection,
+      RTCDataChannel,
+      Uint8Array,
+      ArrayBuffer,
+      TextDecoder,
+      Object,
+      Promise,
+      Set,
+      setTimeout: () => 0,
+      console: { log },
+      __jollityHarness: { devLog, peerFaultMesh: () => projectPeerFaultMesh({ selfId: "me", at: 1, peers: [{ id: "peer-d", conn: "connected", frames: 9, statsLink: 1 }] }) },
+    })
+    ;(ctx as { globalThis: unknown }).globalThis = ctx
+    vm.runInContext(lanePeerFaultScript("glare-forcer"), ctx)
+    expect(log).toHaveBeenCalledWith("[e2e-peer-fault] glare-forcer armed")
+    const pc = new (ctx as unknown as { RTCPeerConnection: typeof RTCPeerConnection }).RTCPeerConnection()
+    const channel = pc.receiveDataChannel()
+    const received: Uint8Array[] = []
+    channel.onmessage = ({ data }) => received.push(data)
+    const offer = encodeChannelMessage({ id: "webrtc_renegotiation_internal_use_case", data: encodePeerConnectionSignal({ tag: "Offer", value: "v=0" }) })
+    const answer = encodeChannelMessage({ id: "webrtc_renegotiation_internal_use_case", data: encodePeerConnectionSignal({ tag: "Answer", value: "v=0" }) })
+    const declines = () => devLog.mock.calls.map(([, message]) => message as string).filter((message) => message.includes("declined"))
+
+    channel.deliver(answer) // not an offer: nothing to say
+    channel.deliver(offer)
+    channel.deliver(offer)
+    expect(declines()).toEqual(["[e2e-peer-fault] glare-forcer declined peer=peer-d reason=impolite"])
+    pc.__jollityE2EPolite = true
+    channel.deliver(offer)
+    pc.remoteDescription = { sdp: "v=0\r\nm=video 9 UDP/TLS/RTP/SAVPF 96\r\na=sendrecv\r\n" }
+    pc.signalingState = "have-remote-offer"
+    channel.deliver(offer)
+    pc.signalingState = "stable"
+    channel.deliver(offer)
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(declines()).toEqual([
+      "[e2e-peer-fault] glare-forcer declined peer=peer-d reason=impolite",
+      "[e2e-peer-fault] glare-forcer declined peer=peer-d reason=no-video-negotiated",
+      "[e2e-peer-fault] glare-forcer declined peer=peer-d reason=signaling-have-remote-offer",
+      "[e2e-peer-fault] glare-forcer declined peer=peer-d reason=local-offer-failed-InvalidStateError",
+    ])
+    expect(received).toHaveLength(6)
+    for (const message of declines()) expect(message).not.toMatch(/fired|recovered|glare on lane with video negotiated/)
+    expect(vm.runInContext("globalThis.__e2ePeerFault.facts()", ctx)).toMatchObject({ fired: 0 })
   })
   it("marks game 1426's already-colliding negotiated-video offer and waits for its rebuilt link", () => {
     const devLog = vi.fn()

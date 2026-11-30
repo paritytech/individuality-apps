@@ -242,6 +242,15 @@ describe("pure WebRTC peer actor", () => {
     expect(lane.commands.map((command) => command.kind)).toEqual(["ignore-offer"])
   })
 
+  it("an ignore-offer names the wire of the glare that caused it, so Mesh never reads which wire spoke last", () => {
+    const away = initial({ link: "connecting", away: "timeout", budgets: { failCount: 3 } as PeerActorState["budgets"] })
+    const wire = (lane: boolean, polite: boolean) =>
+      stepPeerActor(away, event({ type: "glare-observed", remoteCarriesVideo: false, polite, lane })).commands
+    expect(wire(false, false)).toEqual([expect.objectContaining({ kind: "ignore-offer", lane: false })])
+    expect(wire(true, false)).toEqual([expect.objectContaining({ kind: "ignore-offer", lane: true })])
+    expect(wire(false, true)).toEqual([expect.objectContaining({ kind: "ignore-offer", lane: false })])
+  })
+
   it("a held sweep between two frozen ones restarts the stall count, so the sweep after it does not restart ICE (game 1521)", () => {
     const sweep = (state: PeerActorState, readSequence: number, browserConnectionState = "connected") =>
       stepPeerActor(state, event({ type: "stats-observed", readSequence, framesDecoded: 815, browserConnectionState, stallAfter: 2, recoveryDue: true }))
@@ -1176,5 +1185,74 @@ describe("frozen video on a live link (#1917)", () => {
       const nextRound = stepPeerActor(state, event({ type: "round-changed", roundGeneration: 1 }, state.connectionEpoch)).state
       expect(nextRound.budgets.frozenRebuilds).toBe(0)
     })
+  })
+})
+
+describe("#48: a failed ICE restart is followed by a rebuild at the next sweep, not after the 6 s backoff", () => {
+  const down = (now: number) => ({ ...tickFacts({ browserConnectionState: "disconnected", disconnectedAt: 95_000, downAt: 95_000, laneOpen: true, lastSignalAt: now - 1_000 }), now })
+  /** the supervisor's one ICE restart, at Mesh's clock 100 000 */
+  const restarted = () => {
+    const step = sweep(initial({ everConnected: true, lastSignalAt: 99_000, laneOpen: true }), clockAt(down(100_000)))
+    expect(step.commands).toEqual([expect.objectContaining({ kind: "restart-ice", cause: "soft-disconnect" })])
+    return step.state
+  }
+  const kinds = (step: { commands: readonly PeerActorCommand[] }) => step.commands.map((command) => command.kind === "replace-connection" ? `replace-connection:${command.cause}` : command.kind)
+
+  it("rebuilds on a sweep that lands 2998 ms after the restart (a jittered 3 s timer)", () => {
+    expect(kinds(sweep(restarted(), clockAt(down(102_998))))).toEqual(["replace-connection:soft-disconnect"])
+  })
+
+  it("rebuilds on the sweep exactly at the deadline, 2500 ms after the restart", () => {
+    expect(kinds(sweep(restarted(), clockAt(down(102_500))))).toEqual(["replace-connection:soft-disconnect"])
+  })
+
+  it("waits when a sweep lands before the deadline, 2499 ms after the restart", () => {
+    expect(kinds(sweep(restarted(), clockAt(down(102_499))))).toEqual([])
+  })
+
+  it("keeps a restart that heals: connected before the deadline, the next sweep rebuilds nothing", () => {
+    const healed = stepPeerActor(restarted(), event({ type: "connection-observed", state: "connected", now: 101_000 }))
+    const next = sweep(healed.state, clockAt({ ...tickFacts({ browserConnectionState: "connected", disconnectedAt: 0, downAt: 0, laneOpen: true }), now: 102_998 }))
+    expect(kinds(next)).toEqual([])
+  })
+
+  it("keeps the backoff of a network change's ICE restart that lands after the supervisor's own (review of #172)", () => {
+    const afterSupervisor = restarted() // supervisor restart at 100 000, failCount 1
+    const network = stepPeerActor(afterSupervisor, event({ type: "network-changed", now: 101_500 }))
+    expect(network.commands.map((command) => command.kind)).toEqual(["restart-ice"])
+    // 2998 ms after the network change's restart: still inside its 6 s backoff
+    const acts = (now: number) => kinds(sweep(network.state, clockAt(down(now)))).filter((kind) => kind !== "mark-away")
+    expect(acts(104_498)).toEqual([])
+    expect(acts(107_500)).toEqual(["replace-connection:soft-disconnect"])
+  })
+
+  it("still waits backoffMs(2) = 12 s after the rebuild, and backoffMs(1) after a first attempt that was no restart", () => {
+    const rebuilt = sweep(restarted(), clockAt(down(102_998)))
+    expect(kinds(rebuilt)).toEqual(["replace-connection:soft-disconnect"])
+    expect(rebuilt.state.budgets.failCount).toBe(2)
+    // the rebuild replaced the connection (no disconnectedAt); the new one fails, with the old attempt time kept
+    const failedAgain = (now: number) => ({ ...tickFacts({ browserConnectionState: "failed", disconnectedAt: 0, downAt: now - 1_000, laneOpen: true, lastSignalAt: now - 1_000 }), now })
+    const settled = (failCount: number, lastAttemptAt: number) => initial({ everConnected: true, lastSignalAt: 99_000, laneOpen: true, lastAttemptAt, budgets: { failCount } as PeerActorState["budgets"] })
+    expect(kinds(sweep(settled(2, rebuilt.state.lastAttemptAt!), clockAt(failedAgain(114_997))))).toEqual([])
+    expect(kinds(sweep(settled(2, rebuilt.state.lastAttemptAt!), clockAt(failedAgain(114_998))))).toEqual(["replace-connection:failed"])
+    // a first attempt that was no restart (the link was never disconnected on this connection) keeps the 6 s backoff
+    expect(kinds(sweep(settled(1, 100_000), clockAt(failedAgain(102_998))))).toEqual([])
+    expect(kinds(sweep(settled(1, 100_000), clockAt(failedAgain(106_000))))).toEqual(["replace-connection:failed"])
+  })
+})
+
+describe("#48: a disconnected link gets its ICE restart after a 2000 ms grace", () => {
+  const down = (disconnectedAt: number) => ({ ...tickFacts({ browserConnectionState: "disconnected", disconnectedAt, downAt: disconnectedAt, laneOpen: true }), now: 100_000 })
+  const kinds = (step: { commands: readonly PeerActorCommand[] }) => step.commands.map((command) => command.kind)
+  const start = () => initial({ everConnected: true, lastSignalAt: 99_000, laneOpen: true })
+
+  it("arms graceBy at disconnectedAt + 2000 + 1", () => {
+    const step = sweep(start(), clockAt(down(98_000)))
+    expect(step.state.deadlines.graceBy).toBe(98_000 + 2_000 + 1)
+  })
+
+  it("leaves a link down for 2000 ms alone, and restarts one down for 2001 ms", () => {
+    expect(kinds(sweep(start(), clockAt(down(98_000))))).toEqual([])
+    expect(kinds(sweep(start(), clockAt(down(97_999))))).toEqual(["restart-ice"])
   })
 })

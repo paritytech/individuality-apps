@@ -345,3 +345,17 @@ describe("downTurns (a down window and the one recovery turn after it) on game 1
     expect(downTurns(f.rows, [{ from: "2026-10-08T22:21:52.000Z", to: null, what: "killed, relaunched" }], 12)).toEqual([9, 10, 11, 12])
   })
 })
+
+// Run 46183699152 bots 7, 26, 30: five players in a six-seat round wrap their hosts (turn 6 goes to seat 0 again), so the
+// first host votes in no turn but 7, and is not votable in turn 6 either. The harness read the empty seat 5 as "no host".
+describe("votableIn with a group smaller than max_group_size (wrapped hosts)", () => {
+  const members = [0, 1, 2, 3, 4].map((index) => ({ index, player: `P${index}` }))
+  const report = { rounds: [{ ownIndex: 2, members }], fullReport: [[]] } as unknown as FiledReport
+  it("turn 6 of a 5-in-6 round is hosted by seat 0 again, so it is the one left out", () => {
+    expect(votableIn(report, 6, 6).sort()).toEqual(["P1", "P3", "P4"])
+    expect(votableIn(report, 6, 5).sort()).toEqual(["P0", "P1", "P3"])
+  })
+  it("every turn leaves out exactly its host seat and the bot", () => {
+    for (let turn = 1; turn <= 6; turn++) expect(votableIn(report, 6, turn)).not.toContain(`P${(turn - 1) % 5}`)
+  })
+})

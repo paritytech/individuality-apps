@@ -95,6 +95,20 @@ describe("SendAdaptationDriver", () => {
     expect(driver.videoRung()).toBe(0)
   })
 
+  it("logs every window with the controller's healthy run and no ids", async () => {
+    const { driver, setNow } = setup()
+    driver.startGame(17)
+    driver.attachMesh(mesh())
+    for (const at of [1_000, 4_000, 7_000, 10_000]) {
+      setNow(at)
+      await driver.observeReports(reports(at, 240))
+    }
+    const snapshot = sendAdaptationSnapshot()
+    expect(snapshot.windows.length).toBeGreaterThan(0)
+    expect(snapshot.windows.at(-1)!.healthyRun).toBe(snapshot.state.healthyWindows)
+    expect(JSON.stringify(snapshot.windows)).not.toMatch(/"id"|p[0-4]/)
+  })
+
   it("keeps the rung across an in-game room rebuild", async () => {
     const { driver, setNow } = setup()
     driver.startGame(17)
@@ -207,6 +221,35 @@ describe("SendAdaptationDriver", () => {
     const attached = mesh()
     driver.startGame(17)
     driver.attachMesh(attached)
+    // A 400 ms window with an empty queue and near-cap targets now reads healthy
+    // (#227), so the windows after the congested ones keep a 10 ms queue to stay
+    // "still congested".
+    const highRtt = (at: number, available: number, reason: "none" | "bandwidth") => {
+      const rows = reports(at, available, reason)
+      for (const row of rows) {
+        row.quality!.rttMs = 400
+        if (reason === "none") row.quality!.outbound!.totalPacketSendDelay = at / 1_000
+      }
+      return rows
+    }
+    setNow(1_000)
+    await driver.observeReports(highRtt(1_000, 60, "bandwidth"))
+    setNow(4_000)
+    await driver.observeReports(highRtt(4_000, 60, "bandwidth"))
+    expect(driver.videoRung()).toBe(4)
+    for (const at of [7_000, 10_000, 13_000, 16_000]) {
+      setNow(at)
+      await driver.observeReports(highRtt(at, 3_000, "none"))
+    }
+    expect(driver.videoRung()).toBe(4)
+    expect(sendAdaptationSnapshot().state.mode).not.toBe("probing-up")
+  })
+
+  it("steps up on 400 ms windows with an empty queue after congestion, without learning them as the baseline (#227)", async () => {
+    const { driver, setNow } = setup()
+    const attached = mesh()
+    driver.startGame(17)
+    driver.attachMesh(attached)
     const highRtt = (at: number, available: number, reason: "none" | "bandwidth") => {
       const rows = reports(at, available, reason)
       for (const row of rows) row.quality!.rttMs = 400
@@ -221,8 +264,10 @@ describe("SendAdaptationDriver", () => {
       setNow(at)
       await driver.observeReports(highRtt(at, 3_000, "none"))
     }
-    expect(driver.videoRung()).toBe(4)
-    expect(sendAdaptationSnapshot().state.mode).not.toBe("probing-up")
+    expect(driver.videoRung()).toBeLessThan(4)
+    const last = sendAdaptationSnapshot().lastWindow
+    expect(last).toMatchObject({ pressure: "healthy", rttWaived: true })
+    expect(last?.baselineRttMs).toBeUndefined()
   })
 
   it("clears stale capacity windows whenever the mesh is replaced", async () => {

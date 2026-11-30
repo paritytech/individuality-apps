@@ -434,28 +434,29 @@ describe("checkChainVotes", () => {
     expect(checkChainVotes("bot A", tieNotPerson, bots, false, undefined, tieRoles).status).toBe("pass")
     expect(checkChainVotes("bot A", tiePerson, bots, false, undefined, tieRoles).status).toBe("fail")
 
+    // 3 players in 4 seats wrap their hosts: A B C A, so A hosts turns 1 and 4 (CONTEXT.md, hostSeat)
     const majorityPerson = {
       turns: [
-        { turn: 1, roles: { [B]: "coplayer" as const }, verdicts: { [B]: "no-opportunity" as const } },
-        { turn: 2, roles: { [B]: "host" as const }, verdicts: { [B]: "not-votable" as const } },
-        { turn: 3, roles: { [B]: "coplayer" as const }, verdicts: { [B]: "approved" as const } },
-        { turn: 4, roles: { [B]: "coplayer" as const }, verdicts: { [B]: "approved" as const } },
+        { turn: 1, roles: { [B]: "coplayer" as const, [C]: "coplayer" as const }, verdicts: { [B]: "no-opportunity" as const, [C]: "approved" as const } },
+        { turn: 2, roles: { [B]: "host" as const, [C]: "coplayer" as const }, verdicts: { [B]: "not-votable" as const, [C]: "approved" as const } },
+        { turn: 3, roles: { [B]: "coplayer" as const, [C]: "host" as const }, verdicts: { [B]: "approved" as const, [C]: "not-votable" as const } },
+        { turn: 4, roles: { [B]: "coplayer" as const, [C]: "coplayer" as const }, verdicts: { [B]: "approved" as const, [C]: "approved" as const } },
       ],
     }
-    const correctPerson = filed({ maxGroupSize: 4, rounds: [{ ownIndex: 0, members: group(A, B) }], fullReport: [["Person"]] })
+    const correctPerson = filed({ maxGroupSize: 4, rounds: [{ ownIndex: 0, members: group(A, B, C) }], fullReport: [["Person", "Person"]] })
     expect(checkChainVotes("bot A", correctPerson, bots, false, undefined, majorityPerson).status).toBe("pass")
 
     const allNoOpportunity = {
       turns: [
-        { turn: 1, roles: { [B]: "coplayer" as const }, verdicts: { [B]: "no-opportunity" as const } },
-        { turn: 2, roles: { [B]: "host" as const }, verdicts: { [B]: "not-votable" as const } },
-        { turn: 3, roles: { [B]: "coplayer" as const }, verdicts: { [B]: "no-opportunity" as const } },
-        { turn: 4, roles: { [B]: "coplayer" as const }, verdicts: { [B]: "no-opportunity" as const } },
+        { turn: 1, roles: { [B]: "coplayer" as const, [C]: "coplayer" as const }, verdicts: { [B]: "no-opportunity" as const, [C]: "approved" as const } },
+        { turn: 2, roles: { [B]: "host" as const, [C]: "coplayer" as const }, verdicts: { [B]: "not-votable" as const, [C]: "approved" as const } },
+        { turn: 3, roles: { [B]: "coplayer" as const, [C]: "host" as const }, verdicts: { [B]: "no-opportunity" as const, [C]: "not-votable" as const } },
+        { turn: 4, roles: { [B]: "coplayer" as const, [C]: "coplayer" as const }, verdicts: { [B]: "no-opportunity" as const, [C]: "approved" as const } },
       ],
     }
-    const expectedNotPerson = filed({ maxGroupSize: 4, rounds: [{ ownIndex: 0, members: group(A, B) }], fullReport: [["NotPerson"]] })
+    const expectedNotPerson = filed({ maxGroupSize: 4, rounds: [{ ownIndex: 0, members: group(A, B, C) }], fullReport: [["NotPerson", "Person"]] })
     expect(checkChainVotes("bot A", expectedNotPerson, bots, false, undefined, allNoOpportunity).status).toBe("pass")
-    const wrongPerson = filed({ maxGroupSize: 4, rounds: [{ ownIndex: 0, members: group(A, B) }], fullReport: [["Person"]] })
+    const wrongPerson = filed({ maxGroupSize: 4, rounds: [{ ownIndex: 0, members: group(A, B, C) }], fullReport: [["Person", "Person"]] })
     expect(checkChainVotes("bot A", wrongPerson, bots, false, undefined, allNoOpportunity).status).toBe("fail")
   })
 })

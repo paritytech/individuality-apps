@@ -109,6 +109,8 @@ calls in `lib/journeys/`.
 | `rtc.ice_errors` | counter | | link, `rtc.error_code`, `rtc.error_host` | ICE candidate errors of a gathering. `rtc.error_host` is the STUN or TURN server's host name, never a URL or a player's address. 701 means the server could not be reached. | `rtc-gather.ts` |
 | `rtc.heal_ms` | distribution | millisecond | link, `rtc.heal_trigger`, `rtc.heal_action`, `rtc.heal_detail`, `rtc.heal_attempt`, `rtc.healed`, `rtc.heal_end` | One recovery attempt (ICE restart or rebuild), from its start to its end, healed or not. | `rtc-heal.ts` |
 | `rtc.heal_episode_ms` | distribution | millisecond | link, `rtc.heal_episode_result` healed, unhealed, `rtc.heal_end` | A whole recovery episode, all attempts included. | `game-trace.ts` |
+| `rtc.statement_glare_ignored` | counter | | link, `rtc.glare_exit` answer_received, connect_by, answer_timeout, rebuild, peer_left, mesh_closed | The impolite side ignored the peer's statement offer as glare, and the wait ended. One point of 1 per episode (a second ignore before the end counts once), so `sum()` by `rtc.glare_exit` adds up. Diagnostic only: it changes nothing in the game. A page that dies loses its open episode. | `rtc-glare.ts` |
+| `rtc.statement_glare_ignored_ms` | distribution | millisecond | link, `rtc.glare_exit` | The same episode's time, from the first ignore to the end of the wait. | `rtc-glare.ts` |
 | `rtc.away_ms` | distribution | millisecond | link | How long a co-player was away (backgrounded or link down). | `game-trace.ts` |
 | `rtc.resume_ms` | distribution | millisecond | link, `side` self, peer, `keyframe.method`, `keyframe.verified` | From a return from the background (this phone, or the co-player's away flag clearing) to the link's next decoded frame. | `rtc-quality.ts` |
 | `rtc.stall_ms` | distribution | millisecond | `round`, `rtc.layer`, `rtc.recovered_via` | How long a connection stall of the health ladder lasted. | `rtc-stall.ts` |
@@ -145,7 +147,7 @@ transport's submit hook, which carries no frame contents.
 
 | Name | Kind | Unit | Attributes | Meaning | Source |
 | :-- | :-- | :-- | :-- | :-- | :-- |
-| `rtc.return_local_candidates` | distribution | none | `app.screen`, `game.stage`, `app.reloaded` | Local ICE candidates gathered in the 5 s after a long return from the background. | `lib/resume-reload.ts` |
+| `rtc.return_local_candidates` | distribution | none | `app.screen`, `game.stage`, `app.reloaded` | Local ICE candidates gathered in the 5 s after the first local description of the first connection made after a long return from the background (before the #165 release the 5 s ran from the connection's creation, so earlier points read lower and are not comparable). A sample whose connection closed or was rebuilt inside the window is dropped. | `lib/resume-reload.ts` |
 | `turn.durable_wait_ms` | distribution | millisecond | `turn.durable_result` hit, miss, error, timeout, none | Time spent waiting for TURN credentials stored by an earlier page before asking for new ones. | `lib/webrtc/ice.ts` |
 | `net.changes` | counter | | `net.event`, `net.type` | The page went online or offline, or its connection changed. | `lib/journeys/game-trace.ts` |
 

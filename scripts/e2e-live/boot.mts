@@ -135,7 +135,7 @@ import { MIN_WINDOW_S } from "./timing"
 import { chainReadExitError } from "./chain-read-runtime"
 import { startRunnerHealth } from "./runner-health"
 import { LOCAL_APP, assertTestTagBridge, bundleNamesProduct, bundleSendsToProject, commitFromBundle, extractSite, fetchCar, parseCar, patchTestTag, pinnedCid, productFor, resolveCid, runTarget, serveSite, stripSentryDsns, versionFromBundle, type DeployedBuild, type LoadedApp, type ServedSite } from "./deployed-app"
-import { appRefreshLoader, pinSourceForLoad } from "./app-pin"
+import { appRefreshLoader, pinSourceForLoad, refuseLocalPin } from "./app-pin"
 import { guardConsole, runPrivacy } from "./player-privacy"
 
 export const ROUTES = ["/", "/game", "/prize-draw", "/chest"]
@@ -163,6 +163,12 @@ const { network: NETWORK, app: APP } = (() => {
 })()
 // the children (oracle, host, the journey and its chain reads) take the chosen network from here, canonical
 process.env.E2E_NETWORK = NETWORK
+try {
+  refuseLocalPin(APP, process.env.E2E_APP_PIN_SOURCE)
+} catch (error) {
+  console.error(error instanceof Error ? error.message : String(error))
+  process.exit(2)
+}
 const DEPLOYED = APP !== LOCAL_APP
 /** A PR / boot_only run holds the DEDICATED boot identity (secret E2E_BOOT_MNEMONIC, user vars.E2E_BOOT_USER), never a
  *  live bot's: it proves the boot and never registers. E2E_BOOT_IDENTITY=1 says so. */

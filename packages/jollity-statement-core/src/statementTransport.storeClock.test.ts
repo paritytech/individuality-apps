@@ -102,7 +102,7 @@ const settle = async (rounds = 20, minMs = 5) => {
   const t0 = performance.now()
   for (let i = 0; i < rounds || performance.now() - t0 < minMs; i++) await tick()
 }
-const until = async (cond: () => boolean, what: string, maxMs = 15_000) => {
+const until = async (cond: () => boolean, what: string, maxMs = 4_000) => {
   const t0 = performance.now()
   while (!cond()) {
     if (performance.now() - t0 > maxMs) throw new Error(`timed out waiting for ${what}`)
@@ -621,16 +621,19 @@ describe("per-channel order: one submit in flight per channel", () => {
     let release!: () => void
     const p1Held = new Promise<void>((r) => (release = r))
     const fake = orderedStore({ hold: (t) => (t === "to-p1" ? p1Held : undefined) })
-    const { transport } = await open(fake)
+    const { transport, submits } = await open(fake)
     transport.send("p1", { rtc: { desc: { type: "offer", sdp: "to-p1" } } })
     await until(() => fake.log.includes("start to-p1"), "to-p1 to be held in the store")
     transport.send("p2", { rtc: { desc: { type: "offer", sdp: "to-p2" } } })
     // wait for the store's own answer on p2's channel: its digest is real threadpool work (same race as #78)
-    await until(() => fake.accepted.includes("to-p2"), '"to-p2" to be accepted')
+    await landed(submits, () => fake.accepted.includes("to-p2"), '"to-p2" to be accepted')
+    expect(fake.accepted).toContain("to-p2")
     expect(fake.accepted).not.toContain("to-p1")
     release()
-    // the held p1 submit finishing is the trigger for its own retry path; wait for its store answer
-    await until(() => fake.accepted.includes("to-p1"), '"to-p1" to be accepted')
+    // the held p1 submit finishes and is accepted: wait for the store's answer
+    await landed(submits, () => fake.accepted.includes("to-p1"), '"to-p1" to be accepted')
+    expect(fake.accepted).toContain("to-p1")
+    expect(submits.filter((e) => e.kind === "failed")).toEqual([])
     transport.close()
   })
 
@@ -691,8 +694,11 @@ describe("per-channel order: one submit in flight per channel", () => {
     // loaded runner it can land past settle()'s turns, which is what made this
     // flake (archive #1459: accepted ['hello'] had no 'fresh' yet)
     await until(
-      () => fake.accepted.includes("fresh") || fake.log.filter((l) => l === "start stale").length > 1,
-      'the "fresh" frame to be accepted, or a second "start stale" (a regression)',
+      () =>
+        fake.accepted.includes("fresh") ||
+        fake.log.filter((l) => l === "start stale").length > 1 ||
+        submits.some((e) => e.kind === "failed"),
+      'the "fresh" frame to be accepted, a second "start stale" (a regression), or a failed submit',
     )
     await settle() // quiescence: pin the exact final counts below
     expect(fake.log.filter((l) => l === "start stale")).toHaveLength(1)

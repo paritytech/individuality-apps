@@ -12,10 +12,11 @@
 // have, not a failed player: #350 lists it apart and evaluates the bots left.
 import { identitySecretName } from "./players"
 import { tally, type GuardResult } from "./guards"
+import { postLiftWindowSummary } from "./post-lift-windows"
 import { artifactName, attemptArtifactName, parseResultArtifactIdentity, validateExecutionKey, normalizeSlotResult, playedAndSettled, type AdaptiveUploadResult, type SlotResult } from "./result"
 import { buildRefreshNote } from "./build-refresh"
 import { profileForName, videoRoleProofPlan, type PersonaSchedule } from "./profiles"
-import { UPLINK_LIFT_PROFILE } from "./profile"
+import { UPLINK_LIFT_PROFILE, isUnfitObserver } from "./profile"
 import { verifyVideoRoleProof } from "./role-proof"
 import type { RunnerGroupManifestEntry } from "./runner-group"
 import { FULL_VIDEO_RUNG, SEND_ADAPTATION_OBSERVE_MS, VIDEO_RUNGS } from "../../apps/jollity-app/lib/webrtc/send-adaptation-classifier"
@@ -212,6 +213,8 @@ export interface AdaptiveUploadProof {
   targetBot: number
   eligibleObservers: number[]
   decodedObservers: number[]
+  /** Why eligible observers with no decoded evidence at all (no target peer, or no growth in either window) did not count; they do not fail a proof that met its quorum. */
+  nonDecodedReasons?: string[]
   mediaPayloadBytes?: number
   mediaHeaderBytes?: number
   webRtcTransportBytes?: number
@@ -316,10 +319,6 @@ const MIN_TRANSPORT_COVERAGE_RATIO = 0.75
  * normal observation windows is too stale to prove the boundary. */
 const MAX_QDISC_SNAPSHOT_LATENCY_MS = 5 * SEND_ADAPTATION_OBSERVE_MS
 
-const hasInGameNetworkPlan = (profile: ReturnType<typeof profileForName>): boolean => Boolean(
-  profile?.network.switchAtTurn !== undefined || profile?.network.timeline?.length,
-)
-
 /** Fail-closed proof for the explicit uplink-lift run. Missing account-keyed
  * receiver or chain evidence is inconclusive, never silently accepted. */
 export function adaptiveUploadProof(results: readonly SlotResult[]): AdaptiveUploadProof {
@@ -343,6 +342,8 @@ export function adaptiveUploadProof(results: readonly SlotResult[]): AdaptiveUpl
   if (down && down.before.activeSenders < 1) reasons.push("downshift had no active video sender")
   const upward = retainedRecoveryUps(transitions)
   if (upward.length < 2) reasons.push(`only ${upward.length} completed post-lift upward probes; need 2`)
+  const liftRun = evidence?.network?.runs.find((run) => run.call[0] === "swap" && run.call[1] === "lte-good")
+  if (upward.length < 2 && page?.windows && liftRun) reasons.push(postLiftWindowSummary(page.windows, liftRun.startMs))
   const unrepairedProbe = transitions.findIndex((transition, index) => transition.probe === "failed" && !repairedRecoveryFailure(transitions, index))
   if (unrepairedProbe >= 0) reasons.push("a recovery probe failed without an applied return to its prior rung")
   if (page && (page.lowPower || page.lowPowerReason === "encode-cpu") && !DEVICE_PROBE_ECONOMY_REASONS.has(page.lowPowerReason))
@@ -355,27 +356,35 @@ export function adaptiveUploadProof(results: readonly SlotResult[]): AdaptiveUpl
   const liftTurn = profileForName(UPLINK_LIFT_PROFILE)?.network.timeline?.find((step) => step.profile)?.atTurn
   if (liftTurn === undefined) incomplete.push("uplink lift turn missing from profile")
 
-  const targetGroupAccounts = new Set(target.groups?.flatMap((round) => round.members.map((member) => member.account)) ?? [])
+  // Observers are the members of the round(s) that hold the turns before the lift, the only ones that see the shaped uplink:
+  // a member of a later round shares nothing with the target until the shaping is gone (run 46183699152: bots 4, 6 and 8
+  // shared only round 1 with bot 1 and could not decode its shaped turns). Turn t is in round floor((t - 1) / seat count).
+  const seatCount = Math.max(1, ...(target.groups ?? []).map((round) => Math.max(round.members.length, ...round.members.map((member) => member.index + 1))))
+  const shapedRounds = liftTurn === undefined ? undefined : Math.floor(Math.max(0, liftTurn - 2) / seatCount)
+  const targetGroupAccounts = new Set(
+    (target.groups ?? []).filter((round) => shapedRounds === undefined || round.round <= shapedRounds).flatMap((round) => round.members.map((member) => member.account)),
+  )
   if (!target.groups?.length) incomplete.push("target group roster missing")
   const eligible = results.filter(
     (result) => result.slot !== target.slot
       && result.game?.index === target.game?.index
       && typeof result.account === "string"
       && targetGroupAccounts.has(result.account)
-      && !hasInGameNetworkPlan(profileForName(result.profile)),
+      && !isUnfitObserver(result.profile),
   )
   const eligibleObservers = eligible.map((result) => result.slot)
   const networkPersonaAccounts = new Set(results.filter(
     (result) => result.slot !== target.slot
       && typeof result.account === "string"
       && targetGroupAccounts.has(result.account)
-      && hasInGameNetworkPlan(profileForName(result.profile)),
+      && isUnfitObserver(result.profile),
   ).map((result) => result.account!))
-  // Reviewed formula: target group minus target minus known network personas,
+  // Reviewed formula: target group minus target minus personas that are unfit observers,
   // capped at three and floored at two. Missing result evidence therefore
   // cannot silently lower an ordinary game's observer quorum.
   const requiredObserverCount = Math.max(2, Math.min(3, targetGroupAccounts.size - 1 - networkPersonaAccounts.size))
   const decodedObservers: number[] = []
+  const noEvidence: string[] = []
   for (const observer of eligible) {
     const account = target.account
     if (!account) {
@@ -393,8 +402,13 @@ export function adaptiveUploadProof(results: readonly SlotResult[]): AdaptiveUpl
       return verdict !== undefined && !/not.?person|reject/i.test(verdict)
     }) ?? false
     if (decoded) decodedObservers.push(observer.slot)
-    if (!peer) incomplete.push(`observer ${observer.slot} target peer is missing`)
-    else {
+    // No decoded evidence for the target at all (peer missing, or no growth in either window) is an evidence gap: it is listed, and only
+    // the quorum decides. An observer that decoded the target in one window but not the other is starvation, never forgiven.
+    if (!peer) noEvidence.push(`observer ${observer.slot} target peer is missing`)
+    else if (!shapedDecoded && !postLiftDecoded) {
+      noEvidence.push(`observer ${observer.slot} has no shaped-interval decoded-video growth`)
+      noEvidence.push(`observer ${observer.slot} has no post-lift decoded-video growth`)
+    } else {
       if (!shapedDecoded) incomplete.push(`observer ${observer.slot} has no shaped-interval decoded-video growth`)
       if (!postLiftDecoded) incomplete.push(`observer ${observer.slot} has no post-lift decoded-video growth`)
     }
@@ -403,8 +417,10 @@ export function adaptiveUploadProof(results: readonly SlotResult[]): AdaptiveUpl
   }
   if (eligible.length < requiredObserverCount)
     incomplete.push(`only ${eligible.length} eligible observer${eligible.length === 1 ? "" : "s"}; need ${requiredObserverCount}`)
-  if (decodedObservers.length < requiredObserverCount)
+  if (decodedObservers.length < requiredObserverCount) {
+    incomplete.push(...noEvidence)
     incomplete.push(`only ${decodedObservers.length} decoded observer${decodedObservers.length === 1 ? "" : "s"}; need ${requiredObserverCount}`)
+  }
   if (target.reportSeen !== true || target.settled !== true || !target.game || target.lastAttendedGame !== target.game.index)
     incomplete.push("target attendance/report/settlement proof missing")
 
@@ -533,6 +549,7 @@ export function adaptiveUploadProof(results: readonly SlotResult[]): AdaptiveUpl
     targetBot,
     eligibleObservers,
     decodedObservers,
+    ...(noEvidence.length ? { nonDecodedReasons: noEvidence } : {}),
     ...(mediaPayloadBytes === undefined ? {} : { mediaPayloadBytes }),
     ...(mediaHeaderBytes === undefined ? {} : { mediaHeaderBytes }),
     ...(webRtcTransportBytes === undefined ? {} : { webRtcTransportBytes }),
