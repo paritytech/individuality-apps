@@ -74,7 +74,9 @@ run_lab() {
   local name="$1"; shift
   say "lab: $*"
   local status=0
-  PRODUCT_LAB_PHONES="Pat=$serial/$username" node_modules/.bin/product-lab test "$@" --config "$config" \
+  # The game lab writes what the collectables book held to pieces.json; the Scarcity lab reads it.
+  PREVIEWNET_POC_PIECES_OUT="$out/pieces.json" PREVIEWNET_POC_PIECES_IN="$out/pieces.json" PREVIEWNET_POC_PHONE_HOST="${PREVIEWNET_POC_PHONE_HOST:-android}" \
+    PRODUCT_LAB_PHONES="Pat=$serial/$username" node_modules/.bin/product-lab test "$@" --config "${LAB_CONFIG:-$config}" \
     --environment live-next-v2 --own-lab --report-dir "$out/report-$name" > "$out/lab-$name.log" 2>&1 || status=$?
   # The steps and their results, for the job's log; the whole output is in the artifact.
   grep -E "^Scenario|^ +[✔✖–-] |^Result|^ +(passed|failed|skipped)|product-lab test " "$out/lab-$name.log" | cut -c1-300 | sed -E 's/(^|[^1-9A-HJ-NP-Za-km-z])5[1-9A-HJ-NP-Za-km-z]{9,47}/\1player-…/g' || true
@@ -132,6 +134,11 @@ if [[ "$mode" == game ]]; then
       run_lab game "${features[@]}" || status=$?
       (( status == 0 )) || device_state
       kill "$logcat_pid" 2>/dev/null || true
+      # The second half of the whole flow: the same person on the same phone opens Scarcity, which lists the
+      # items her book held after the game (scarcity-steps.ts). Only when the game lab wrote what the book held.
+      if [[ -s "$out/pieces.json" ]]; then
+        PREVIEWNET_POC_PHONE_HOST=android LAB_CONFIG=lab/previewnet-poc/lab.paseo-stash.config.ts run_lab scarcity lab/previewnet-poc/phone-scarcity.feature || status=$?
+      else say "the game lab wrote no book: no Scarcity lab"; fi
     fi
   fi
 else

@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { describe, expect, it } from 'vitest';
-import { bookWaitSaid, judgeAttendance, judgeDrawWalk, judgeMeeting, judgeMinted, judgePieces, lastWhere, newMeeting, noteDebugLog, noteScreen, type Credit, type DrawPart, type Standing } from '../previewnet-poc/flow-rules.ts';
+import { bookWaitSaid, judgeAttendance, judgeDrawWalk, judgeMeeting, judgeMinted, judgePieces, judgeScarcity, lastWhere, newMeeting, noteDebugLog, noteScreen, scarcityNames, type Credit, type DrawPart, type Standing } from '../previewnet-poc/flow-rules.ts';
 
 // Facts as Paseo Next V2 held them on 30 November 2026 (ci/paseo-facts.mts), for games the bots played.
 const credit = (awardedAt: string, state: Credit['state'] = 'claimable'): Credit => ({ hash: '0x7d922e35', awardBlock: 3758361, awardedAt, state });
@@ -122,5 +122,23 @@ describe('whether anyone reached her in the game', () => {
   });
   it('passes when the waiting room says she is connected to everyone', () => {
     expect(judgeMeeting(seen(['You’re connected to everyone']))).toEqual([]);
+  });
+});
+
+// Scarcity's list and Jollity's book as the emulator's person (jollityphone.01) showed them on 1 December 2026.
+describe("her book's items in Scarcity", () => {
+  const listed = ['Agent, Jobs · Common, found Dec 1', 'Locksmith, Jobs · Common, found Dec 1', 'Racquetball, Sports · Common, found Dec 1', 'Cafe Au Lait, Coffee and Tea · Common, found Nov 30'];
+  it("reads each piece's name from its label", () => {
+    expect(scarcityNames(listed)).toEqual(['Agent', 'Locksmith', 'Racquetball', 'Cafe Au Lait']);
+  });
+  it('passes when every item of the book is a piece, two of one item being one piece there', () => {
+    expect(judgeScarcity(['Locksmith', 'Agent', 'Racquetball', 'Locksmith'], scarcityNames(listed), true)).toEqual([]);
+  });
+  it('names the items Scarcity does not list', () => {
+    expect(judgeScarcity(['Agent', 'Unicorn Tamer'], scarcityNames(listed), true)).toEqual(["1 of the 2 items her book held is not in Scarcity's list of 4: Unicorn Tamer"]);
+  });
+  it('fails when Scarcity showed no list at all, and passes an empty book against any list', () => {
+    expect(judgeScarcity([], [], false)[0]).toContain('no list of pieces');
+    expect(judgeScarcity([], scarcityNames(listed), true)).toEqual([]);
   });
 });

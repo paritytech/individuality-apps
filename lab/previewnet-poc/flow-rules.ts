@@ -88,6 +88,21 @@ export function judgeMinted(credits: readonly Credit[], game: number): string[] 
   return open.length ? [`${open.length} of her ${credits.length} credits for game ${game} are not spent on Asset Hub (${open.map(credit => credit.state).join(', ')})`] : [];
 }
 
+/** The piece names in Scarcity's list: each button reads "<name>, <collection> · <rarity>, found <date>". */
+export function scarcityNames(labels: readonly string[]): string[] {
+  return [...new Set(labels.map(label => label.split(',')[0]!.trim()).filter(Boolean))];
+}
+
+/**
+ * Scarcity against her book: every item her book held is a piece in Scarcity's list. Several of one item are one piece
+ * there, so names are compared, not counts; pieces from other games may be listed too.
+ */
+export function judgeScarcity(book: readonly string[], shown: readonly string[], listRead: boolean): string[] {
+  if (!listRead) return ['Scarcity showed no list of pieces ("Your pieces") within a minute and a half'];
+  const missing = [...new Set(book)].filter(item => !shown.includes(item));
+  return missing.length ? [`${missing.length} of the ${new Set(book).size} item${new Set(book).size === 1 ? '' : 's'} her book held ${missing.length === 1 ? 'is' : 'are'} not in Scarcity's list of ${shown.length}: ${missing.join(', ')}`] : [];
+}
+
 /**
  * What a person's screens and Jollity's debug log said about meeting the others in her game (play-steps.ts). Read
  * from what the app itself says: the waiting room's "Connected to N of M" (lib/waiting-room.ts), the health notice's

@@ -4,6 +4,7 @@
 // The whole-flow sentences for a live game on Paseo Next V2: what a person's pages showed after her game, held
 // against what the chains hold (paseo-facts.ts), by rules that are tested apart (flow-rules.ts). They follow the play
 // steps in a scenario and read what those left (flow-state.ts). Each attaches the facts it judged, pass or fail.
+import { writeFileSync } from 'node:fs';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fail } from '@parity/product-lab';
 import { step } from '@parity/product-lab/steps';
@@ -124,6 +125,8 @@ step("{actor}'s book held a piece for each collectable the chain awarded her", a
       if (!wrong.length || Date.now() >= deadline) {
         const open = { pieces: went.pieces, piecesAtOpen: went.piecesAtOpen, found: went.found, bookOpenMs: went.bookOpenMs }, names = went.pieceNames ?? null, said = went.book === 'closed' ? bookWaitSaid(open) : null;
         await lab.attach(jsonEvidence({ collectables: { name: who.name, account, game: game.index, pieces, book: went.book, open: went.book === 'closed' ? { ...open, said, names } : null, chain: read, wrong } }));
+        // The book's items for the lab that looks for them in Scarcity afterwards (scarcity-steps.ts), pass or fail.
+        if (process.env.PREVIEWNET_POC_PIECES_OUT) writeFileSync(process.env.PREVIEWNET_POC_PIECES_OUT, JSON.stringify({ game: game.index, names: names ?? [], credits: read.credits.length }));
         if (wrong.length) fail('screen-mismatch', `${wrong.join('; ')}${said ? ` (${said})` : ''}`);
         return;
       }
