@@ -24,8 +24,6 @@ interface PrizeLiveHomeBlockProps {
   promotion: CardPromotionResult;
   /** The automatic registration's quiet line, from the page above. */
   membershipNote: string | null;
-  /** A sign-up of this account for the game on screen, Jollity's or this home's, is on its way or has landed. */
-  signUpUnderWay: boolean;
 }
 
 export function PrizeLiveHomeBlock({
@@ -38,7 +36,6 @@ export function PrizeLiveHomeBlock({
   openDaily,
   promotion: { promotion, dismiss },
   membershipNote,
-  signUpUnderWay,
 }: PrizeLiveHomeBlockProps) {
   const { accountAddress, primaryUsername } = cardResult;
   const navigate = useNavigate();
@@ -75,7 +72,6 @@ export function PrizeLiveHomeBlock({
         cautionSheet={{ enabled: promotion == null }}
         suspendedRecovery={recovery}
         membershipNote={membershipNote}
-        signUpUnderWay={signUpUnderWay}
       />
       {promotion !== null && (
         <PromotionScreen

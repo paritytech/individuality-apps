@@ -101,6 +101,13 @@ describe("readGameRegistration", () => {
     expect(await readBlockingGameRegistration(8, 21)).toBeNull();
   });
 
+  it("refuses to sign when a host store is missing or returned an unreadable record", async () => {
+    mocks.getTruApi.mockResolvedValueOnce(null);
+    await expect(readBlockingGameRegistration(7)).rejects.toThrow();
+    mocks.read.mockResolvedValueOnce(ok(stored({ phase: "sent" })));
+    await expect(readBlockingGameRegistration(7)).rejects.toThrow();
+  });
+
   it("keeps one store's record when the other refuses or fails", async () => {
     const own = { gameIndex: 1304, phase: "sent", surface: "humanity", at: NOW - 100, attempt: 9 };
     mocks.read.mockResolvedValueOnce(refused("AccessNotGranted"));

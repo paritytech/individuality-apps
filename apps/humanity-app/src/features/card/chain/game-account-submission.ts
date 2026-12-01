@@ -1,26 +1,52 @@
 // Copyright 2026 Parity Technologies (UK) Ltd.
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-/** Membership and weekly renewal both sign as the game account. PAPI reads
- * its nonce when submission starts. Queue the next submission until the
- * first transaction watcher settles. */
+import type { CommonSignerTxCreator } from "@polkadot-api/signers-common";
+import type { TxChainDefinition } from "@polkadot-api/tx-creator";
+
+const SUBMISSION_TIMEOUT_MS = 120_000;
+
+/** One transaction for this account, including its last checks and the host's
+ * answer. Discard late answers even when a host call ignores cancellation. */
 export async function withGameAccountSubmission<T>(
-  account: string,
-  submit: () => Promise<T>,
-  signal?: AbortSignal,
+  account: string, submit: (signal: AbortSignal) => Promise<T>, parent?: AbortSignal,
 ): Promise<T> {
-  let acquired = false;
+  const controller = new AbortController();
+  const signal = parent ? AbortSignal.any([parent, controller.signal]) : controller.signal;
+  const timer = setTimeout(() => controller.abort(new Error("Account submission timed out")), SUBMISSION_TIMEOUT_MS);
   try {
-    // Hosts without Web Locks only support manual weekly registration.
-    if (!navigator.locks) return submit();
-    return await navigator.locks.request(`humanity.game-account-submit.${account}`, { signal }, () => {
-      acquired = true;
-      return submit();
+    signal.throwIfAborted();
+    return await navigator.locks.request("humanity.game-account-submit." + account, { signal }, async () => {
+      signal.throwIfAborted();
+      const stopped = Promise.withResolvers<never>();
+      const abort = () => stopped.reject(signal.reason);
+      signal.addEventListener("abort", abort, { once: true });
+      try {
+        return await Promise.race([submit(signal), stopped.promise]);
+      } finally {
+        signal.removeEventListener("abort", abort);
+      }
     });
-  } catch (error) {
-    // An embedded host can expose Web Locks but deny access. Membership
-    // still works there. A failure inside submit must never replay a call.
-    if (!acquired && !signal && error instanceof DOMException && error.name === "SecurityError") return submit();
-    throw error;
+  } finally {
+    clearTimeout(timer);
+    controller.abort();
   }
+}
+
+/** Only a real, still-authorized signature may leave the account lock. The
+ * host signer resolves nonce and mortality from the chain as usual. */
+export function guardedAccountSigner(
+  signer: CommonSignerTxCreator, signal: AbortSignal,
+  before?: () => Promise<void>, after?: () => Promise<void>,
+): CommonSignerTxCreator {
+  return Object.assign(async <Chain extends TxChainDefinition>(...args: Parameters<typeof signer<Chain>>) => {
+    signal.throwIfAborted();
+    if (!args[3]) await before?.();
+    signal.throwIfAborted();
+    const result = await signer<Chain>(...args);
+    signal.throwIfAborted();
+    if (!args[3]) await after?.();
+    signal.throwIfAborted();
+    return result;
+  }, { publicKey: signer.publicKey, signBytes: signer.signBytes.bind(signer) });
 }

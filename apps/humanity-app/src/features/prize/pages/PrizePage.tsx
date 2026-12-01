@@ -242,7 +242,6 @@ export function PrizePage({ demo, demoHint = false, routeScreen = "home" }: Priz
       openDaily={openDaily}
       promotion={promotion}
       membershipNote={membershipNote}
-      signUpUnderWay={live.signUpUnderWay}
     />
   );
 }

@@ -12,8 +12,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { locks } from "node:worker_threads";
 
 const mocks = vi.hoisted(() => ({
-  promotionRecord: vi.fn(),
-  eligibility: vi.fn(),
+  markers: new Map<string, unknown>(),
   blockingRecord: vi.fn(),
   writeRegistration: vi.fn(async () => {}),
   hasLinkedSeatName: vi.fn(async () => false),
@@ -36,19 +35,20 @@ vi.mock("@individuality/name-link", () => ({ createNameGate: mocks.createNameGat
 vi.mock("@individuality/sign-up", () => ({ createSignUpFlow: mocks.createSignUpFlow }));
 vi.mock("@individuality/sign-up/chain", () => ({ signUpFlowChain: mocks.signUpFlowChain }));
 vi.mock("@humanity/shared/chain/client.ts", () => ({ getPeopleClient: mocks.getPeopleClient }));
-vi.mock("@humanity/shared/chain/host-api.ts", () => ({ getAccountsProvider: mocks.getAccountsProvider }));
+vi.mock("@humanity/shared/chain/host-api.ts", () => ({ getAccountsProvider: mocks.getAccountsProvider, getHostLocalStorage: async () => ({
+  readJSON: async (key: string) => mocks.markers.get(key) ?? null,
+  writeJSON: async (key: string, value: unknown) => { mocks.markers.set(key, value); },
+}) }));
 vi.mock("@humanity/shared/chain/individuality.ts", async (importOriginal) => ({
   ...(await importOriginal<object>()),
   hostGameRegistrationCapabilities: mocks.hostGameRegistrationCapabilities,
   gameAirdropEventIds: mocks.gameAirdropEventIds,
-  readRegistrationEligibility: mocks.eligibility,
   individualityChain: vi.fn(),
 }));
 vi.mock("@humanity/shared/logging/logger.ts", () => ({
   loggerFor: () => ({ error: mocks.error, warning: mocks.warning, info: mocks.info, debug: mocks.debug }),
 }));
 vi.mock("@humanity/shared/telemetry/flow.ts", async (original) => ({ ...(await original<object>()), openFlow: mocks.openFlow }));
-vi.mock("@features/card/storage/personhood-registration-store.ts", () => ({ readPersonhoodRegistration: mocks.promotionRecord }));
 vi.mock("@features/card/chain/communication-key.ts", () => ({ communicationIdentifier: vi.fn(async () => new Uint8Array(65)) }));
 vi.mock("@features/card/chain/game-registration-read.ts", () => ({ readBlockingGameRegistration: mocks.blockingRecord, ownGameRegistration: { write: mocks.writeRegistration } }));
 vi.mock("@features/card/chain/seat-name-link.ts", () => ({ linkSeatName: vi.fn(), hasLinkedSeatName: mocks.hasLinkedSeatName }));
@@ -86,8 +86,9 @@ async function flowOptions() {
 beforeEach(() => {
   Object.defineProperty(navigator, "locks", { configurable: true, value: locks });
   localStorage.clear();
+  mocks.markers.clear();
+  mocks.markers.set("humanity.weekly-registration.test." + SEAT + ".16", true);
   vi.clearAllMocks();
-  mocks.promotionRecord.mockReset().mockReturnValue(null);
   mocks.blockingRecord.mockReset().mockResolvedValue(null);
   mocks.getAccountsProvider.mockResolvedValue({});
   mocks.hostGameRegistrationCapabilities.mockResolvedValue({ ok: true, value: { account: { address: SEAT, publicKey: new Uint8Array(32) } } });
@@ -199,7 +200,7 @@ describe("one returning-player registration", () => {
     mocks.hostGameRegistrationCapabilities.mockResolvedValue({ ok: true, value: { account: { address: SEAT }, submit } });
     const signUp = await createGameSignUp(SEAT);
     if (!signUp) throw new Error("fixture has no sign-up");
-    const renew = (seconds = 60) => signUp.renew({ owner: OTHER, index, ends: Math.floor(Date.now() / 1000) + seconds, signal: new AbortController().signal });
+    const renew = (seconds = 60) => signUp.renew({ index, ends: Math.floor(Date.now() / 1000) + seconds, signal: new AbortController().signal });
     return { seat, readSeat, game, register, submit, renew };
   }
 
@@ -245,45 +246,64 @@ describe("one returning-player registration", () => {
     } finally { vi.useRealTimers(); }
   });
 
-  it("waits for finalized recognition after the promotion watcher lost confirmation", async () => {
-    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
-    const { register, renew } = await prepare();
-    mocks.promotionRecord.mockReturnValue({ status: "sent", confirmed: false, candidate: SEAT, txHash: "0xbeef", at: Date.now() });
-    const eligibility = (recognition: string) => ({ ok: true, value: { participant: { recognition } } });
-    mocks.eligibility.mockResolvedValue(eligibility("NotRecognized"));
-    try {
-      const renewal = renew();
-      await new Promise<void>((resolve) => setImmediate(resolve));
-      expect(register).not.toHaveBeenCalled();
-      expect(mocks.eligibility).toHaveBeenCalled();
-      mocks.eligibility.mockResolvedValue(eligibility("Recognized"));
-      await vi.advanceTimersByTimeAsync(5_000);
-      expect(await renewal).toBe("registered");
-      expect(register).toHaveBeenCalledOnce();
-    } finally { vi.useRealTimers(); }
+  it("allows exactly one release when two tabs enter together and another opens later", async () => {
+    const sign = vi.fn(async () => "signed");
+    const first = await prepare("returning", sign);
+    const second = await prepare("returning", sign);
+    const results = await Promise.all([first.renew(), second.renew()]);
+    expect(results.sort()).toEqual(["pending", "registered"]);
+    expect(await (await prepare("returning", sign)).renew()).toBe("pending");
+    expect(sign).toHaveBeenCalledOnce();
   });
 
-  it("waits for recognition when a failed broadcast update leaves only an old sending receipt", async () => {
-    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
-    const store = await vi.importActual<typeof import("@features/card/storage/personhood-registration-store.ts")>(
-      "@features/card/storage/personhood-registration-store.ts");
-    const { SENT_SETTLE_MS } = await import("@features/card/domain/personhood-registration.ts");
-    store.writePersonhoodRegistration(OTHER, { status: "sending", candidate: SEAT, at: Date.now() - SENT_SETTLE_MS });
-    const write = vi.spyOn(Storage.prototype, "setItem").mockImplementationOnce(() => { throw new Error("quota exceeded"); });
-    store.writePersonhoodRegistration(OTHER, { status: "sent", candidate: SEAT, txHash: "0xbeef", confirmed: false, at: Date.now() });
-    write.mockRestore();
-    mocks.promotionRecord.mockImplementation(store.readPersonhoodRegistration);
-    mocks.eligibility.mockResolvedValue({ ok: true, value: { participant: { recognition: "NotRecognized" } } });
-    const { register, renew } = await prepare();
-    try {
-      const renewal = renew();
-      await new Promise<void>((resolve) => setImmediate(resolve));
-      expect(register).not.toHaveBeenCalled();
-      expect(mocks.eligibility).toHaveBeenCalled();
-      mocks.eligibility.mockResolvedValue({ ok: true, value: { participant: { recognition: "Recognized" } } });
-      await vi.advanceTimersByTimeAsync(2_001);
-      expect(await renewal).toBe("registered");
-    } finally { vi.useRealTimers(); }
+  it("requires the previous game's sign-up, then lets an explicit tap retry a declined approval", async () => {
+    const sign = vi.fn(async () => "signed");
+    const { renew, submit } = await prepare("returning", sign);
+    const previous = "humanity.weekly-registration.test." + SEAT + ".16";
+    mocks.markers.delete(previous);
+    expect(await renew()).toBe("manual");
+    expect(submit).not.toHaveBeenCalled();
+    mocks.markers.set(previous, true);
+    sign.mockRejectedValueOnce(new Error("declined"));
+    submit.mockImplementationOnce(async (_tx, signer) => {
+      try { await signer({}, {}); } catch { return { ok: false, code: "SigningRejected" }; }
+      throw new Error("expected a declined signature");
+    });
+    expect(await renew()).toBe("refused");
+    const reloaded = await prepare("returning", sign);
+    expect(await reloaded.renew()).toBe("manual");
+    const options = mocks.createSignUpFlow.mock.lastCall![0] as { chain: {
+      register(caps: object, id: Uint8Array, options: { gameIndex: number }): Promise<{ok: boolean}>;
+    } };
+    expect(await options.chain.register({}, new Uint8Array(32), { gameIndex: index })).toEqual({ ok: true });
+    expect(sign).toHaveBeenCalledTimes(2);
+  });
+
+  it("rechecks a released sign-up on a tap and on reload without signing twice", async () => {
+    const sign = vi.fn(async () => "signed");
+    const { renew, submit } = await prepare("returning", sign);
+    submit.mockImplementationOnce(async (_tx, signer) => {
+      await signer({ extensions: [], context: {} }, {});
+      throw new Error("lost confirmation");
+    });
+    expect(await renew()).toBe("unknown");
+    const otherTab = await prepare("returning", sign);
+    const options = mocks.createSignUpFlow.mock.lastCall![0] as {
+      chain: { register(caps: object, id: Uint8Array, options: { gameIndex: number }): Promise<{ok: boolean}> };
+    };
+    const tap = () => options.chain.register({}, new Uint8Array(32), { gameIndex: index });
+    const [manual] = await Promise.all([tap(), otherTab.renew()]);
+    expect(manual.ok).toBe(false);
+    await tap();
+    expect(sign).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not pin a stored nonce or mortality in the signer", async () => {
+    const sign = vi.fn(async () => "signed");
+    const { renew } = await prepare("returning", sign);
+    expect(await renew()).toBe("registered");
+    expect(sign.mock.calls[0]).toEqual([expect.any(Object), {}]);
+    expect(localStorage.length).toBe(0);
   });
 
   it("leaves the signature to Jollity when its sign-up starts while membership holds the lock", async () => {
@@ -305,35 +325,19 @@ describe("one returning-player registration", () => {
     mocks.writeRegistration.mockImplementationOnce(async () => {
       mocks.blockingRecord.mockResolvedValue({ gameIndex: index, phase: "registered", surface: "app" });
     });
-    expect(await renew()).toBe("registered");
+    expect(await renew()).toBe("pending");
     expect(sign).not.toHaveBeenCalled();
     expect(mocks.writeRegistration.mock.calls).toEqual([
       [expect.objectContaining({ surface: "humanity", phase: "registering" })], [null],
     ]);
   });
 
-  it("defers proof preparation while the promotion receipt cannot be read", async () => {
-    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
-    const store = await vi.importActual<typeof import("@features/card/storage/personhood-registration-store.ts")>(
-      "@features/card/storage/personhood-registration-store.ts");
-    const getItem = vi.spyOn(Storage.prototype, "getItem").mockImplementation((key) => {
-      if (key.includes("personhood-registration")) throw new Error("storage unavailable");
-      return null;
-    });
-    mocks.promotionRecord.mockImplementation(store.readPersonhoodRegistration);
-    const { register, renew } = await prepare();
-    try {
-      const renewal = renew();
-      await new Promise<void>((resolve) => setImmediate(resolve));
-      expect(getItem).toHaveBeenCalled();
-      expect(register).not.toHaveBeenCalled();
-      getItem.mockRestore();
-      await vi.advanceTimersByTimeAsync(2_001);
-      expect(await renewal).toBe("registered");
-    } finally {
-      getItem.mockRestore();
-      vi.useRealTimers();
-    }
+  it("leaves Register available when a pending sign-up cannot be read", async () => {
+    mocks.blockingRecord.mockRejectedValue(new Error("host disconnected"));
+    const sign = vi.fn(async () => "signed");
+    const { renew } = await prepare("returning", sign);
+    expect(await renew()).toBe("failed");
+    expect(sign).not.toHaveBeenCalled();
   });
 
   it("checks for a competing sign-up at the real signer after the adapter starts", async () => {

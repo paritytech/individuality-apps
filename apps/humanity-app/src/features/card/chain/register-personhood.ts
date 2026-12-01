@@ -59,8 +59,7 @@ import {
 import { loggerFor } from "@humanity/shared/logging/logger.ts";
 import { withTimeout } from "@humanity/shared/utils/with-timeout.ts";
 
-import { pendingWeeklySubmission } from "./pending-weekly-submission.ts";
-import { withGameAccountSubmission } from "./game-account-submission.ts";
+import { guardedAccountSigner } from "./game-account-submission.ts";
 
 const logger = loggerFor("card", "register-personhood");
 
@@ -95,6 +94,7 @@ export interface RegisterPersonhoodArgs {
   candidate: GameAccount;
   /** Called with a short line as each stage starts, for a live readout
    *  (the debug panel). The same facts also go to the log. */
+  signal?: AbortSignal;
   onStage?: (stage: string) => void;
   onBroadcast?: (txHash: string) => void;
 }
@@ -175,6 +175,7 @@ export async function registerPersonhood({
   client,
   network,
   candidate,
+  signal,
   onStage,
   onBroadcast,
 }: RegisterPersonhoodArgs): Promise<RegisterPersonhoodOutcome> {
@@ -220,11 +221,13 @@ export async function registerPersonhood({
     });
 
     onStage?.("list-key: listing the people ring-VRF key");
+    signal?.throwIfAborted();
     let listing = await listPeopleKey(provider, network);
     if (listing.kind === "unsupported") return stop("unsupported-host", listing.detail);
     if (listing.kind === "refused") return stop("refused", listing.detail);
     if (listing.key == null) {
       onStage?.("register-key: minting the people key (index 0)");
+      signal?.throwIfAborted();
       const minted = await withTimeout(
         registerPersonhoodRingKey(provider, network, "people"),
         HOST_TIMEOUT_MS,
@@ -268,6 +271,7 @@ export async function registerPersonhood({
       | { kind: "signed"; signature: Uint8Array }
       | { kind: "unsupported"; detail: string }
       | { kind: "refused"; detail: string };
+    signal?.throwIfAborted();
     const signed = await withTimeout(
       provider.ringVrfSign(key.handle, message).match<Signed>(
         (signature) => ({ kind: "signed", signature }),
@@ -297,25 +301,24 @@ export async function registerPersonhood({
       "stage submit: Score.register from {candidate} with member key {memberKey}",
       { candidate: candidate.address, memberKey: toHex(memberKey) },
     );
-    const submission = await withGameAccountSubmission(candidate.address, async () => {
-      await pendingWeeklySubmission({ client, api, network }, candidate.address).wait();
-      return watchTransactionSubmission(
-        tx,
-        withScoreParticipant(candidate.signer),
-        {},
-        {
-          signingTimeoutMs: SIGNING_TIMEOUT_MS,
-          finalityTimeoutMs: FINALITY_TIMEOUT_MS,
-          signingFailureMessage: REGISTER_REFUSED_MESSAGE,
-          finalityFailureMessage: FINALITY_FAILURE_MESSAGE,
-          onBroadcast: (txHash) => {
-            onBroadcast?.(txHash);
-            onStage?.(`broadcast Score.register ${txHash}; waiting for finality`);
-            logger.info("Score.register broadcast: {txHash}", { txHash });
-          },
+    signal?.throwIfAborted();
+    const submission = await watchTransactionSubmission(
+      tx,
+      withScoreParticipant(signal ? guardedAccountSigner(candidate.signer, signal) : candidate.signer),
+      {},
+      {
+        signingTimeoutMs: SIGNING_TIMEOUT_MS,
+        finalityTimeoutMs: FINALITY_TIMEOUT_MS,
+        signingFailureMessage: REGISTER_REFUSED_MESSAGE,
+        finalityFailureMessage: FINALITY_FAILURE_MESSAGE,
+        onBroadcast: (txHash) => {
+          if (signal?.aborted) return;
+          onBroadcast?.(txHash);
+          onStage?.(`broadcast Score.register ${txHash}; waiting for finality`);
+          logger.info("Score.register broadcast: {txHash}", { txHash });
         },
-      );
-    });
+      },
+    );
     if (submission.status === "unknown") {
       logger.warning("Score.register unconfirmed {txHash}: {detail}", {
         txHash: submission.txHash,
@@ -336,6 +339,7 @@ export async function registerPersonhood({
       candidate: candidate.address,
     };
   } catch (error) {
+    signal?.throwIfAborted();
     if (error instanceof TransactionSubmissionError) {
       return stop(error.code === "signing" ? "refused" : "failed", error.detail);
     }

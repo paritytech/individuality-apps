@@ -97,38 +97,28 @@ bind and the name link in the background, then the sign-up with its draw
 entries. A host that cannot sign the game account up, or a name this product
 cannot link (no PGAS on the game account), hands the sign-up to `dim2.<tld>`.
 
-The first tap on Register in Humanity also opts the player into returning the
-following week. On a foreground visit, the weekly game session waits for a
-fresh host identity, finalized card, current game and registration record.
-It renews only after attendance in the immediately preceding game, for an
-existing returning seat with a linked name. A missed game takes another tap.
-A Web Lock shared with the manual action serializes tabs of the same origin.
-Humanity records each attempt in its own host storage under
-`humanity.weekly-registration.<genesis>.<seat>.<game>` before signing.
-A reload or refused approval leaves that receipt in place. Manual retry
-remains available. If storage or the lock is unavailable, renewal is skipped.
+Signing up in Humanity opts the player into renewal for the following game.
+On a foreground visit, Humanity waits for a fresh identity, card, game and
+registration record. Renewal requires attendance in the immediately preceding
+game, a previous Humanity sign-up, a returning seat and a linked name. The
+manual flow can also prepare a free or deposit seat.
 
-The automatic path uses the SDK's checked returning seat and the shared draw
-policy. Membership promotion and renewal queue their submissions under the
-same game-account Web Lock, through finality or a terminal watcher result.
-Renewal takes the lock before it reads the seat and prepares the draw proof,
-since promotion changes which proof the chain accepts. Promotion must save its
-sending receipt before submitting, then updates it with the broadcast hash.
-If the receipt is unreadable, renewal waits. An unconfirmed broadcast, or an old
-sending receipt whose update may have failed, needs finalized recognition.
-Renewal releases the lock between recognition reads. It checks the game, player
-and both products’ records again at the signer. If another product has finished,
-Humanity clears its own unsent attempt and shows the player as registered.
+One Web Lock per game account serializes membership promotion, manual and
+automatic weekly sign-up, seat binding and each transaction that links the seat
+name. Each lock request has a two-minute deadline. The signer obtains the nonce
+from the chain. Weekly sign-up checks the game index, phase, deadline, seat and
+both products’ pending records, including at the real signer. A host record
+can stop a signature. The chain seat determines what the card shows.
 
-Leaving the session or reaching the deadline releases a stalled pre-signing read.
-Before releasing a real weekly signature, Humanity records its nonce and era
-in browser storage for that network and account. The session can close while
-the account lock stays with the watcher. After an uncertain result or reload,
-the next submission waits for the finalized nonce to advance or the signed era
-to expire. A confirmed submission or a definitive failure clears the receipt.
-An explicit tap queues behind a receipt check and rechecks the seat and records
-when its turn starts.
-Nothing schedules work after Humanity closes.
+Humanity keeps two flags in its own host storage, scoped by genesis, account
+and game. One records that automatic approval was requested. The other is
+written before a real weekly signature can leave the signer. Both writes
+are monotonic so a slow host write cannot clear a newer decision. An explicit
+tap can retry a declined approval. After a signature may have been released,
+Register checks the seat and cannot issue a second sign-up for that game.
+Other tabs and reloads use the same flags. An unanswered host call, timeout
+or disconnection returns the open game to Register. Closing Humanity ends
+the visit. The next game has its own eligibility check and flags.
 
 Q2 is the game's account, `dim2.<tld>` at index 1 by default
 (`GAME_ACCOUNT_INDEX`, overridable with `VITE_GAME_ACCOUNT_INDEX`), the one the

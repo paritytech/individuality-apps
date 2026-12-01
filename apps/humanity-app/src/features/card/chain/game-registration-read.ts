@@ -21,6 +21,7 @@
  * which answers hex, and this product's raw host storage.
  */
 import {
+  GAME_REGISTRATION_KEY, MAX_CLOCK_SKEW_MS, liveGameRegistration,
   decodeStoredJSON,
   gameRegistrationStore,
   latestGameRegistration,
@@ -85,7 +86,6 @@ async function readOne(
   source: Source,
   store: GameRegistrationStore,
   now: number,
-  strict: boolean,
 ): Promise<GameRegistration | null> {
   try {
     const record = await withTimeout(
@@ -101,26 +101,32 @@ async function readOne(
     );
     return record;
   } catch (error) {
-    if (strict) throw error;
     if (error instanceof ReadRefused) note(source, "refused", error.reason);
     else note(source, "failed", error instanceof Error ? error.message : String(error));
     return null;
   }
 }
 
-async function readStores(now: number, strict: boolean) {
-  return Promise.all([
-    readOne("jollity", jollity, now, strict),
-    readOne("humanity", ownGameRegistration, now, strict),
-  ]);
-}
-
 /** Filter before choosing the latest: our own registering record can be newer
  * than a competing sign-up, and a live record may belong to another game. */
-export async function readBlockingGameRegistration(game: number, ownAttempt?: number, strict = true) {
-  const records = await readStores(Date.now(), strict);
-  return latestGameRegistration(records.filter((record) => record?.gameIndex === game &&
-    record.phase !== "failed" && !(record.surface === "humanity" && record.attempt === ownAttempt)));
+export async function readBlockingGameRegistration(game: number, ownAttempt?: number) {
+  const now = Date.now();
+  async function pending(open: () => Promise<JSONStorage | null>) {
+    const store = await open();
+    if (!store) throw new Error("Registration storage unavailable");
+    const raw = await store.readJSON(GAME_REGISTRATION_KEY);
+    if (raw == null) return null;
+    // Validate before applying the shared lifetime. Only a well-formed
+    // expired record proves that the host has no live attempt here.
+    const at = typeof raw === "object" && "at" in raw ? raw.at : null;
+    if (typeof at !== "number" || !Number.isFinite(at) || at > now + MAX_CLOCK_SKEW_MS ||
+        !liveGameRegistration(raw, at)) throw new Error("Unreadable registration record");
+    return liveGameRegistration(raw, now);
+  }
+  const [other, own] = await withTimeout(Promise.all([pending(jollityStorage), pending(getHostLocalStorage)]),
+    READ_TIMEOUT_MS, "Registration lookup timed out");
+  return latestGameRegistration([other, own?.attempt === ownAttempt ? null : own]
+    .filter((record) => record?.gameIndex === game && record.phase !== "failed"));
 }
 
 /**
@@ -131,7 +137,8 @@ export async function readBlockingGameRegistration(game: number, ownAttempt?: nu
  */
 export async function readGameRegistration(
   now: number = Date.now(),
-  strict = false,
 ): Promise<GameRegistration | null> {
-  return latestGameRegistration(await readStores(now, strict));
+  return latestGameRegistration(await Promise.all([
+    readOne("jollity", jollity, now), readOne("humanity", ownGameRegistration, now),
+  ]));
 }

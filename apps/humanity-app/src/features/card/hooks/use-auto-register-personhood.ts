@@ -56,6 +56,8 @@ import { loggerFor } from "@humanity/shared/logging/logger.ts";
 import { membershipRootPending } from "@humanity/shared/card/username-claim.ts";
 import { runFlow, type FlowRun } from "@humanity/shared/telemetry/flow.ts";
 
+import { withGameAccountSubmission } from "../chain/game-account-submission.ts";
+
 const logger = loggerFor("card", "register-personhood");
 
 const SCORE_REGISTER = "Score.register";
@@ -141,7 +143,6 @@ async function runAttempt(
   { source, playAccount = null }: RegistrationAttemptOptions,
   flow: FlowRun,
 ): Promise<AttemptOutcome> {
-  const previous = readPersonhoodRegistration(owner);
   startRegistrationRun(source);
   const finish = (outcome: AttemptOutcome): AttemptOutcome => {
     finishRegistrationRun({
@@ -152,13 +153,12 @@ async function runAttempt(
     logger.info("{source} registration settled as {kind}", { source, kind: outcome.kind });
     return outcome;
   };
-  if (previous === undefined) return finish({ kind: "threw", detail: "Could not read the membership registration receipt" });
   try {
     const candidate = await resolveGameAccount();
     if (candidate == null) {
       const detail = `the game account at index ${GAME_ACCOUNT_INDEX} did not resolve`;
       logger.error("stage candidate: {detail}", { detail });
-      writePersonhoodRegistration(owner, stoppedAfter(previous, null, "failed"));
+
       recordMutation(SCORE_REGISTER, "rejected", detail);
       return finish({ kind: "no-candidate", detail });
     }
@@ -178,69 +178,74 @@ async function runAttempt(
               : "DIFFERENT: the card was read on another account",
       },
     );
-    // Written before anything reaches the host: a reload from here on finds a
-    // registration on its way, not a blank slate to send again.
-    const remembered = writePersonhoodRegistration(owner, {
-      status: "sending",
-      candidate: candidate.address,
-      at: Date.now(),
+    return await withGameAccountSubmission(candidate.address, async (signal) => {
+      const previous = readPersonhoodRegistration(owner);
+      if (previous === undefined) return finish({ kind: "threw", detail: "Could not read the membership registration receipt" });
+      if (previous && nextAttemptAt(previous) > Date.now()) {
+        return finish({ kind: "not-ready", detail: "Membership registration already attempted" });
+      }
+      // Written before anything reaches the host: a reload from here on finds a
+      // registration on its way, not a blank slate to send again.
+      const remembered = writePersonhoodRegistration(owner, {
+        status: "sending",
+        candidate: candidate.address,
+        at: Date.now(),
+      });
+      if (!remembered) return finish({ kind: "threw", detail: "Could not save the membership registration receipt" });
+      recordMutation(SCORE_REGISTER, "submitted", `${source} index ${GAME_ACCOUNT_INDEX} ${candidate.address}`);
+      const { api, client, network } = await getPeopleClient();
+      signal.throwIfAborted();
+      const outcome = await registerPersonhood({
+        signal,
+        api,
+        client,
+        network,
+        candidate,
+        onBroadcast: (txHash) => writePersonhoodRegistration(owner, {
+          status: "sent", candidate: candidate.address, at: Date.now(), txHash,
+        }),
+        onStage: (stage) => {
+          recordRegistrationStage(stage);
+          // The panel reads the whole line; the span only its stable head
+          // ("sign", "broadcast"), never the address or hash that follows.
+          flow.stage(stage.split(/[\s:]/, 1)[0] ?? stage);
+        },
+      });
+      signal.throwIfAborted();
+      switch (outcome.kind) {
+        case "registered":
+          flow.set({ "tx.confirmed": outcome.confirmed });
+          writePersonhoodRegistration(owner, {
+            status: "sent",
+            candidate: candidate.address,
+            at: Date.now(),
+            txHash: outcome.txHash,
+          });
+          recordMutation(
+            SCORE_REGISTER,
+            outcome.confirmed ? "finalized" : "unknown",
+            `${candidate.address} ${outcome.txHash}`,
+          );
+          break;
+        case "not-ready":
+        case "not-personhood-product":
+          // Nothing was sent: whatever stood before this attempt still stands.
+          if (previous == null) clearPersonhoodRegistration(owner);
+          else writePersonhoodRegistration(owner, previous);
+          recordMutation(SCORE_REGISTER, "rejected", `${outcome.kind}: ${outcome.detail}`);
+          break;
+        default:
+          writePersonhoodRegistration(owner, stoppedAfter(previous, candidate.address, outcome.kind));
+          recordMutation(
+            SCORE_REGISTER,
+            outcome.kind === "failed" ? "failed" : "rejected",
+            `${outcome.kind}: ${outcome.detail}`,
+          );
+      }
+      return finish(outcome);
     });
-    if (!remembered) return finish({ kind: "threw", detail: "Could not save the membership registration receipt" });
-    recordMutation(SCORE_REGISTER, "submitted", `${source} index ${GAME_ACCOUNT_INDEX} ${candidate.address}`);
-    const { api, client, network } = await getPeopleClient();
-    const outcome = await registerPersonhood({
-      api,
-      client,
-      network,
-      candidate,
-      onBroadcast: (txHash) => writePersonhoodRegistration(owner, {
-        status: "sent", candidate: candidate.address, at: Date.now(), txHash, confirmed: false,
-      }),
-      onStage: (stage) => {
-        recordRegistrationStage(stage);
-        // The panel reads the whole line; the span only its stable head
-        // ("sign", "broadcast"), never the address or hash that follows.
-        flow.stage(stage.split(/[\s:]/, 1)[0] ?? stage);
-      },
-    });
-    switch (outcome.kind) {
-      case "registered":
-        flow.set({ "tx.confirmed": outcome.confirmed });
-        writePersonhoodRegistration(owner, {
-          status: "sent",
-          candidate: candidate.address,
-          at: Date.now(),
-          txHash: outcome.txHash,
-          confirmed: outcome.confirmed,
-        });
-        recordMutation(
-          SCORE_REGISTER,
-          outcome.confirmed ? "finalized" : "unknown",
-          `${candidate.address} ${outcome.txHash}`,
-        );
-        break;
-      case "not-ready":
-      case "not-personhood-product":
-        // Nothing was sent: whatever stood before this attempt still stands.
-        if (previous == null) clearPersonhoodRegistration(owner);
-        else writePersonhoodRegistration(owner, previous);
-        recordMutation(SCORE_REGISTER, "rejected", `${outcome.kind}: ${outcome.detail}`);
-        break;
-      default:
-        writePersonhoodRegistration(owner, stoppedAfter(previous, candidate.address, outcome.kind));
-        recordMutation(
-          SCORE_REGISTER,
-          outcome.kind === "failed" ? "failed" : "rejected",
-          `${outcome.kind}: ${outcome.detail}`,
-        );
-    }
-    return finish(outcome);
   } catch (error) {
     const detail = describeError(error);
-    writePersonhoodRegistration(
-      owner,
-      stoppedAfter(previous, readPersonhoodRegistration(owner)?.candidate ?? null, "failed"),
-    );
     recordMutation(SCORE_REGISTER, "failed", detail);
     logger.error("{source} registration threw: {detail}", { source, detail });
     return finish({ kind: "threw", detail });
@@ -268,7 +273,7 @@ export function useAutoRegisterPersonhood(
     // the observer that started it.
     mutationFn: async ({ owner, playAccount }) => {
       const outcome = await attemptPersonhoodRegistration(owner, { source: "auto", playAccount });
-      if (outcome.kind === "threw") pausedUntil.set(owner, Date.now() + stopBackoffMs(1));
+      if (outcome.kind === "threw" || outcome.kind === "no-candidate") pausedUntil.set(owner, Date.now() + stopBackoffMs(1));
       else if (outcome.kind === "not-ready") pausedUntil.set(owner, Date.now() + NOT_READY_PAUSE_MS);
       // A preview deploy never may send: keep the forever hold.
       else if (outcome.kind !== "not-personhood-product") pausedUntil.delete(owner);

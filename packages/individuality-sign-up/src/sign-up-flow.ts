@@ -160,6 +160,8 @@ export interface SignUpRetryOptions<T> {
 }
 
 export interface SignUpFlowOptions {
+  /** Return a failed submission to the surface for an explicit retry. Defaults to retrying. */
+  retrySubmission?: boolean
   chain: SignUpFlowChain
   /** the account that plays (SS58) when there are no capabilities to sign
    *  with: a read-only source. None, and no capabilities: no seat, no sign-up */
@@ -248,6 +250,7 @@ export interface SignUpFlow {
 /** what one tap's attempts share: when the page leaves, and whether the draw's
  *  missing tickets were already reported */
 interface RunState {
+  gameIndex?: number
   stop: () => Promise<void>
   /** the draw-skipped event went out for this tap: once per sign-up, though
    *  a retry decides the draw again */
@@ -1034,7 +1037,7 @@ export function createSignUpFlow(options: SignUpFlowOptions): SignUpFlow {
               // timer, then the page's return, must not start a second)
               if (over || abandoned) return
               abandon()
-              log("signup", `${route} sign-up gave no answer in ${armedMs / 1000}s`, undefined, "error")
+              log("signup", `${route} sign-up gave no answer in ${armedMs / 1000}s`, undefined, options.retrySubmission === false ? "warn" : "error")
               void settle({ error: "the attempt timed out", landingUnknown: true })
             }
             arm(PRE_WIRE_TIMEOUT_MS)
@@ -1139,6 +1142,11 @@ export function createSignUpFlow(options: SignUpFlowOptions): SignUpFlow {
             // keeps the free route from signing twice.) A sign-up has been
             // registered nearly three minutes after "Tracking stopped".
             const settle = async (failure: { error: string; code?: string; landingUnknown?: true; thrown?: unknown }) => {
+              if (options.retrySubmission === false) {
+                clearOptimistic(owner)
+                failSignup(journey, stage(), failure.error, route)
+                return reject(failure.thrown ?? new Error(failure.error))
+              }
               const permanent = failure.thrown ? null : classifyPermanent(failure.error)
               if (permanent === "registered") return landed({ "signup.landed_by": "reread" })
               // a block held the tx (its dispatch failed, so the error came from
@@ -1213,6 +1221,7 @@ export function createSignUpFlow(options: SignUpFlowOptions): SignUpFlow {
               // schedules, and the draws never fail the sign-up. This only
               // records what it decided.
               run: () => chain.register(capabilities, commId, {
+                gameIndex: run.gameIndex,
                 // given up on, the call is aborted: it sends nothing more
                 signal: abort.signal,
                 onDraws: (draws) => {
@@ -1287,7 +1296,7 @@ export function createSignUpFlow(options: SignUpFlowOptions): SignUpFlow {
                   "signup",
                   `${route} sign-up ${wired ? "dispatch failed" : "never reached the wire"}`,
                   { detail: result.error, after: since() },
-                  "error",
+                  options.retrySubmission === false ? "warn" : "error",
                 )
                 return settle(result)
               })
@@ -1296,7 +1305,7 @@ export function createSignUpFlow(options: SignUpFlowOptions): SignUpFlow {
                   void rollBackAbandoned(describe(error))
                   return
                 }
-                log("signup", `${route} sign-up never reached the wire`, { detail: describe(error), after: since() }, "error")
+                log("signup", `${route} sign-up never reached the wire`, { detail: describe(error), after: since() }, options.retrySubmission === false ? "warn" : "error")
                 return settle({ error: describe(error), thrown: error })
               })
           })
@@ -1447,7 +1456,7 @@ export function createSignUpFlow(options: SignUpFlowOptions): SignUpFlow {
           const registrationWindow = {
             current: latestRegistrationWindow ? { ...latestRegistrationWindow } : undefined,
           }
-          const run: RunState = { stop: () => stopWaiter.promise, window: registrationWindow, lastReason: () => lastReason }
+          const run: RunState = { gameIndex: recordGame, stop: () => stopWaiter.promise, window: registrationWindow, lastReason: () => lastReason }
           let chainClosed = false
           /** the Players read before the window-closed end failed */
           let closedUnverified = false

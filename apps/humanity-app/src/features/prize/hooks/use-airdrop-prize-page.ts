@@ -58,14 +58,10 @@ export interface AirdropPrizePageData {
   surface: LiveSurface;
   nowSeconds: number;
   autoRegister: AutoRegisterState;
-  /** Jollity (its chat or its app) or this home is signing this account up for the game
-   *  the home shows, or has seen that land, which the chain does not hold yet
-   *  (`useGameRegistration`). */
-  signUpUnderWay: boolean;
 }
 
 export function useAirdropPrizePageData(isLive: boolean, weekly: ReturnType<typeof useWeeklyGameData>): AirdropPrizePageData {
-  const { cardQuery, gameQuery, signUpUnderWay } = weekly;
+  const { cardQuery, gameQuery } = weekly;
   const standingQuery = useAirdropStanding(isLive);
   const standing = standingQuery.data;
   // Registration proves against the `people` ring: a lite-only or onboarding key proves NotMember.
@@ -92,6 +88,5 @@ export function useAirdropPrizePageData(isLive: boolean, weekly: ReturnType<type
     surface,
     nowSeconds,
     autoRegister,
-    signUpUnderWay,
   };
 }

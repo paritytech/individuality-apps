@@ -6,6 +6,7 @@
  *  threshold — never twice at once: not on a re-render, a remount, or a
  *  reload mid-flight. A stop is retried by itself in the same launch once
  *  its backoff runs out, and the home never shows why it stopped. */
+import { locks } from "node:worker_threads";
 import { createElement, type ReactNode } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, renderHook, waitFor } from "@testing-library/react";
@@ -71,6 +72,7 @@ const wrapper = ({ children }: { children: ReactNode }) =>
   createElement(QueryClientProvider, { client }, children);
 
 beforeEach(() => {
+  Object.defineProperty(navigator, "locks", { configurable: true, value: locks });
   client = new QueryClient({ defaultOptions: { mutations: { retry: false } } });
   window.localStorage.clear();
   resetAutoRegisterPersonhoodForTests();
@@ -94,6 +96,36 @@ describe("useAutoRegisterPersonhood", () => {
     const outcome = await attemptPersonhoodRegistration(OWNER, { source: "auto" });
     expect(mocks.registerPersonhood).not.toHaveBeenCalled();
     expect(outcome.kind).toBe("threw");
+  });
+
+  it("releases the account when a promotion stalls and ignores its late result", async () => {
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+    const entered = Promise.withResolvers<void>();
+    const response = Promise.withResolvers<{ kind: string; confirmed: boolean; txHash: string }>();
+    mocks.registerPersonhood.mockImplementation(() => { entered.resolve(); return response.promise; });
+    const promotion = attemptPersonhoodRegistration(OWNER, { source: "auto" });
+    await entered.promise;
+    const weekly = vi.fn();
+    const next = locks.request("humanity.game-account-submit." + CANDIDATE, weekly);
+    expect((await locks.query()).held?.map((lock) => lock.name)).toContain("humanity.game-account-submit." + CANDIDATE);
+    await vi.advanceTimersByTimeAsync(120_001);
+    expect(await promotion).toMatchObject({ kind: "threw" });
+    await next;
+    expect(weekly).toHaveBeenCalledOnce();
+    response.resolve({ kind: "registered", confirmed: true, txHash: "late" });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(readPersonhoodRegistration(OWNER)?.status).toBe("sending");
+  });
+
+  it("rechecks the promotion under the account lock before a second tab can sign", async () => {
+    const outcome = { kind: "registered", confirmed: false, txHash: "0xbeef", candidate: CANDIDATE };
+    mocks.registerPersonhood.mockResolvedValue(outcome);
+    await Promise.all([
+      attemptPersonhoodRegistration(OWNER, { source: "auto" }),
+      attemptPersonhoodRegistration(OWNER, { source: "manual" }),
+    ]);
+    expect(mocks.registerPersonhood).toHaveBeenCalledTimes(1);
+    expect(readPersonhoodRegistration(OWNER)).toMatchObject({ status: "sent", txHash: "0xbeef" });
   });
 
   it("persists the broadcast hash while the membership watcher is still running", async () => {

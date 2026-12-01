@@ -28,17 +28,8 @@ export function useWeeklyGameData(isLive: boolean) {
     (freshness(gameQuery, session) !== "fresh" ||
       freshness(registrationQuery, session) !== "fresh");
   const game = gameQuery.data;
-  // Only for the game on screen, and only while the chain has not caught up:
-  // once it reads the account registered, the chain is the answer again. A
-  // sign-up that failed says nothing either: Register is on offer.
-  const signUpUnderWay =
-    signUpRecorded &&
-    game?.kind === "game" &&
-    game.gameIndex === registration.gameIndex &&
-    game.registered === false;
-
   return {
-    cardQuery, rawCard, registration, signUpUnderWay,
+    cardQuery, rawCard, registration,
     observedGame: game,
     canStart: !holdGame && !gameQuery.error && (cardQuery.signedInAt ?? 0) >= session.startedAt,
     gameQuery: {

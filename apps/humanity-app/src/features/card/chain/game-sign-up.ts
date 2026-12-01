@@ -4,7 +4,7 @@
 /**
  * The weekly game's sign-up, run from here on the flow Jollity's app runs
  * (`createSignUpFlow` of `@individuality/sign-up`). One tap, seen through
- * every gate until it lands or registration closes:
+ * the seat and name gates before one submission:
  *  - none over a sign-up Jollity has on its way (its record, which this home
  *    reads from Jollity's storage, comes in through `setRegistration`); this
  *    home writes the record of its own to its own storage, where Jollity
@@ -13,7 +13,7 @@
  *  - the seat: the SDK's route, the free seat's bind in the background, and
  *    the name link (`seat-name-link.ts`), which a sign-up never goes without;
  *  - the sign-up with its prize-draw entries and Jollity's draw rule
- *    (`signUpFlowChain`), retried on a backoff until it lands.
+ *    (`signUpFlowChain`), submitted once for the game.
  *
  * The capabilities come from the host: the game account is `dim2.<tld>` at
  * `GAME_ACCOUNT_INDEX`, the same one the card reads and DIM2 signs at, and
@@ -37,7 +37,7 @@ import { AccountId } from "polkadot-api";
 
 import { getPeopleClient } from "@humanity/shared/chain/client.ts";
 import { describeError } from "@humanity/shared/chain/error-detail.ts";
-import { getAccountsProvider } from "@humanity/shared/chain/host-api.ts";
+import { getAccountsProvider, getHostLocalStorage } from "@humanity/shared/chain/host-api.ts";
 import {
   gameAirdropEventIds,
   hostGameRegistrationCapabilities,
@@ -45,15 +45,12 @@ import {
 } from "@humanity/shared/chain/individuality.ts";
 import { CANDIDATE_PRODUCT_DOMAIN, GAME_ACCOUNT_INDEX } from "@humanity/shared/identity/game-account.ts";
 import { loggerFor } from "@humanity/shared/logging/logger.ts";
-import { openFlow, type OpenFlow } from "@humanity/shared/telemetry/flow.ts";
+import { openFlow, runFlow, type OpenFlow } from "@humanity/shared/telemetry/flow.ts";
 import { withTimeout } from "@humanity/shared/utils/with-timeout.ts";
 
-import { renewGameRegistration, type RenewalTarget, type RenewalOutcome } from "./renew-game-registration.ts";
-import { pendingWeeklySubmission } from "./pending-weekly-submission.ts";
-import { withGameAccountSubmission } from "./game-account-submission.ts";
-import { membershipPromotionSettled } from "./membership-settlement.ts";
+import { submitWeeklyRegistration, type RenewalTarget, type RenewalOutcome } from "./renew-game-registration.ts";
+import { guardedAccountSigner, withGameAccountSubmission } from "./game-account-submission.ts";
 import { communicationIdentifier } from "./communication-key.ts";
-import { ownGameRegistration } from "./game-registration-read.ts";
 import { hasLinkedSeatName, linkSeatName } from "./seat-name-link.ts";
 
 const logger = loggerFor("card", "game-sign-up");
@@ -88,12 +85,13 @@ const page = {
  * never shows).
  */
 export async function createGameSignUp(seatAccount: string): Promise<GameSignUp | null> {
+  if (!navigator.locks) return null;
   const accounts = await getAccountsProvider();
   if (accounts == null) {
     logger.warning("no sign-up: no host accounts");
     return null;
   }
-  const { client, api, network } = await getPeopleClient();
+  const { client, network } = await getPeopleClient();
   const tld = network.dotnsSuffix;
   const capabilities = await hostGameRegistrationCapabilities({
     tld,
@@ -132,31 +130,29 @@ export async function createGameSignUp(seatAccount: string): Promise<GameSignUp 
   });
 
   const chain = signUpFlowChain({ client, api: client.getTypedApi(paseo_individuality) }, { tld });
-  const weekly = pendingWeeklySubmission({ client, api, network }, seatAccount);
+  const key = ["humanity.weekly-registration", network.peopleChain.genesisHash, seatAccount].join(".");
   const host = capabilities.value;
   const flow = createSignUpFlow({
-    // Jollity's chain shape over this product's People client, typed by the
-    // SDK's descriptors as Jollity's is.
-    chain,
+    chain: {
+      ...chain,
+      register: async (_caps, identifier, options) => {
+        if (options?.gameIndex === undefined) return { ok: false, error: "Registration game unavailable" };
+        const { outcome, result, detail } = await submitWeeklyRegistration(chain, host, {
+          index: options.gameIndex, key, options, identifier: async () => identifier,
+        });
+        if (outcome === "registered") return { ok: true };
+        return result ?? { ok: false, error: detail ?? "Could not confirm registration" };
+      },
+    },
+    retrySubmission: false,
     player: seatAccount,
     capabilities: {
       ...host,
-      submit: (tx, signer, options) => withGameAccountSubmission(seatAccount, async () => {
-        await weekly.wait(options.signal);
-        options.signal?.throwIfAborted();
-        return host.submit(tx, signer, options);
-      }),
+      // The free-seat bind also signs as the game account.
+      submit: (tx, signer, options) => withGameAccountSubmission(seatAccount, (signal) =>
+        host.submit(tx, guardedAccountSigner(signer, signal), { ...options, signal }), options.signal),
     },
     communicationIdentifier,
-    // The record of this home's sign-up, in this product's own storage, where
-    // Jollity's chat and app read it as this home reads theirs.
-    registrationRecord: {
-      surface: "humanity",
-      write: (record) =>
-        ownGameRegistration.write(record).catch((error: unknown) => {
-          logger.warning("the sign-up record could not be written: {detail}", { detail: describeError(error) });
-        }),
-    },
     nameGate,
     nowSeconds: () => Math.floor(Date.now() / 1000),
     page,
@@ -176,16 +172,31 @@ export async function createGameSignUp(seatAccount: string): Promise<GameSignUp 
   });
   return {
     flow, account: seatAccount,
-    registrationKey: ["humanity.weekly-registration", network.peopleChain.genesisHash, seatAccount].join("."),
+    registrationKey: key,
     canRegister: async (index) => {
-      const [game, player] = await withTimeout(Promise.all([chain.game(), chain.player(seatAccount)]),
+      const [game, player, marker] = await withTimeout(Promise.all([
+        chain.game(), chain.player(seatAccount), getHostLocalStorage().then((store) => store?.readJSON(key + "." + index)),
+      ]),
         DRAW_READ_TIMEOUT_MS, "Registration check timed out");
       return game?.index === index && game.state.type === "Registration" &&
-        game.registration_ends * 1000 > Date.now() && !player?.registered;
+        game.registration_ends * 1000 > Date.now() && !player?.registered && marker === null;
     },
-    renew: (target) => renewGameRegistration(chain, capabilities.value, target,
-      () => nameGate.ready() ? Promise.resolve(true) : hasLinkedSeatName(seatAccount), confirmDrawTickets,
-      (signal) => membershipPromotionSettled(client, api, target.owner, seatAccount, signal), weekly),
+    renew: (target) => runFlow<RenewalOutcome>("game.signup", async (flow) => {
+      let miss: DrawSkipKind | null = null;
+      const { outcome, result, detail } = await submitWeeklyRegistration(chain, host, {
+        index: target.index, key, identifier: () => communicationIdentifier(target.index),
+        automatic: { target, flow, nameLinked: async () => nameGate.ready() || await hasLinkedSeatName(seatAccount) },
+        options: { onDraws: (draws) => { miss = draws.kind ?? null; } },
+      });
+      if (result?.ok) void confirmDrawTickets(seatAccount, miss);
+      if (!target.signal.aborted && (outcome === "unknown" || outcome === "failed")) {
+        logger.error("weekly registration {outcome}: {detail}", { outcome, detail });
+      }
+      return outcome;
+    }, {
+      attributes: { source: "on-open", "game.index": String(target.index) },
+      outcome: (kind) => ({ kind, ok: kind === "registered" || kind === "manual" || kind === "pending" }),
+    }),
     nameOutcome: () => nameOutcome,
   };
 }

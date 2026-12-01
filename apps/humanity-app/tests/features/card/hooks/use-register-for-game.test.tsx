@@ -14,20 +14,9 @@ import { SeatUnfundedError } from "@individuality/sign-up";
 
 const mocks = vi.hoisted(() => ({
   createGameSignUp: vi.fn(),
-  receipts: new Map<string, unknown>(),
   renew: vi.fn(),
   recordMutation: vi.fn(),
   readGameRegistration: vi.fn(),
-}));
-
-vi.mock("@features/card/storage/game-registration-turn.ts", async (original) => ({
-  ...(await original<object>()), registrationTurnDependencies: () => ({
-    storage: async () => ({
-      readJSON: async (key: string) => mocks.receipts.get(key) ?? null,
-      writeJSON: async (key: string, value: unknown) => { mocks.receipts.set(key, value); },
-    }),
-    lock: async (_key: string, run: () => Promise<void>) => run(),
-  }),
 }));
 
 vi.mock("@humanity/shared/chain/connection.ts", () => ({ isInHost: () => true }));
@@ -126,27 +115,21 @@ function setup(options: { name?: string | null; signUp?: "none"; attended?: numb
 
 describe("useRegisterForGame", () => {
   beforeEach(() => {
-    mocks.receipts.clear();
     mocks.renew.mockReset().mockResolvedValue("registered");
     mocks.createGameSignUp.mockReset();
     mocks.recordMutation.mockReset();
     mocks.readGameRegistration.mockReset().mockResolvedValue(null);
   });
 
-  it("renews on open after attendance, keeps a refusal quiet across reloads, and lets the player retry", async () => {
-    mocks.receipts.set(SEAT + ".6", true);
-    mocks.renew.mockResolvedValue("refused");
-    const options = { attended: 6, name: "already-linked" };
-    const first = setup(options);
-    await waitFor(() => expect(first.hook.result.current.error).toContain("cancelled"));
-    expect(mocks.renew).toHaveBeenCalledTimes(1);
-    first.hook.unmount();
-    const reopened = setup(options);
-    await waitFor(() => expect(reopened.flow.setSlot).toHaveBeenCalled());
-    await act(async () => reopened.hook.result.current.register());
-    expect(reopened.flow.register).toHaveBeenCalledTimes(1);
-    expect(mocks.renew).toHaveBeenCalledTimes(1);
-    expect(reopened.handOff).not.toHaveBeenCalled();
+  it("shows Register after a lost confirmation and never automatically retries in the visit", async () => {
+    mocks.renew.mockResolvedValue("unknown");
+    const { hook, flow } = setup({ attended: 6, name: "already-linked" });
+    await waitFor(() => expect(hook.result.current.error).toContain("Tap Register"));
+    hook.rerender({ game: openGame() });
+    expect(hook.result.current.registering).toBe(false);
+    await act(async () => hook.result.current.register());
+    expect(flow.register).toHaveBeenCalledOnce();
+    expect(mocks.renew).toHaveBeenCalledOnce();
   });
 
   it.each([
@@ -155,19 +138,17 @@ describe("useRegisterForGame", () => {
     ["registration unknown", 6, { ...openGame(), registered: null }],
     ["registration expired", 6, { ...openGame(), registrationEndsSeconds: 1 }],
   ] as const)("leaves the seat alone when %s", async (_why, attended, game) => {
-    mocks.receipts.set(SEAT + ".6", true);
     const { flow } = setup({ attended, game, name: "linked" });
     await waitFor(() => expect(flow.setSlot).toHaveBeenCalled());
     expect(mocks.renew).not.toHaveBeenCalled();
   });
 
-  it("checks other products' sign-ups under the lock before calling the signer", async () => {
-    mocks.receipts.set(SEAT + ".6", true);
-    mocks.readGameRegistration.mockResolvedValue({ gameIndex: 7, phase: "sent" });
-    const { flow } = setup({ attended: 6, name: "linked" });
+  it("uses a tap to refresh an unknown seat before it will sign", async () => {
+    const { flow, hook, invalidate } = setup({ game: { ...openGame(), registered: null } as CurrentGameResult });
     await waitFor(() => expect(flow.setSlot).toHaveBeenCalled());
-    expect(mocks.readGameRegistration).toHaveBeenCalledWith(7);
-    expect(mocks.renew).not.toHaveBeenCalled();
+    await act(async () => hook.result.current.register());
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ["chain", "current-game"] });
+    expect(flow.register).not.toHaveBeenCalled();
   });
 
   it("starts one flow for the game account and tells it the open game", async () => {

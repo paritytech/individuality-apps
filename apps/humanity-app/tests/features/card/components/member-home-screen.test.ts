@@ -342,12 +342,6 @@ describe("MemberHomeScreen, registering from here", () => {
     expect(html).toMatch(/<button[^>]*disabled/);
   });
 
-  it("holds Register while a recorded sign-up of the account is under way", () => {
-    const html = render({ kind: "devicehood" }, { game: game(false), signUpUnderWay: true });
-    expect(html).toContain("Registering…");
-    expect(html).toMatch(/<button[^>]*disabled/);
-  });
-
   it("shows a failed sign-up under Register", () => {
     const signUp = {
       register: () => undefined,

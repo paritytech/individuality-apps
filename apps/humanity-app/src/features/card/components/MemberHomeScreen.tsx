@@ -98,11 +98,6 @@ export interface MemberHomeScreenProps {
   /** Where the automatic `Score.register` stands, as one quiet line, or
    *  null when there is nothing to say (`useAutoRegisterPersonhood`). */
   membershipNote?: string | null;
-  /** A sign-up of the seat account for the game on screen is on its way,
-   *  Jollity's or this home's own from before a reload
-   *  (`useGameRegistration`): the block shows the sign-up instead of offering
-   *  a second one. */
-  signUpUnderWay?: boolean;
 }
 
 /** The card rises into place first, then the page builds beneath it: the
@@ -135,7 +130,6 @@ export function MemberHomeScreen({
   signUp,
   suspendedRecovery = "unknown",
   membershipNote = null,
-  signUpUnderWay = false,
 }: MemberHomeScreenProps) {
   const cardWrapRef = useRef<HTMLDivElement>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
@@ -351,7 +345,7 @@ export function MemberHomeScreen({
             registrationNote={signUp ? "After you play, we’ll try to register you for the next game when you open Humanity during sign-up." : undefined}
             onOpenGame={() => hint.retireId("register")}
             onRegister={register}
-            registering={signUp?.registering || signUpUnderWay}
+            registering={signUp?.registering}
             registeringLabel={signUp?.registeringLabel}
             registerError={signUp?.error}
           />

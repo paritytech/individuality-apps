@@ -84,6 +84,8 @@ export interface NameLink {
   people: PolkadotClient
   /** the playing account's signer, on transaction pipeline 1 (PGAS fees) */
   signer: CommonSignerTxCreator
+  /** Serialize a single playing-account transaction with other product actions. */
+  withSubmission?<T>(send: (signer: CommonSignerTxCreator) => Promise<T>): Promise<T>
   /** The root account that owns `username` signs `message`: its key, and the signature. */
   signAsRoot(username: string, message: Uint8Array): Promise<{ root: Uint8Array; signature: Uint8Array }>
   /** Asks the host for the account's PGAS allowance; the host's answer ("Allocated" when it gave it). */
@@ -373,7 +375,8 @@ export async function linkName(link: NameLink): Promise<LinkOutcome> {
       })
       let result: { ok: boolean; block: number }
       try {
-        result = await inBestBlock(tx.createSubmitAndWatch(link.signer))
+        const send = (signer: CommonSignerTxCreator) => inBestBlock(tx.createSubmitAndWatch(signer))
+        result = link.withSubmission ? await link.withSubmission(send) : await send(link.signer)
       } catch (error) {
         const refusal = dispatchErrorName(error)
         if (!isNonceRefusal(refusal)) throw error

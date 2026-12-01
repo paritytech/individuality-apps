@@ -36,6 +36,8 @@ import { CANDIDATE_PRODUCT_DOMAIN, resolveGameAccount } from "@humanity/shared/i
 import { resolveHumanityUserId } from "@humanity/shared/identity/humanity-user-id.ts";
 import { loggerFor } from "@humanity/shared/logging/logger.ts";
 
+import { guardedAccountSigner, withGameAccountSubmission } from "./game-account-submission.ts";
+
 const logger = loggerFor("card", "name-link");
 
 let running: Promise<NameLinkResult> | null = null;
@@ -100,6 +102,7 @@ async function link(trigger: NameLinkTrigger, signal?: AbortSignal): Promise<Nam
     return "skipped";
   }
   const [people, assetHub] = await Promise.all([getPeopleClient(), getAssetHubClient()]);
+  const signer = accounts.getProductAccountSigner(game.account, { txExtVersion: 1 });
   const outcome = await linkName({
     product: CANDIDATE_PRODUCT_DOMAIN,
     account: game.account.publicKey,
@@ -108,7 +111,9 @@ async function link(trigger: NameLinkTrigger, signal?: AbortSignal): Promise<Nam
     people: people.client,
     // Asset Hub (runtime 3004000 on) takes fees in PGAS only on
     // transaction-extension pipeline 1; the default, 0, charges the native coin.
-    signer: accounts.getProductAccountSigner(game.account, { txExtVersion: 1 }),
+    signer,
+    withSubmission: (send) => withGameAccountSubmission(game.address, (active) =>
+      send(guardedAccountSigner(signer, active)), signal),
     signAsRoot: signWithRoot,
     log: (message, data, level) => {
       if (level === "warn") logger.warning("{message} {data}", { message, data: JSON.stringify(data ?? {}) });

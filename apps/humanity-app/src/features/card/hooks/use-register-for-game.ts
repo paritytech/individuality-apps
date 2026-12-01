@@ -10,7 +10,6 @@ import type { CurrentGameResult } from "@features/card/domain/current-game.ts";
 import { signUpWords } from "@features/card/domain/sign-up-words.ts";
 import type { GameRegistration } from "@individuality/shared-records";
 import { readBlockingGameRegistration } from "../chain/game-registration-read.ts";
-import { registrationTurnDependencies, runRegistrationTurn } from "../storage/game-registration-turn.ts";
 import { useWeeklyRenewal } from "./use-weekly-renewal.ts";
 import { recordMutation } from "@features/debug/debug-mutation-journal.ts";
 import { describeError } from "@humanity/shared/chain/error-detail.ts";
@@ -232,8 +231,8 @@ export function useRegisterForGame(
     otherRegistration, owner);
   const tapAvailable = useRef(false);
   useLayoutEffect(() => {
-    tapAvailable.current = belongsToAccount && open && slot?.registered === false && !otherRegistration;
-  }, [belongsToAccount, open, slot?.registered, otherRegistration]);
+    tapAvailable.current = belongsToAccount && open && slot?.registered !== true;
+  }, [belongsToAccount, open, slot?.registered]);
   const target = useRef<AbortController | null>(null);
   useEffect(() => {
     target.current = new AbortController();
@@ -246,6 +245,11 @@ export function useRegisterForGame(
   const words = signUpWords(signUp?.flow.phase() ?? "idle");
   return {
     register: () => {
+      if (slot?.registered === null) {
+        setRefusal("We couldn’t confirm your place yet. Check again shortly.");
+        void queryClient.invalidateQueries({ queryKey: ["chain", "current-game"] });
+        return;
+      }
       if (unavailable || seatAccount == null) {
         handOffRef.current();
         return;
@@ -253,20 +257,21 @@ export function useRegisterForGame(
       const register = signUp?.flow.register;
       // Still starting: the host's answer is on its way.
       if (signUp == null || register == null || signUp.flow.signingUp()) return;
-      if (!belongsToAccount || index === undefined || !open || slot?.registered !== false ||
-          otherRegistration || tapped.current || renewal.working) return;
+      if (!belongsToAccount || index === undefined || !open || !slot || slot.registered === true ||
+          tapped.current || renewal.working) return;
       const signal = target.current!.signal;
       const current = () => !signal.aborted && tapAvailable.current && Date.now() < slot.registrationEndsSeconds * 1000;
       tapped.current = true;
       setWaitingForTurn(true);
       setRefusal(null);
       renewal.clear();
-      void runRegistrationTurn(registrationTurnDependencies(), signUp.registrationKey, index, "manual", current, async () => {
+      void (async () => {
         const [record, available] = await Promise.all([
-          readBlockingGameRegistration(index, undefined, false), signUp.canRegister(index),
+          readBlockingGameRegistration(index), signUp.canRegister(index),
         ]);
         if (!current() || signUp.flow.signingUp()) return;
         if (record || !available) {
+          setRefusal("We couldn’t confirm your place yet. Check again shortly.");
           void queryClient.invalidateQueries({ queryKey: ["chain", "current-game"] });
           void queryClient.invalidateQueries({ queryKey: ["host", "game-registration"] });
           return;
@@ -278,13 +283,7 @@ export function useRegisterForGame(
         }
         recordMutation(SIGN_UP, "submitted", seatAccount ?? "-");
         await register();
-        // register() can resolve at broadcast. Retain the tab lock through settlement.
-        if (signUp.flow.signingUp()) await new Promise<void>((resolve) => {
-          const stop = signUp.flow.onChange(() => {
-            if (!signUp.flow.signingUp()) { stop(); resolve(); }
-          });
-        });
-      }).catch((error: unknown) => {
+      })().catch((error: unknown) => {
         if (signal.aborted) return;
         setRefusal(tapRefusal(error));
         recordMutation(SIGN_UP, "rejected", describeError(error));
