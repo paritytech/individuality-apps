@@ -119,16 +119,19 @@ from the chain. Weekly sign-up checks the game index, phase, deadline, seat and
 both products’ pending records, including at the real signer. A host record
 can stop a signature. The chain seat determines what the card shows.
 
-When the SDK requests a full prize-draw proof, both registration paths show
-“Getting your ticket ready…”. Humanity looks up the host's declared People key.
-On each finalized block it checks the key's slot and ring at that block hash.
-The host can prove the ticket once the ring has a root and its included-key count
-exceeds the slot index, even while later slots await a rebuild. The wait uses at
-most 45 seconds of the account lock and ends at least 30 seconds before the
-submission deadline or registration close. Manual registration also counts time
-spent queuing for the lock against its ticket budget. If coverage has not arrived
-by the cutoff, the SDK can still submit the seat without the ticket. An attempt
-already inside the signing margin uses the SDK's usual proof attempt immediately.
+Both registration paths ask the host for the full prize-draw proof immediately.
+If the host returns `NotMember`, its finalized ring may still be catching up
+with a promotion. The card then shows “Getting your ticket ready…”. Humanity
+looks up the declared People key and, on each finalized block, checks whether
+the ring has a root and its included-key count exceeds the player’s slot index.
+It retries the host proof once coverage arrives, the read fails, or the wait
+expires. The SDK can submit the seat without a ticket if the host cannot prove it.
+
+The initial proof and the wait share a cutoff for starting the retry. It is at
+most 45 seconds from preparation and at least 30 seconds before the submission
+deadline or registration close. Manual registration counts time spent queuing
+for the lock against that budget. A proof requested inside the signing margin
+gets the usual single attempt.
 
 Humanity keeps three flags in its own host storage, scoped by genesis, account
 and game. One records an approval request from either entry point. A second is

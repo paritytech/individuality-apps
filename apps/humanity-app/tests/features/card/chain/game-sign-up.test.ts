@@ -48,7 +48,7 @@ vi.mock("@individuality/name-link", () => ({ createNameGate: mocks.createNameGat
 vi.mock("@individuality/sign-up", async (original) => ({ ...await original<object>(), createSignUpFlow: mocks.createSignUpFlow }));
 vi.mock("@individuality/sign-up/chain", () => ({ signUpFlowChain: mocks.signUpFlowChain }));
 vi.mock("@humanity/shared/chain/client.ts", () => ({ getPeopleClient: mocks.getPeopleClient }));
-vi.mock("@humanity/shared/chain/host-api.ts", () => ({ toHex: (bytes: Uint8Array) => toHex(bytes), getAccountsProvider: mocks.getAccountsProvider, getHostLocalStorage: async () => ({
+vi.mock("@humanity/shared/chain/host-api.ts", async (original) => ({ ...await original<object>(), toHex: (bytes: Uint8Array) => toHex(bytes), getAccountsProvider: mocks.getAccountsProvider, getHostLocalStorage: async () => ({
   readJSON: async (key: string) => mocks.markers.get(key) ?? null,
   writeJSON: async (key: string, value: unknown) => {
     await mocks.beforeWrite(key);
@@ -274,7 +274,7 @@ describe("one returning-player registration", () => {
     return { seat, readSeat, player, game, register, submit, renew };
   }
 
-  describe("prize-draw tickets after a promotion", () => {
+  describe("full prize-draw tickets", () => {
     const start = new Date("2026-12-01T12:00:00Z").getTime();
     beforeEach(() => {
       vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
@@ -282,8 +282,8 @@ describe("one returning-player registration", () => {
     });
     afterEach(() => { vi.useRealTimers(); });
 
-    async function promotedPlayer(stalledRead = false) {
-      const finalizedBlock$ = new BehaviorSubject({ hash: "old" });
+    async function ticketPlayer({ established = false, stalledRead = false } = {}) {
+      const finalizedBlock$ = new BehaviorSubject({ hash: established ? "rebuilt" : "old" });
       const key = "0x" + "ab".repeat(32);
       mocks.readDeclaredRingKey.mockResolvedValue({ kind: "found", key });
       // Slot 5 is already assigned. Only the rebuilt root covers it.
@@ -291,21 +291,25 @@ describe("one returning-player registration", () => {
       const status = async (_ring: string, _index: number, at: { at: string }) =>
         stalledRead ? new Promise<never>(() => {}) : { total: 7, included: at.at === "rebuilt" ? 6 : 5 };
       const root = async (_ring: string, _index: number, at: { at: string }) => ({ revision: at.at === "rebuilt" ? 5 : 4 });
+      const staleRings = vi.fn(async (): Promise<[]> => []);
       mocks.getPeopleClient.mockResolvedValue({
         network: { dotnsSuffix: "paseo", peopleChain: { genesisHash: "test" } },
         client: { getTypedApi: () => ({}), finalizedBlock$ },
         api: { query: { Members: { Members: { getValue: member }, RingKeysStatus: { getValue: status },
-          Root: { getValue: root }, StaleRings: { getEntries: async () => [] } } } },
+          Root: { getValue: root }, StaleRings: { getEntries: staleRings } } } },
       });
-      const prove: PersonhoodProver["prove"] = async (_ring, context) => {
-        if (finalizedBlock$.value.hash !== "rebuilt") throw new Error("NotMember");
+      const hostReady = vi.fn(() => finalizedBlock$.value.hash === "rebuilt");
+      const prove = vi.fn<PersonhoodProver["prove"]>(async (_ring, context) => {
+        if (!hostReady()) throw new Error("The host refused the full proof", {
+          cause: { tag: "Domain", value: { tag: "V1", value: { tag: "NotMember" } } },
+        });
         const suffix = { tag: "Raw", value: new Uint8Array(32) } as const;
         return { ringIndex: 0, ringRevision: 5, proof: Uint8Array.of(1),
           contextualAlias: { alias: new Uint8Array(32), context: productContext(context.productId, suffix) } };
-      };
+      });
       const { register, submit, renew, game } = await prepare("returning", async () => "signed", index, { holds: async () => true, prove });
       game.mockResolvedValue({ index, state: { type: "Registration" }, registration_ends: start / 1000 + 60 });
-      writePersonhoodRegistration(OTHER, { status: "sent", candidate: SEAT, txHash: "0xfeed", at: start, nonce: 7 });
+      if (!established) writePersonhoodRegistration(OTHER, { status: "sent", candidate: SEAT, txHash: "0xfeed", at: start, nonce: 7 });
       const preparing = Promise.withResolvers<void>();
       register.mockImplementation(async (caps) => {
         preparing.resolve();
@@ -318,18 +322,53 @@ describe("one returning-player registration", () => {
         return { ok: true };
       });
       const flow = await realManualFlow();
-      return { finalizedBlock$, member, key, submit, renew, tap: flow.register!, preparing: preparing.promise };
+      return { finalizedBlock$, member, key, staleRings, hostReady, prove, submit, renew, tap: flow.register!, preparing: preparing.promise };
     }
 
+    it.each(["renewal", "manual tap"])("%s issues an established member’s ticket immediately when coverage reads would fail", async (source) => {
+      const { renew, tap, preparing, submit, staleRings, prove } = await ticketPlayer({ established: true });
+      staleRings.mockRejectedValue(new Error("Cannot read stale rings"));
+      const attempt = source === "renewal" ? renew(60) : tap();
+      await preparing;
+      await vi.advanceTimersByTimeAsync(0);
+      const immediate = submit.mock.calls.length;
+      await vi.advanceTimersByTimeAsync(30_000);
+      await attempt;
+      expect(immediate).toBe(1);
+      expect(submit).toHaveBeenCalledOnce();
+      expect(submit.mock.calls[0]![0]).toEqual({ ticket: 5 });
+      expect(prove).toHaveBeenCalledOnce();
+      expect(mocks.readDeclaredRingKey).not.toHaveBeenCalled();
+    });
+
+    it.each(["failed", "stalled"])("tries the host again after a %s coverage read", async (reason) => {
+      const { renew, submit, preparing, hostReady, member, prove } = await ticketPlayer({ stalledRead: reason === "stalled" });
+      hostReady.mockReturnValueOnce(false).mockReturnValue(true);
+      if (reason === "failed") member.mockRejectedValue(new Error("Cannot read the member slot"));
+      const attempt = renew(60);
+      await preparing;
+      await vi.advanceTimersByTimeAsync(reason === "failed" ? 0 : 30_000);
+      const submitted = submit.mock.calls.length;
+      if (reason === "failed") await vi.advanceTimersByTimeAsync(30_000);
+      await attempt;
+      expect(submitted).toBe(1);
+      expect(submit).toHaveBeenCalledOnce();
+      expect(submit.mock.calls[0]![0]).toEqual({ ticket: 5 });
+      expect(prove).toHaveBeenCalledTimes(2);
+    });
+
     it.each(["renewal", "manual tap"])("%s waits for the finalized root and submits one seat with its ticket", async (source) => {
-      const { renew, tap, preparing, submit, finalizedBlock$, member, key } = await promotedPlayer();
+      const { renew, tap, preparing, submit, finalizedBlock$, member, key, staleRings, prove } = await ticketPlayer();
       const attempt = source === "renewal" ? renew(60) : tap();
       await preparing;
       await vi.advanceTimersByTimeAsync(16_000);
       expect(submit).not.toHaveBeenCalled();
+      const initialProofs = prove.mock.calls.length;
       expect(member).toHaveBeenCalledWith(expect.any(String), key, expect.objectContaining({ at: "old" }));
       finalizedBlock$.next({ hash: "rebuilt" });
       await attempt;
+      expect(initialProofs).toBe(1);
+      expect(staleRings).not.toHaveBeenCalled();
       expect(submit).toHaveBeenCalledOnce();
       expect(submit.mock.calls[0]![0]).toEqual({ ticket: 5 });
       expect(mocks.markers.get("humanity.weekly-registration.test." + SEAT + ".17.submitted")).toBe(true);
@@ -337,22 +376,34 @@ describe("one returning-player registration", () => {
       expect(finalizedBlock$.observed).toBe(false);
     });
 
-    it.each(["uncovered slot", "stalled read"])("%s preserves the seat with 30 seconds left to register", async (reason) => {
-      const { renew, preparing, submit, finalizedBlock$ } = await promotedPlayer(reason === "stalled read");
-      const attempt = renew(60);
+    it.each(["renewal", "manual tap"])("%s preserves the seat with 30 seconds left if the host still cannot prove membership", async (source) => {
+      const { renew, tap, preparing, submit, finalizedBlock$, prove } = await ticketPlayer();
+      const attempt = source === "renewal" ? renew(60) : tap();
       await preparing;
       await vi.advanceTimersByTimeAsync(29_999);
       expect(submit).not.toHaveBeenCalled();
       await vi.advanceTimersByTimeAsync(1);
-      expect(await attempt).toBe("registered");
+      await attempt;
+      expect(prove).toHaveBeenCalledTimes(2);
       expect(submit).toHaveBeenCalledOnce();
       expect(submit.mock.calls[0]![0]).toEqual({ ticket: null });
       expect(mocks.info).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({ outcome: "cutoff", waitMs: 30_000 }));
       expect(finalizedBlock$.observed).toBe(false);
     });
 
+    it("does not retry a proof the player declined", async () => {
+      const { renew, prove, submit } = await ticketPlayer();
+      prove.mockRejectedValueOnce(new Error("The host refused the full proof", {
+        cause: { tag: "Domain", value: { tag: "V1", value: { tag: "Rejected" } } },
+      }));
+      expect(await renew(60)).toBe("registered");
+      expect(prove).toHaveBeenCalledOnce();
+      expect(mocks.readDeclaredRingKey).not.toHaveBeenCalled();
+      expect(submit.mock.calls.map(([tx]) => tx)).toEqual([{ ticket: null }]);
+    });
+
     it("releases the wait on cancellation and never signs when a later root covers the slot", async () => {
-      const { renew, preparing, submit, finalizedBlock$ } = await promotedPlayer();
+      const { renew, preparing, submit, finalizedBlock$ } = await ticketPlayer();
       const controller = new AbortController();
       const attempt = renew(60, controller.signal);
       await preparing;

@@ -1,11 +1,12 @@
 // Copyright 2026 Parity Technologies (UK) Ltd.
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import { EMPTY, catchError, filter, firstValueFrom, from, fromEvent, mergeMap, takeUntil } from "rxjs";
+import { filter, firstValueFrom, fromEvent, mergeMap, takeUntil } from "rxjs";
 import type { PersonhoodProver } from "@parity/product-sdk-individuality";
 import type { PeopleClient } from "@humanity/shared/chain/client.ts";
 import { describeError } from "@humanity/shared/chain/error-detail.ts";
-import { readRingStandingForKey } from "@humanity/shared/chain/ring-membership.ts";
+import { hostErrorName } from "@humanity/shared/chain/host-api.ts";
+import { ringIdentifier, type PersonKey, type ReadOptions } from "@humanity/shared/chain/ring-membership.ts";
 import { readDeclaredRingKey } from "@humanity/shared/identity/personhood-ring-key.ts";
 import { loggerFor } from "@humanity/shared/logging/logger.ts";
 import { untilSubmissionStops } from "./game-account-submission.ts";
@@ -26,7 +27,17 @@ export function weeklyTicketProver(
     async prove(ring, context, message) {
       signal.throwIfAborted();
       if (ring.key === "full") {
-        ready ??= waitForCoverage(people, signal, stopAt, onWaiting);
+        if (!ready) {
+          try {
+            return await prover.prove(ring, context, message);
+          } catch (error) {
+            signal.throwIfAborted();
+            // The host resolves membership at finality. Only a missing member
+            // can benefit from waiting for a rebuilt ring after promotion.
+            if (hostErrorName(error) !== "NotMember" || Date.now() >= stopAt) throw error;
+            ready ??= waitForCoverage(people, signal, stopAt, onWaiting);
+          }
+        }
         await ready;
       }
       signal.throwIfAborted();
@@ -35,12 +46,26 @@ export function weeklyTicketProver(
   };
 }
 
+/** A later slot can make the ring stale even when this slot is covered. */
+async function rootCoversKey(api: PeopleClient["api"], key: PersonKey, options: ReadOptions): Promise<boolean> {
+  const collection = ringIdentifier("people");
+  const { Members, RingKeysStatus, Root } = api.query.Members;
+  const position = await Members.getValue(collection, key, options);
+  if (position?.type !== "Included") return false;
+  const { ring_index, ring_position } = position.value;
+  const [status, root] = await Promise.all([
+    RingKeysStatus.getValue(collection, ring_index, options),
+    Root.getValue(collection, ring_index, options),
+  ]);
+  return root != null && status.included > ring_position;
+}
+
 async function waitForCoverage(
   { api, client, network }: PeopleClient, parent: AbortSignal, stopAt: number,
   onWaiting: (waiting: boolean) => void,
 ): Promise<void> {
   const start = Date.now();
-  // Already in the signing margin: let the SDK make its usual single proof attempt.
+  // The initial host proof has already used part of this sign-up’s budget.
   if (start >= stopAt) return;
   const cutoff = new AbortController();
   const signal = AbortSignal.any([parent, cutoff.signal]);
@@ -58,15 +83,8 @@ async function waitForCoverage(
     checkTime();
     if (key.kind !== "found") return; // A host may prove without disclosing its key.
     const covered = await firstValueFrom(client.finalizedBlock$.pipe(
-      mergeMap(({ hash }) => from(readRingStandingForKey(api, key.key, "people", { at: hash, signal })).pipe(
-        // A block unpinned during the read is checked again at the next finalization.
-        catchError((error: unknown) => {
-          readError = describeError(error);
-          return EMPTY;
-        }),
-      ), 2),
-      filter(({ position, ring }) => position.kind === "included" && ring !== null &&
-        ring.rootRevision !== null && ring.includedKeys > position.ringPosition),
+      mergeMap(({ hash }) => rootCoversKey(api, key.key, { at: hash, signal }), 2),
+      filter((covered) => covered),
       takeUntil(fromEvent(signal, "abort")),
     ), { defaultValue: null });
     checkTime();
@@ -74,11 +92,9 @@ async function waitForCoverage(
     outcome = "covered";
   } catch (error) {
     parent.throwIfAborted();
-    if (cutoff.signal.aborted) {
-      outcome = "cutoff";
-      throw error; // The SDK omits this ticket and continues with the seat.
-    }
-    logger.warning("could not check the draw key: {detail}", { detail: describeError(error) });
+    // Coverage is a hint for when to retry. Only the host decides if it can prove.
+    if (cutoff.signal.aborted) outcome = "cutoff";
+    else readError = describeError(error);
   } finally {
     clearTimeout(timer);
     cutoff.abort();
