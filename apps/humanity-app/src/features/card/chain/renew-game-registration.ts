@@ -67,7 +67,7 @@ export function renewGameRegistration(
       signal.throwIfAborted();
       const result = await chain.register({
         ...capabilities,
-        submit: (tx, signer, options) => withGameAccountSubmission(capabilities.account.address, async () => {
+        submit: async (tx, signer, options) => {
           // Proofs can take time. Check the slot again immediately before asking the signer.
           const [game, player] = await Promise.all([chain.game(), chain.player(capabilities.account.address)]);
           signal.throwIfAborted();
@@ -91,7 +91,7 @@ export function renewGameRegistration(
             return result;
           }, { publicKey: signer.publicKey, signBytes: signer.signBytes.bind(signer) });
           return capabilities.submit(tx, guardedSigner, options);
-        }, signal),
+        },
       }, identifier, {
         seat, signal,
         onDraws: (draws) => { miss = draws.kind ?? null; },
@@ -125,7 +125,12 @@ export function renewGameRegistration(
       ? setTimeout(() => { if (!sent) timeout.abort(); }, Math.max(0, remaining))
       : undefined;
     try {
-      outcome = await withTimeout(submit(), ATTEMPT_TIMEOUT_MS, "Weekly registration timed out", () => timeout.abort());
+      // Membership promotion changes the draw proof as well as the nonce.
+      // Read the seat and prepare the transaction only after taking the turn.
+      outcome = await withTimeout(
+        withGameAccountSubmission(capabilities.account.address, submit, signal),
+        ATTEMPT_TIMEOUT_MS, "Weekly registration timed out", () => timeout.abort(),
+      );
     } catch (error) {
       if (sent || (signed && signal.aborted)) outcome = "unknown";
       else if (closed || timeLeft() <= 0) outcome = "closed";

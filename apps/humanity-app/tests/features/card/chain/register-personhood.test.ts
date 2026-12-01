@@ -110,17 +110,19 @@ beforeEach(() => {
 });
 
 describe("registerPersonhood", () => {
-  it("waits for the competing membership submission before signing the weekly renewal", async () => {
+  it("waits for membership before preparing the draw proof and signing the weekly renewal", async () => {
     const scoreSigned = Promise.withResolvers<void>();
     const includeScore = Promise.withResolvers<void>();
     const signed: [string, number][] = [];
     let nonce = 7;
+    let recognition = "candidate";
     mocks.watchTransactionSubmission.mockImplementationOnce(async (tx, _signer, _opts, watch) => {
       expect(tx).toBe(TX);
       signed.push(["Score.register", nonce]);
       watch.onBroadcast("0xfeed");
       scoreSigned.resolve();
       await includeScore.promise;
+      recognition = "member";
       nonce++;
       return { status: "finalized", txHash: "0xfeed" };
     });
@@ -136,27 +138,31 @@ describe("registerPersonhood", () => {
       seat: async () => seat,
       player: async () => ({ registered: false }),
       register: async (caps: GameRegistrationCapabilities) => {
-        // Both calls are ready before the next block includes the promotion.
-        setTimeout(includeScore.resolve, 0);
-        const result = await caps.submit({} as never, signer, { waitFor: "finalized" });
+        // The SDK chooses the draw proof for the current recognition.
+        const tx = { proofFor: recognition };
+        const result = await caps.submit(tx as never, signer, { waitFor: "finalized" });
         return result.ok ? result : { ...result, error: result.code };
       },
     } as unknown as SignUpFlowChain;
     const capabilities = {
       account: { address: CANDIDATE },
-      submit: async () => {
+      submit: async (tx: { proofFor: string }) => {
         const signedNonce = nonce;
         signed.push(["Game.sign_up_with_account", signedNonce]);
         await promotion;
-        return signedNonce === nonce ? { ok: true } : { ok: false, code: "Invalid.Stale" };
+        if (signedNonce !== nonce) return { ok: false, code: "Invalid.Stale" };
+        if (tx.proofFor !== recognition) return { ok: false, code: "InvalidAirdropVrfVariantForRecognition" };
+        return { ok: true };
       },
     } as unknown as GameRegistrationCapabilities;
-    const renewal = await renewGameRegistration(chain, capabilities,
+    const renewal = renewGameRegistration(chain, capabilities,
       { index: 344, ends, signal: new AbortController().signal }, async () => true, async () => {});
+    // Allow the renewal to start before the block includes the promotion.
+    setTimeout(includeScore.resolve, 0);
     expect(await promotion).toMatchObject({ confirmed: true, txHash: "0xfeed" });
     expect(membershipStage).toHaveBeenCalledWith("broadcast Score.register 0xfeed; waiting for finality");
+    expect(await renewal).toBe("registered");
     expect(signed).toEqual([["Score.register", 7], ["Game.sign_up_with_account", 8]]);
-    expect(renewal).toBe("registered");
   });
 
   it("signs the candidate's register message and sends key=[32B, 64B] as the participant", async () => {

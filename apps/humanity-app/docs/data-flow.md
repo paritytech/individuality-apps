@@ -111,7 +111,9 @@ remains available. If storage or the lock is unavailable, renewal is skipped.
 The automatic path uses the SDK's checked returning seat and the shared draw
 policy. Membership promotion and renewal queue their submissions under the
 same game-account Web Lock, through finality or a terminal watcher result.
-Once renewal gets the lock it checks the game and player again before signing, bounds the wait,
+Renewal takes the lock before it reads the seat and prepares the draw proof,
+since promotion changes which proof the chain accepts. It checks the game
+and player again before signing, bounds the wait,
 and leaves an uncertain broadcast for the next game read to reconcile.
 Nothing schedules work after Humanity closes.
 
