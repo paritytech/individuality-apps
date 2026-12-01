@@ -83,7 +83,10 @@ export interface ChatButton {
 /** What a line is about, so the worker can draw it as a card and grey a
  *  ticket's button once it is scratched or its window has shut. */
 export type DailyDollarCard =
-  | { kind: "ticket" | "miss"; eventId: Hex32; drawTimeSeconds: number }
+  /** `prize` is what the scratch shows, the prize won or null for none, and
+   *  is absent on a ticket posted before the line carried it. */
+  | { kind: "ticket"; eventId: Hex32; drawTimeSeconds: number; prize?: string | null }
+  | { kind: "miss"; eventId: Hex32; drawTimeSeconds: number }
   | { kind: "won"; eventId: Hex32; drawTimeSeconds: number; prize: string };
 
 /** One chat line: its text, plus the buttons (if any) the host draws under it. */
@@ -415,11 +418,16 @@ function byDrawIndex(left: DrawRecord, right: DrawRecord): number {
  * ticket can no longer be claimed, so there is nothing honest left to say.
  * Pure, like the notification planner, and for the same reason - the whole
  * decision layer stays testable without a host.
+ *
+ * `ticketShowsOutcome` says the host draws the ticket as the scratch card,
+ * which shows its prize, won or not, once scratched. A draw whose ticket is
+ * in the chat then gets no result line under it, as in the chat design.
  */
 export function planChatMessages(
   registry: DailyDollarRegistry,
   nowSeconds: number,
   copy: ChatCopy,
+  { ticketShowsOutcome = false }: { ticketShowsOutcome?: boolean } = {},
 ): ChatAction[] {
   const actions: ChatAction[] = [];
 
@@ -430,6 +438,7 @@ export function planChatMessages(
     // touched, so a claimed draw is still a ticket owed its scratch.
     if (record.scratchedAtSeconds != null) {
       if (record.announced.includes("result")) continue;
+      if (ticketShowsOutcome && record.announced.includes("scratchable")) continue;
       if (outcome !== "won" && outcome !== "miss" && outcome !== "claimed") continue;
       actions.push({
         eventId,

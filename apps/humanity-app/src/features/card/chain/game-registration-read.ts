@@ -47,7 +47,7 @@ class ReadRefused extends Error {
 }
 
 /** Jollity's storage as this product may read it, or null outside a host. */
-async function jollityStorage(): Promise<JSONStorage | null> {
+export async function jollityStorage(): Promise<JSONStorage | null> {
   const truApi = await getTruApi();
   if (truApi == null) return null;
   return {

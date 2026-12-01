@@ -13,14 +13,27 @@
  *  Keyed by event id, which encodes game index + airdrop index: a new airdrop
  *  (tomorrow) or a new game yields a new id, hence a new card. Backed by host
  *  key-value storage, so it survives reloads. */
-import { dailyDollarScratchStore } from "@individuality/shared-records";
+import {
+  JOLLITY_DAILY_DOLLAR_SCRATCH_KEY,
+  dailyDollarScratchStore,
+} from "@individuality/shared-records";
 
+import { jollityStorage } from "@features/card/chain/game-registration-read.ts";
 import { getHostLocalStorage } from "@humanity/shared/chain/host-api.ts";
 import { getLocalKvStore } from "@humanity/shared/storage/local-kv.ts";
+import { withTimeout } from "@humanity/shared/utils/with-timeout.ts";
 
 const sharedScratches = dailyDollarScratchStore(getHostLocalStorage);
+/** The tickets scratched in Jollity's chat, read through Jollity's storage grant. */
+const chatScratches = dailyDollarScratchStore(
+  jollityStorage,
+  JOLLITY_DAILY_DOLLAR_SCRATCH_KEY,
+);
 
 const LOG_PREFIX = "daily-scratch";
+
+/** A local storage read answers in milliseconds; anything slower is a stuck host. */
+const CHAT_READ_TIMEOUT_MS = 5_000;
 
 /** eventId → unix seconds the card was scratched open. */
 type ScratchLog = Record<string, number>;
@@ -68,13 +81,22 @@ export async function recordDailyScratch(
   await store.setJSON(logKey(accountAddress), log);
 }
 
-/** True once this event's card has been scratched open by this identity. */
+/** True once this event's card has been scratched open by this identity,
+ *  here or in Jollity's chat. A refused or failed read of Jollity's record
+ *  leaves the answer to this product's own log. */
 export async function hasScratchedDailyPrize(
   accountAddress: string,
   eventId: string,
 ): Promise<boolean> {
   const log = await readLog(accountAddress);
-  return log[eventId] != null;
+  if (log[eventId] != null) return true;
+  if (accountAddress.length === 0 || !isEventId(eventId)) return false;
+  const inChat = await withTimeout(
+    chatScratches.scratchedAt(eventId),
+    CHAT_READ_TIMEOUT_MS,
+    "Timed out reading the scratches of Jollity's chat.",
+  ).catch(() => null);
+  return inChat != null;
 }
 
 /** Drop one entry. Mirrors the other ledgers so tests can reset identities. */

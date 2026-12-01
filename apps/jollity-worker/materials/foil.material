@@ -1,0 +1,38 @@
+// @material 1
+// @control {"name":"first","label":"First colour","type":"vec3","default":[0.961,0.62,0.043]}
+// @control {"name":"second","label":"Second colour","type":"vec3","default":[0.133,0.773,0.369]}
+// @control {"name":"third","label":"Third colour","type":"vec3","default":[0.302,0.553,1]}
+// @control {"name":"fourth","label":"Fourth colour","type":"vec3","default":[0.486,0.227,0.929]}
+// @control {"name":"strength","label":"Strength","type":"float","default":0.35,"min":0,"max":1}
+vec2 lean() {
+    return clamp(vec2(sl_tilt.x, sl_tilt.y - 0.55), vec2(-1.0), vec2(1.0));
+}
+
+// The CSS stops: clear at 20 and 80, the four colours evenly between.
+vec4 band(float t) {
+    vec4 clear = vec4(p_first, 0.0);
+    if (t < 0.2) return clear;
+    if (t < 0.32) return mix(vec4(p_first, 0.0), vec4(p_first, 1.0), (t - 0.2) / 0.12);
+    if (t < 0.44) return vec4(mix(p_first, p_second, (t - 0.32) / 0.12), 1.0);
+    if (t < 0.56) return vec4(mix(p_second, p_third, (t - 0.44) / 0.12), 1.0);
+    if (t < 0.68) return vec4(mix(p_third, p_fourth, (t - 0.56) / 0.12), 1.0);
+    if (t < 0.8) return mix(vec4(p_fourth, 1.0), vec4(p_fourth, 0.0), (t - 0.68) / 0.12);
+    return vec4(p_fourth, 0.0);
+}
+
+vec4 material(vec2 uv) {
+    vec4 base = texture(r_input, uv);
+    // Pixels the colour of the corner are what the tree draws behind the ticket.
+    vec3 behind = texture(r_base, vec2(0.5) / sl_resolution).rgb;
+    float covered = smoothstep(0.01, 0.04, distance(base.rgb, behind));
+    // The design lays its labels over the foil, so dark ink stays as it is.
+    float paper = smoothstep(0.25, 0.5, dot(base.rgb, vec3(0.2126, 0.7152, 0.0722)));
+    vec2 aspect = vec2(sl_resolution.x / sl_resolution.y, 1.0);
+    // 115 degrees in CSS, with y pointing down.
+    vec2 direction = normalize(vec2(0.906, 0.423) * aspect);
+    float along = dot((uv - 0.5) * aspect, direction) / length(aspect);
+    float t = 0.5 + (along - dot(lean(), direction) * 0.6) / 1.3;
+    vec4 foil = band(t);
+    vec3 dodged = min(base.rgb / max(vec3(1.0) - foil.rgb, vec3(0.001)), vec3(1.0));
+    return vec4(mix(base.rgb, dodged, p_strength * foil.a * covered * paper), base.a);
+}

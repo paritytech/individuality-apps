@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { DARK_THEME_ART_WELL } from "./art-well"
+import { glassWell } from "./materials"
 import { background, column, fill, height, image, text, width, type ColorToken, type RenderNode } from "./render-node"
 
 /** A picture of the worker archive, at the width the design gives it inside its panel. */
@@ -60,6 +61,7 @@ export const INTRO: readonly IntroRule[] = [
 // The design crops every picture to this height with cover, the wider ones too,
 // so cash, world and tap lose a little at the top and bottom there as well.
 const INTRO_IMAGE_HEIGHT = 212
+const INTRO_WELL_RADIUS = 16
 
 /**
  * A rule under its picture, the media bubble of the design.
@@ -70,10 +72,13 @@ const INTRO_IMAGE_HEIGHT = 212
 export function introRuleNode(rule: Required<IntroRule>, well: ColorToken = DARK_THEME_ART_WELL): RenderNode {
   return column(
     [
-      column(
-        [image(rule.image.path, [width(rule.image.width), height(INTRO_IMAGE_HEIGHT)], "cover")],
-        [fill, height(INTRO_IMAGE_HEIGHT), background(well, 16)],
-        { horizontalAlignment: "center" },
+      glassWell(
+        column(
+          [image(rule.image.path, [width(rule.image.width), height(INTRO_IMAGE_HEIGHT)], "cover")],
+          [fill, height(INTRO_IMAGE_HEIGHT), background(well, INTRO_WELL_RADIUS)],
+          { horizontalAlignment: "center" },
+        ),
+        { height: INTRO_IMAGE_HEIGHT, radius: INTRO_WELL_RADIUS },
       ),
       column(
         [text(rule.text, { style: "body.large.regular", color: "fg.primary" })],

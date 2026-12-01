@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { describe, expect, it, vi } from "vitest"
-import { gameSlot, payoff, type GameResults } from "./game-slot"
-import { galleryLayout, gameCardNode, IDLE_UI, resultsCard } from "./game-card"
+import { gameSlot, payoff, type GameResults, type SlotCollectable } from "./game-slot"
+import { coinPlayed, flyIn, flyInSeconds, gameCardNode, gamesStory, IDLE_UI, resultsCard, showPieces, showsPrizeCoin, stillRows } from "./game-card"
 import { formatGameDate, formatGameTime, formatSpokenTime } from "./format"
 import { openFailed } from "./copy"
 import {
@@ -15,6 +15,9 @@ import {
 } from "./actions"
 import * as cardCopy from "./copy"
 import { background, column, fill, height, pad, spacer, text, width, type RenderNode } from "./render-node"
+import { MATERIAL_IDS } from "./materials"
+import { INTRO, introRuleNode } from "./intro"
+import { dailyDollarTree } from "../daily-dollar/cards"
 
 const base: GameResults = {
   endedAt: 1_000_000,
@@ -64,6 +67,12 @@ function actions(node: RenderNode): string[] {
   if (node.tag === "Button") return node.value.props.enabled && node.value.props.clickAction ? [node.value.props.clickAction] : []
   return node.value.children.flatMap(actions)
 }
+/** The typography of every Text node, in the order a player reads them. */
+function textStyles(node: RenderNode): (string | undefined)[] {
+  if (node.tag === "String" || node.tag === "Nil") return []
+  if (node.tag === "Text") return [node.value.props.style]
+  return node.value.children.flatMap(textStyles)
+}
 function buttons(node: RenderNode): Extract<RenderNode, { tag: "Button" }>["value"]["props"][] {
   if (node.tag === "String" || node.tag === "Nil") return []
   if (node.tag === "Button") return [node.value.props]
@@ -73,6 +82,12 @@ function propsOf(node: RenderNode, line: string): unknown {
   if (node.tag === "String" || node.tag === "Nil") return undefined
   if (node.tag === "Text" && strings(node)[0] === line) return node.value.props
   return node.value.children.map((child) => propsOf(child, line)).find((found) => found !== undefined)
+}
+/** The first node at or under `node`, in reading order, that `matches`. */
+function findNode(node: RenderNode, matches: (node: RenderNode) => boolean): RenderNode | undefined {
+  if (matches(node)) return node
+  if (node.tag === "String" || node.tag === "Nil") return undefined
+  return node.value.children.map((child) => findNode(child, matches)).find(Boolean)
 }
 /** The size a host draws a node at, its declared width and height with its padding around them. */
 function outerSize(node: RenderNode): { width: number; height: number } {
@@ -154,22 +169,24 @@ describe("results card works", () => {
   it("drops the gap under a results card the host docks in the footer, for a new member too", () => {
     // Given
     const newMember = resultsWith({ membership: { member: true, justBecameMember: true, gamesToMembership: 0 } })
+    const failed = resultsWith({ passed: false, collectables: [], prize: null })
     const modifiersOf = (card: RenderNode) => (card.tag === "Column" ? card.value.modifiers : [])
+    const drawn = (results: GameResults, docked: boolean) => modifiersOf(gameCardNode({ kind: "results", results }, IDLE_UI, base.endedAt, { docked }))
 
     // When
-    const cards = [base, newMember].map((results) => ({
-      inFeed: gameCardNode({ kind: "results", results }, IDLE_UI, base.endedAt),
-      docked: gameCardNode({ kind: "results", results }, IDLE_UI, base.endedAt, { docked: true }),
-    }))
+    const inFeed = [base, failed, newMember].map((results) => drawn(results, false))
+    const docked = [base, failed, newMember].map((results) => drawn(results, true))
 
     // Then
-    for (const { inFeed, docked } of cards) {
-      expect(modifiersOf(inFeed)).toEqual([fill, { tag: "padding", value: [0, 0, 24, 0] }])
-      expect(modifiersOf(docked)).toEqual([fill])
-    }
+    expect(inFeed).toEqual([
+      [fill, { tag: "padding", value: [0, 8, 0, 8] }],
+      [fill, { tag: "padding", value: [0, 8, 24, 8] }],
+      [fill],
+    ])
+    expect(docked).toEqual([[fill], [fill], [fill]])
   })
 
-  it("leads with the verdict in the grey box, and a non-member who did not pass reads the lines of the missed card", () => {
+  it("leads with the verdict in the well, Game finished for a pass, and a non-member who did not pass reads the lines of the missed card", () => {
     // Given
     const passed = base
     const failed = resultsWith({ passed: false, collectables: [], prize: null })
@@ -184,52 +201,105 @@ describe("results card works", () => {
     const failedCard = resultsCard(failed)
 
     // Then
-    expect(strings(passedCard).slice(0, 3)).toEqual(["Game succeeded.", expect.any(String), "2 more games to become a Polkadot Member."])
-    expect(styleOf(passedCard, "Game succeeded.")).toBe("body.medium.regular")
+    expect(strings(passedCard).slice(0, 3)).toEqual(["Game finished", formatGameDate(base.endedAt), "2 more games to become a Polkadot Member."])
+    expect(styleOf(passedCard, "Game finished")).toBe("body.medium.regular")
     expect(styleOf(passedCard, "2 more games to become a Polkadot Member.")).toBe("body.medium.regular")
     expect(strings(failedCard)).toEqual(["Game ended", expect.any(String), "You played but didn't pass.", "Play 2 more games to get your Membership."])
   })
 
-  it("draws the verdict of a passed non-member in the grey box of the missed card, the step under it in grey, the boxes 4 apart, and the card 24 off the bottom", () => {
+  it("draws a passed non-member as the design: the well, the step 4 under it, the games acting it out 12 under that, and the still row 12 under the games", () => {
     // Given
-    const verdictBox = column(
-      [
-        column(
-          [
-            text("Game succeeded.", { style: "body.medium.regular", color: "fg.primary" }),
-            spacer(2),
-            text(formatGameDate(base.endedAt), { style: "title.medium.regular", color: "fg.primary" }),
-          ],
-          [],
-          { horizontalAlignment: "center" },
-        ),
-      ],
-      [fill, pad(20), background("bg.surface.container", 24)],
-      { horizontalAlignment: "center" },
-    )
-    const step = text("2 more games to become a Polkadot Member.", { style: "body.medium.regular", color: "fg.secondary" })
     const withoutDraw = resultsWith({ prize: null })
     const withWin = resultsWith({ prize: prize({ phase: "drawn", won: true, claimable: true }) })
     const childrenOf = (node: RenderNode): RenderNode[] => (node.tag === "String" || node.tag === "Nil" ? [] : node.value.children)
+    const step = column([text("2 more games to become a Polkadot Member.", { style: "body.medium.regular", color: "fg.secondary" })], [fill, height(20)], {
+      horizontalAlignment: "center",
+      verticalArrangement: "center",
+    })
 
     // When
-    const card = resultsCard(base)
-    const drawn = childrenOf(card)
-    const undrawn = childrenOf(resultsCard(withoutDraw))
-    const won = childrenOf(resultsCard(withWin))
+    const drawn = childrenOf(resultsCard(base, undefined, false, false, false, true))
+    const undrawn = childrenOf(resultsCard(withoutDraw, undefined, false, false, false, true))
+    const won = childrenOf(resultsCard(withWin, undefined, false, false, false, true))
 
     // Then
-    expect(drawn).toEqual([verdictBox, spacer(4), step, spacer(8), expect.anything()])
-    expect(strings(drawn[4]!)[0]).toBe("You've earned 2 collectibles.")
-    expect(undrawn).toEqual([verdictBox, spacer(4), step, spacer(8), expect.anything()])
-    expect(strings(undrawn[4]!)[0]).toBe("You've earned 2 collectibles.")
-    expect(won.slice(5, 6)).toEqual([spacer(4)])
-    expect(strings(won[6]!)).toEqual(["Prize draw", "$200", "You won the prize"])
-    expect(won).toHaveLength(7)
-    expect(card).toMatchObject({
-      tag: "Column",
-      value: { modifiers: [fill, { tag: "padding", value: [0, 0, 24, 0] }], props: { horizontalAlignment: "center", verticalArrangement: "spaceBetween" } },
+    for (const children of [drawn, undrawn]) {
+      expect(children.slice(1, 7)).toEqual([spacer(4), step, spacer(12), gamesStory(2, true, true), spacer(8), spacer(4)])
+      expect(children[0]).toMatchObject({ tag: "Materials", value: { props: { layers: [{ material: MATERIAL_IDS.glassWell }] } } })
+      expect(strings(children[0]!)).toEqual(["Game finished", formatGameDate(base.endedAt)])
+      expect(strings(children[7]!)).toEqual(["You've earned 2 collectibles."])
+      expect(images(children[7]!).map((node) => node.value.props.source)).toEqual([
+        { tag: "bulletin", value: "bafk-takahe" },
+        { tag: "bulletin", value: "bafk-octopus" },
+      ])
+      expect(children).toHaveLength(8)
+    }
+    expect(strings(won[7]!)).toEqual(["You've earned 2 collectibles."])
+    expect(strings(won.slice(8).reduce<RenderNode>((all, node) => column([all, node]), column([])))).toEqual(["You won the prize"])
+  })
+
+  it("acts out a counted game on a host that draws materials: the first of the circles fills, inside a Touch node that plays it again", () => {
+    // Given
+    const counted = { left: 1, counted: true }
+
+    // When
+    const story = gamesStory(counted.left, counted.counted, true)
+
+    // Then
+    expect(story).toMatchObject({
+      tag: "Touch",
+      value: {
+        props: { taps: [], drag: "sideways" },
+        children: [
+          {
+            tag: "Materials",
+            value: {
+              props: {
+                layers: [
+                  {
+                    material: MATERIAL_IDS.gamesLeft,
+                    args: [{ tag: "float", value: 1 }, { tag: "float", value: 1 }, { tag: "elapsed" }, { tag: "touch" }, { tag: "touchState" }],
+                  },
+                ],
+              },
+              children: [{ tag: "Column", value: { modifiers: [fill, height(64)] } }],
+            },
+          },
+        ],
+      },
     })
+  })
+
+  it("draws the games as the story ends on a host that draws no materials, one circle more than the games left when the game counted, the first filled", () => {
+    // Given
+    const circlesOf = (node: RenderNode): RenderNode[] => {
+      const row = findNode(node, (candidate) => candidate.tag === "Row")
+      return row && row.tag === "Row" ? row.value.children.filter((child) => child.tag === "Column" && child.value.modifiers.some((modifier) => modifier.tag === "background")) : []
+    }
+    const fillOf = (node: RenderNode) => (node.tag === "Column" ? node.value.modifiers.find((modifier) => modifier.tag === "background") : undefined)
+
+    // When
+    const counted = circlesOf(gamesStory(1, true, false))
+    const drained = circlesOf(gamesStory(2, false, false))
+
+    // Then
+    expect(outerSize(counted[0]!)).toEqual({ width: 22, height: 22 })
+    expect(counted[1]).toEqual(column([column([spacer(18)], [width(18), height(18), background("bg.surface.main", 9)])], [pad(2), background("fg.secondary", 11)]))
+    expect(counted.map(fillOf)).toEqual([background("fg.warning", 11), background("fg.secondary", 11)])
+    expect(drained.map(fillOf)).toEqual([background("fg.secondary", 11), background("fg.secondary", 11)])
+    expect(findNode(gamesStory(1, true, false), (node) => node.tag === "Materials" || node.tag === "Touch")).toBeUndefined()
+  })
+
+  it("leaves the story out of a pass it cannot count", () => {
+    // Given
+    const uncounted = resultsWith({ membership: { member: false, justBecameMember: false, gamesToMembership: null } })
+
+    // When
+    const card = resultsCard(uncounted, undefined, false, false, false, true)
+
+    // Then
+    expect(findNode(card, (node) => node.tag === "Touch")).toBeUndefined()
+    expect(strings(card)).toContain("Play again to get your Membership.")
   })
 
   it("tells a standing member of the membership when they passed, that this one got away when not, and greets a new one", () => {
@@ -245,10 +315,10 @@ describe("results card works", () => {
     const newMemberText = read(newMember)
 
     // Then
-    expect(strings(renewedCard).slice(0, 3)).toEqual(["Game succeeded.", expect.any(String), "You got Membership!"])
+    expect(strings(renewedCard).slice(0, 3)).toEqual(["Game finished", expect.any(String), "You got Membership!"])
     expect(strings(renewedCard).slice(3, 4)).toEqual(["You've earned 2 collectibles."])
     expect(strings(failedCard)).toEqual(["Game ended", expect.any(String), "This one got away.", "Your next chance awaits."])
-    expect(newMemberText).toContain("Game succeeded. | You got Membership! | [Set up your member name] | You're a Polkadot Member!")
+    expect(newMemberText).toMatch(/^Game finished \| [^|]+ \| You got Membership! \| Set up your \| member name \| You've earned 2 collectibles\./)
   })
 
   it("trades Set up your member name for the note of an upgraded username once the full username is set", () => {
@@ -263,11 +333,12 @@ describe("results card works", () => {
 
     // Then
     expect(actions(named)).not.toContain(ACTION_USERNAME)
-    expect(strings(named)).not.toContain(`[${cardCopy.MEMBER_NAME}]`)
-    expect(strings(named)).toContain(cardCopy.NAME_UPGRADED)
+    expect(strings(named)).not.toContain(cardCopy.MEMBER_NAME[0])
+    expect(strings(named)).toEqual(expect.arrayContaining([...cardCopy.NAME_UPGRADED]))
     expect(actions(unnamed)).toContain(ACTION_USERNAME)
-    expect(strings(unnamed)).not.toContain(cardCopy.NAME_UPGRADED)
-    expect(strings(unnamed)).not.toContain(cardCopy.NAME_PENDING)
+    expect(strings(unnamed)).toEqual(expect.arrayContaining([...cardCopy.MEMBER_NAME]))
+    expect(strings(unnamed)).not.toContain(cardCopy.NAME_UPGRADED[0])
+    expect(strings(unnamed)).not.toContain(cardCopy.NAME_PENDING[0])
   })
 
   it("holds Set up your member name until the people ring holds the new member's key", () => {
@@ -283,26 +354,33 @@ describe("results card works", () => {
     // Then
     for (const card of [queued, unknown]) {
       expect(actions(card)).not.toContain(ACTION_USERNAME)
-      expect(strings(card)).toContain(cardCopy.NAME_PENDING)
+      expect(strings(card)).toEqual(expect.arrayContaining([...cardCopy.NAME_PENDING]))
     }
   })
 
-  it("puts the collectibles of a new member in a box under the status line, opening the stash, with the count when the card has it", () => {
+  it("sets the pictures of a new member's collectibles still in a row under the count, with no box and no button, and the count alone until the chest is read", () => {
     // Given
     const newMember = { member: true, justBecameMember: true, gamesToMembership: 0 }
     const counted = resultsWith({ membership: newMember, prize: null })
     const uncounted = resultsWith({ membership: newMember, prize: null, collectables: null })
+    const earnedOnly = resultsWith({ membership: newMember, prize: null, collectables: null, earned: 5 })
 
     // When
     const countedCard = ready(counted)
-    const countedText = read(counted)
-    const uncountedText = read(uncounted)
+    const collectibles = countedCard.tag === "Column" ? countedCard.value.children[6]! : countedCard
 
     // Then
-    expect(countedCard.tag === "Column" ? countedCard.value.children : []).toHaveLength(5)
-    expect(countedText).toContain("You're a Polkadot Member! | You've earned 2 collectibles. | Takahe | Blanket Octopus | [Open Collectibles]")
-    expect(uncountedText).toContain("You've earned collectibles. | [Open Collectibles]")
-    expect(actions(countedCard)).toEqual(["jollity.username", "jollity.stash"])
+    expect(countedCard.tag === "Column" ? countedCard.value.children : []).toHaveLength(7)
+    expect(read(counted)).toMatch(/member name \| You've earned 2 collectibles\.$/)
+    expect(read(uncounted)).toMatch(/member name \| You've earned collectibles\.$/)
+    expect(read(earnedOnly)).toMatch(/member name \| You've earned 5 collectibles\.$/)
+    expect(propsOf(countedCard, "You've earned 2 collectibles.")).toEqual({ style: "body.medium.regular", color: "fg.secondary" })
+    expect(layersOf(collectibles).map((layer) => layer.material)).toEqual([MATERIAL_IDS.collectiblesRow])
+    expect(images(collectibles).map((picture) => picture.value.props.source)).toEqual([
+      { tag: "bulletin", value: "bafk-takahe" },
+      { tag: "bulletin", value: "bafk-octopus" },
+    ])
+    expect(actions(countedCard)).toEqual(["jollity.username"])
   })
 
   it("puts the won ticket of a new member under the collectibles", () => {
@@ -314,8 +392,8 @@ describe("results card works", () => {
     const card = ready(withWin)
 
     // Then
-    expect(strings(card).slice(-4)).toEqual(["[Open Collectibles]", "Prize draw", "$200", "You won the prize"])
-    expect(actions(card)).toEqual(["jollity.username", "jollity.stash"])
+    expect(strings(card).slice(-4)).toEqual(["You've earned 2 collectibles.", "Prize draw", "$200", "You won the prize"])
+    expect(actions(card)).toEqual(["jollity.username"])
   })
 
   it("puts the won ticket of a standing member under the collectibles", () => {
@@ -327,8 +405,8 @@ describe("results card works", () => {
     const card = resultsCard(withWin)
 
     // Then
-    expect(strings(card).slice(-4)).toEqual(["[Open Collectibles]", "Prize draw", "$200", "You won the prize"])
-    expect(actions(card)).toEqual([ACTION_STASH])
+    expect(strings(card).slice(-4)).toEqual(["You've earned 2 collectibles.", "Prize draw", "$200", "You won the prize"])
+    expect(actions(card)).toEqual([])
   })
 
   it("says No rewards for this game in that box when the game earned no collectibles, with nothing to open", () => {
@@ -340,7 +418,7 @@ describe("results card works", () => {
     const text = read(empty)
 
     // Then
-    expect(text).toContain("You're a Polkadot Member! | No rewards for this game")
+    expect(text).toContain("member name | No rewards for this game")
     expect(actions(ready(empty))).toEqual(["jollity.username"])
   })
 
@@ -363,142 +441,38 @@ describe("results card works", () => {
     expect(failedText).toContain("Play again to get your Membership.")
   })
 
-  it("shows every collectible as a tile, its picture over its name, under the count and over Open Collectibles", () => {
+  it("shows the collectibles still in a row under the count, with no names and no button, and the glow of the design behind a rare one", () => {
     // Given
     const played = base
 
     // When
     const card = resultsCard(played)
+    const glow = findNode(card, (node) => node.tag === "Materials" && node.value.props.layers[0]?.material === MATERIAL_IDS.collectiblesRow)
 
     // Then
-    expect(read(played)).toContain("You've earned 2 collectibles. | Takahe | Blanket Octopus | [Open Collectibles]")
-    expect(images(card).map((node) => node.value.props.source).filter((source) => source.tag === "bulletin")).toEqual([
+    expect(strings(card)).not.toContain("Takahe")
+    expect(strings(card).filter((line) => line.startsWith("["))).toEqual([])
+    expect(images(card).map((node) => node.value.props.source)).toEqual([
       { tag: "bulletin", value: "bafk-takahe" },
       { tag: "bulletin", value: "bafk-octopus" },
     ])
-    expect(actions(card)).toContain(ACTION_STASH)
+    expect(glow).toMatchObject({ value: { props: { layers: [{ args: [expect.anything(), { tag: "vec3", value: [2, 2, 8] }, { tag: "float", value: 2 }, { tag: "vec2", value: [0, 0] }, { tag: "float", value: -1 }] }] } } })
   })
 
-  it.each([
-    [1, [1], [true]],
-    [2, [2], [true]],
-    [3, [3], [false]],
-    [4, [2, 2], [true, true]],
-    [5, [3, 2], [false, true]],
-    [6, [3, 3], [false, false]],
-    [7, [3, 2, 2], [false, true, true]],
-    [8, [3, 3, 2], [false, false, true]],
-    [9, [3, 3, 3], [false, false, false]],
-    [10, [3, 3, 2, 2], [false, false, true, true]],
-  ])("lays %i collectibles out in rows of %j, never ending on a lone tile after three", (count, sizes, large) => {
-    // When
-    const rows = galleryLayout(count)
-
-    // Then
-    expect(rows.map((row) => row.count)).toEqual(sizes)
-    expect(rows.map((row) => row.large)).toEqual(large)
-  })
-
-  it("draws every row the same width, so the tiles line up whatever the row holds", () => {
-    // Given
-    const five = resultsWith({ collectables: Array.from({ length: 5 }, (_, i) => ({ name: `Piece ${i}`, rarity: "common" as const })) })
-    const widthOf = (node: RenderNode): number =>
-      node.tag === "String" || node.tag === "Nil"
-        ? 0
-        : (node.value.modifiers.find((modifier) => modifier.tag === "width")?.value as number | undefined) ?? 0
-    const rowsOf = (node: RenderNode): Extract<RenderNode, { tag: "Row" }>[] => {
-      if (node.tag === "String" || node.tag === "Nil") return []
-      const own = node.tag === "Row" && node.value.modifiers.some((modifier) => modifier.tag === "width") ? [node] : []
-      return [...own, ...node.value.children.flatMap(rowsOf)]
-    }
-
-    // When
-    const rows = rowsOf(resultsCard(five))
-    const widths = rows.map((row) => row.value.children.reduce((sum, child) => sum + outerSize(child).width, 0))
-    const tiles = rows.flatMap((row) => row.value.children.filter((child) => child.tag === "Column"))
-
-    // Then
-    expect(widths).toEqual([304, 304])
-    expect(rows.map(widthOf)).toEqual([304, 304])
-    expect(tiles.map((tile) => widthOf(tile) < outerSize(tile).width)).toEqual([true, true, true, true, true])
-  })
-
-  it("centres a lone collectible in its row and spreads the tiles of a fuller one", () => {
-    // Given
-    const one = resultsWith({ collectables: [{ name: "Takahe", rarity: "common" }] })
-    const two = base
-    const rowsOf = (node: RenderNode): Extract<RenderNode, { tag: "Row" }>[] => {
-      if (node.tag === "String" || node.tag === "Nil") return []
-      const own = node.tag === "Row" && node.value.modifiers.some((modifier) => modifier.tag === "width") ? [node] : []
-      return [...own, ...node.value.children.flatMap(rowsOf)]
-    }
-
-    // When
-    const lone = rowsOf(resultsCard(one)).map((row) => row.value.props.horizontalArrangement)
-    const pair = rowsOf(resultsCard(two)).map((row) => row.value.props.horizontalArrangement)
-
-    // Then
-    expect(lone).toEqual(["center"])
-    expect(pair).toEqual(["spaceBetween"])
-  })
-
-  it("names a rare collectible in amber and a common one in grey", () => {
-    // Given
-    const card = resultsCard(base)
-    const colourOf = (name: string): string | undefined => {
-      const find = (node: RenderNode): string | undefined => {
-        if (node.tag === "String" || node.tag === "Nil") return undefined
-        if (node.tag === "Text" && strings(node)[0] === name) return node.value.props.color
-        return node.value.children.map(find).find((found) => found !== undefined)
-      }
-      return find(card)
-    }
-
-    // When
-    const common = colourOf("Takahe")
-    const rare = colourOf("Blanket Octopus")
-
-    // Then
-    expect(common).toBe("fg.secondary")
-    expect(rare).toBe("fg.warning")
-  })
-
-  it("lays the amber glow and the star of the design over a rare tile, and nothing over a common one", () => {
-    // Given
-    const card = resultsCard(base)
-    const tiles: RenderNode[] = []
-    const collect = (node: RenderNode) => {
-      if (node.tag === "String" || node.tag === "Nil") return
-      const isTile = [142, 196].includes(outerSize(node).height)
-      if (isTile && (node.tag === "Box" || node.tag === "Column")) return void tiles.push(node)
-      node.value.children.forEach(collect)
-    }
-    collect(card)
-
-    // When
-    const pictures = tiles.map((tile) => images(tile).map((node) => node.value.props.source.value))
-    const rare = tiles.find((tile) => tile.tag === "Box")
-    const rareLayers = rare && rare.tag === "Box" ? rare.value.children : []
-
-    // Then
-    expect(tiles.map((tile) => tile.tag)).toEqual(["Column", "Box"])
-    expect(rareLayers.map(outerSize)).toEqual([{ width: 148, height: 196 }, { width: 148, height: 196 }, { width: 148, height: 196 }])
-    expect(pictures).toEqual([["bafk-takahe"], ["chat-card/rare-glow-large.png", "bafk-octopus", "chat-card/rare-badge.png"]])
-  })
-
-  it("draws a tile without its picture when the art could not be read, and the count before any tile is read", () => {
+  it("draws the count alone before any picture is read, and a piece without its picture as empty room in the row", () => {
     // Given
     const unpictured = resultsWith({ collectables: [{ name: "Takahe", rarity: "common" }] })
     const uncounted = resultsWith({ collectables: null, earned: 3 })
 
     // When
     const unpicturedCard = resultsCard(unpictured)
-    const uncountedText = read(uncounted)
+    const uncountedCard = resultsCard(uncounted)
 
     // Then
     expect(images(unpicturedCard)).toEqual([])
-    expect(strings(unpicturedCard)).toContain("Takahe")
-    expect(uncountedText).toContain("You've earned 3 collectibles. | [Open Collectibles]")
+    expect(strings(unpicturedCard)).toContain("You've earned 1 collectible.")
+    expect(strings(uncountedCard)).toContain("You've earned 3 collectibles.")
+    expect(uncountedCard).toMatchObject({ value: { modifiers: [fill, { tag: "padding", value: [0, 8, 24, 8] }] } })
   })
 
   it("leaves the box out while nothing is counted, and for a game that earned nothing", () => {
@@ -583,7 +557,7 @@ describe("results card works", () => {
     expect(text).not.toContain("No win")
   })
 
-  it("has Open Collectibles as the only button, whatever the draw is up to", () => {
+  it("has no button, whatever the draw is up to", () => {
     // Given
     const unopened = base
     const unopenedWithWin = resultsWith({ prize: prize({ phase: "drawn", won: true, claimable: true }) })
@@ -594,7 +568,7 @@ describe("results card works", () => {
     const cards = [unopened, unopenedWithWin, unwatchedDraw, unclaimedWin].map((results) => resultsCard(results))
 
     // Then
-    for (const card of cards) expect(actions(card)).toEqual([ACTION_STASH])
+    for (const card of cards) expect(actions(card)).toEqual([])
   })
 
   it("has no Claim button for a win the chain would pay, and says when the claim is under way", () => {
@@ -606,9 +580,9 @@ describe("results card works", () => {
     const claiming = resultsCard(unclaimedWin, { busy: true, failure: null })
 
     // Then
-    expect(actions(waiting)).toEqual([ACTION_STASH])
+    expect(actions(waiting)).toEqual([])
     expect(strings(waiting).at(-1)).toBe(cardCopy.YOU_WON)
-    expect(actions(claiming)).toEqual([ACTION_STASH])
+    expect(actions(claiming)).toEqual([])
     expect(strings(claiming).slice(-2)).toEqual([cardCopy.YOU_WON, cardCopy.CLAIMING])
   })
 
@@ -631,7 +605,7 @@ describe("results card works", () => {
     const card = resultsCard(membersOnly, { busy: false, failure: null })
 
     // Then
-    expect(actions(card)).toEqual([ACTION_STASH])
+    expect(actions(card)).toEqual([])
     expect(strings(card)).not.toContain(cardCopy.YOU_WON)
     expect(strings(card).slice(-2)).toEqual([cardCopy.NOT_ELIGIBLE, cardCopy.MEMBERS_ONLY])
   })
@@ -649,18 +623,7 @@ describe("results card works", () => {
     expect(strings(cancelled).slice(-2)).toEqual([cardCopy.CLAIM_CANCELLED, cardCopy.CLAIM_IN_APP])
     expect(strings(refused).at(-1)).toBe("This ticket didn't win this draw.")
     expect(strings(failed).slice(-2)).toEqual([cardCopy.CLAIM_FAILED, cardCopy.CLAIM_IN_APP])
-    for (const card of [cancelled, refused, failed]) expect(actions(card)).toEqual([ACTION_STASH])
-  })
-
-  it("keeps only Open Collectibles once the draw is done", () => {
-    // Given
-    const settled = resultsWith({ seen: seen(true, true), prize: prize({ phase: "drawn" }) })
-
-    // When
-    const card = resultsCard(settled)
-
-    // Then
-    expect(strings(card).filter((text) => text.startsWith("["))).toEqual(["[Open Collectibles]"])
+    for (const card of [cancelled, refused, failed]) expect(actions(card)).toEqual([])
   })
 
   it("has an honest game slot for the finished states", () => {
@@ -1027,10 +990,14 @@ describe("game card before the game works", () => {
     // Then
     expect(strings(lastFive)).toEqual(["Left to join", "2:20"])
     expect(strings(lastMinute)).toEqual(["Left to join", "0:13"])
-    expect(propsOf(lastMinute, "0:13")).toEqual({ style: "title.medium.regular", color: "fg.primary" })
+    expect(propsOf(lastMinute, "0:13")).toEqual({ style: "headline.large", color: "fg.primary" })
     for (const face of [lastFive, lastMinute]) {
       expect(actions(face)).toEqual([])
-      expect(images(face)).toEqual([])
+      expect(images(face).map((image) => image.value.props.source.value)).toEqual([
+        "chat-card/dock-glass-middle.png",
+        "chat-card/dock-glass-left.png",
+        "chat-card/dock-glass-right.png",
+      ])
     }
   })
 
@@ -1154,7 +1121,8 @@ describe("game card before the game works", () => {
     expect(propsOf(blocked, "I'll be there")).toEqual({ style: "title.medium.regular", color: "bg.surface.main" })
     expect(actions(blocked)).toEqual([ACTION_REGISTER])
     expect(JSON.stringify(blocked)).toContain("chat-card/bell-off.png")
-    expect(blocked.tag === "Column" && blocked.value.modifiers).toContainEqual(expect.objectContaining({ value: expect.objectContaining({ color: "bg.surface.container" }) }))
+    const clock = blocked.tag === "Materials" ? blocked.value.children[0] : blocked
+    expect(clock.tag === "Column" && clock.value.modifiers).toContainEqual(expect.objectContaining({ value: expect.objectContaining({ color: "bg.surface.container" }) }))
   })
 
   it("greys I'll be there out and turns it off under the notice of an unowned username", () => {
@@ -1399,7 +1367,7 @@ describe("missed card works", () => {
     expect(modifiersOf(docked)).toEqual([{ tag: "fillWidth", value: true }])
   })
 
-  it("tells a player whose report landed that they played but did not pass", () => {
+  it("tells a player whose report landed that they played but did not pass, and a member that this one got away", () => {
     // Given
     const finished = { id: "7", status: "finished" as const, startAt: 2_000_000 }
     const reported = gameSlot({ game: finished, registered: true, results: null, nowSeconds: 2_000_900, gamesToMembership: 2, reported: true })
@@ -1417,7 +1385,7 @@ describe("missed card works", () => {
     expect(reported).toMatchObject({ kind: "missed", reason: "not-passed" })
     expect(reportedText.slice(2)).toEqual(["You played but didn't pass.", "Play 2 more games to get your Membership."])
     expect(unreportedText.slice(2)).toEqual(["You missed the game or didn't pass.", "Play 2 more games to get your Membership."])
-    expect(memberText.slice(2)).toEqual(["You played but didn't pass."])
+    expect(memberText.slice(2)).toEqual(["This one got away.", "Your next chance awaits."])
     expect(pausedText.slice(2)).toEqual(["You played but didn't pass.", "Your Membership is on pause until you pass a game."])
   })
 
@@ -1496,7 +1464,7 @@ describe("pending card works", () => {
   const ticks = (node: RenderNode) => images(node).filter((image) => image.value.props.source.value === "chat-card/vote-tick.png")
   const votes = (node: RenderNode) => JSON.stringify(node).split('"tag":"padding","value":[2,2,2,2]').length - 1 + ticks(node).length
 
-  it("says it waits for the votes, ticks a circle for each tenth that is in, and counts to the end of voting", () => {
+  it("counts down to the end of voting in the glass box that later says Game finished, ticks a circle for each tenth of the votes that is in, and says it waits for the votes", () => {
     // Given
     const endedAt = 2_000_150
     const pending = { kind: "pending" as const, endedAt, resultsAt: endedAt + 754, gamesToMembership: 2 }
@@ -1508,9 +1476,12 @@ describe("pending card works", () => {
     const share = gameCardNode({ ...pending, votes: { received: 5, most: 8 } }, IDLE_UI, endedAt + 4)
 
     // Then
-    expect(strings(card)).toEqual(["We are still waiting for the votes on you.", "Voting ends in 12:30"])
-    expect(propsOf(card, "We are still waiting for the votes on you.")).toEqual({ style: "body.large.regular", color: "fg.primary" })
-    expect(propsOf(card, "Voting ends in 12:30")).toEqual({ style: "body.large.regular", color: "fg.secondary" })
+    expect(strings(card)).toEqual(["Voting ends in", "12:30", "We are still waiting for the votes on you."])
+    expect(propsOf(card, "Voting ends in")).toEqual({ style: "body.medium.regular", color: "fg.primary" })
+    expect(propsOf(card, "12:30")).toEqual({ style: "title.medium.regular", color: "fg.primary" })
+    expect(propsOf(card, "We are still waiting for the votes on you.")).toEqual({ style: "body.medium.regular", color: "fg.secondary" })
+    expect(layersOf(card)).toEqual([{ material: MATERIAL_IDS.glassWell, args: [{ tag: "float", value: 24 / 132 }] }])
+    expect(JSON.stringify(card)).not.toContain(cardCopy.GAMES_TO_MEMBERSHIP(2))
     expect([ticks(card).length, ticks(none).length, ticks(all).length, ticks(share).length]).toEqual([3, 0, 10, 6])
     expect([votes(card), votes(none), votes(all), votes(share)]).toEqual([10, 10, 10, 10])
     expect(ticks(card).map(outerSize)).toEqual(Array(3).fill({ width: 16, height: 16 }))
@@ -1518,7 +1489,21 @@ describe("pending card works", () => {
     expect(JSON.stringify(card)).not.toContain("to Membership")
   })
 
-  it("drops the countdown once voting has closed or the chain gives no time, and the circles while the votes are unread", () => {
+  it("ticks the countdown down by the second the worker redraws it", () => {
+    // Given
+    const endedAt = 2_000_150
+    const pending = { kind: "pending" as const, endedAt, resultsAt: endedAt + 754 }
+
+    // When
+    const first = gameCardNode(pending, IDLE_UI, endedAt + 4)
+    const next = gameCardNode(pending, IDLE_UI, endedAt + 5)
+
+    // Then
+    expect(strings(first)[1]).toBe("12:30")
+    expect(strings(next)[1]).toBe("12:29")
+  })
+
+  it("says the results are pending alone in the box once voting has closed or the chain gives no time, and drops the circles while the votes are unread", () => {
     // Given
     const endedAt = 2_000_150
     const closed = { kind: "pending" as const, endedAt, resultsAt: endedAt + 600, votes: { received: 5, most: 10 } }
@@ -1529,10 +1514,169 @@ describe("pending card works", () => {
     const withoutTime = gameCardNode(untimed, IDLE_UI, endedAt + 60)
 
     // Then
-    expect(strings(afterClosing)).toEqual(["We are still waiting for the votes on you."])
+    expect(strings(afterClosing)).toEqual(["Game Results Pending", "We are still waiting for the votes on you."])
     expect(ticks(afterClosing)).toHaveLength(5)
-    expect(strings(withoutTime)).toEqual(["We are still waiting for the votes on you."])
+    expect(strings(withoutTime)).toEqual(["Game Results Pending", "We are still waiting for the votes on you."])
     expect(votes(withoutTime)).toBe(0)
+    expect(layersOf(withoutTime).map((layer) => layer.material)).toEqual([MATERIAL_IDS.glassWell])
+  })
+
+  it("sets the collectibles the votes have earned so far still in one row under the line, the rare one in its glow", () => {
+    // Given
+    const endedAt = 2_000_150
+    const game = { id: "7", status: "reporting" as const, startAt: endedAt }
+    const slot = gameSlot({ game, registered: true, results: null, nowSeconds: endedAt + 4, resultsAt: endedAt + 754, earnedSoFar: base.collectables! })
+
+    // When
+    const card = gameCardNode(slot, IDLE_UI, endedAt + 4)
+    const pieceRow = findNode(card, (node) => node.tag === "Row" && images(node).length > 0)
+
+    // Then
+    expect(slot).toMatchObject({ kind: "pending", earnedSoFar: base.collectables })
+    expect(strings(card)).toEqual(["Voting ends in", "12:30", "We are still waiting for the votes on you."])
+    expect(images(card).map((node) => [node.value.props.source, node.value.modifiers])).toEqual([
+      [{ tag: "bulletin", value: "bafk-takahe" }, [width(64), height(64)]],
+      [{ tag: "bulletin", value: "bafk-octopus" }, [width(64), height(64)]],
+    ])
+    expect(pieceRow?.tag === "Row" && pieceRow.value.modifiers).toEqual([width(2 * 64 + 12), height(64)])
+    expect(layersOf(card).map((layer) => layer.material)).toEqual([MATERIAL_IDS.glassWell, MATERIAL_IDS.collectiblesRow])
+    expect(layersOf(card)[1]!.args).toEqual([
+      { tag: "vec4", value: [20 + 16 + 64 + 8 + 24, 64, 12, 36] },
+      { tag: "vec3", value: [2, 2, 8] },
+      { tag: "float", value: 2 },
+      { tag: "vec2", value: [0, 0] },
+      { tag: "float", value: -1 },
+    ])
+    expect(card.tag === "Column" && card.value.modifiers).toEqual([fill, { tag: "padding", value: [0, 8, 0, 8] }])
+  })
+
+  it("redraws the row with a piece that landed since on its right, and wraps five pieces four and one", () => {
+    // Given
+    const endedAt = 2_000_150
+    const game = { id: "7", status: "reporting" as const, startAt: endedAt }
+    const piece = (name: string) => ({ name, rarity: "common" as const, image: `bafk-${name}` })
+    const earned = ["todd", "ser", "goodBoi"].map(piece)
+    const slotOf = (earnedSoFar: SlotCollectable[]) => gameSlot({ game, registered: true, results: null, nowSeconds: endedAt + 4, resultsAt: endedAt + 754, earnedSoFar })
+
+    // When
+    const three = gameCardNode(slotOf(earned), IDLE_UI, endedAt + 4)
+    const four = gameCardNode(slotOf([...earned, piece("football")]), IDLE_UI, endedAt + 5)
+    const five = gameCardNode(slotOf([...earned, piece("football"), piece("mazagran")]), IDLE_UI, endedAt + 5)
+    const rowsOf = (card: RenderNode) => {
+      const found: number[] = []
+      const walk = (node: RenderNode) => {
+        if (node.tag === "String" || node.tag === "Nil") return
+        if (node.tag === "Row" && images(node).length) found.push(images(node).length)
+        node.value.children.forEach(walk)
+      }
+      walk(card)
+      return found
+    }
+
+    // Then
+    expect(images(four).map((node) => node.value.props.source.value)).toEqual(["bafk-todd", "bafk-ser", "bafk-goodBoi", "bafk-football"])
+    expect(rowsOf(three)).toEqual([3])
+    expect(rowsOf(four)).toEqual([4])
+    expect(rowsOf(five)).toEqual([4, 1])
+    expect(stillRows(5)).toEqual([4, 1])
+    expect(layersOf(five).map((layer) => layer.material)).toEqual([MATERIAL_IDS.glassWell])
+  })
+
+  it("flies in the last pieces of the row on the time since the tree plus the seconds already played, even with no rare piece", () => {
+    // Given
+    const endedAt = 2_000_150
+    const game = { id: "7", status: "reporting" as const, startAt: endedAt }
+    const piece = (name: string) => ({ name, rarity: "common" as const, image: `bafk-${name}` })
+    const slot = gameSlot({ game, registered: true, results: null, nowSeconds: endedAt + 4, resultsAt: endedAt + 754, earnedSoFar: ["todd", "ser", "goodBoi", "football"].map(piece) })
+
+    // When
+    const flying = gameCardNode(slot, IDLE_UI, endedAt + 4, { flyIn: { incoming: 1, played: 1.25 } })
+    const still = gameCardNode(slot, IDLE_UI, endedAt + 4)
+
+    // Then
+    expect(layersOf(flying).map((layer) => layer.material)).toEqual([MATERIAL_IDS.glassWell, MATERIAL_IDS.collectiblesRow])
+    expect(layersOf(flying)[1]!.args).toEqual([
+      { tag: "vec4", value: [20 + 16 + 64 + 8 + 24, 64, 12, 36] },
+      { tag: "vec3", value: [4, 4, 8] },
+      { tag: "float", value: 0 },
+      { tag: "vec2", value: [1, 1.25] },
+      { tag: "elapsed" },
+    ])
+    expect(layersOf(still).map((layer) => layer.material)).toEqual([MATERIAL_IDS.glassWell])
+  })
+
+  it("keeps the pieces a pending card showed in their places and puts the new ones last to fly in, and flies nothing into its first row", () => {
+    // Given
+    const piece = (name: string) => ({ name, rarity: "common" as const, image: `bafk-${name}` })
+    const [todd, ser, goodBoi, football] = ["todd", "ser", "goodBoi", "football"].map(piece)
+
+    // When
+    const first = showPieces(undefined, [todd!, ser!, goodBoi!], 1_000)
+    const again = showPieces(first, [goodBoi!, todd!, ser!], 2_000)
+    const grown = showPieces(again, [football!, goodBoi!, todd!, ser!], 3_000)
+    const resent = showPieces(grown, [todd!, football!, ser!, goodBoi!], 4_000)
+
+    // Then
+    expect(first).toEqual({ pieces: [todd, ser, goodBoi], incoming: 0, since: 1_000 })
+    expect(again).toBe(first)
+    expect(grown).toEqual({ pieces: [todd, ser, goodBoi, football], incoming: 1, since: 3_000 })
+    expect(resent).toBe(grown)
+  })
+
+  it("plays a fly-in from the draw that first holds its pieces until the last has landed and popped out, as the design times it", () => {
+    // Given
+    const pieces = [{ name: "Todd", rarity: "common" as const, image: "bafk-todd" }]
+    const shown = { pieces, incoming: 2, since: 10_000 }
+
+    // When
+    const atStart = flyIn(shown, 10_000)
+    const later = flyIn(shown, 11_500)
+    const done = flyIn(shown, 10_000 + flyInSeconds(2) * 1000)
+
+    // Then
+    expect(flyInSeconds(1)).toBeCloseTo(0.6 + 0.95 + 0.8, 6)
+    expect(atStart).toEqual({ incoming: 2, played: 0 })
+    expect(later).toEqual({ incoming: 2, played: 1.5 })
+    expect(done).toBeUndefined()
+    expect(flyIn({ ...shown, incoming: 0 }, 10_000)).toBeUndefined()
+  })
+
+  it("lets a new member's row take the gap under the card when it comes last, and keeps the gap under a won ticket", () => {
+    // Given
+    const newMember = { member: true, justBecameMember: true, gamesToMembership: 0 }
+    const rowLast = resultsWith({ membership: newMember, prize: null })
+    const withWin = resultsWith({ membership: newMember, prize: prize({ phase: "drawn", won: true }), seen: seen(true, true) })
+
+    // When
+    const last = resultsCard(rowLast, undefined, false, true)
+    const underTicket = resultsCard(withWin, undefined, false, true)
+    const rowOf = (card: RenderNode) => findNode(card, (node) => node.tag === "Materials" && node.value.props.layers[0]?.material === MATERIAL_IDS.collectiblesRow)
+
+    // Then
+    expect(last.tag === "Column" && last.value.modifiers).toEqual([fill])
+    expect(layersOf(rowOf(last)!)[0]!.args[0]).toEqual({ tag: "vec4", value: [20 + 16 + 64 + 8 + 24, 64, 12, 36] })
+    expect(underTicket.tag === "Column" && underTicket.value.modifiers).toEqual([fill, { tag: "padding", value: [0, 0, 24, 0] }])
+    expect(layersOf(rowOf(underTicket)!)[0]!.args[0]).toEqual({ tag: "vec4", value: [20 + 16 + 64 + 8, 64, 12, 36] })
+  })
+
+  it("keeps the docked pending card to the box and the line, and draws no stage before a piece has landed", () => {
+    // Given
+    const endedAt = 2_000_150
+    const game = { id: "7", status: "reporting" as const, startAt: endedAt }
+    const earned = gameSlot({ game, registered: true, results: null, nowSeconds: endedAt + 4, earnedSoFar: base.collectables! })
+    const none = gameSlot({ game, registered: true, results: null, nowSeconds: endedAt + 4, earnedSoFar: [] })
+
+    // When
+    const docked = gameCardNode(earned, IDLE_UI, endedAt + 4, { docked: true })
+    const empty = gameCardNode(none, IDLE_UI, endedAt + 4)
+
+    // Then
+    expect(none).toEqual({ kind: "pending", endedAt })
+    expect(images(docked)).toEqual([])
+    expect(images(empty)).toEqual([])
+    expect(layersOf(docked).map((layer) => layer.material)).toEqual([MATERIAL_IDS.glassWell])
+    expect(docked.tag === "Column" && docked.value.modifiers).toEqual([fill])
+    expect(empty.tag === "Column" && empty.value.modifiers).toEqual([fill, { tag: "padding", value: [0, 8, 24, 8] }])
   })
 })
 
@@ -1576,5 +1720,403 @@ describe("a game the player never signed up for", () => {
     expect(lines(inGrace)).toEqual(["You missed the game."])
     expect(lines(lastChance)).toEqual(["You missed the game.", "Miss the next game and your Membership pauses."])
     expect(lines(suspended)).toEqual(["You missed the game.", "Your Membership is on pause until you play again."])
+  })
+})
+
+/** The materials over `node` and under it, by ID, with their arguments, in the order a host meets them. */
+function layersOf(node: RenderNode): { material: string; args: unknown[] }[] {
+  if (node.tag === "String" || node.tag === "Nil") return []
+  const own = node.tag === "Materials" ? node.value.props.layers : []
+  return [...own, ...node.value.children.flatMap(layersOf)]
+}
+
+describe("the materials of the chat design", () => {
+  const START = 2_000_000
+  const AMBER = [0.961, 0.62, 0.043]
+  const GREEN = [0.133, 0.773, 0.369]
+  const meshOf = (node: RenderNode) => (node.tag === "Materials" && node.value.props.layers[0]?.material === MATERIAL_IDS.mesh ? node.value.props.layers[0].args : null)
+
+  it("puts the moving gradient under the card in the tone of the state, amber to register and green once in", () => {
+    // Given
+    const register = { kind: "register" as const, startAt: START, closesAt: START - 90 }
+    const registered = { kind: "registered" as const, startAt: START }
+
+    // When
+    const toRegister = gameCardNode(register, IDLE_UI, START - 600)
+    const signedUp = gameCardNode(registered, IDLE_UI, START - 600)
+
+    // Then
+    expect(meshOf(toRegister)).toEqual([
+      { tag: "vec3", value: AMBER },
+      { tag: "float", value: 0.55 },
+    ])
+    expect(meshOf(signedUp)).toEqual([
+      { tag: "vec3", value: GREEN },
+      { tag: "float", value: 0.55 },
+    ])
+  })
+
+  it("dims the gradient of a card that is off, and leaves the countdown bare", () => {
+    // Given
+    const next = { kind: "next" as const, startAt: START, opensAt: START - 7200 }
+    const closed = { kind: "closed" as const, startAt: START }
+    const starting = { kind: "starting" as const, startAt: START }
+
+    // When
+    const opening = gameCardNode(next, IDLE_UI, START - 9000)
+    const shut = gameCardNode(closed, IDLE_UI, START - 60)
+    const countdown = gameCardNode(starting, IDLE_UI, START - 600)
+
+    // Then
+    expect(meshOf(opening)?.[1]).toEqual({ tag: "float", value: 0.35 })
+    expect(meshOf(shut)?.[1]).toEqual({ tag: "float", value: 0.35 })
+    expect(strings(countdown)[0]).toBe(cardCopy.LEFT_TO_JOIN)
+    expect(layersOf(countdown)).toEqual([])
+  })
+
+  it("docks the countdown to the join as the design: the games left over a glass slab 82 tall, Left to join over the time, and no frame", () => {
+    // Given
+    const starting = { kind: "starting" as const, startAt: START, gamesToMembership: 2 }
+
+    // When
+    const docked = gameCardNode(starting, IDLE_UI, START - 60 - 192, { docked: true })
+
+    // Then
+    expect(strings(docked)).toEqual(["2 games left", "Left to join", "3:12"])
+    expect(propsOf(docked, "Left to join")).toEqual({ style: "body.large.regular", color: "fg.secondary" })
+    expect(propsOf(docked, "3:12")).toEqual({ style: "headline.large", color: "fg.primary" })
+    expect(docked.tag !== "String" && docked.tag !== "Nil" && docked.value.modifiers.filter((modifier) => modifier.tag === "background")).toEqual([])
+    const json = JSON.stringify(docked)
+    expect(json).toContain(JSON.stringify(height(82)))
+    expect(json).toContain(JSON.stringify(background("bg.surface.container", 20)))
+    expect(json).not.toContain("to Membership")
+    expect(meshOf(docked)).toBeNull()
+    expect(images(docked).map((node) => node.value.props.source)).toEqual(
+      ["middle", "left", "right"].map((piece) => ({ tag: "archive", value: `chat-card/dock-glass-${piece}.png` })),
+    )
+  })
+
+  it("lays the foil over a won ticket", () => {
+    // Given
+    const withWin = resultsWith({ prize: prize({ phase: "drawn", won: true }), seen: seen(true, true) })
+
+    // When
+    const card = resultsCard(withWin)
+
+    // Then
+    expect(layersOf(card).map((layer) => layer.material)).toEqual([MATERIAL_IDS.glassWell, MATERIAL_IDS.collectiblesRow, MATERIAL_IDS.foil])
+  })
+
+  it("draws a won prize as the coin of the design on a host that draws materials, with the amount in the places of its atlas", () => {
+    // Given
+    const withWin = resultsWith({ prize: prize({ phase: "drawn", won: true, amountUsd: 1250 }), seen: seen(true, true) })
+
+    // When
+    const card = resultsCard(withWin, undefined, false, false, false, true, 0.5)
+
+    // Then
+    expect(layersOf(card).filter((layer) => layer.material === MATERIAL_IDS.prizeCoin)).toEqual([
+      {
+        material: MATERIAL_IDS.prizeCoin,
+        args: [
+          { tag: "vec3", value: [175, 175, 4] },
+          { tag: "vec4", value: [1, 10, 2, 5] },
+          { tag: "vec4", value: [0, -1, -1, -1] },
+          { tag: "float", value: 0.5 },
+          { tag: "elapsed" },
+        ],
+      },
+    ])
+    expect(strings(card)).toContain(cardCopy.YOU_WON)
+  })
+
+  it("says under the coin that the claim is under way, and nothing once it is done, as the design does", () => {
+    // Given
+    const claimable = resultsWith({ prize: prize({ phase: "drawn", won: true, claimable: true }) })
+    const claimed = resultsWith({ prize: prize({ phase: "drawn", won: true, claimable: false, claimed: true }) })
+
+    // When
+    const claiming = resultsCard(claimable, { busy: true, failure: null }, false, false, false, true)
+    const done = resultsCard(claimed, undefined, false, false, false, true)
+
+    // Then
+    expect(propsOf(claiming, cardCopy.CLAIMING)).toEqual({ style: "body.small.regular", color: "fg.tertiary" })
+    expect(strings(done).at(-1)).toBe(cardCopy.YOU_WON)
+    expect(layersOf(done).map((layer) => layer.material)).toContain(MATERIAL_IDS.prizeCoin)
+  })
+
+  it("draws the prize coin only for a won prize it can engrave, and plays its entrance only once", () => {
+    // Given
+    const won = resultsWith({ prize: prize({ phase: "drawn", won: true }), seen: seen(true, true) })
+    const cents = resultsWith({ prize: prize({ phase: "drawn", won: true, amountUsd: 12.5 }), seen: seen(true, true) })
+    const lost = resultsWith({ prize: prize({ phase: "drawn", won: false }), seen: seen(true, true) })
+
+    // When
+    const shows = [won, cents, lost].map((results) => showsPrizeCoin({ kind: "results", results }))
+    const played = [0, 800, 1940, 60_000].map((nowMs) => coinPlayed(0, nowMs))
+
+    // Then
+    expect(shows).toEqual([true, false, false])
+    expect(played).toEqual([0, 0.8, 1.94, 1.94])
+  })
+
+  it("keeps the ticket for a prize the coin cannot engrave, and on a host that draws no materials", () => {
+    // Given
+    const cents = resultsWith({ prize: prize({ phase: "drawn", won: true, amountUsd: 12.5 }), seen: seen(true, true) })
+    const long = resultsWith({ prize: prize({ phase: "drawn", won: true, amountUsd: 123_456_789 }), seen: seen(true, true) })
+    const plain = resultsWith({ prize: prize({ phase: "drawn", won: true }), seen: seen(true, true) })
+
+    // When
+    const cards = [resultsCard(cents, undefined, false, false, false, true), resultsCard(long, undefined, false, false, false, true), resultsCard(plain)]
+
+    // Then
+    for (const card of cards) {
+      const materials = layersOf(card).map((layer) => layer.material)
+      expect(materials).toContain(MATERIAL_IDS.foil)
+      expect(materials).not.toContain(MATERIAL_IDS.prizeCoin)
+    }
+  })
+
+  it("draws the grey box of a new member card on glass, and closes the ring of members under it, its words pulsing until the full username is set", () => {
+    // Given
+    const newMember = resultsWith({ membership: { member: true, justBecameMember: true, gamesToMembership: 0 }, prize: null })
+    const glass = { material: MATERIAL_IDS.glassWell, args: [{ tag: "float", value: 24 / 132 }] }
+    const row = expect.objectContaining({ material: MATERIAL_IDS.collectiblesRow })
+    const clocks = [{ tag: "elapsed" }, { tag: "touch" }, { tag: "touchState" }]
+    const ring = (pulse: number) => [glass, { material: MATERIAL_IDS.membershipRing, args: [{ tag: "float", value: 0 }, { tag: "float", value: pulse }, { tag: "float", value: 128.4 }, ...clocks] }, row]
+
+    // When
+    const offered = resultsCard(newMember, undefined, false, true)
+    const pending = resultsCard(newMember, undefined, false, false)
+    const named = resultsCard(newMember, undefined, true, true)
+
+    // Then
+    expect(layersOf(offered)).toEqual(ring(1))
+    expect(layersOf(pending)).toEqual(ring(1))
+    expect(layersOf(named)).toEqual(ring(0))
+  })
+
+  it("plays the holds story of the ring under the lines of a member who did not pass, over a Touch node, and nothing for a host that draws no materials", () => {
+    // Given
+    const failed = resultsWith({ membership: { member: true, justBecameMember: false, gamesToMembership: 0 }, passed: false, collectables: [], prize: null })
+    const holds = { material: MATERIAL_IDS.membershipRing, args: [{ tag: "float", value: 1 }, { tag: "float", value: 0 }, { tag: "float", value: 0 }, { tag: "elapsed" }, { tag: "touch" }, { tag: "touchState" }] }
+
+    // When
+    const drawn = resultsCard(failed, undefined, false, false, false, true)
+    const plain = resultsCard(failed, undefined, false, false, false, false)
+
+    // Then
+    expect(layersOf(drawn)).toEqual([expect.objectContaining({ material: MATERIAL_IDS.glassWell }), holds])
+    expect(findNode(drawn, (node) => node.tag === "Touch" && node.value.children[0].tag === "Materials")).toBeDefined()
+    expect(strings(drawn)).toEqual(["Game ended", expect.any(String), "This one got away.", "Your next chance awaits."])
+    expect(layersOf(plain).map((layer) => layer.material)).toEqual([MATERIAL_IDS.glassWell])
+  })
+
+  it("draws the missed card of a standing member in the glass well with the holds story while misses are left and the last story on the last miss, the leaves story once paused, and none docked", () => {
+    // Given
+    const finished = { id: "7", status: "finished" as const, startAt: 2_000_000 }
+    const member = { game: finished, registered: true, results: null, nowSeconds: 2_000_900, member: true }
+    const card = (input: Parameters<typeof gameSlot>[0], docked = false) => gameCardNode(gameSlot(input), IDLE_UI, 2_000_900, { materials: true, docked })
+    const ringOf = (node: RenderNode) => layersOf(node).filter((layer) => layer.material === MATERIAL_IDS.membershipRing).map((layer) => layer.args[0])
+    const wellOf = (node: RenderNode) => layersOf(node).some((layer) => layer.material === MATERIAL_IDS.glassWell)
+
+    // When
+    const holds = card({ ...member, missesLeft: 2 })
+    const last = card({ ...member, missesLeft: 0 })
+    const paused = card({ ...member, paused: true })
+    const docked = card({ ...member, missesLeft: 0 }, true)
+
+    // Then
+    expect(ringOf(holds)).toEqual([{ tag: "float", value: 1 }])
+    expect(ringOf(last)).toEqual([{ tag: "float", value: 2 }])
+    expect(strings(last)).toEqual(["Game ended", expect.any(String), "You missed the game.", "Miss the next game and your Membership pauses."])
+    expect([holds, last].map(wellOf)).toEqual([true, true])
+    expect(ringOf(paused)).toEqual([{ tag: "float", value: 3 }])
+    expect(strings(paused)).toEqual(["Game ended", expect.any(String), "You missed the game.", "Your Membership is on pause until you play again."])
+    expect(wellOf(paused)).toBe(true)
+    expect(ringOf(docked)).toEqual([])
+    expect(wellOf(docked)).toBe(false)
+  })
+
+  it("sets the label and the date of the glass well in the 20 and 24 point line boxes of the design", () => {
+    // Given
+    const failed = resultsWith({ membership: { member: true, justBecameMember: false, gamesToMembership: 0 }, passed: false, collectables: [], prize: null })
+
+    // When
+    const card = resultsCard(failed)
+
+    // Then
+    const boxOf = (line: string) => findNode(card, (node) => node.tag === "Column" && node.value.children.length === 1 && strings(node).join() === line)
+    const heightOf = (node: RenderNode | undefined) => (node?.tag === "Column" ? node.value.modifiers.find((modifier) => modifier.tag === "height")?.value : undefined)
+    expect(heightOf(boxOf("Game ended"))).toBe(20)
+    expect(heightOf(boxOf(formatGameDate(failed.endedAt)))).toBe(24)
+  })
+
+  it("takes the tap on the name over the whole middle of the ring, with the clear button under it for a host that takes no touch", () => {
+    // Given
+    const newMember = resultsWith({ membership: { member: true, justBecameMember: true, gamesToMembership: 0 }, prize: null })
+
+    // When
+    const card = resultsCard(newMember, undefined, false, true)
+    const stage = card.tag === "Column" ? card.value.children[4]! : card
+
+    // Then
+    expect(stage.tag).toBe("Box")
+    const [ring, middle] = stage.tag === "Box" ? stage.value.children : []
+    expect(ring?.tag).toBe("Touch")
+    expect(ring?.tag === "Touch" && ring.value.props.taps).toEqual([])
+    expect(ring?.tag === "Touch" && ring.value.children[0].tag).toBe("Materials")
+    expect(actions(ring!)).toEqual([])
+    expect(strings(ring!)).toEqual([...cardCopy.MEMBER_NAME])
+    expect(middle?.tag === "Touch" && middle.value.props.taps).toEqual([{ region: { x: 0, y: 0, width: 1000, height: 1000 }, action: ACTION_USERNAME }])
+    const under = middle?.tag === "Touch" ? middle.value.children[0] : undefined
+    expect(under && outerSize(under)).toEqual({ width: 128, height: 128 })
+    expect(buttons(under!)).toMatchObject([{ text: expect.stringMatching(/^ +$/), clickAction: ACTION_USERNAME, variant: "text" }])
+    expect(outerSize(stage).height).toBe(208)
+  })
+
+  it("sets the words of the ring in the 14 point body and gives it no tap while the name is finishing or set", () => {
+    // Given
+    const newMember = resultsWith({ membership: { member: true, justBecameMember: true, gamesToMembership: 0 }, prize: null })
+
+    // When
+    const stages = [resultsCard(newMember, undefined, false, true), resultsCard(newMember, undefined, false, false), resultsCard(newMember, undefined, true, true)].map(
+      (card) => (card.tag === "Column" ? card.value.children[4]! : card),
+    )
+
+    // Then
+    for (const stage of stages) expect(textStyles(stage)).toEqual(["body.medium.regular", "body.medium.regular"])
+    expect(stages.slice(1).map((stage) => stage.tag)).toEqual(["Touch", "Touch"])
+    expect(stages.slice(1).flatMap(actions)).toEqual([])
+  })
+
+  it("holds the colours of the ring as swatches at the start of the middle row of its stage, in the order the material reads them", () => {
+    // Given
+    const newMember = resultsWith({ membership: { member: true, justBecameMember: true, gamesToMembership: 0 }, prize: null })
+
+    // When
+    const card = resultsCard(newMember, undefined, false, false)
+    const ring = card.tag === "Column" ? card.value.children[4]! : card
+    const materials = ring.tag === "Touch" ? ring.value.children[0] : ring
+    const stage = materials.tag === "Materials" ? materials.value.children[0] : materials
+
+    // Then
+    expect(stage.tag === "Box" && stage.value.props.contentAlignment).toBe("centerStart")
+    const swatches = stage.tag === "Box" ? stage.value.children[1]! : stage
+    expect(outerSize(swatches)).toEqual({ width: 6, height: 2 })
+    const fills = swatches.tag === "Row" ? swatches.value.children.map((swatch) => (swatch.tag === "Column" ? swatch.value.modifiers : [])) : []
+    expect(fills).toEqual(
+      ["fg.primary", "fg.secondary", "fg.warning"].map((color) => [
+        { tag: "width", value: 2 },
+        { tag: "height", value: 2 },
+        background(color as "fg.primary", 0),
+      ]),
+    )
+  })
+
+  it("puts the glass over the picture of an intro rule and of a daily dollar line, rounded as the well", () => {
+    // Given
+    const rule = INTRO.find((candidate) => candidate.image)!
+
+    // When
+    const intro = introRuleNode({ text: rule.text, image: rule.image! })
+    const ticket = dailyDollarTree({ text: "You have a ticket", card: { kind: "ticket" } } as Parameters<typeof dailyDollarTree>[0])
+
+    // Then
+    expect(layersOf(intro)).toEqual([{ material: MATERIAL_IDS.glassWell, args: [{ tag: "float", value: 16 / 212 }] }])
+    expect(layersOf(ticket)).toEqual([{ material: MATERIAL_IDS.glassWell, args: [{ tag: "float", value: 16 / 212 }] }])
+  })
+
+  describe("the slide to register", () => {
+    const register = { kind: "register" as const, startAt: START, closesAt: START - 90 }
+    const slideOptions = { materials: true, touch: true }
+    const nodes = (node: RenderNode): RenderNode[] =>
+      node.tag === "String" || node.tag === "Nil" ? [node] : [node, ...node.value.children.flatMap(nodes)]
+    const slideOf = (node: RenderNode) => nodes(node).find((each) => each.tag === "Materials" && each.value.props.layers[0]?.material === MATERIAL_IDS.registerSlide)
+    const slideArgs = (node: RenderNode) => {
+      const slide = slideOf(node)
+      return slide?.tag === "Materials" ? slide.value.props.layers[0]!.args : null
+    }
+    const touchOf = (node: RenderNode) => nodes(node).find((each) => each.tag === "Touch")
+    const touchPropsOf = (node: RenderNode) => {
+      const found = touchOf(node)
+      return found?.tag === "Touch" ? found.value.props : null
+    }
+
+    it("draws the slide in the feed of a host that draws materials and takes the finger, which registers once the thumb is past nine tenths", () => {
+      // When
+      const drawn = gameCardNode(register, IDLE_UI, START - 600, slideOptions)
+
+      // Then
+      expect(touchPropsOf(drawn)).toEqual({
+        taps: [],
+        drag: "sideways",
+        slides: [{ from: { x: 0, y: 0, width: 221, height: 1000 }, to: { x: 812, y: 0, width: 188, height: 1000 }, action: ACTION_REGISTER }],
+      })
+      expect(slideArgs(drawn)?.slice(0, 3)).toEqual([
+        { tag: "float", value: 0 },
+        { tag: "vec4", value: [1.125, 1.1, 84, 0.9] },
+        { tag: "vec2", value: [0, 1] },
+      ])
+      expect(strings(drawn)).toEqual(["Slide to register", formatGameTime(START)])
+      expect(strings(drawn)).not.toContain("I'll be there")
+      expect(meshOf(drawn)).toBeNull()
+    })
+
+    it("says Registering over the date while the sign-up runs, and keeps the touch props of the slide so the host keeps its fired slide", () => {
+      // When
+      const early = gameCardNode(register, { busy: true, notice: null }, START - 600, slideOptions)
+
+      // Then
+      expect(touchPropsOf(early)).toEqual(touchPropsOf(gameCardNode(register, IDLE_UI, START - 600, slideOptions)))
+      expect(slideArgs(early)?.slice(0, 3)).toEqual([
+        { tag: "float", value: 1 },
+        { tag: "vec4", value: [1.125, 1.125, 24, 0.9] },
+        { tag: "vec2", value: [160, 1.1] },
+      ])
+      expect(strings(early)).toEqual(["Registering…", formatGameTime(START), formatGameTime(START)])
+      expect(strings(early)).not.toContain("Slide to register")
+    })
+
+    it("sends the thumb back with the notice under it when the sign-up is refused, with a slide the host arms afresh", () => {
+      // When
+      const refused = gameCardNode(register, { busy: false, notice: { text: "The sign-up did not go through.", tone: "fg.error" } }, START - 600, slideOptions)
+
+      // Then
+      expect(slideArgs(refused)?.[0]).toEqual({ tag: "float", value: 3 })
+      expect(touchPropsOf(refused)?.slides).toEqual([
+        { from: { x: 0, y: 0, width: 221, height: 1000 }, to: { x: 813, y: 0, width: 187, height: 1000 }, action: ACTION_REGISTER },
+      ])
+      expect(strings(refused)).toContain("The sign-up did not go through.")
+    })
+
+    it("keeps I'll be there docked, without touch, and while a notice blocks the sign-up", () => {
+      // When
+      const docked = gameCardNode(register, IDLE_UI, START - 600, { ...slideOptions, docked: true })
+      const noTouch = gameCardNode(register, IDLE_UI, START - 600, { materials: true })
+      const blocked = gameCardNode(register, { busy: false, notice: { text: "Turn on notifications.", blocked: true, tone: "fg.error" } }, START - 600, slideOptions)
+
+      // Then
+      for (const drawn of [docked, noTouch, blocked]) {
+        expect(slideOf(drawn)).toBeUndefined()
+        expect(strings(drawn)).toContain("I'll be there")
+      }
+    })
+
+    it("lands on See you soon over the start time in words with no gradient under it, as the design lands its slide", () => {
+      // When
+      const registered = gameCardNode({ kind: "registered", startAt: START }, IDLE_UI, START - 600, slideOptions)
+      const docked = gameCardNode({ kind: "registered", startAt: START }, IDLE_UI, START - 600, { ...slideOptions, docked: true })
+
+      // Then
+      expect(meshOf(registered)).toBeNull()
+      expect(slideArgs(registered)?.slice(0, 2)).toEqual([
+        { tag: "float", value: 2 },
+        { tag: "vec4", value: [1, 1.1, 16, 0.9] },
+      ])
+      expect(touchPropsOf(registered)).toEqual({ taps: [], drag: "sideways" })
+      expect(strings(registered)).toEqual(["See you soon - the next game is at", formatSpokenTime(START, START - 600)])
+      expect(meshOf(docked)).not.toBeNull()
+    })
   })
 })

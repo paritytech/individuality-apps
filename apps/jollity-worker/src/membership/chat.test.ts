@@ -8,12 +8,14 @@ import {
   applyMembershipSent,
   emptyMembershipRecord,
   membershipLineOf,
+  membershipTree,
   planMembershipLines,
   sanitizeMembershipRecord,
   standingOf,
   type MembershipObservation,
   type MembershipRecord,
 } from "./chat"
+import { MATERIAL_IDS, type RenderNode } from "../card"
 
 /** One tick: observe, plan, mark sent. Returns the record and the kinds posted. */
 function tick(record: MembershipRecord, observed: MembershipObservation) {
@@ -91,5 +93,48 @@ describe("storage", () => {
     expect(membershipLineOf(JSON.parse(JSON.stringify(MEMBERSHIP_COPY.paused)))).toEqual(MEMBERSHIP_COPY.paused)
     expect(membershipLineOf({ text: "x", status: "unknown" })).toBeNull()
     expect(membershipLineOf("x")).toBeNull()
+  })
+})
+
+describe("the tree of a line", () => {
+  const layers = (node: RenderNode): { material: string; args: unknown[] }[] => {
+    if (node.tag === "String" || node.tag === "Nil") return []
+    const own = node.tag === "Materials" ? node.value.props.layers : []
+    return [...own, ...(node.value.children as RenderNode[]).flatMap(layers)]
+  }
+  const images = (node: RenderNode): string[] => {
+    if (node.tag === "String" || node.tag === "Nil") return []
+    const own = node.tag === "Image" ? [JSON.stringify(node.value.props.source)] : []
+    return [...own, ...(node.value.children as RenderNode[]).flatMap(images)]
+  }
+
+  it("plays the join story of the ring bare under the line of a membership coming back, over a Touch node, on a host that draws materials", () => {
+    // Given
+    const back = MEMBERSHIP_COPY.restored
+
+    // When
+    const drawn = membershipTree(back, false, undefined, true)
+
+    // Then
+    expect(layers(drawn)).toEqual([
+      { material: MATERIAL_IDS.membershipRing, args: [{ tag: "float", value: 0 }, { tag: "float", value: 0 }, { tag: "float", value: 0 }, { tag: "elapsed" }, { tag: "touch" }, { tag: "touchState" }] },
+    ])
+    expect(JSON.stringify(drawn)).toContain('"tag":"Touch"')
+    expect(JSON.stringify(drawn)).toContain("Your membership is back.")
+    expect(images(drawn)).toEqual([])
+  })
+
+  it("keeps the picture card for a host that draws no materials and for every other line", () => {
+    // Given
+    const lines = [MEMBERSHIP_COPY.restored, MEMBERSHIP_COPY.paused, MEMBERSHIP_COPY.member(false), MEMBERSHIP_COPY.claim]
+
+    // When
+    const plain = membershipTree(MEMBERSHIP_COPY.restored)
+    const others = lines.slice(1).map((line) => membershipTree(line, false, undefined, true))
+
+    // Then
+    expect(images(plain)).toEqual([expect.stringContaining("member-back.png")])
+    expect(others.map((node) => images(node).length)).toEqual([1, 1, 1])
+    expect([plain, ...others].flatMap(layers).map((layer) => layer.material)).not.toContain(MATERIAL_IDS.membershipRing)
   })
 })

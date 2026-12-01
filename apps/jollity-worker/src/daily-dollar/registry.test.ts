@@ -1187,6 +1187,18 @@ describe("planChatMessages", () => {
     ]);
   });
 
+  it("posts no result under a ticket the host draws as the scratch card, won or missed, and still reports one it never invited", () => {
+    const scratchCard = (registry: DailyDollarRegistry) =>
+      planChatMessages(registry, NOW, CHAT_COPY, { ticketShowsOutcome: true });
+
+    for (const outcome of ["won", "miss", "claimed"] as const) {
+      expect(scratchCard(registryOf([resolved({ outcome, scratchedAtSeconds: NOW - 10, announced: ["scratchable"] })]))).toEqual([]);
+    }
+    expect(scratchCard(registryOf([resolved({ outcome: "miss", scratchedAtSeconds: NOW - 10 })]))).toEqual([
+      { eventId: EVENT_A, kind: "result", text: "missed" },
+    ]);
+  });
+
   it("stops inviting a scratch once the claim window has shut", () => {
     const registry = registryOf([resolved()]);
 

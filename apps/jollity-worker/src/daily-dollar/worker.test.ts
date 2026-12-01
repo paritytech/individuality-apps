@@ -5,10 +5,10 @@ import { peopleAirdropsEventId } from "@parity/product-sdk-individuality"
 import { describe, expect, it, vi } from "vitest"
 import type { People } from "../chain"
 import type { WorkerHost } from "../host"
-import { decPayload } from "../renderer"
+import { admitMaterials, admitTouch, decPayload, singleBits } from "../renderer"
 import { ROOM_ID } from "../state"
 import type { ChatLine, DailyDollarRegistry } from "./registry"
-import { DAILY_DOLLAR_SCRATCH_KEY } from "@individuality/shared-records"
+import { DAILY_DOLLAR_SCRATCH_KEY, JOLLITY_DAILY_DOLLAR_SCRATCH_KEY } from "@individuality/shared-records"
 import { HUMANITY_REGISTRY_KEY_PREFIX, MESSAGE_DAILY_DOLLAR, REGISTRY_KEY_PREFIX, createDailyDollar, humanityPocketLink, scratchLink } from "./worker"
 
 const CONTEXT = `0x${"c0".repeat(32)}`
@@ -31,7 +31,7 @@ const rawEvent = (id: string, status: string, drawTime: number) => ({
   status: { type: status, value: { total_participants: 4, effective_winners: 1, claimed: 0 } },
 })
 
-function fakePeople({ bound, rootRevision = 7 }: { bound: boolean; rootRevision?: number }) {
+function fakePeople({ bound, rootRevision = 7, missed = false }: { bound: boolean; rootRevision?: number; missed?: boolean }) {
   const register = vi.fn((args: { event_ids: string[] }) => ({
     args,
     createAndSubmit: vi.fn().mockResolvedValue({ ok: true, txHash: "0xfeed" }),
@@ -54,8 +54,8 @@ function fakePeople({ bound, rootRevision = 7 }: { bound: boolean; rootRevision?
               { keyArgs: [OPEN], value: rawEvent(OPEN, "Registering", 5_000) },
             ],
           },
-          Registrations: { getValues: async (keys: unknown[]) => keys.map(() => undefined) },
-          Winners: { getValues: async (keys: [string, unknown][]) => keys.map(([id]) => (id === WON ? "0x01" : undefined)) },
+          Registrations: { getValues: async (keys: [string, unknown][]) => keys.map(([id]) => (missed && id === WON ? {} : undefined)) },
+          Winners: { getValues: async (keys: [string, unknown][]) => keys.map(([id]) => (!missed && id === WON ? "0x01" : undefined)) },
         },
       },
       tx: { PeopleAirdrops: { register } },
@@ -120,7 +120,7 @@ describe("the Daily Dollar in the Jollity chat", () => {
     expect(decPayload<ChatLine>(payload)).toEqual({
       text: "Scratch now, you may have won a dollar today.",
       buttons: [{ actionId: "open-card", title: "Scratch" }],
-      card: { kind: "ticket", eventId: WON, drawTimeSeconds: 2_000 },
+      card: { kind: "ticket", eventId: WON, drawTimeSeconds: 2_000, prize: "$1" },
     })
 
     await dd.tick()
@@ -238,7 +238,7 @@ describe("the Daily Dollar in the Jollity chat", () => {
     })
     await vi.waitFor(() => expect(sent.mock.calls.length).toBeGreaterThan(scratched || DAILY_DOLLAR_SCRATCH_KEY in humanity || now >= 2_000 + 86_400 ? 1 : 0))
     await new Promise((resolve) => setTimeout(resolve, 10))
-    return { sent, press: press!, raw }
+    return { sent, press: press!, raw, store }
   }
 
   it("draws an open ticket as a Daily Dollar card with a live Scratch button", async () => {
@@ -264,5 +264,96 @@ describe("the Daily Dollar in the Jollity chat", () => {
   it("greys the button out as Expired once the claim window has shut", async () => {
     const { sent } = await renderTicket(10_000_000, false)
     expect(lastButtons(sent)).toEqual(["Expired (done pill)"])
+  })
+
+  describe("on a host that takes touch", () => {
+    /** The second argument of each Materials layer of a tree, which says whether the foil is coming off. */
+    function reveals(tree: unknown): unknown[] {
+      const found: unknown[] = []
+      const walk = (node: unknown): void => {
+        if (typeof node !== "object" || node == null) return
+        const { tag, value } = node as { tag?: string; value?: { props?: { layers?: { args: { tag: string; value: unknown }[] }[] }; children?: unknown[] } }
+        if (tag === "Materials") found.push(value!.props!.layers![0]!.args.find((arg) => arg.tag === "Vec2")?.value)
+        for (const child of value?.children ?? []) walk(child)
+      }
+      walk(tree)
+      return found
+    }
+
+    it("draws the scratch card, plays the foil coming off once the scratch clears it, records the scratch here and for Humanity, and opens nothing", async () => {
+      // Given
+      admitMaterials(true, () => true)
+      admitTouch(true, () => true)
+      try {
+        const { sent, press, raw, store } = await renderTicket(NOW, false)
+        expect(JSON.stringify(sent.mock.calls.at(-1)![0])).toContain('"TrailCovers","value":100},"action":"scratched"')
+        const atRest = [singleBits(0), singleBits(0)]
+        expect(reveals(sent.mock.calls.at(-1)![0])).toEqual([atRest, atRest])
+        vi.useFakeTimers({ toFake: ["setTimeout"] })
+        const drawn = sent.mock.calls.length
+
+        // When
+        press("scratched")
+        press("scratched")
+
+        // Then
+        expect(sent).toHaveBeenCalledTimes(drawn + 1)
+        const coming = [singleBits(1), singleBits(0)]
+        expect(reveals(sent.mock.calls.at(-1)![0])).toEqual([coming, coming])
+        vi.advanceTimersByTime(5_000)
+        expect(raw.navigate).not.toHaveBeenCalled()
+        vi.useRealTimers()
+        await vi.waitFor(() => {
+          const ours = [...store.entries()].find(([key]) => key.startsWith(REGISTRY_KEY_PREFIX))![1] as DailyDollarRegistry
+          expect(ours.draws[WON as `0x${string}`]!.scratchedAtSeconds).toBe(NOW)
+          expect(store.get(JOLLITY_DAILY_DOLLAR_SCRATCH_KEY)).toEqual({ [WON.toLowerCase()]: NOW })
+        })
+      } finally {
+        vi.useRealTimers()
+        admitTouch(false)
+        admitMaterials(false)
+      }
+    })
+
+    it("scratches a missed draw as it scratches a win, and posts no line under either ticket", async () => {
+      admitMaterials(true, () => true)
+      admitTouch(true, () => true)
+      try {
+        for (const missed of [false, true]) {
+          // Given
+          const { people } = fakePeople({ bound: true, missed })
+          const { host, raw, store } = fakeHost()
+          const dd = createDailyDollar({ host, connect: async () => people, now: () => NOW })
+          await dd.tick()
+          const payload = raw.chat.postMessage.mock.calls[0]![2] as Uint8Array
+          expect(decPayload<ChatLine>(payload).card).toEqual({ kind: "ticket", eventId: WON, drawTimeSeconds: 2_000, prize: missed ? null : "$1" })
+          const sent = vi.fn()
+          let press: ((actionId: string) => void) | undefined
+          dd.render(payload, sent, (cb) => {
+            press = (id) => cb(id, undefined)
+            return () => {}
+          })
+          const drawn = sent.mock.calls.length
+
+          // When
+          press!("scratched")
+          press!("scratched")
+          await vi.waitFor(() => {
+            const ours = [...store.entries()].find(([key]) => key.startsWith(REGISTRY_KEY_PREFIX))![1] as DailyDollarRegistry
+            expect(ours.draws[WON as `0x${string}`]!.scratchedAtSeconds).toBe(NOW)
+            expect(store.get(JOLLITY_DAILY_DOLLAR_SCRATCH_KEY)).toEqual({ [WON.toLowerCase()]: NOW })
+          })
+          await dd.tick()
+
+          // Then
+          expect(sent).toHaveBeenCalledTimes(drawn + 1)
+          expect(raw.chat.postMessage).toHaveBeenCalledTimes(1)
+          expect(raw.navigate).not.toHaveBeenCalled()
+        }
+      } finally {
+        admitTouch(false)
+        admitMaterials(false)
+      }
+    })
   })
 })

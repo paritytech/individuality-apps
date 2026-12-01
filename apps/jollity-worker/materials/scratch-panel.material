@@ -1,0 +1,365 @@
+// @material 1
+// @control {"name":"panel","label":"Where the panel lies on the card, x, y, width and height in points","type":"vec4","default":[56.02,193.41,185.05,94.3]}
+// @control {"name":"card","label":"Card width and height in points, the side of the hand, and 1 when the ticket won","type":"vec4","default":[298,340,34,1]}
+// @control {"name":"reveal","label":"1 once the foil is coming off, and the seconds of that already played when the tree was built","type":"vec2","default":[0,0]}
+// @control {"name":"trail","label":"Where the finger has passed over the card","type":"samplerFloat"}
+// @control {"name":"finger","label":"Where the finger is on the card, then where it went down, from its top left in shares of it","type":"vec4","default":[0,0,0,0]}
+// @control {"name":"press","label":"1 while the finger is down, and the seconds since it went down or lifted, or -1 before any touch","type":"vec2","default":[0,-1]}
+// @control {"name":"clock","label":"Seconds since the card got its tree","type":"float","default":0}
+// The silver panel of the daily dollar ticket as the design scratches it, over the panel of the
+// scratch-ticket material, which draws the foil, and in the same Touch node over the card: where
+// the finger has passed the foil breaks away onto the prize, the hand pulses until the finger
+// first goes down on the panel and fades under it, and once scratched the foil comes off whole
+// with the reveal of the design.
+// The base is the prize as the design lays it out, on nothing, with the hand at its top left.
+// Where the foil still lies this layer draws nothing, so the panel under it shows.
+
+const vec2 DESIGN = vec2(297.36, 339.94);
+const vec4 PANEL = vec4(56.02, 193.41, 185.05, 94.3);
+const float PANEL_RADIUS = 9.13;
+const vec2 HINT = vec2(107.51, 62.14);
+
+float hash(vec2 p) {
+    vec3 q = fract(vec3(p.xyx) * vec3(0.1031, 0.1030, 0.0973));
+    q += dot(q, q.yzx + 33.33);
+    return fract((q.x + q.y) * q.z);
+}
+
+float valueNoise(vec2 p) {
+    vec2 i = floor(p);
+    vec2 f = fract(p);
+    vec2 w = f * f * (3.0 - 2.0 * f);
+    return mix(mix(hash(i), hash(i + vec2(1.0, 0.0)), w.x), mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), w.x), w.y);
+}
+
+float roundedBox(vec2 p, vec2 extent, float r) {
+    vec2 q = abs(p) - extent + r;
+    return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r;
+}
+
+vec2 holoSlide(vec4 finger, vec2 press) {
+    vec2 towards = press.y < 0.0 ? vec2(0.0) : finger.xy * 2.0 - 1.0;
+    return -towards * vec2(0.128 * PANEL.z, 0.042 * PANEL.w);
+}
+
+float backOut(float x, float overshoot) {
+    float u = clamp(x, 0.0, 1.0) - 1.0;
+    return 1.0 + (overshoot + 1.0) * u * u * u + overshoot * u * u;
+}
+
+float sineInOut(float x) {
+    return 0.5 - 0.5 * cos(3.14159265 * x);
+}
+
+float power2Out(float x) {
+    float u = 1.0 - clamp(x, 0.0, 1.0);
+    return 1.0 - u * u * u;
+}
+
+float power2InOut(float x) {
+    float t = clamp(x, 0.0, 1.0);
+    return t < 0.5 ? 4.0 * t * t * t : 1.0 - pow(-2.0 * t + 2.0, 3.0) * 0.5;
+}
+
+float power3Out(float x) {
+    float u = 1.0 - clamp(x, 0.0, 1.0);
+    return 1.0 - u * u * u * u;
+}
+
+float expoOut(float x) {
+    float t = clamp(x, 0.0, 1.0);
+    return t >= 1.0 ? 1.0 : 1.0 - pow(2.0, -10.0 * t);
+}
+
+float expoIn(float x) {
+    float t = clamp(x, 0.0, 1.0);
+    return t <= 0.0 ? 0.0 : pow(2.0, 10.0 * t - 10.0);
+}
+
+float elasticOut(float x) {
+    float t = clamp(x, 0.0, 1.0);
+    if (t <= 0.0 || t >= 1.0) return t;
+    float period = 0.55;
+    float shift = period / 4.0;
+    return pow(2.0, -10.0 * t) * sin((t - shift) * 6.2831853 / period) + 1.0;
+}
+
+float segment(float t, float at, float span) {
+    return clamp((t - at) / span, 0.0, 1.0);
+}
+
+float power2In(float x) {
+    float t = clamp(x, 0.0, 1.0);
+    return t * t * t;
+}
+
+// How the card leans under the finger: 0.5% wider and lower as it goes down, over 0.08 s, and
+// back with a back ease of 1.4 over 0.22 s once it lifts. `press` is down or not, and since when.
+vec2 squish(vec2 press) {
+    if (press.y < 0.0) return vec2(1.0);
+    float pressed = press.x > 0.5 ? power2In(press.y / 0.08) : 1.0 - backOut(press.y / 0.22, 1.4);
+    return vec2(1.0 + 0.005 * pressed, 1.0 - 0.005 * pressed);
+}
+
+// How far the card has come in: the entrance of the design, 0.55 s with a back ease of 1.3. A card
+// the finger has touched has come in, since the host keeps the touch across trees but draws a new
+// tree with the old arguments for a frame after restarting the clock.
+float entered(vec2 press) {
+    return press.y >= 0.0 ? 1.0 : backOut(sl_time / 0.55, 1.3);
+}
+
+// The scale of the card across and down and how far it is lifted, in points: at rest the entrance
+// of the design, 0.55 s from 94% and 12 points low with a back ease of 1.3, under the squish of
+// the finger, and `t` seconds into the reveal its pop, and for a win the bounce.
+vec3 cardPose(bool revealing, float t, bool won, vec2 press) {
+    if (!revealing) {
+        float e = entered(press);
+        vec2 lean = squish(press);
+        float grow = 0.94 + 0.06 * e;
+        return vec3(grow * lean, 12.0 * (1.0 - e));
+    }
+    float scale = mix(1.0, 1.02, power2Out(segment(t, 0.0, 0.18)));
+    float lift = mix(0.0, -1.0, power2Out(segment(t, 0.0, 0.18)));
+    if (won) {
+        scale = mix(scale, 0.97, expoOut(segment(t, 0.22, 0.08)));
+        float up = expoOut(segment(t, 0.4, 0.32));
+        scale = mix(scale, 1.05, up);
+        lift = mix(lift, -16.0, up);
+        float settle = elasticOut(segment(t, 0.72, 0.7));
+        scale = mix(scale, 1.0, settle);
+        lift = mix(lift, 0.0, settle);
+    } else {
+        float settle = power2InOut(segment(t, 0.3, 0.3));
+        scale = mix(scale, 1.0, settle);
+        lift = mix(lift, 0.0, settle);
+    }
+    return vec3(scale, scale, lift);
+}
+
+float flashOf(float t) {
+    return 0.45 * (expoOut(segment(t, 0.3, 0.06)) - expoIn(segment(t, 0.36, 0.12)));
+}
+
+vec4 over(vec4 under, vec3 colour, float alpha) {
+    return vec4(colour * alpha + under.rgb * (1.0 - alpha), alpha + under.a * (1.0 - alpha));
+}
+
+vec4 flakes(vec2 art, vec2 from, float t) {
+    vec4 light = vec4(0.0);
+    if (t <= 0.0 || t > 1.1) return light;
+    float k = 2.5;
+    float fall = 200.0 / k;
+    float travelled = (1.0 - exp(-k * t)) / k;
+    for (int i = 0; i < 44; i++) {
+        float n = float(i);
+        float life = 0.7 + 0.4 * hash(vec2(n, 4.0));
+        if (t > life) continue;
+        float heading = -1.5707963 + (2.0 * hash(vec2(n, 1.0)) - 1.0) * 0.7853982;
+        float speed = 120.0 + 160.0 * hash(vec2(n, 2.0));
+        vec2 v = vec2(cos(heading), sin(heading)) * speed;
+        vec2 at = from + vec2(v.x * travelled, fall * t + (v.y - fall) * travelled);
+        float side = 5.0 + 5.0 * hash(vec2(n, 3.0));
+        float turn = 6.28 * hash(vec2(n, 5.0)) + (2.0 * hash(vec2(n, 6.0)) - 1.0) * 8.0 * t;
+        vec2 d = art - at;
+        d = vec2(cos(turn) * d.x + sin(turn) * d.y, -sin(turn) * d.x + cos(turn) * d.y);
+        float fade = min(1.0, (life - t) / 0.33);
+        float square = step(abs(d.x), side) * step(abs(d.y), side);
+        float streak = step(abs(d.x), side * 0.7) * step(abs(d.y), side * 0.18);
+        light += square * 0.25 * fade * vec4(0.667, 0.706, 0.765, 1.0) + streak * 0.95 * fade * vec4(0.922, 0.941, 0.98, 1.0);
+    }
+    return min(light, vec4(1.0));
+}
+
+// The steel flakes a scratch throws off the panel while the finger moves, as the design sprays
+// them along the stroke: mostly sideways, fast, falling, each living about a second. The host
+// keeps no path of the finger, so each comes off a point between where the touch went down and
+// where the finger is. Premultiplied, added together.
+vec4 scratchFlakes(vec2 art, vec2 now, vec2 from, vec2 press) {
+    vec4 light = vec4(0.0);
+    if (press.y < 0.0) return light;
+    vec2 local = from - PANEL.xy;
+    if (local.x < 0.0 || local.y < 0.0 || local.x > PANEL.z || local.y > PANEL.w) return light;
+    // The design throws flakes only from a moving finger, so a touch that has not moved throws none.
+    if (length(now - from) < 4.0) return light;
+    bool down = press.x > 0.5;
+    float k = 2.5;
+    float fall = 200.0 / k;
+    for (int i = 0; i < 48; i++) {
+        float n = float(i) + 100.0;
+        float life = 0.8 + 0.7 * hash(vec2(n, 4.0));
+        float phase = life * hash(vec2(n, 9.0));
+        float age = down ? mod(press.y + phase, life) : phase + press.y;
+        if (down && age > press.y) continue;
+        if (age > life) continue;
+        float side = hash(vec2(n, 1.0)) < 0.5 ? 3.14159265 : 0.0;
+        float heading = side + (2.0 * hash(vec2(n, 7.0)) - 1.0) * 0.4487989 + (hash(vec2(n, 8.0)) < 0.09 ? 3.14159265 : 0.0);
+        float speed = (60.0 + 80.0 * hash(vec2(n, 2.0))) * (1.4 + 0.8 * hash(vec2(n, 10.0))) * 1.6;
+        vec2 v = vec2(cos(heading) * speed, sin(heading) * speed - 30.0);
+        vec2 start = mix(from, now, 0.35 + 0.65 * hash(vec2(n, 12.0)));
+        float travelled = (1.0 - exp(-k * age)) / k;
+        vec2 at = start + vec2(v.x * travelled, fall * age + (v.y - fall) * travelled);
+        float size = 5.0 + 4.0 * hash(vec2(n, 3.0));
+        float turn = 6.28 * hash(vec2(n, 5.0)) + (2.0 * hash(vec2(n, 6.0)) - 1.0) * 8.0 * age;
+        vec2 d = art - at;
+        d = vec2(cos(turn) * d.x + sin(turn) * d.y, -sin(turn) * d.x + cos(turn) * d.y);
+        float fade = min(1.0, (life - age) / 0.36);
+        float square = step(abs(d.x), size) * step(abs(d.y), size);
+        float streak = step(abs(d.x), size * 0.7) * step(abs(d.y), size * 0.18);
+        light += square * 0.25 * fade * vec4(0.667, 0.706, 0.765, 1.0) + streak * 0.95 * fade * vec4(0.922, 0.941, 0.98, 1.0);
+    }
+    return min(light, vec4(1.0));
+}
+
+vec4 pellets(vec4 colour, vec2 art, vec2 from, float t) {
+    if (t <= 0.0 || t > 0.93) return colour;
+    for (int i = 0; i < 16; i++) {
+        float n = float(i);
+        float heading = n / 16.0 * 6.2831853 + 0.5 * hash(vec2(n, 11.0));
+        float reach = 60.0 + 70.0 * hash(vec2(n, 12.0));
+        vec2 out1 = vec2(cos(heading), sin(heading)) * reach;
+        vec2 at;
+        float size = 1.0;
+        float shown = 1.0;
+        if (t < 0.28) {
+            at = out1 * power2Out(t / 0.28);
+        } else {
+            float f = (t - 0.28) / 0.65;
+            f *= f;
+            at = mix(out1, out1 * 1.38 + vec2(0.0, 40.0), f);
+            size = mix(1.0, 0.5, f);
+            shown = 1.0 - f;
+        }
+        int tint = i - 3 * (i / 3);
+        vec3 c = tint == 0 ? vec3(1.0) : (tint == 1 ? vec3(0.839, 0.824, 0.769) : vec3(0.667, 0.706, 0.765));
+        float r = length(art - (from + vec2(3.5) + at)) / size;
+        // The two shadows of the design blur the 3.5 point dot by 8 and 3 points, which spreads it thin.
+        float blue = 0.55 * 0.096 * exp(-r * r / 128.0);
+        colour = over(colour, vec3(0.318, 0.388, 0.961), blue * shown);
+        float glow = max(step(r, 3.5), min(1.0, 0.68 * exp(-r * r / 18.0)));
+        colour = over(colour, c, glow * shown);
+    }
+    return colour;
+}
+
+float glitter(vec2 p) {
+    float grain = hash(floor(p * 3.0));
+    float dust = 0.36 * grain * grain;
+    vec2 cell = floor(p * 1.6);
+    float pick = hash(cell + 71.0);
+    vec2 centre = (cell + 0.2 + 0.6 * vec2(hash(cell + 13.0), hash(cell + 29.0))) / 1.6;
+    float size = 0.16 + 0.22 * hash(cell + 47.0);
+    float flake = step(0.9, pick) * smoothstep(size, size * 0.4, length(p - centre)) * (0.6 + 0.4 * hash(cell + 5.0));
+    return max(dust, flake);
+}
+
+vec3 prizeGround(vec2 p) {
+    vec2 d = (p - PANEL.zw * vec2(0.5, 0.4)) / vec2(166.8, 68.0);
+    return mix(vec3(0.098, 0.102, 0.122), vec3(0.055, 0.059, 0.071), clamp(length(d) / 0.75, 0.0, 1.0));
+}
+
+// The trail at a point of the panel in points of the design, which the host keeps over the card.
+float trailAt(vec2 p) {
+    float k = min(p_card.x / DESIGN.x, p_card.y / DESIGN.y);
+    vec2 offset = (p_card.xy - DESIGN * k) * 0.5;
+    return texture(sp_trail, clamp((offset + (PANEL.xy + p) * k) / p_card.xy, vec2(0.0), vec2(1.0)));
+}
+
+// How far the foil has broken away at a point of the panel: the trail grown by about four points,
+// as far as the ragged edge of the brush of the design reaches past what its coverage counts, and
+// cut along that edge, so the foil fractures as the baked brushes of the design do.
+float scratchedAt(vec2 p) {
+    float soft = 0.4 * trailAt(p)
+        + 0.15 * (trailAt(p + vec2(4.0, 0.0)) + trailAt(p - vec2(4.0, 0.0)) + trailAt(p + vec2(0.0, 4.0)) + trailAt(p - vec2(0.0, 4.0)));
+    float rough = 0.6 * valueNoise(p * 0.45) + 0.4 * valueNoise(p * 1.4 + 17.0);
+    return smoothstep(0.12, 0.2, soft + (rough - 0.5) * 0.35);
+}
+
+// How many of 32 points spread over the panel the finger has passed.
+float scratchedPoints() {
+    float marked = 0.0;
+    for (int i = 0; i < 8; i++) {
+        for (int j = 0; j < 4; j++) {
+            marked += step(0.5, trailAt(PANEL.zw * vec2((float(i) + 0.5) / 8.0, (float(j) + 0.5) / 4.0)));
+        }
+    }
+    return marked;
+}
+
+vec4 material(vec2 uv) {
+    vec2 size = p_card.xy;
+    float hand = p_card.z;
+    bool won = p_card.w > 0.5;
+    float k = min(size.x / DESIGN.x, size.y / DESIGN.y);
+    vec2 offset = (size - DESIGN * k) * 0.5;
+    vec2 px = p_panel.xy + uv * p_panel.zw;
+    bool revealing = p_reveal.x > 0.5;
+    float t = revealing ? p_reveal.y + max(p_clock, 0.0) : 0.0;
+
+    float e = revealing ? 1.0 : entered(p_press);
+    vec3 pose = cardPose(revealing, t, won, p_press);
+    vec2 q = size * 0.5 + (px - size * 0.5 - vec2(0.0, pose.z)) / pose.xy;
+    vec2 art = (q - offset) / k;
+    vec2 middle = PANEL.zw * 0.5;
+    vec2 local = art - PANEL.xy;
+
+    float gone = revealing ? power2Out(t / 0.22) : 0.0;
+    vec2 onFoil = middle + (local - middle) / (1.0 + 0.02 * gone);
+    float foilEdge = clamp(0.5 - 3.0 * k * roundedBox(onFoil - middle, middle, PANEL_RADIUS), 0.0, 1.0);
+    float foil = foilEdge * (1.0 - scratchedAt(onFoil)) * (1.0 - gone);
+
+    // The prize of a miss settles from 96% as the foil goes.
+    float grow = won || !revealing ? 1.0 : mix(0.96, 1.0, power3Out(segment(t, 0.3, 0.35)));
+    vec2 onPrize = middle + (local - middle) / grow;
+    float prizeEdge = clamp(0.5 - 3.0 * k * roundedBox(onPrize - middle, middle, PANEL_RADIUS), 0.0, 1.0);
+    vec4 colour = vec4(prizeGround(onPrize), 1.0);
+    vec2 inBase = onPrize * k;
+    if (inBase.x > hand || inBase.y > hand) {
+        vec4 words = texture(r_input, clamp(inBase / p_panel.zw, vec2(0.0), vec2(1.0)));
+        colour = over(colour, words.rgb, words.a);
+    }
+
+    // The holo lies over the scratched prize too, until the foil comes off.
+    float g = glitter(onFoil + holoSlide(p_finger, p_press));
+    colour.rgb = mix(colour.rgb, 1.0 - (1.0 - colour.rgb) * (1.0 - g), 0.5 * foilEdge * (1.0 - gone));
+    float showing = prizeEdge * (1.0 - foil);
+    colour = vec4(colour.rgb * showing, showing);
+
+    // The hand pulses between 85% at its size and full at 108%, 0.9 s each way, until the finger
+    // first goes down on the panel, then fades to nothing at 85% over 0.25 s. The reveal takes it
+    // at once.
+    if (!revealing) {
+        float leg = mod(sl_time / 0.9, 2.0);
+        float pulse = sineInOut(leg < 1.0 ? leg : 2.0 - leg);
+        float scale = 1.0 + 0.08 * pulse;
+        float alpha = 0.85 + 0.15 * pulse;
+        vec2 down = (p_finger.zw * size - offset) / k - PANEL.xy;
+        bool onPanel = down.x >= 0.0 && down.y >= 0.0 && down.x <= PANEL.z && down.y <= PANEL.w;
+        if (p_press.y >= 0.0 && (onPanel || scratchedPoints() > 0.0)) {
+            bool first = p_press.x > 0.5 && scratchedPoints() < 4.0;
+            float away = first ? power2Out(p_press.y / 0.25) : 1.0;
+            scale = mix(scale, 0.85, away);
+            alpha *= 1.0 - away;
+        }
+        vec2 h = (local - HINT) / (hand * scale) + 0.5;
+        if (alpha > 0.0 && h.x >= 0.0 && h.y >= 0.0 && h.x <= 1.0 && h.y <= 1.0) {
+            vec4 drawn = texture(r_input, h * hand / p_panel.zw);
+            colour = over(colour, drawn.rgb, drawn.a * alpha);
+        }
+    }
+    vec2 finger = (p_finger.xy * size - offset) / k;
+    vec2 from = (p_finger.zw * size - offset) / k;
+    // The reveal stops the spray of the design, so the flakes thrown so far fly out from then.
+    vec4 thrown = scratchFlakes(art, finger, from, revealing ? vec2(0.0, t) : p_press);
+    colour = vec4(thrown.rgb + colour.rgb * (1.0 - thrown.a), thrown.a + colour.a * (1.0 - thrown.a));
+
+    if (revealing && won) {
+        float after = t - 0.4;
+        vec4 lit = flakes(art, PANEL.xy + middle, after);
+        colour = vec4(lit.rgb + colour.rgb * (1.0 - lit.a), lit.a + colour.a * (1.0 - lit.a));
+        colour = over(colour, vec3(1.0), flashOf(t));
+        colour = pellets(colour, art, PANEL.xy + middle, after);
+    }
+
+    float shown = clamp(e, 0.0, 1.0);
+    return vec4(colour.a > 0.0 ? clamp(colour.rgb / colour.a, 0.0, 1.0) : vec3(0.0), colour.a * shown);
+}

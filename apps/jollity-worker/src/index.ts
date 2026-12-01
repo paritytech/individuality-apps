@@ -42,10 +42,14 @@ import {
   button,
   card,
   cardCopy,
+  coinPlayed,
+  flyIn,
   gameCardNode,
   gameSlot,
   introRuleByPicture,
   introRuleNode,
+  showPieces,
+  showsPrizeCoin,
   spacer,
   text,
   type CardUi,
@@ -54,8 +58,10 @@ import {
   type IntroRule,
   type RenderNode,
   type SlotGame,
+  type SlotCollectable,
   type SlotInput,
   type SlotPrize,
+  type ShownPieces,
   type Votes,
 } from "./card"
 import {
@@ -117,7 +123,7 @@ import {
   type StoredOutcome,
 } from "./state"
 import { connect, connectAssetHub, playerAddress, readAttendance, readClaimed, readCollectables, readGame, readOutcome, readNameReady, readStanding, readEarned, readPastGames, readPrize, type ChainRead, type Standing, type PastGames, type People, type RunningGame } from "./chain"
-import { decPayload, drawsSlideToConfirm, encPayload, toWire, type GameCardData, type IntroData } from "./renderer"
+import { admitMaterials, admitTouch, decPayload, drawsSlideToConfirm, encPayload, materialsDrawn, toWire, touchTaken, type GameCardData, type IntroData } from "./renderer"
 import { runMigrations } from "./migrations"
 import { learnUsername, readNameSet } from "./username"
 import { createSignup, reportInterruptedSignup, signupEngine, type Signup, type SignupEngine, type SignupNeed, type SignupState } from "./signup"
@@ -154,6 +160,7 @@ import {
   createWorkerHost,
   footerMessageId,
   type ActionListener,
+  type RenderHandler,
   type RenderNode as WireNode,
   type RenderRequest,
   type RoomFooter,
@@ -509,6 +516,9 @@ function renderGameCardHandler(
   // card redraw or worker restart during settling still needs that durable
   // record; the in-memory fallback deliberately does not cross card lifetimes.
   let registeredOnCard = false
+  let shownPieces: ShownPieces | undefined
+  let coinSince: number | undefined
+  let sentCoinPlayed = 0
 
   let held = ""
   let heldSince: number | null = null
@@ -553,10 +563,14 @@ function renderGameCardHandler(
     // state is optimistic UI and must disappear again if the transaction
     // fails before the chain observes the seat.
     if (latest?.running?.gamePlayTime === data.gamePlayTime && latest.running.registered === true) registeredOnCard = true
+    const soFar = earnedSoFar.get(data.gamePlayTime)
+    const drawnAt = Date.now()
+    if (soFar) shownPieces = showPieces(shownPieces, soFar.pieces, drawnAt)
     const input = {
-      ...slotInputFor(data, latest, games, outcome, seen, Date.now(), registeredOnCard, readBeforeLatest),
+      ...slotInputFor(data, latest, games, outcome, seen, drawnAt, registeredOnCard, readBeforeLatest),
       ...(sent ? { registered: true } : {}),
       ...(pendingVotes && pendingVotes.gameIndex === index ? { votes: pendingVotes.votes } : {}),
+      ...(soFar && shownPieces ? { earnedSoFar: shownPieces.pieces } : {}),
     }
     const claim = index === undefined ? undefined : claims.state(index)
     const slot = claimedSlot(gameSlot(input), claim?.kind === "claimed")
@@ -571,21 +585,36 @@ function renderGameCardHandler(
     }
     const ui = signupUiWithHumanity(state, humanity, index, slot.kind, nameGateFor(host).unowned())
     const shown = ui.notice || openFailed === null ? ui : { ...ui, notice: { text: openFailed, tone: "fg.error" as const } }
-    const node = toWire(
-      gameCardNode(slot, { ...shown, busy: shown.busy || cameraAsk !== undefined || registerReread !== undefined, camera }, deviceNowSeconds(), {
-        docked: req.messageId === footerMessageId(ROOM_ID),
-        slide: slideRegister,
-        nameSet: latest?.nameSet ?? false,
-        nameReady: latest?.nameReady ?? false,
-        claim: {
-          busy: claim?.kind === "busy",
-          failure: claim?.kind === "failed" ? claim.failure : null,
-          ...(claim?.kind === "failed" ? { refusal: claim.detail } : {}),
-        },
-      }),
-    )
-    const encoded = JSON.stringify(node)
+    const materials = materialsDrawn()
+    if (materials && showsPrizeCoin(slot)) coinSince ??= drawnAt
+    const tree = (played: number) =>
+      toWire(
+        gameCardNode(slot, { ...shown, busy: shown.busy || cameraAsk !== undefined || registerReread !== undefined, camera }, deviceNowSeconds(), {
+          docked: req.messageId === footerMessageId(ROOM_ID),
+          slide: slideRegister,
+          materials,
+          touch: touchTaken(),
+          ...(soFar && shownPieces ? { flyIn: flyIn(shownPieces, drawnAt) } : {}),
+          coinPlayed: played,
+          nameSet: latest?.nameSet ?? false,
+          nameReady: latest?.nameReady ?? false,
+          claim: {
+            busy: claim?.kind === "busy",
+            failure: claim?.kind === "failed" ? claim.failure : null,
+            ...(claim?.kind === "failed" ? { refusal: claim.detail } : {}),
+          },
+        }),
+      )
+    // The coin plays on in the tree on screen, so only a tree that changes for
+    // another reason carries the seconds it has played, and the tick sends nothing.
+    let node = tree(sentCoinPlayed)
+    let encoded = JSON.stringify(node)
     if (encoded === lastSent) return
+    if (coinSince !== undefined) {
+      sentCoinPlayed = coinPlayed(coinSince, drawnAt)
+      node = tree(sentCoinPlayed)
+      encoded = JSON.stringify(node)
+    }
     lastSent = encoded
     if (!firstDrawReported) {
       firstDrawReported = true
@@ -749,10 +778,7 @@ function renderGameCardHandler(
   })
 
   const unsubscribeSignup = signup.subscribe(draw)
-  const unsubscribeClaims = claims.subscribe(() => {
-    lastSent = ""
-    draw()
-  })
+  const unsubscribeClaims = claims.subscribe(draw)
   const interval = setInterval(() => {
     if (++ticks % CARD_SYNC_TICKS === 0) void sync()
     else draw()
@@ -816,7 +842,15 @@ function renderMembershipHandler(
   // The poll learns the name is set; a drawn card greys Claim username then.
   let claimed = latest?.nameSet === true
   const well = artWellFor(host)
-  const draw = (): void => send(toWire(membershipTree(shown, claimed, well.current())))
+  // A new tree plays the story of the ring again, so only a changed one is sent.
+  let sent = ""
+  const draw = (): void => {
+    const node = toWire(membershipTree(shown, claimed, well.current(), materialsDrawn()))
+    const encoded = JSON.stringify(node)
+    if (encoded === sent) return
+    sent = encoded
+    send(node)
+  }
   draw()
   const stopWatchingWell = well.onChange(draw)
   const interval = shown.claim
@@ -1289,6 +1323,7 @@ async function settleOutcome(
   // from the chain and overwritten.
   if (stored === undefined) return
   const running = read.running?.index === game.index ? read.running : null
+  if (!running) earnedSoFar.delete(game.gamePlayTime)
   if (stored?.early && !running) {
     const settled = await readOutcomeCounted(people, address, game)
     if (!settled) return
@@ -1353,7 +1388,10 @@ async function settleOutcome(
     attendance = await within(readAttendance(people, address, running))
     if (attendance) pendingVotes = { gameIndex: game.index, votes: attendance.votes }
     if (attendance?.reported && !game.reported) await rememberReported(host, game)
-    if (!attendance?.final) return
+    if (!attendance?.final) {
+      if (Date.now() + read.clockOffsetMs >= running.playEnds * 1000) await readEarnedSoFar(host, people, address, game)
+      return
+    }
     const early = await readOutcomeCounted(people, address, game)
     // a score row that does not hold the game yet says nothing early: the next poll asks again
     if (!early || (attendance.verdict === "passed" && !early.results)) return
@@ -1367,6 +1405,30 @@ async function settleOutcome(
   chatCount("chat.outcome", { outcome: how, "game.index": String(game.index), ...(outcome.early ? { early: "true" } : {}) }, { key: how })
   void workerLog.append(host, "success", `The outcome of game ${game.index} is ${how}${outcome.early ? ", before the settle" : ""}.`)
   if (outcome.early && outcome.results) await recordEarned(host, people, address, game.index, key, "early")
+}
+
+/**
+ * The collectibles of a game still in reporting, by its play time, for the
+ * pending card, until the chain applies the player's attendance and the
+ * outcome is stored early.
+ *
+ * Each co-player's Person vote awards its credit in the block of their
+ * report, so the pieces land one by one long before the settle. Only the
+ * count is read on each poll, and the collectables again once it grows.
+ */
+const earnedSoFar = new Map<number, { earned: number; pieces: SlotCollectable[] }>()
+
+async function readEarnedSoFar(host: WorkerHost, people: People, address: string, game: SeenGame) {
+  try {
+    const hub = await within(connectAssetHub(host))
+    if (!hub) return
+    const earned = await within(readEarned(people, hub, address, game.index, true))
+    if (!earned || earnedSoFar.get(game.gamePlayTime)?.earned === earned) return
+    const read = await within(readCollectables(host, people, hub, address, game.index, true), COLLECTABLES_DEADLINE_MS)
+    if (read?.items.length) earnedSoFar.set(game.gamePlayTime, { earned, pieces: read.items })
+  } catch (error) {
+    chatCount("chat.earned.failed", { stage: "so-far", "game.index": String(game.index) }, { key: `so-far:${game.index}`, once: true, detail: { error: describeError(error) } })
+  }
 }
 
 /** The outcome as the chain has it, with a failed read counted once per game. Null when the read fails. */
@@ -2971,12 +3033,22 @@ export async function main(host: WorkerHost): Promise<void> {
     setChatHost(null, true)
     hostInfoReady = Promise.resolve()
   }
+  const touchAnswer = host.takesTouch?.()
+  let hostAnswered = !host.drawsMaterials
+  const hostAnswers = (host.drawsMaterials?.() ?? Promise.resolve(false))
+    .then(async (yes) => {
+      if (admitMaterials(yes)) admitTouch((await touchAnswer) ?? false)
+    })
+    .catch(() => undefined)
+    .finally(() => {
+      hostAnswered = true
+    })
   const signup = signupFor(host)
   signupAfterLateHold = (gameIndex) => void signup.register(gameIndex)
   const claims = claimsFor(host)
   const autoClaim = autoClaimFor(claims)
   artWellFor(host)
-  const dailyDollar = createDailyDollar({ host, connect: () => connect(host), now: () => Math.floor(Date.now() / 1000) })
+  const dailyDollar = createDailyDollar({ host, connect: () => connect(host), now: () => Math.floor(Date.now() / 1000), hostAnswered: hostAnswers })
   let joined: number | null = null
   signup.subscribe(() => {
     const state = signup.state()
@@ -3028,7 +3100,23 @@ export async function main(host: WorkerHost): Promise<void> {
       void runMigrations(host).finally(() => startLoop(host, dailyDollar, autoClaim))
     })
 
-  host.renderer.onRender((req, send, onAction) => {
+  const drawAfterHostAnswers = (draw: RenderHandler): RenderHandler => (req, send, onAction) => {
+    if (hostAnswered) return draw(req, send, onAction)
+    let dropped = false
+    let teardown: Unsubscribe | void
+    void hostAnswers.then(() => {
+      if (!dropped) teardown = draw(req, send, onAction)
+    })
+    return () => {
+      dropped = true
+      teardown?.()
+    }
+  }
+
+  // A tree drawn before the host answers lacks its Materials and Touch nodes
+  // until it next draws, so each card waits for the answers, which the
+  // deadline of the host questions bounds.
+  host.renderer.onRender(drawAfterHostAnswers((req, send, onAction) => {
     console.log(TAG, `render requested for ${req.messageType} ${req.messageId}`)
     if (req.messageType === MESSAGE_WELCOME) return renderWelcomeCardHandler(host, send, onAction)
     if (req.messageType === MESSAGE_INTRO) return renderIntroHandler(host, req, send)
@@ -3042,7 +3130,7 @@ export async function main(host: WorkerHost): Promise<void> {
     if (req.messageType === MESSAGE_MEMBERSHIP) return renderMembershipHandler(host, req, send, onAction)
     send({ tag: "Nil" })
     return undefined
-  })
+  }))
 }
 
 // Vitest sets process.env.VITEST, and the real QuickJS runtime has no process

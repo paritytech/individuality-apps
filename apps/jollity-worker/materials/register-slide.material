@@ -1,0 +1,241 @@
+// @material 1
+// @control {"name":"phase","label":"0 while the slide waits for the finger, 1 while the sign-up runs, 2 once the player is in, 3 waiting again after a refused sign-up","type":"float","default":0}
+// @control {"name":"type","label":"How much the first and the second line of the base grow, the left of the words in the base in points, and the share of the slide that registers","type":"vec4","default":[1,1,84,0.9]}
+// @control {"name":"held","label":"While the sign-up runs, the left in points of the date as it reads at rest, set beside Registering in the base, and how much it grows","type":"vec2","default":[0,1]}
+// @control {"name":"touch","label":"Last finger position, then where it went down","type":"vec4","default":[0,0,0,0]}
+// @control {"name":"press","label":"Finger down, then seconds since it went down or lifted","type":"vec2","default":[0,-1]}
+// @control {"name":"clock","label":"Seconds since the card got its tree, or -1 to use the time on screen","type":"float","default":-1}
+// The slide to register of the chat design, the slider of the host in its Slide to unlock look:
+// a track the colour of the nested surface, a white thumb with a chevron that follows the finger,
+// and the two lines of the base beside it. The first line fades and the words slide over as the
+// thumb goes, where the design has them when its own thumb is there. Let go early, the thumb
+// goes back as the design returns it. While the sign-up runs the thumb ends its slide, and once
+// the design's slide would be over it spins and the base says Registering over the date. A refused
+// sign-up sends the thumb back the same way. Once the player is in, the slab holds the words of the
+// base alone, in their own colours, as the design lands on its You're in card.
+// The base draws the words in white at the left the slide puts them, the swatch of the track at
+// its top left, and nothing else, so the material colours, moves and fades the words itself.
+// While the sign-up runs the base also holds the date as it reads at rest beside Registering, which
+// the material shows in its place until the design's slide would be over.
+const float TALL = 82.0;
+const float RADIUS = 20.0;
+const float THUMB = 56.0;
+const float THUMB_INSET = 12.0;
+const float THUMB_TOP = 13.0;
+// The label of the design: two 22 point line boxes 4.6 apart, centred, 84 from the left at rest
+// and 24 once the thumb has gone, 16 and 84 from the right.
+const float LINE = 22.0;
+const float LINE_GAP = 4.6;
+const float SHIFT = 60.0;
+const float RIGHT_AT_REST = 16.0;
+// The first line rises 6 points as it fades, and Registering comes up 6 points as it shows.
+const float RISE = 6.0;
+const float SWATCH = 2.0;
+// The CSS transitions of the slider: the thumb's left over 0.62 s, and 0.4 s on its way back.
+const float THUMB_GOES = 0.62;
+// The design shows Registering once its slide phase of 0.65 s is over.
+const float SLIDING = 0.65;
+const float THUMB_RETURNS = 0.4;
+const float LABEL_MOVES = 0.35;
+const float FIRST_LINE_FADES = 0.25;
+const float DATE_TURNS = 0.3;
+const float SHIMMER = 1.2;
+const float SPIN = 0.8;
+// A host clock reads an hour under reduced motion, which shows the end of every move.
+const float STILL_CLOCK = 3600.0;
+const float PI = 3.14159265;
+
+const vec3 THUMB_COLOUR = vec3(0.992, 0.992, 0.992);
+const vec3 CHEVRON = vec3(0.039, 0.039, 0.039);
+const vec3 LINE1 = vec3(0.345, 0.353, 0.384);
+const vec3 LINE2 = vec3(0.961, 0.965, 0.976);
+const vec3 LINE2_PENDING = vec3(0.722, 0.733, 0.765);
+const vec3 WHITE = vec3(1.0);
+const vec3 TRACK = vec3(0.137, 0.145, 0.165);
+
+vec4 over(vec4 under, vec3 colour, float alpha) {
+    return vec4(colour * alpha + under.rgb * (1.0 - alpha), alpha + under.a * (1.0 - alpha));
+}
+
+float bezierAxis(float a, float b, float t) {
+    return ((1.0 - 3.0 * b + 3.0 * a) * t + (3.0 * b - 6.0 * a)) * t * t + 3.0 * a * t;
+}
+
+float bezierSlope(float a, float b, float t) {
+    return 3.0 * (1.0 - 3.0 * b + 3.0 * a) * t * t + 2.0 * (3.0 * b - 6.0 * a) * t + 3.0 * a;
+}
+
+// A CSS cubic-bezier timing function at `x` from 0 to 1.
+float bezier(vec4 curve, float x) {
+    x = clamp(x, 0.0, 1.0);
+    float t = x;
+    for (int i = 0; i < 8; i++) {
+        float slope = bezierSlope(curve.x, curve.z, t);
+        if (abs(slope) < 1e-4) break;
+        t = clamp(t - (bezierAxis(curve.x, curve.z, t) - x) / slope, 0.0, 1.0);
+    }
+    return bezierAxis(curve.y, curve.w, t);
+}
+
+const vec4 THUMB_CURVE = vec4(0.2, 0.85, 0.25, 1.0);
+const vec4 EASE = vec4(0.25, 0.1, 0.25, 1.0);
+
+// The seconds into the design's slide at which its thumb has gone `share` of the way.
+float slideSeconds(float share) {
+    if (share <= 0.0) return 0.0;
+    if (share >= 1.0) return THUMB_GOES;
+    float low = 0.0;
+    float high = 1.0;
+    for (int i = 0; i < 14; i++) {
+        float mid = 0.5 * (low + high);
+        if (bezier(THUMB_CURVE, mid) < share) low = mid;
+        else high = mid;
+    }
+    return 0.5 * (low + high) * THUMB_GOES;
+}
+
+float roundedBox(vec2 p, vec2 extent, float r) {
+    vec2 q = abs(p) - extent + r;
+    return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r;
+}
+
+float segment(vec2 p, vec2 a, vec2 b) {
+    vec2 pa = p - a;
+    vec2 ba = b - a;
+    return length(pa - ba * clamp(dot(pa, ba) / dot(ba, ba), 0.0, 1.0));
+}
+
+// The base word at `at` in points, for a line whose box starts at `top`, grown by `grow` about
+// the left middle of that box, from the base between `left` and `right`.
+vec4 glyphs(vec2 at, float top, float left, float right, float grow, vec2 size, float pt) {
+    vec2 anchor = vec2(left, top + 0.5 * LINE);
+    vec2 q = anchor + (at - anchor) / grow;
+    if (q.y < top - 2.0 || q.y > top + LINE + 2.0 || q.x < left - 2.0 || q.x > right) return vec4(0.0);
+    if (q.y < SWATCH + 1.0 && q.x < 4.0 * SWATCH) return vec4(0.0);
+    return texture(r_input, q * pt / size);
+}
+
+float word(vec2 at, float top, float left, float grow, vec2 size, float pt) {
+    return glyphs(at, top, left, 1e4, grow, size, pt).a;
+}
+
+// The sweep of light over Slide to register: a 100 degree gradient three times the width of the
+// line, the line colour to 42%, white at 50%, the line colour from 58%, its light swept from left
+// to right across the line over 1.2 s.
+vec3 shimmer(vec2 inLine, float width, float t) {
+    if (t < 0.0 || t >= SHIMMER) return LINE1;
+    float imageLeft = -2.0 * width * (1.0 - t / SHIMMER);
+    vec2 centre = vec2(imageLeft + 1.5 * width, 0.5 * LINE);
+    vec2 dir = vec2(sin(radians(100.0)), -cos(radians(100.0)));
+    float reach = abs(3.0 * width * dir.x) + abs(LINE * dir.y);
+    float s = dot(inLine - centre, dir) / reach + 0.5;
+    float light = clamp(1.0 - abs(s - 0.5) / 0.08, 0.0, 1.0);
+    return mix(LINE1, WHITE, light);
+}
+
+vec3 swatch(vec2 size, float pt, vec3 dark) {
+    vec4 drawn = texture(r_input, vec2(0.5 * SWATCH, 0.5 * SWATCH) * pt / size);
+    return drawn.a > 0.5 ? drawn.rgb : dark;
+}
+
+vec4 material(vec2 uv) {
+    vec2 size = sl_resolution;
+    float pt = size.y / TALL;
+    vec2 at = uv * size / pt;
+    float wide = size.x / pt;
+    float travel = wide - 2.0 * THUMB_INSET - THUMB;
+    bool hostClock = p_clock >= 0.0;
+    bool still = hostClock ? p_clock == STILL_CLOCK : false;
+    float clock = hostClock ? p_clock : sl_time;
+    bool pending = p_phase > 0.5 && p_phase < 1.5;
+    bool done = p_phase >= 1.5 && p_phase < 2.5;
+    bool again = p_phase >= 2.5;
+    float wordsLeft = p_type.z;
+    float registersAt = p_type.w;
+
+    // Where the thumb is, as a share of its travel, and how far into the design's slide that is.
+    float share = 0.0;
+    float slide = 0.0;
+    float sinceIdle = clock;
+    if (pending) {
+        slide = still ? THUMB_GOES : slideSeconds(registersAt) + clock;
+        share = bezier(THUMB_CURVE, slide / THUMB_GOES);
+    } else {
+        float downX = p_touch.z * wide;
+        bool onThumb = p_press.y >= 0.0 && downX <= THUMB_INSET * 2.0 + THUMB;
+        float dragged = onThumb ? clamp((p_touch.x - p_touch.z) * wide / travel, 0.0, 1.0) : 0.0;
+        if (onThumb && p_press.x > 0.5) {
+            share = dragged;
+            sinceIdle = -1.0;
+        } else if (onThumb) {
+            share = dragged * (1.0 - bezier(THUMB_CURVE, p_press.y / THUMB_RETURNS));
+            sinceIdle = dragged > 0.0 ? p_press.y : clock;
+        } else if (again && p_press.y < 0.0 && !still) {
+            share = 1.0 - bezier(THUMB_CURVE, clock / THUMB_RETURNS);
+        }
+        slide = slideSeconds(share);
+    }
+    float waiting = still ? STILL_CLOCK : slide - SLIDING;
+    float moved = bezier(EASE, slide / LABEL_MOVES);
+    float faded = bezier(EASE, slide / FIRST_LINE_FADES);
+
+    // The track, from the swatch of the nested surface the base holds.
+    vec2 middle = vec2(0.5 * wide, 0.5 * TALL);
+    float edge = roundedBox(at - middle, middle, RADIUS) * pt;
+    vec4 colour = over(vec4(0.0), swatch(size, pt, TRACK), clamp(0.5 - edge, 0.0, 1.0));
+    float top = 0.5 * (TALL - 2.0 * LINE - LINE_GAP);
+    float secondTop = top + LINE + LINE_GAP;
+    if (done) {
+        vec4 first = glyphs(at, top, wordsLeft, 1e4, p_type.x, size, pt);
+        vec4 second = glyphs(at, secondTop, wordsLeft, 1e4, p_type.y, size, pt);
+        colour = over(colour, first.rgb, first.a);
+        return over(colour, second.rgb, second.a);
+    }
+
+    // The thumb, its shadow 2 points down and 6 points soft, then its chevron or its spinner.
+    vec2 centre = vec2(THUMB_INSET + 0.5 * THUMB + share * travel, THUMB_TOP + 0.5 * THUMB);
+    float fromThumb = distance(at, centre) - 0.5 * THUMB;
+    float shadowFrom = distance(at, centre + vec2(0.0, 2.0)) - 0.5 * THUMB;
+    colour = over(colour, vec3(0.0), 0.36 / (1.0 + exp(1.702 * shadowFrom / 3.0)) * clamp(0.5 - edge, 0.0, 1.0));
+    colour = over(colour, THUMB_COLOUR, clamp(0.5 - fromThumb * pt, 0.0, 1.0));
+
+    float spinning = pending ? bezier(EASE, waiting / FIRST_LINE_FADES) : 0.0;
+    vec2 local = (at - centre) * 24.0 / 22.0;
+    float chevron = min(segment(local, vec2(-3.0, -7.0), vec2(4.0, 0.0)), segment(local, vec2(4.0, 0.0), vec2(-3.0, 7.0)));
+    colour = over(colour, CHEVRON, (1.0 - spinning) * clamp((1.3 - chevron) * 22.0 / 24.0 * pt + 0.5, 0.0, 1.0));
+    if (spinning > 0.0) {
+        float r = distance(at, centre);
+        float inRing = clamp(0.5 - (abs(r - 9.7) - 1.3) * pt, 0.0, 1.0);
+        vec2 d = at - centre;
+        float angle = atan(d.x, -d.y) - 2.0 * PI * (still ? 0.0 : waiting / SPIN);
+        angle = mod(angle + PI, 2.0 * PI) - PI;
+        float arc = clamp(0.5 - (abs(angle) - 0.25 * PI) * r * pt, 0.0, 1.0);
+        colour = over(colour, CHEVRON, spinning * inRing * mix(0.18, 1.0, arc));
+    }
+
+    // The words over the thumb, as the design lays its label over it.
+    if (pending) {
+        float shift = SHIFT * (1.0 - moved);
+        float shown = bezier(EASE, waiting / FIRST_LINE_FADES);
+        float turned = bezier(EASE, waiting / DATE_TURNS);
+        vec2 from = at - vec2(shift, 0.0);
+        bool holds = p_held.x > 0.0;
+        float right = holds ? p_held.x - 2.0 : 1e4;
+        float first = glyphs(from + vec2(0.0, -RISE * (1.0 - shown)), top, wordsLeft, right, p_type.x, size, pt).a;
+        colour = over(colour, WHITE, shown * first);
+        if (holds && waiting < 0.0) {
+            vec2 atRest = from + vec2(p_held.x - wordsLeft, top - secondTop);
+            colour = over(colour, LINE2, glyphs(atRest, top, p_held.x, 1e4, p_held.y, size, pt).a);
+        } else {
+            colour = over(colour, mix(LINE2, LINE2_PENDING, turned), word(from, secondTop, wordsLeft, p_type.y, size, pt));
+        }
+    } else {
+        vec2 from = at + vec2(SHIFT * moved, 0.0);
+        vec2 risen = from + vec2(0.0, RISE * faded);
+        float width = wide - wordsLeft - RIGHT_AT_REST;
+        vec3 light = shimmer(risen - vec2(wordsLeft, top), width, sinceIdle);
+        colour = over(colour, light, (1.0 - faded) * word(risen, top, wordsLeft, p_type.x, size, pt));
+        colour = over(colour, LINE2, word(from, secondTop, wordsLeft, p_type.y, size, pt));
+    }
+    return colour;
+}

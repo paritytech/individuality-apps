@@ -25,6 +25,8 @@ export const CAMERA_OFF = "Camera is off. Turn it on to play."
 /** The button beside the camera line. */
 export const TURN_ON = "Turn on"
 export const REGISTERED = "Registered"
+/** The first line of the slide to register while the sign-up runs. */
+export const REGISTERING = "Registering…"
 export const HOW_TO_PLAY = "How to play"
 /** The disabled button before sign-up opens. It names no time, because the
  *  chain opens sign-up when it creates the game, which is only projected
@@ -60,26 +62,23 @@ export const REMINDERS_UNSUPPORTED = "Update to new version to join game."
 /** The notice under a button whose product the host did not open, by the name the player knows. */
 export const openFailed = (product: string) => `The Polkadot app couldn't open ${product}. Update it to the latest version.`
 
+/** The pending card, in the words of the native results card, when the chain gives no time for the results. */
+export const RESULTS_PENDING = "Game Results Pending"
+/** Over the countdown to when the chain stops taking the votes on the player. */
+export const VOTING_ENDS_IN = "Voting ends in"
 /** The pending card, while the chain still takes the votes on the player. */
 export const VOTES_COMING = "We are still waiting for the votes on you."
-/** Under the votes, counting to when the chain stops taking them. */
-export const VOTING_ENDS = (countdown: string) => `Voting ends in ${countdown}`
 export const GAME_ENDED = "Game ended"
 /** Under Game ended for a member who did not pass, as the native card says it. */
 export const GOT_AWAY = "This one got away."
 /** The line under it. */
 export const NEXT_CHANCE = "Your next chance awaits."
 
-/** The new member card, one sentence a line since the host does not centre wrapped text. */
-export const GAME_SUCCEEDED = "Game succeeded."
-/** Under Game succeeded for a new member and for a standing one, the one line native has for a pass. */
+/** Under the grey box for a new member and for a standing one, the one line native has for a pass. */
 export const GOT_MEMBERSHIP = "You got Membership!"
-/** Under the new member card, the line the native chat list shows for the moment. */
-export const MEMBER_STATUS = "You're a Polkadot Member!"
 /** The collectibles box of the new member card, with no number until the claims on Asset Hub are read. */
 export const EARNED_COLLECTIBLES = (count: number | null) =>
   count === null ? "You've earned collectibles." : `You've earned ${count} ${count === 1 ? "collectible" : "collectibles"}.`
-export const OPEN_COLLECTIBLES = "Open Collectibles"
 /** The same box when the game earned nothing, in the words of the native results card. */
 export const NO_REWARDS = "No rewards for this game"
 /** The progress line under the headline, only ever with a count the source
@@ -90,11 +89,17 @@ export const N_MORE_TO_MEMBER = (count: number) =>
  *  card still points forward. The worker sends a null `gamesToMembership` when
  *  the chain gives no count. */
 export const PLAY_AGAIN = "Play again to get your Membership."
-export const MEMBER_NAME = "Set up your member name"
-/** In place of the name button while the chain is still adding the member to the ring the name is claimed with. */
-export const NAME_PENDING = "Finishing your membership..."
-/** In place of the name button once the full username is set, the note of the design. */
-export const NAME_UPGRADED = "You upgraded your username"
+/**
+ * In the middle of the ring of the new member card, in the two lines the design
+ * balances it into, since the host does not centre wrapped text.
+ */
+export const MEMBER_NAME = ["Set up your", "member name"] as const
+/** In place of the name while the chain is still adding the member to the ring the name is claimed with. */
+export const NAME_PENDING = ["Finishing your", "membership..."] as const
+/** In place of the name once the full username is set. */
+export const NAME_UPGRADED = ["You upgraded", "your username"] as const
+/** Over the date of a game the player passed: what it won is the news. */
+export const GAME_FINISHED = "Game finished"
 
 // The prize draw shows as the won ticket of the design. The prize is claimed
 // by itself, by the app's draw screen or else by the worker after the game

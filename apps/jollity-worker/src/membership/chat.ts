@@ -16,7 +16,7 @@
  *
  * Pure module: types, parsing of untrusted storage, the planner and the tree.
  */
-import { ACTION_USERNAME, DARK_THEME_ART_WELL, artCard, button, doneButton, spacer, type ColorToken, type RenderNode } from "../card"
+import { ACTION_USERNAME, DARK_THEME_ART_WELL, artCard, button, column, doneButton, fill, height, placeStory, spacer, text, type ColorToken, type RenderNode } from "../card"
 
 export const MESSAGE_MEMBERSHIP = "jollity.membership"
 
@@ -170,13 +170,38 @@ const ART: Record<MembershipLine["status"], string> = {
 const CLAIM_USERNAME = "Claim username"
 const CLAIMED = "Claimed"
 
-/** The tree of one posted line. `nameSet` greys Claim username once the name is claimed. */
-export function membershipTree(line: MembershipLine, nameSet = false, well: ColorToken = DARK_THEME_ART_WELL): RenderNode {
+/**
+ * The tree of one posted line. `nameSet` greys Claim username once the name
+ * is claimed. On a host that draws materials the membership coming back plays
+ * the join story of the ring bare, under its line, as the chat design does.
+ */
+export function membershipTree(line: MembershipLine, nameSet = false, well: ColorToken = DARK_THEME_ART_WELL, materials = false): RenderNode {
+  const story = line.status === "back" ? placeStory("join", materials) : null
+  if (story) return bareStory(line.text, story)
   const rest = line.claim
     ? [spacer(12), nameSet ? doneButton(CLAIMED) : button(CLAIM_USERNAME, ACTION_USERNAME)]
     : []
   return artCard(ART[line.status] ?? null, line.text, rest, well)
 }
+
+/** The line centred in the 20 point line box of the design, then the stage 12 under it and 8 over the 24 point gap under the line. */
+function bareStory(line: string, story: RenderNode): RenderNode {
+  return column(
+    [
+      column([text(line, { style: "body.medium.regular", color: "fg.secondary" })], [fill, height(BARE_LINE)], { horizontalAlignment: "center", verticalArrangement: "center" }),
+      spacer(12),
+      story,
+      spacer(8),
+    ],
+    [fill, { tag: "padding", value: [0, BARE_INSET, BARE_GAP, BARE_INSET] }],
+    { horizontalAlignment: "center", verticalArrangement: "spaceBetween" },
+  )
+}
+
+/** The line box of the design, the inset of its 354 point column in the 370 the host gives a message, and the gap under it. */
+const BARE_LINE = 20
+const BARE_INSET = 8
+const BARE_GAP = 24
 
 /** A posted payload, or null when it is not one. */
 export function membershipLineOf(payload: unknown): MembershipLine | null {

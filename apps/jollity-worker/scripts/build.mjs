@@ -131,7 +131,7 @@ const named = [...new Set(bundle.match(/chat-(?:intro|card)\/[\w./-]+\.(?:png|jp
 const unnamed = pictureFolders.filter((folder) => !named.some((path) => path.startsWith(`${folder}/`)))
 if (unnamed.length > 0) {
   throw new Error(
-    `The build found no picture of ${unnamed.join(" or ")} in the bundle, though the intro rules and the rare badge of the results card always name one. The pattern that finds them has missed.`,
+    `The build found no picture of ${unnamed.join(" or ")} in the bundle, though the intro rules and the ticket of the results card always name one. The pattern that finds them has missed.`,
   )
 }
 const missing = named.filter((path) => !existsSync(resolve(import.meta.dirname, "../../jollity-app/public", path)))

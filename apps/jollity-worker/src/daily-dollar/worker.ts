@@ -21,9 +21,11 @@
  *     since the binding is renewed here, with a proof by the personhood key.
  *   - The registry lives in this product's storage. Humanity's app keeps its
  *     own and still registers while it is open, so each keeps its own record.
- *   - The scratch happens in Humanity. Its registry is read, best effort, for
- *     the reveal stamp, so the room can say how a ticket went; without that
- *     read the room only invites.
+ *   - On a host without touch the scratch happens in Humanity. Its registry
+ *     is read, best effort, for the reveal stamp, so the room can say how a
+ *     ticket went; without that read the room only invites. On a host that
+ *     draws the scratch card, the ticket shows how it went, won or not, and
+ *     no line follows it.
  */
 import { AccountId } from "polkadot-api"
 import {
@@ -41,16 +43,16 @@ import {
   type PeopleAirdropsStanding,
 } from "@parity/product-sdk-individuality"
 import type { AirdropStanding, Hex32, TickResult } from "@individuality/daily-dollar"
-import { dailyDollarScratchStore } from "@individuality/shared-records"
+import { JOLLITY_DAILY_DOLLAR_SCRATCH_KEY, dailyDollarScratchStore } from "@individuality/shared-records"
 import { bindTx, type SubmittableTx } from "@jollity/game-chain"
 import { chainGenesis, personhoodProduct } from "@jollity/protocol"
 import type { People } from "../chain"
 import type { ActionListener, RenderNode as WireNode, Unsubscribe, WorkerHost } from "../host"
 import { artWellFor } from "../host-art-well"
-import { decPayload, encPayload, toWire } from "../renderer"
+import { decPayload, encPayload, materialsDrawn, toWire, touchTaken } from "../renderer"
 import { CallDeadlineError, ROOM_ID, readJSON, tryWriteJSON, within } from "../state"
 import { MESSAGE_DAILY_DOLLAR } from "../card"
-import { dailyDollarTree, type TicketClosed } from "./cards"
+import { SCRATCH_ACTION_ID, dailyDollarTree, type TicketClosed } from "./cards"
 import { DAILY_DOLLAR_CHAT_COPY, DAILY_DOLLAR_COPY } from "./copy"
 import { loggerFor } from "./log"
 import {
@@ -152,6 +154,8 @@ export interface DailyDollarDeps {
   connect(): Promise<People | null>
   /** Seconds since the epoch. */
   now(): number
+  /** Settles once the host has answered whether it draws materials and takes touch. */
+  hostAnswered?: Promise<unknown>
 }
 
 export interface DailyDollar {
@@ -160,7 +164,7 @@ export interface DailyDollar {
   render(payload: Uint8Array, send: (node: WireNode) => void, onAction: (cb: ActionListener) => Unsubscribe): Unsubscribe
 }
 
-export function createDailyDollar({ host, connect, now }: DailyDollarDeps): DailyDollar {
+export function createDailyDollar({ host, connect, now, hostAnswered = Promise.resolve() }: DailyDollarDeps): DailyDollar {
   let address: string | null = null
   let ticking = false
   let notifications: Promise<SweepNotifications | null> | null = null
@@ -355,10 +359,40 @@ export function createDailyDollar({ host, connect, now }: DailyDollarDeps): Dail
     return now() >= (record?.endTimeSeconds ?? card.drawTimeSeconds + CLAIM_WINDOW_SECONDS) ? "expired" : null
   }
 
+  /** What the scratch of a ticket posted before its line carried the prize
+   *  shows, from its record, or undefined while the record does not say. */
+  async function ticketPrize(card: DailyDollarCard): Promise<string | null | undefined> {
+    const owner = await account().catch(() => null)
+    if (!owner) return undefined
+    const record = (await readRegistry(owner).catch(() => null))?.draws[card.eventId]
+    if (record == null || !["won", "miss", "claimed"].includes(record.outcome)) return undefined
+    const posted = DAILY_DOLLAR_CHAT_COPY.scratchable(record).card
+    return posted?.kind === "ticket" ? posted.prize : undefined
+  }
+
+  /** This product's record of the tickets scratched in the chat, which Humanity reads through its storage grant. */
+  const chatScratches = dailyDollarScratchStore(
+    async () => ({ readJSON: (key) => host.storage.readJSON<unknown>(key), writeJSON: (key, value) => host.storage.writeJSON(key, value) }),
+    JOLLITY_DAILY_DOLLAR_SCRATCH_KEY,
+  )
+
+  /** Stamps a ticket scratched in the chat on its record, as a reveal in
+   *  Humanity is merged in, so it shows its prize from then on, and in the
+   *  record Humanity reads, so its Pocket card shows it scratched too. */
+  async function markScratched(eventId: Hex32, atSeconds: number): Promise<void> {
+    const stampOwn = async (): Promise<void> => {
+      const owner = await account()
+      if (!owner) throw new Error("no Daily Dollar account")
+      await updateRegistry(owner, (current) => applyScratched(current, eventId, atSeconds))
+    }
+    await Promise.all([chatScratches.markScratched(eventId, atSeconds), stampOwn()])
+  }
+
   async function chatPass(owner: string): Promise<void> {
     await mergeScratches(owner)
     const registry = await readRegistry(owner)
-    const actions = planChatMessages(registry, now(), DAILY_DOLLAR_CHAT_COPY)
+    await hostAnswered
+    const actions = planChatMessages(registry, now(), DAILY_DOLLAR_CHAT_COPY, { ticketShowsOutcome: touchTaken() })
     if (actions.length === 0) return
     for (const action of actions) {
       await post(action)
@@ -428,11 +462,23 @@ export function createDailyDollar({ host, connect, now }: DailyDollarDeps): Dail
       } catch {
         line = { text: "" }
       }
-      const ticket = line.card?.kind === "ticket" ? line.card : null
+      let ticket = line.card?.kind === "ticket" ? line.card : null
       let closed: TicketClosed | null = null
+      let scratchedAt: number | null = null
       let disposed = false
       const well = artWellFor(host)
-      const draw = (): void => send(toWire(dailyDollarTree(line, closed, well.current())))
+      const draw = (): void =>
+        send(
+          toWire(
+            dailyDollarTree(line, {
+              closed,
+              well: well.current(),
+              materials: materialsDrawn(),
+              touch: touchTaken(),
+              reveal: scratchedAt == null ? null : { played: now() - scratchedAt },
+            }),
+          ),
+        )
       draw()
       const stopWatchingWell = well.onChange(draw)
       const recheck = (): void => {
@@ -444,11 +490,30 @@ export function createDailyDollar({ host, connect, now }: DailyDollarDeps): Dail
         })
       }
       recheck()
+      if (ticket != null && ticket.prize === undefined) {
+        const unknown = ticket
+        void ticketPrize(unknown).then((prize) => {
+          if (disposed || prize === undefined) return
+          ticket = { ...unknown, prize }
+          line = { ...line, card: ticket }
+          draw()
+        })
+      }
       const interval = ticket == null ? null : setInterval(recheck, TICKET_RECHECK_MS)
-      const unsubscribe = onAction((actionId) => {
-        if (actionId !== OPEN_CARD_ACTION_ID || closed) return
+      const openScratch = (): void => {
         void host.navigate(scratchLink()).then((opened) => {
           if (!opened) logger.warning("the scratch could not be opened")
+        })
+      }
+      const unsubscribe = onAction((actionId) => {
+        if (closed === "expired") return
+        if (actionId === OPEN_CARD_ACTION_ID && !closed) openScratch()
+        if (actionId !== SCRATCH_ACTION_ID || ticket?.prize === undefined || scratchedAt != null) return
+        logger.info("ticket {eventId} scratched in the chat", { eventId: ticket.eventId })
+        scratchedAt = now()
+        draw()
+        void markScratched(ticket.eventId, scratchedAt).catch((error: unknown) => {
+          logger.error("the scratch of ticket {eventId} could not be recorded: {error}", { eventId: ticket?.eventId, error })
         })
       })
       return () => {

@@ -241,15 +241,21 @@ function nftsChain(people: People, hub: PolkadotClient): NftsChain & NftsCredits
  *
  * The credit count every surface shows (@individuality/game-outcome's
  * `readGameCredits`), over People and Asset Hub: those of the game, plus
- * those with no game when it is the last one the player attended, and never
- * an unprovable one.
+ * those with no game when it is the last one the player attended or is still
+ * in reporting (`reporting`), and never an unprovable one.
  */
-export async function readEarned(people: People, hub: PolkadotClient, address: string, gameIndex: number): Promise<number | null> {
-  const personhood = await readPersonhoodState(people.chain, { account: address })
-  if (!personhood.ok) return null
-  const latestGame = personhood.value.tag === "Resolved" && personhood.value.participant?.lastAttendedGame === gameIndex
+export async function readEarned(people: People, hub: PolkadotClient, address: string, gameIndex: number, reporting = false): Promise<number | null> {
+  const latestGame = reporting || (await attendedLast(people, address, gameIndex))
+  if (latestGame === null) return null
   const credits = await readGameCredits(nftsChain(people, hub), { address, gameIndex, latestGame })
   return credits?.total ?? null
+}
+
+/** Whether the game is the last one the player attended, so the claims still waiting for a root are its own, or null when the read fails. */
+async function attendedLast(people: People, address: string, gameIndex: number): Promise<boolean | null> {
+  const personhood = await readPersonhoodState(people.chain, { account: address })
+  if (!personhood.ok) return null
+  return personhood.value.tag === "Resolved" && personhood.value.participant?.lastAttendedGame === gameIndex
 }
 
 // The art of one collectible is two reads, the manifest and then nothing more,
@@ -268,6 +274,10 @@ const ART_TIMEOUT_MS = 10_000
  * Scarcity and then of Jollity. The worker keeps only the CID of the picture,
  * read from the manifest of the item through the preimages of the host, which
  * checks the manifest against its digest.
+ *
+ * `reporting` reads a game still in reporting, which is the newest game, so a
+ * claim whose award block has no root on Asset Hub yet is its own, as the
+ * chest of the app reads it before the settle.
  */
 export async function readCollectables(
   host: WorkerHost,
@@ -275,10 +285,10 @@ export async function readCollectables(
   hub: PolkadotClient,
   address: string,
   gameIndex: number,
+  reporting = false,
 ): Promise<{ items: SlotCollectable[]; pending: number } | null> {
-  const personhood = await readPersonhoodState(people.chain, { account: address })
-  if (!personhood.ok) return null
-  const latestGame = personhood.value.tag === "Resolved" && personhood.value.participant?.lastAttendedGame === gameIndex
+  const latestGame = reporting || (await attendedLast(people, address, gameIndex))
+  if (latestGame === null) return null
   const nfts = await import("@parity/product-sdk-nfts")
   const preimages = await host.preimages().catch(() => null)
   const source = preimages ? nfts.preimageSource(preimages, ART_TIMEOUT_MS) : null
