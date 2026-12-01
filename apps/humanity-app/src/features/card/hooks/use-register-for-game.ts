@@ -10,21 +10,15 @@ import type { CurrentGameResult } from "@features/card/domain/current-game.ts";
 import { signUpWords } from "@features/card/domain/sign-up-words.ts";
 import type { GameRegistration } from "@individuality/shared-records";
 import { readBlockingGameRegistration } from "../chain/game-registration-read.ts";
+import { WEEKLY_SIGN_UP } from "../chain/renew-game-registration.ts";
 import { useWeeklyRenewal } from "./use-weekly-renewal.ts";
 import { recordMutation } from "@features/debug/debug-mutation-journal.ts";
-import { withTimeout } from "@humanity/shared/utils/with-timeout.ts";
 import { describeError } from "@humanity/shared/chain/error-detail.ts";
 import { GameRegistrationError } from "@humanity/shared/chain/individuality.ts";
 import { loggerFor } from "@humanity/shared/logging/logger.ts";
 
 const logger = loggerFor("card", "register-for-game");
 
-/**
- * Journalled as well as logged: the 200-record log buffer rolls over long
- * before a person gets around to pasting a debug snapshot, and the journal is
- * the only place a failed sign-up still names itself afterwards.
- */
-const SIGN_UP = "Game.sign_up_with_account_lite_invite";
 const INITIALIZATION_TIMEOUT_MS = 15_000;
 
 /** How a name link ends when this product cannot get past it alone: the game
@@ -81,8 +75,6 @@ export function useRegisterForGame(
   /** A tap still being seen through, which may still be handed off. */
   const tapped = useRef(false);
   const [waitingForTurn, setWaitingForTurn] = useState(false);
-  /** A sign-up from here is on the wire, until the chain's row shows it. */
-  const sent = useRef(false);
 
   useEffect(() => {
     handOffRef.current = handOff;
@@ -94,8 +86,10 @@ export function useRegisterForGame(
     let live = true;
     let created: GameSignUp | null = null;
     setUnavailableAccount(null);
-    withTimeout(createGameSignUp(seatAccount), INITIALIZATION_TIMEOUT_MS, "Registration setup timed out")
+    const deadline = setTimeout(() => setUnavailableAccount(seatAccount), INITIALIZATION_TIMEOUT_MS);
+    createGameSignUp(seatAccount)
       .then((next) => {
+        clearTimeout(deadline);
         if (!live) {
           next?.flow.cancelRegister();
           return;
@@ -105,10 +99,12 @@ export function useRegisterForGame(
         setUnavailableAccount(next == null ? seatAccount : null);
       })
       .catch((error: unknown) => {
+        clearTimeout(deadline);
         logger.error("the sign-up could not start: {detail}", { detail: describeError(error) });
         if (live) setUnavailableAccount(seatAccount);
       });
     return () => {
+      clearTimeout(deadline);
       live = false;
       tapped.current = false;
       setSignUp(null);
@@ -127,15 +123,12 @@ export function useRegisterForGame(
       // On the wire it counts as in; the chain confirms it, or the flow takes it back.
       if (now && !landed) {
         tapped.current = false;
-        sent.current = true;
-        recordMutation(SIGN_UP, "unknown", seatAccount ?? "-");
         void queryClient.invalidateQueries({ queryKey: ["chain", "current-game"] });
       }
       landed = now;
       const next = flow.phase();
       if (next !== phase && (next === "refused" || next === "closed")) {
         tapped.current = false;
-        recordMutation(SIGN_UP, "failed", next);
       }
       phase = next;
       changed();
@@ -182,10 +175,6 @@ export function useRegisterForGame(
   useEffect(() => {
     if (signUp == null || !registered) return;
     signUp.flow.confirmRegistered();
-    if (sent.current) {
-      sent.current = false;
-      recordMutation(SIGN_UP, "finalized", seatAccount ?? "-");
-    }
   }, [signUp, registered, index, seatAccount]);
 
   // The seat, prepared while registration is open: the name link, and the
@@ -242,7 +231,6 @@ export function useRegisterForGame(
     target.current = new AbortController();
     setRefusal(null);
     setWaitingForTurn(false);
-    sent.current = false;
     tapped.current = false;
     return () => target.current?.abort();
   }, [seatAccount, index]);
@@ -287,12 +275,12 @@ export function useRegisterForGame(
         handOffRef.current();
         return;
       }
-      recordMutation(SIGN_UP, "submitted", seatAccount ?? "-");
       await register();
+      if (current()) void queryClient.invalidateQueries({ queryKey: ["chain", "current-game"] });
     })().catch((error: unknown) => {
       if (signal.aborted) return;
       setRefusal(tapRefusal(error));
-      recordMutation(SIGN_UP, "rejected", describeError(error));
+      recordMutation(WEEKLY_SIGN_UP, "rejected", describeError(error));
       logger.warning("game sign-up refused: {detail}", { detail: describeError(error) });
     }).finally(() => {
       if (!signal.aborted) { tapped.current = false; setWaitingForTurn(false); }
@@ -311,6 +299,6 @@ export function useRegisterForGame(
     register: registerForGame,
     registering: !!queuedTap || waitingForTurn || renewal.working || words.registering || (signUp?.flow.signingUp() ?? false),
     registeringLabel: queuedTap || waitingForTurn ? "Checking your place…" : words.label,
-    error: words.note ?? refusal ?? renewal.note,
+    error: refusal ?? words.note ?? renewal.note,
   };
 }

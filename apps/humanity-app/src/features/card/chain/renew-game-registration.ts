@@ -4,15 +4,21 @@
 import {
   communicationKeyRecord, freshCommunicationKey, type RegisterOptions, type RegisterResult, type SignUpFlowChain,
 } from "@individuality/sign-up";
-import { COMMUNICATION_KEY_KEY } from "@individuality/shared-records";
+import { COMMUNICATION_KEY_KEY, KEY_FROM_REGISTRATION, communicationKeySlot } from "@individuality/shared-records";
 import type { GameRegistrationCapabilities } from "@parity/product-sdk-individuality";
 import { getHostLocalStorage } from "@humanity/shared/chain/host-api.ts";
 import { describeError } from "@humanity/shared/chain/error-detail.ts";
+import { recordMutation } from "@features/debug/debug-mutation-journal.ts";
+import { loggerFor } from "@humanity/shared/logging/logger.ts";
 import type { FlowRun } from "@humanity/shared/telemetry/flow.ts";
 import { guardedAccountSigner, withGameAccountSubmission } from "./game-account-submission.ts";
 import { ownGameRegistration, readBlockingGameRegistration } from "./game-registration-read.ts";
 
-export type RenewalOutcome = "registered" | "closed" | "manual" | "refused" | "failed" | "unknown" | "pending";
+export const WEEKLY_SIGN_UP = "Game.sign_up_with_account_lite_invite";
+
+const logger = loggerFor("card", "weekly-registration");
+
+export type RenewalOutcome = "registered" | "already-registered" | "closed" | "manual" | "refused" | "failed" | "unknown" | "pending";
 export interface RenewalTarget {
   index: number;
   ends: number;
@@ -54,7 +60,7 @@ export async function submitWeeklyRegistration(
         if (seat.requirement.gameIndex !== index || !seat.open || game.index !== index ||
             game.state.type !== "Registration" ||
             Date.now() >= closesAt) return "closed";
-        if (player?.registered || seat.registered) return "registered";
+        if (player?.registered || seat.registered) return "already-registered";
         if (pending) return "pending";
         // A free seat that lost its bind must go back to preparation. The
         // SDK can otherwise bind it inside register(), before the sign-up.
@@ -66,23 +72,36 @@ export async function submitWeeklyRegistration(
       const blocked = await check(seat);
       if (blocked) return { outcome: blocked };
       if (await store.readJSON(marker) !== null) return { outcome: "pending" };
-      if (automatic && (await store.readJSON(key + "." + (index - 1)) !== true ||
+      if (automatic && (await store.readJSON(key + "." + (index - 1) + ".submitted") !== true ||
           await store.readJSON(marker + ".prompted") !== null)) return { outcome: "manual" };
       signal.throwIfAborted();
       if (automatic && !await automatic.nameLinked()) return { outcome: "manual" };
       signal.throwIfAborted();
       automatic?.flow.stage("prepare");
       const communication = freshCommunicationKey();
+      const pair = communicationKeyRecord(index, communication);
       // Advertise this attempt to the other product. Only the permanent
       // per-game release marker below prevents a second Humanity submission.
       const record = (phase: "registering" | "registered" | "sent") =>
-        ownGameRegistration.write({ gameIndex: index, attempt, surface: "humanity", at: Date.now(), phase });
+        ownGameRegistration.write({
+          gameIndex: index, attempt, surface: "humanity", at: Date.now(), phase, communicationIdentifier: pair.publicKey,
+        });
       await record("registering");
       const stillOpen = async () => {
         stopped = await check(await readSeat(), attempt);
         if (stopped) throw new Error("Weekly registration is no longer available");
       };
       let confirmed = false;
+      let submitted = false;
+      const noteSubmission = (stage: "broadcast" | "finalized") => {
+        if (submitted) return;
+        submitted = true;
+        recordMutation(WEEKLY_SIGN_UP, "submitted", account);
+        if (stage === "broadcast") recordMutation(WEEKLY_SIGN_UP, "unknown", account);
+        void store.writeJSON(marker + ".submitted", true).catch((error: unknown) => {
+          logger.warning("could not save the weekly registration receipt: {detail}", { detail: describeError(error) });
+        });
+      };
       try {
         signal.throwIfAborted();
         const result = await chain.register({
@@ -102,17 +121,11 @@ export async function submitWeeklyRegistration(
               await store.writeJSON(marker, true);
               reserved = true;
               signal.throwIfAborted();
-              // Only the reserved submission may write the shared key slot.
-              await store.writeJSON(COMMUNICATION_KEY_KEY, communicationKeyRecord(index, communication));
+              await store.writeJSON(communicationKeySlot(pair.publicKey), pair);
               signal.throwIfAborted();
-              if (automatic && document.visibilityState !== "visible") {
-                stopped = "manual";
-                throw new Error("Registration left the foreground");
-              }
-              if (Date.now() >= closesAt) {
-                stopped = "closed";
-                throw new Error("Registration closed while saving the sign-up");
-              }
+              await store.writeJSON(COMMUNICATION_KEY_KEY, KEY_FROM_REGISTRATION);
+              signal.throwIfAborted();
+              await stillOpen();
               released = true;
             });
             return host.submit(tx, guarded, { ...submitOptions, signal });
@@ -120,7 +133,8 @@ export async function submitWeeklyRegistration(
         }, communication.publicKey, {
           ...options, signal, seat,
           onBroadcast: () => {
-            if (signal.aborted) return;
+            if (signal.aborted || !released) return;
+            noteSubmission("broadcast");
             automatic?.flow.stage("settle");
             options?.onBroadcast?.();
           },
@@ -129,8 +143,13 @@ export async function submitWeeklyRegistration(
         if (stopped) return { outcome: stopped };
         if (result.ok) {
           confirmed = released;
+          if (confirmed) {
+            noteSubmission("finalized");
+            recordMutation(WEEKLY_SIGN_UP, "finalized", account);
+          }
           return confirmed ? { outcome: "registered", result } : { outcome: "pending" };
         }
+        if (result.code === "AlreadyRegistered" || result.error === "AlreadyRegistered") return { outcome: "already-registered" };
         if (reserved) return { outcome: "unknown", result, detail: result.error };
         if (result.code === "SigningRejected") return { outcome: "refused", result };
         if (result.code === "NoRegistration" || result.error === "NoRegistration") return { outcome: "closed", result };

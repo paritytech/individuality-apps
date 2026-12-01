@@ -39,6 +39,7 @@ import { getPeopleClient } from "@humanity/shared/chain/client.ts";
 import { describeError } from "@humanity/shared/chain/error-detail.ts";
 import { getAccountsProvider, getHostLocalStorage } from "@humanity/shared/chain/host-api.ts";
 import {
+  GameRegistrationError,
   gameAirdropEventIds,
   hostGameRegistrationCapabilities,
   registrationRetryDelay,
@@ -142,8 +143,11 @@ export async function createGameSignUp(seatAccount: string): Promise<GameSignUp 
       const { outcome, result, detail } = await submitWeeklyRegistration(chain, host, {
         index: options.gameIndex, key, options,
       });
+      if (outcome === "already-registered") return { ok: true, alreadyRegistered: true };
+      if (outcome === "refused") throw new GameRegistrationError("sign", "SigningRejected", { retryable: false });
       if (outcome === "registered") return { ok: true };
-      return result ?? { ok: false, error: detail ?? "Could not confirm registration" };
+      if (result && !result.ok) return result;
+      return { ok: false, error: detail ?? "Could not confirm registration" };
     },
     retrySubmission: false,
     player: seatAccount,
@@ -183,14 +187,14 @@ export async function createGameSignUp(seatAccount: string): Promise<GameSignUp 
         automatic: { target, flow, nameLinked: () => hasLinkedSeatName(seatAccount) },
         options: { onDraws: (draws) => { miss = draws.kind ?? null; } },
       });
-      if (result?.ok) void confirmDrawTickets(seatAccount, miss);
+      if (outcome === "registered" && result?.ok) void confirmDrawTickets(seatAccount, miss);
       if (!target.signal.aborted && (outcome === "unknown" || outcome === "failed")) {
         logger.error("weekly registration {outcome}: {detail}", { outcome, detail });
       }
       return outcome;
     }, {
       attributes: { source: "on-open", "game.index": String(target.index) },
-      outcome: (kind) => ({ kind, ok: kind === "registered" || kind === "manual" || kind === "pending" }),
+      outcome: (kind) => ({ kind, ok: kind === "registered" || kind === "already-registered" || kind === "manual" || kind === "pending" }),
     }),
     nameOutcome: () => nameOutcome,
   };
@@ -209,7 +213,7 @@ export async function createGameSignUp(seatAccount: string): Promise<GameSignUp 
 function signUpTelemetry(): SignUpTelemetry {
   /** Journey outcomes that are not failures: landed, plus the bind's own
    *  outcomes and the ends the flow's retry policy recovers from. */
-  const OK_OUTCOMES: ReadonlySet<string> = new Set(["landed", "bound", "already-bound", "retrying", "unbound"])
+  const OK_OUTCOMES: ReadonlySet<string> = new Set(["landed", "already-registered", "bound", "already-bound", "retrying", "unbound"])
   const setAttrs = (flow: OpenFlow, attrs: SignUpAttrs | undefined) => {
     if (attrs) flow.set(stringifyAttrs(attrs))
   }

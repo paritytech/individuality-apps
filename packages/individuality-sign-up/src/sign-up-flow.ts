@@ -159,7 +159,7 @@ export interface SignUpRetryOptions<T> {
   signal?: AbortSignal
 }
 
-type SubmitRegistration = (options: RegisterOptions) => Promise<RegisterResult>
+type SubmitRegistration = (options: RegisterOptions) => Promise<RegisterResult | { ok: true; alreadyRegistered: true }>
 
 export type SignUpFlowOptions = (
   | { communicationIdentifier: (gameIndex: number | undefined) => Promise<Uint8Array> }
@@ -749,6 +749,10 @@ export function createSignUpFlow(options: SignUpFlowOptions): SignUpFlow {
     telemetry.failure("signup-failed", { reason: "not-eligible", context: { route: why } }, journey)
     journey.end("not-eligible", { "signup.reason": why })
   }
+  const observedSeat = (journey: SignUpJourney) => {
+    taps.reset()
+    journey.end("already-registered")
+  }
   /** The chain already has the player, found by a read and not by this
    *  sign-up's own watch: the journey lands, the home shows it, the reminder
    *  is asked. One body for an attempt's re-read and the loop's (#582). */
@@ -829,8 +833,11 @@ export function createSignUpFlow(options: SignUpFlowOptions): SignUpFlow {
             return { kind: "retry", reason }
           }
           const reconciled = (): AttemptResult => {
-            landedByReread(journey)
-            onWire()
+            if (options.retrySubmission === false && !run.wireOwner) observedSeat(journey)
+            else {
+              landedByReread(journey)
+              onWire()
+            }
             return { kind: "registered" }
           }
           // The authoritative player row comes before every route/seat
@@ -1117,6 +1124,7 @@ export function createSignUpFlow(options: SignUpFlowOptions): SignUpFlow {
               if (over) return
               if (registered === true) {
                 abandon()
+                if (!wired && options.retrySubmission === false) return resolve(reconciled())
                 return landed({ "signup.landed_by": "reread", "signup.on_return": "true" })
               }
               // a failed read is unknown: treat the window as open
@@ -1297,6 +1305,10 @@ export function createSignUpFlow(options: SignUpFlowOptions): SignUpFlow {
                   }
                   if (!result.ok) void rollBackAbandoned(result.error)
                   return
+                }
+                if ("alreadyRegistered" in result) {
+                  observedSeat(journey)
+                  return resolve({ kind: "registered" })
                 }
                 if (result.ok) return landed()
                 // a dispatch failure after broadcast (a race: game full,
@@ -1490,7 +1502,9 @@ export function createSignUpFlow(options: SignUpFlowOptions): SignUpFlow {
                 if (await registrationOpen(registrationWindow, lastReason)) return true
                 const isIn = await registeredOnChain(player)
                 if (isIn === true) {
-                  landedByReread(telemetry.journey("game-signup", { "signup.taps": String(tapCount), "signup.attempt": String(attemptsMade) }))
+                  const journey = telemetry.journey("game-signup", { "signup.taps": String(tapCount), "signup.attempt": String(attemptsMade) })
+                  if (options.retrySubmission === false && !run.wireOwner) observedSeat(journey)
+                  else landedByReread(journey)
                   return "registered"
                 }
                 closedUnverified = typeof isIn !== "boolean"
@@ -1549,7 +1563,7 @@ export function createSignUpFlow(options: SignUpFlowOptions): SignUpFlow {
                   }
                 }
                 if (end === "closed" || end === "refused") taps.reset()
-                if (end === "landed" || end === "registered") {
+                if (end === "landed" || (end === "registered" && (options.retrySubmission !== false || run.wireOwner))) {
                   telemetry.distribution("signup.landed_ms", elapsedMs, "millisecond", { "signup.attempt": String(attempts) })
                   record("registered")
                 } else if (end === "closed") {

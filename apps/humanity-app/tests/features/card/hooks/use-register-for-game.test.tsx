@@ -10,6 +10,7 @@ import { createElement, type ReactNode } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { GameRegistrationError } from "@humanity/shared/chain/individuality.ts";
 import { SeatUnfundedError } from "@individuality/sign-up";
 
 const mocks = vi.hoisted(() => ({
@@ -175,7 +176,7 @@ describe("useRegisterForGame", () => {
     expect(handOff).toHaveBeenCalledTimes(outcome === "handoff" ? 1 : 0);
   });
 
-  it("hands off a queued tap at the setup deadline and ignores a late capability", async () => {
+  it("hands off the timed-out tap once and uses a recovered host for the next visit", async () => {
     vi.useFakeTimers();
     const init = Promise.withResolvers<void>();
     try {
@@ -185,6 +186,10 @@ describe("useRegisterForGame", () => {
       expect(handOff).toHaveBeenCalledOnce();
       await act(async () => init.resolve());
       expect(flow.register).not.toHaveBeenCalled();
+      act(() => window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true })));
+      await act(async () => hook.result.current.register());
+      expect(flow.register).toHaveBeenCalledOnce();
+      expect(handOff).toHaveBeenCalledOnce();
     } finally { vi.useRealTimers(); }
   });
 
@@ -247,7 +252,7 @@ describe("useRegisterForGame", () => {
     await act(async () => hook.result.current.register());
     expect(flow.register).toHaveBeenCalledTimes(1);
     expect(handOff).not.toHaveBeenCalled();
-    expect(mocks.recordMutation).toHaveBeenCalledWith("Game.sign_up_with_account_lite_invite", "submitted", SEAT);
+    expect(mocks.recordMutation).not.toHaveBeenCalled();
   });
 
   it("refreshes the game read once the sign-up is on the wire", async () => {
@@ -255,6 +260,7 @@ describe("useRegisterForGame", () => {
     await waitFor(() => expect(flow.setSlot).toHaveBeenCalled());
     state.registered = true;
     act(() => changed());
+    expect(mocks.recordMutation).not.toHaveBeenCalled();
     expect(invalidate).toHaveBeenCalledWith({ queryKey: ["chain", "current-game"] });
   });
 
@@ -298,6 +304,20 @@ describe("useRegisterForGame", () => {
     await act(async () => {});
     await act(async () => hook.result.current.register());
     expect(handOff).toHaveBeenCalledTimes(1);
+  });
+
+  it("explains a manual decline and keeps Register available", async () => {
+    const { flow, hook, state } = setup();
+    await waitFor(() => expect(flow.setSlot).toHaveBeenCalled());
+    flow.register.mockImplementationOnce(async () => {
+      state.phase = "refused";
+      throw new GameRegistrationError("sign", "SigningRejected", { retryable: false });
+    });
+    await act(async () => hook.result.current.register());
+    expect(hook.result.current.error).toBe("You cancelled the approval.");
+    expect(hook.result.current.registering).toBe(false);
+    await act(async () => hook.result.current.register());
+    expect(flow.register).toHaveBeenCalledTimes(2);
   });
 
   it("words a tap the flow refuses", async () => {

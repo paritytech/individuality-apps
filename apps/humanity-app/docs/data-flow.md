@@ -110,13 +110,13 @@ from the chain. Weekly sign-up checks the game index, phase, deadline, seat and
 both products’ pending records, including at the real signer. A host record
 can stop a signature. The chain seat determines what the card shows.
 
-Humanity keeps two flags in its own host storage, scoped by genesis, account
-and game. One records an approval request from either entry point. The other is
-written before a real weekly signature can leave the signer. Both writes
+Humanity keeps three flags in its own host storage, scoped by genesis, account
+and game. One records an approval request from either entry point. A second is
+written before a real weekly signature can leave the signer. A third records a Humanity broadcast or successful submission for next-game eligibility. These writes
 are monotonic so a slow host write cannot clear a newer decision. An explicit
 tap can retry a declined approval. After a signature may have been released,
 Register checks the seat and cannot issue a second sign-up for that game.
-Only the attempt that reserves release saves its communication key, before returning signed bytes.
+Only the attempt that reserves release saves its communication key, under its public identifier. The shared registration record names that identifier. Humanity checks the game again after saving the key and before releasing the signature.
 Other tabs and reloads use the same flags. An unanswered host call, timeout
 or disconnection returns the open game to Register. Hiding or closing Humanity ends the visit. A foreground return can retry a pre-prompt failure. The next game has its own eligibility check and flags.
 

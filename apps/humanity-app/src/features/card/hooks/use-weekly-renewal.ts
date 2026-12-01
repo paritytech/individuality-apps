@@ -13,6 +13,7 @@ import { isInHost } from "@humanity/shared/chain/connection.ts";
 const logger = loggerFor("card", "weekly-renewal");
 const NOTES: Record<RenewalOutcome, string | null> = {
   registered: null,
+  "already-registered": null,
   pending: "Tap Register to check your place.",
   closed: "Registration has closed for this game.",
   manual: "Tap Register to join this game.",
