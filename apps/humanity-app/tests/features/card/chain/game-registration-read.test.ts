@@ -21,7 +21,7 @@ vi.mock("@humanity/shared/logging/logger.ts", () => ({
   loggerFor: () => ({ info: vi.fn(), debug: vi.fn(), warning: vi.fn(), error: vi.fn() }),
 }));
 
-import { ownGameRegistration, readBlockingGameRegistration, readGameRegistration } from "@features/card/chain/game-registration-read.ts";
+import { readBlockingGameRegistration, readGameRegistration } from "@features/card/chain/game-registration-read.ts";
 
 const NOW = 1_800_000_000_000;
 
@@ -118,12 +118,5 @@ describe("readGameRegistration", () => {
     mocks.read.mockResolvedValueOnce(ok(stored(fromChat)));
     mocks.own.readJSON.mockRejectedValueOnce(new Error("no storage"));
     await expect(readGameRegistration(NOW)).resolves.toEqual(fromChat);
-  });
-
-  it("writes this home's record to its own storage only", async () => {
-    const own = { gameIndex: 1304, phase: "registering", surface: "humanity", at: NOW, attempt: 9 } as const;
-    await ownGameRegistration.write(own);
-    expect(mocks.own.writeJSON).toHaveBeenCalledWith(GAME_REGISTRATION_KEY, own);
-    expect(mocks.read).not.toHaveBeenCalled();
   });
 });

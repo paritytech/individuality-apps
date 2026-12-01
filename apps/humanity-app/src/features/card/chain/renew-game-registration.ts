@@ -4,7 +4,7 @@
 import {
   communicationKeyRecord, freshCommunicationKey, type RegisterOptions, type RegisterResult, type SignUpFlowChain,
 } from "@individuality/sign-up";
-import { COMMUNICATION_KEY_KEY, KEY_FROM_REGISTRATION, communicationKeySlot } from "@individuality/shared-records";
+import { COMMUNICATION_KEY_KEY, GAME_REGISTRATION_KEY, KEY_FROM_REGISTRATION, communicationKeySlot, type GameRegistration } from "@individuality/shared-records";
 import type { GameRegistrationCapabilities } from "@parity/product-sdk-individuality";
 import { getHostLocalStorage } from "@humanity/shared/chain/host-api.ts";
 import { describeError } from "@humanity/shared/chain/error-detail.ts";
@@ -12,9 +12,7 @@ import { recordMutation } from "@features/debug/debug-mutation-journal.ts";
 import { loggerFor } from "@humanity/shared/logging/logger.ts";
 import type { FlowRun } from "@humanity/shared/telemetry/flow.ts";
 import { guardedAccountSigner, withGameAccountSubmission } from "./game-account-submission.ts";
-import { ownGameRegistration, readBlockingGameRegistration } from "./game-registration-read.ts";
-
-export const WEEKLY_SIGN_UP = "Game.sign_up_with_account_lite_invite";
+import { readBlockingGameRegistration } from "./game-registration-read.ts";
 
 const logger = loggerFor("card", "weekly-registration");
 
@@ -80,12 +78,15 @@ export async function submitWeeklyRegistration(
       automatic?.flow.stage("prepare");
       const communication = freshCommunicationKey();
       const pair = communicationKeyRecord(index, communication);
+      const mutation = seat.path === "free" ? "Game.sign_up_with_account_lite_invite" : "Game.sign_up_with_account";
       // Advertise this attempt to the other product. Only the permanent
       // per-game release marker below prevents a second Humanity submission.
+      // Writes are awaited under this attempt's lock. A host that never
+      // acknowledges one must not hold the next lock holder's writes.
       const record = (phase: "registering" | "registered" | "sent") =>
-        ownGameRegistration.write({
+        store.writeJSON(GAME_REGISTRATION_KEY, {
           gameIndex: index, attempt, surface: "humanity", at: Date.now(), phase, communicationIdentifier: pair.publicKey,
-        });
+        } satisfies GameRegistration);
       await record("registering");
       const stillOpen = async () => {
         stopped = await check(await readSeat(), attempt);
@@ -96,8 +97,8 @@ export async function submitWeeklyRegistration(
       const noteSubmission = (stage: "broadcast" | "finalized") => {
         if (submitted) return;
         submitted = true;
-        recordMutation(WEEKLY_SIGN_UP, "submitted", account);
-        if (stage === "broadcast") recordMutation(WEEKLY_SIGN_UP, "unknown", account);
+        recordMutation(mutation, "submitted", account);
+        if (stage === "broadcast") recordMutation(mutation, "unknown", account);
         void store.writeJSON(marker + ".submitted", true).catch((error: unknown) => {
           logger.warning("could not save the weekly registration receipt: {detail}", { detail: describeError(error) });
         });
@@ -145,7 +146,7 @@ export async function submitWeeklyRegistration(
           confirmed = released;
           if (confirmed) {
             noteSubmission("finalized");
-            recordMutation(WEEKLY_SIGN_UP, "finalized", account);
+            recordMutation(mutation, "finalized", account);
           }
           return confirmed ? { outcome: "registered", result } : { outcome: "pending" };
         }
@@ -159,7 +160,7 @@ export async function submitWeeklyRegistration(
         // short-lived record to expire under the shared record contract.
         if (!signal.aborted) {
           if (released) await record(confirmed ? "registered" : "sent");
-          else await ownGameRegistration.write(null);
+          else await store.writeJSON(GAME_REGISTRATION_KEY, null);
         }
       }
     }, automatic?.target.signal ?? options?.signal);

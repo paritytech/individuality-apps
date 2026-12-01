@@ -7,7 +7,6 @@ import type { GameSignUp } from "../chain/game-sign-up.ts";
 import type { RenewalOutcome } from "../chain/renew-game-registration.ts";
 import { describeError } from "@humanity/shared/chain/error-detail.ts";
 import { loggerFor } from "@humanity/shared/logging/logger.ts";
-import { useForegroundSession } from "@shared/session/foreground-session.ts";
 import { isInHost } from "@humanity/shared/chain/connection.ts";
 
 const logger = loggerFor("card", "weekly-renewal");
@@ -24,14 +23,13 @@ const NOTES: Record<RenewalOutcome, string | null> = {
 
 export function useWeeklyRenewal(
   signUp: GameSignUp | null, index: number | undefined, ends: number | undefined,
-  eligible: boolean, otherRegistration: boolean, owner: string | null,
+  eligible: boolean, otherRegistration: boolean, owner: string | null, visit: number,
 ) {
   const queryClient = useQueryClient();
   const [status, setStatus] = useState<{ key: string; outcome: RenewalOutcome | "working" } | null>(null);
-  const session = useForegroundSession();
-  const key = owner && signUp && index !== undefined ? JSON.stringify([session.id, signUp.registrationKey, owner, index]) : null;
+  const key = owner && signUp && index !== undefined ? JSON.stringify([visit, signUp.registrationKey, owner, index]) : null;
   const tried = useRef(new Set<string>());
-  useEffect(() => { tried.current.clear(); }, [session.id]);
+  useEffect(() => { tried.current.clear(); }, [visit]);
   // An attempt owns its lifetime across ordinary re-renders, including the
   // registering record it writes itself. A different game or identity cancels it.
   const controller = useRef<AbortController | null>(null);

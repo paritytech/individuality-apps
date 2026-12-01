@@ -66,7 +66,7 @@ async function jollityStorage(): Promise<JSONStorage | null> {
 const jollity = gameRegistrationStore(jollityStorage);
 
 /** This product's record of its own sign-ups, in its own host storage: read here, written by `game-sign-up.ts`. */
-export const ownGameRegistration: GameRegistrationStore = gameRegistrationStore(getHostLocalStorage);
+const ownGameRegistration: GameRegistrationStore = gameRegistrationStore(getHostLocalStorage);
 
 type Source = "jollity" | "humanity";
 

@@ -833,7 +833,7 @@ export function createSignUpFlow(options: SignUpFlowOptions): SignUpFlow {
             return { kind: "retry", reason }
           }
           const reconciled = (): AttemptResult => {
-            if (options.retrySubmission === false && !run.wireOwner) observedSeat(journey)
+            if (options.retrySubmission === false) observedSeat(journey)
             else {
               landedByReread(journey)
               onWire()
@@ -1123,8 +1123,14 @@ export function createSignUpFlow(options: SignUpFlowOptions): SignUpFlow {
               const registered = await registeredOnChain(player)
               if (over) return
               if (registered === true) {
+                // The player row confirms a seat, but only this submission's
+                // watcher can confirm its transaction and draw tickets.
+                if (wired && options.retrySubmission === false) {
+                  if (Date.now() >= deadlineAt) timedOut()
+                  return
+                }
                 abandon()
-                if (!wired && options.retrySubmission === false) return resolve(reconciled())
+                if (options.retrySubmission === false) return resolve(reconciled())
                 return landed({ "signup.landed_by": "reread", "signup.on_return": "true" })
               }
               // a failed read is unknown: treat the window as open
@@ -1503,7 +1509,7 @@ export function createSignUpFlow(options: SignUpFlowOptions): SignUpFlow {
                 const isIn = await registeredOnChain(player)
                 if (isIn === true) {
                   const journey = telemetry.journey("game-signup", { "signup.taps": String(tapCount), "signup.attempt": String(attemptsMade) })
-                  if (options.retrySubmission === false && !run.wireOwner) observedSeat(journey)
+                  if (options.retrySubmission === false) observedSeat(journey)
                   else landedByReread(journey)
                   return "registered"
                 }
@@ -1563,7 +1569,7 @@ export function createSignUpFlow(options: SignUpFlowOptions): SignUpFlow {
                   }
                 }
                 if (end === "closed" || end === "refused") taps.reset()
-                if (end === "landed" || (end === "registered" && (options.retrySubmission !== false || run.wireOwner))) {
+                if (end === "landed" || (end === "registered" && options.retrySubmission !== false)) {
                   telemetry.distribution("signup.landed_ms", elapsedMs, "millisecond", { "signup.attempt": String(attempts) })
                   record("registered")
                 } else if (end === "closed") {

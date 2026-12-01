@@ -42,7 +42,11 @@ vi.mock("@individuality/sign-up/chain", () => ({ signUpFlowChain: mocks.signUpFl
 vi.mock("@humanity/shared/chain/client.ts", () => ({ getPeopleClient: mocks.getPeopleClient }));
 vi.mock("@humanity/shared/chain/host-api.ts", () => ({ getAccountsProvider: mocks.getAccountsProvider, getHostLocalStorage: async () => ({
   readJSON: async (key: string) => mocks.markers.get(key) ?? null,
-  writeJSON: async (key: string, value: unknown) => { await mocks.beforeWrite(key); mocks.markers.set(key, value); },
+  writeJSON: async (key: string, value: unknown) => {
+    await mocks.beforeWrite(key);
+    if (key === GAME_REGISTRATION_KEY) await mocks.writeRegistration(value as GameRegistration | null);
+    else mocks.markers.set(key, value);
+  },
 }) }));
 vi.mock("@humanity/shared/chain/individuality.ts", async (importOriginal) => ({
   ...(await importOriginal<object>()),
@@ -54,7 +58,7 @@ vi.mock("@humanity/shared/logging/logger.ts", () => ({
   loggerFor: () => ({ error: mocks.error, warning: mocks.warning, info: mocks.info, debug: mocks.debug }),
 }));
 vi.mock("@humanity/shared/telemetry/flow.ts", async (original) => ({ ...(await original<object>()), openFlow: mocks.openFlow }));
-vi.mock("@features/card/chain/game-registration-read.ts", () => ({ readBlockingGameRegistration: mocks.blockingRecord, ownGameRegistration: { write: mocks.writeRegistration } }));
+vi.mock("@features/card/chain/game-registration-read.ts", async (original) => ({ ...await original<object>(), readBlockingGameRegistration: mocks.blockingRecord }));
 vi.mock("@features/card/chain/seat-name-link.ts", () => ({ linkSeatName: vi.fn(), hasLinkedSeatName: mocks.hasLinkedSeatName }));
 
 import { confirmDrawTickets, createGameSignUp } from "@features/card/chain/game-sign-up.ts";
@@ -223,12 +227,13 @@ describe("one returning-player registration", () => {
       const result = await caps.submit({}, signer, {});
       return result.ok ? result : { ...result, error: result.code };
     });
-    mocks.signUpFlowChain.mockReturnValue({ seat: readSeat, player: async () => ({ registered: false }), game, register });
+    const player = vi.fn(async () => ({ registered: false }));
+    mocks.signUpFlowChain.mockReturnValue({ seat: readSeat, player, game, register });
     mocks.hostGameRegistrationCapabilities.mockResolvedValue({ ok: true, value: { account: { address: SEAT }, submit } });
     const signUp = await createGameSignUp(SEAT);
     if (!signUp) throw new Error("fixture has no sign-up");
     const renew = (seconds = 60) => signUp.renew({ index: gameIndex, ends: Math.floor(Date.now() / 1000) + seconds, signal: new AbortController().signal });
-    return { seat, readSeat, game, register, submit, renew };
+    return { seat, readSeat, player, game, register, submit, renew };
   }
 
   it("keeps the submitted identifier when a manual tap overlaps a delayed automatic key write", async () => {
@@ -254,6 +259,30 @@ describe("one returning-player registration", () => {
     const stored = await communicationKeyStore(async () => ({ readJSON: async (key) => mocks.markers.get(key) })).read();
     expect(matchCommunicationKey([stored], register.mock.calls[0]![1]) !== null).toBe(true);
     expect(reusableCommunicationKey(stored, index) !== null).toBe(true);
+  });
+
+  it("lets a new tap write and sign while an expired advisory write is still unanswered", async () => {
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+    const writing = Promise.withResolvers<void>();
+    const resume = Promise.withResolvers<void>();
+    try {
+      const { renew, register } = await prepare();
+      mocks.writeRegistration.mockImplementationOnce(async () => {
+        writing.resolve();
+        await resume.promise;
+      });
+      const first = renew(300);
+      await writing.promise;
+      await vi.advanceTimersByTimeAsync(120_001);
+      expect(await first).toBe("failed");
+      const next = submitManual({ gameIndex: index, preparedRoute: "returning" });
+      await vi.advanceTimersByTimeAsync(120_001);
+      expect((await next).ok).toBe(true);
+      resume.resolve();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(register).toHaveBeenCalledOnce();
+      expect(mocks.writeRegistration.mock.calls.map(([record]) => record?.phase)).toEqual(["registering", "registering", "registered"]);
+    } finally { resume.resolve(); vi.useRealTimers(); }
   });
 
   it("a late key write after timeout keeps the next tap from releasing a different key", async () => {
@@ -417,6 +446,36 @@ describe("one returning-player registration", () => {
       await renew();
       expect(delivered).not.toHaveBeenCalled();
     } finally { visibility.mockRestore(); }
+  });
+
+  it.each(["AlreadyRegistered", "success"])("waits for the local broadcast result on page return: %s", async (outcome) => {
+    const { register, player } = await prepare();
+    const settle = Promise.withResolvers<void>();
+    const visibility = vi.spyOn(document, "visibilityState", "get");
+    const finished = vi.fn();
+    const tickets = vi.fn();
+    try {
+      register.mockImplementationOnce(async (caps, _id, options) => {
+        await caps.submit({}, Object.assign(async () => "signed", { publicKey: new Uint8Array(32), signBytes: vi.fn() }), {});
+        options.onBroadcast?.();
+        await settle.promise;
+        return outcome === "success" ? { ok: true } : { ok: false, code: outcome, error: outcome };
+      });
+      const flow = await realManualFlow(finished, tickets);
+      await flow.register!();
+      visibility.mockReturnValue("hidden");
+      document.dispatchEvent(new Event("visibilitychange"));
+      player.mockResolvedValue({ registered: true });
+      visibility.mockReturnValue("visible");
+      document.dispatchEvent(new Event("visibilitychange"));
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      expect(finished).not.toHaveBeenCalled();
+      expect(tickets).not.toHaveBeenCalled();
+      settle.resolve();
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      expect(finished.mock.calls.map(([kind]) => kind)).toEqual([outcome === "success" ? "landed" : "already-registered"]);
+      expect(tickets).toHaveBeenCalledTimes(outcome === "success" ? 1 : 0);
+    } finally { settle.resolve(); visibility.mockRestore(); }
   });
 
   it("a manual broadcast at 85 seconds stays live through finality at 95 seconds", async () => {
@@ -613,6 +672,14 @@ describe("one returning-player registration", () => {
     expect(await renew()).toBe("manual");
     expect(register).not.toHaveBeenCalled();
     expect(submit).not.toHaveBeenCalled();
+  });
+
+  it.each(["returning", "deposit", "free"] as const)("journals the verified %s transaction", async (route) => {
+    const { renew } = await prepare(route);
+    if (route === "returning") expect(await renew()).toBe("registered");
+    else expect((await submitManual({ gameIndex: index, preparedRoute: route })).ok).toBe(true);
+    const tx = route === "free" ? "Game.sign_up_with_account_lite_invite" : "Game.sign_up_with_account";
+    expect(mocks.recordMutation.mock.calls).toEqual([[tx, "submitted", SEAT], [tx, "finalized", SEAT]]);
   });
 
   it("leaves an unlinked name to the manual path without asking for a signature", async () => {

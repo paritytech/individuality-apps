@@ -176,6 +176,39 @@ describe("useRegisterForGame", () => {
     expect(handOff).toHaveBeenCalledTimes(outcome === "handoff" ? 1 : 0);
   });
 
+  it.each(["same batch", "after handoff"] as const)("keeps the expired tap handed off when setup answers %s", async (when) => {
+    vi.useFakeTimers();
+    const init = Promise.withResolvers<void>();
+    try {
+      const { hook, handOff, flow } = setup({ initialization: init.promise, attended: 6 });
+      act(() => hook.result.current.register());
+      await act(async () => {
+        vi.advanceTimersByTime(15_000);
+        if (when === "same batch") init.resolve();
+      });
+      await act(async () => init.resolve());
+      expect(handOff).toHaveBeenCalledOnce();
+      expect(flow.register).not.toHaveBeenCalled();
+      expect(mocks.renew).not.toHaveBeenCalled();
+      await act(async () => hook.result.current.register());
+      expect(flow.register).toHaveBeenCalledOnce();
+      expect(handOff).toHaveBeenCalledOnce();
+    } finally { vi.useRealTimers(); }
+  });
+
+  it("leaves renewal to the next visit if setup answers past its deadline before the timer runs", async () => {
+    vi.useFakeTimers();
+    const init = Promise.withResolvers<void>();
+    try {
+      setup({ initialization: init.promise, attended: 6 });
+      vi.setSystemTime(Date.now() + 15_001);
+      await act(async () => init.resolve());
+      expect(mocks.renew).not.toHaveBeenCalled();
+      await act(async () => window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true })));
+      expect(mocks.renew).toHaveBeenCalledOnce();
+    } finally { vi.useRealTimers(); }
+  });
+
   it("hands off the timed-out tap once and uses a recovered host for the next visit", async () => {
     vi.useFakeTimers();
     const init = Promise.withResolvers<void>();
