@@ -2,6 +2,11 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 
 name: Jollity bot
+# The run's name is the bookkeeping of the scheduled runs (jollity-bot-schedule.yml, ci/schedule-rules.ts): a run that
+# names a host and a game is that game's run for that host, whatever became of it. Keep the two in step.
+run-name: >-
+  ${{ github.event_name == 'push' && 'Jollity bot: registered for dispatch'
+  || format('Jollity bot {0} {1} {2} play_time={3}{4}', inputs.host, inputs.network, inputs.mode, inputs.play_time || 'next', inputs.scheduled && ' scheduled' || '') }}
 
 # A bot plays Jollity on a live network, on the host and the network the caller names. One workflow for every host,
 # so that another workflow (a nightly, a check after a deployment) calls it once per host and gets the same run.
@@ -77,6 +82,10 @@ on:
         description: "phones: the prerelease of trinity-user-agents to install (android-… or simulator-…); empty for the newest"
         type: string
         default: ""
+      scheduled:
+        description: "Dispatched by jollity-bot-schedule.yml (it says so in the run's name)"
+        type: boolean
+        default: false
   # TRIAL ONLY, to go before this file reaches main: a fork dispatches a workflow that is not on its default branch
   # only after some event has run it once. A push to the trial branch is that event, and it runs no bot.
   push:
@@ -98,7 +107,8 @@ jobs:
     name: Plan (${{ inputs.host }}, ${{ inputs.network }}, ${{ inputs.mode }})
     if: github.event_name != 'push'
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    # Up to two and a half hours of it is the wait for a game dispatched early (see "Wait until the bot is due").
+    timeout-minutes: 160
     outputs:
       play_time: ${{ steps.game.outputs.play_time || inputs.play_time }}
     env:
@@ -142,6 +152,20 @@ jobs:
         id: game
         if: inputs.mode == 'game' && inputs.play_time == ''
         run: node --import tsx lab/previewnet-poc/ci/plan-game.mts "$NETWORK" "$LEAD"
+      # A game dispatched early (the scheduler dispatches 40 to 150 minutes ahead, since GitHub starts a scheduled run
+      # up to 20 minutes late) waits here, on this small runner, and not on a Mac or an emulator runner. The phone job
+      # then starts 35 minutes before the game: its setup took about 8 minutes in Paseo game 388 (runner in 11 s,
+      # signed up at about 09:50 for 10:00), and its script waits on to 25 minutes before the game.
+      - name: Wait until the bot is due
+        if: inputs.mode == 'game' && inputs.play_time != ''
+        env:
+          DUE_SECONDS: ${{ vars.JOLLITY_BOT_DUE_SECONDS || '2100' }}
+        run: |
+          wait=$(( PLAY_TIME - DUE_SECONDS - $(date +%s) ))
+          if (( wait > 0 )); then
+            echo "The game is at $(date -u -d "@$PLAY_TIME" +%H:%M) UTC: the bot starts $(( DUE_SECONDS / 60 )) minutes before it, in $(( wait / 60 )) minutes."
+            sleep "$wait"
+          fi
 
   android:
     name: Android bot (${{ inputs.network }}, ${{ inputs.mode }})
@@ -202,18 +226,28 @@ jobs:
           heap-size: 1024M
           disk-size: 6144M
           # Jollity keeps its door shut without a camera, and an AVD's front camera is off unless it is given one.
-          emulator-options: -no-window -no-audio -no-boot-anim -no-snapshot-load -gpu swiftshader_indirect -dns-server 8.8.8.8,8.8.4.4 -camera-front emulated -camera-back emulated
+          # swangle_indirect: ANGLE on SwiftShader. With swiftshader_indirect the runner's emulator took the older
+          # SwiftShader GLES translator (its log: "gles_mode_selected:swiftshader"), and its process died about a second
+          # after every game closed on chain, as the draw ran (games 380 to 387). A Mac's emulator takes ANGLE for the
+          # same option ("gles_mode_selected:swangle") and draws the draw page (1 December 2026, a copy of jollity-play).
+          emulator-options: -no-window -no-audio -no-boot-anim -no-snapshot-load -gpu swangle_indirect -dns-server 8.8.8.8,8.8.4.4 -camera-front emulated -camera-back emulated
           emulator-boot-timeout: 1500
           disable-animations: true
           script: bash lab/previewnet-poc/ci/android-phone-bot.sh "$MODE" "$APK" "$PLAY_TIME"
-      - name: Upload the run's logs and reports
+      # This repository is public and a bot plays among real people: their accounts are replaced before anything
+      # leaves the runner (ci/redact-players.mts), and nothing is uploaded when that did not run.
+      - name: Replace other players' accounts in the run's files
+        id: redact
         if: always()
+        run: node --import tsx lab/previewnet-poc/ci/redact-players.mts artifacts/phone-bot
+      - name: Upload the run's logs and reports
+        if: always() && steps.redact.outcome == 'success'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: jollity-bot-android-${{ inputs.network }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: artifacts/phone-bot
           if-no-files-found: warn
-          retention-days: 14
+          retention-days: 3
 
   ios:
     name: iOS bot (${{ inputs.network }}, ${{ inputs.mode }})
@@ -268,14 +302,20 @@ jobs:
           PLAY_TIME: ${{ needs.plan.outputs.play_time }}
           OUT: ${{ github.workspace }}/artifacts/phone-bot
         run: bash lab/previewnet-poc/ci/ios-phone-bot.sh "$MODE" "$IOS_APP" "$PLAY_TIME"
-      - name: Upload the run's logs and reports
+      # This repository is public and a bot plays among real people: their accounts are replaced before anything
+      # leaves the runner (ci/redact-players.mts), and nothing is uploaded when that did not run.
+      - name: Replace other players' accounts in the run's files
+        id: redact
         if: always()
+        run: node --import tsx lab/previewnet-poc/ci/redact-players.mts artifacts/phone-bot
+      - name: Upload the run's logs and reports
+        if: always() && steps.redact.outcome == 'success'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: jollity-bot-ios-${{ inputs.network }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: artifacts/phone-bot
           if-no-files-found: warn
-          retention-days: 14
+          retention-days: 3
 
   cli:
     name: CLI bots (${{ inputs.network }}, ${{ inputs.mode }})
@@ -311,11 +351,17 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GITHUB_TOKEN: ${{ github.token }}
         run: bash lab/previewnet-poc/ci/cli-bot.sh "$NETWORK" "$MODE" "$PLAY_TIME"
-      - name: Upload the run's logs and reports
+      # This repository is public and a bot plays among real people: their accounts are replaced before anything
+      # leaves the runner (ci/redact-players.mts), and nothing is uploaded when that did not run.
+      - name: Replace other players' accounts in the run's files
+        id: redact
         if: always()
+        run: node --import tsx lab/previewnet-poc/ci/redact-players.mts artifacts/cli-bot
+      - name: Upload the run's logs and reports
+        if: always() && steps.redact.outcome == 'success'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: jollity-bot-cli-${{ inputs.network }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: artifacts/cli-bot
           if-no-files-found: warn
-          retention-days: 14
+          retention-days: 3

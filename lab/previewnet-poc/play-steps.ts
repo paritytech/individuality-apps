@@ -18,6 +18,7 @@ import { jsonEvidence } from '../shared/observations.ts';
 import { ConfirmTogether } from '../shared/upstream/lab/steps/dim2/confirm-together.ts';
 import { eventBelongsToAccount, playDim2InApp, type Dim2VoteDiagnostics } from '../shared/upstream/lab/steps/dim2/live-game.ts';
 import { goOnAfterGame } from './after-game.ts';
+import { judgeMeeting, newMeeting, noteDebugLog, noteScreen, type Meeting } from './flow-rules.ts';
 import { afterGames, gamesPlayed } from './flow-state.ts';
 import { camera, playerOf, world, type Player } from './people.ts';
 import { chainedNth } from './rules.ts';
@@ -37,10 +38,10 @@ const AFTER_GAME_WAIT_MS = Math.max(1, Number(process.env.PREVIEWNET_POC_AFTER_G
 // Her collectables say "players are still voting" until the game is settled, which is after its `report_ends` on chain
 // (an hour after the game on Paseo Next V2): a person who earned nothing reads the page's last word only then.
 const SETTLE_NEEDS_MS = 5 * 60_000, AFTER_GAME_LIMIT_MS = 80 * 60_000;
-// How long her open book is kept open before its cover is taken: claims that come while the game settles still fly
-// in then, and a book shut at once is counted too early (after-game.ts). `PREVIEWNET_POC_BOOK_OPEN_SECONDS` names
-// another length; 0 shuts it at once.
-const BOOK_OPEN_MS = Math.max(0, Number(process.env.PREVIEWNET_POC_BOOK_OPEN_SECONDS ?? 45) || 0) * 1000;
+// How long her open book is kept open before its cover is taken. It was 45 s for counting its pieces against her
+// credits; Jollity counts no pieces (1 December 2026), so the count is out of the scenarios and the book is shut at
+// once again. `PREVIEWNET_POC_BOOK_OPEN_SECONDS` keeps it open that many seconds.
+const BOOK_OPEN_MS = Math.max(0, Number(process.env.PREVIEWNET_POC_BOOK_OPEN_SECONDS ?? 0) || 0) * 1000;
 
 /** One person at the game: her page and her game account, asked for once. */
 type Seat = { player: Player; name: string; id: string; page: BrowserPage; account: string };
@@ -183,6 +184,8 @@ function watch(people: readonly Seat[], signal: AbortSignal, gameDate: number) {
   // Nobody in the game four minutes after it began: it is lost, and waiting out the play loop's twelve adds nothing.
   const lost = new AbortController();
   let entered = false;
+  // Whom each person met, from her screens all game long (flow-rules.ts), and who of them came into the game at all.
+  const meetings = new Map<string, Meeting>(people.map(person => [person.id, newMeeting()])), inGame = new Set<string>();
   const done = (async () => {
     while (!stopped.aborted) {
       if (!entered && Date.now() / 1000 > gameDate + 240) lost.abort(Error('Nobody entered the game within four minutes of its start'));
@@ -194,14 +197,15 @@ function watch(people: readonly Seat[], signal: AbortSignal, gameDate: number) {
       const near = Date.now() / 1000 > gameDate - 120 && Date.now() / 1000 < gameDate + 300;
       for (const person of people) {
         const seen = await screen(person.page);
-        if ('path' in seen && seen.path.startsWith('/game')) entered = true;
+        if ('path' in seen && seen.path.startsWith('/game')) { entered = true; inGame.add(person.id); }
+        if ('text' in seen) noteScreen(meetings.get(person.id)!, seen.text);
         note(person.name, seen, near || changed(person.name, seen) ? await shoot(person) : undefined);
         await collect(person);
       }
       await delay(10_000, undefined, { signal: stopped }).catch(() => undefined);
     }
   })();
-  return { timeline, lost: lost.signal, gameBlock: () => gameBlock, async stop() { stop.abort(); await done.catch(() => undefined); } };
+  return { timeline, meetings, inGame, lost: lost.signal, gameBlock: () => gameBlock, async stop() { stop.abort(); await done.catch(() => undefined); } };
 }
 
 const playTakes = { timeoutMs: 22 * 60_000 + PLAY_ALLOWS_MS + 120_000 };
@@ -267,7 +271,19 @@ async function play(lab: StepLab, names: readonly unknown[]) {
   }));
   await lab.attach(jsonEvidence({ connections: Object.fromEntries(people.map(person => [person.name, connections(person.name)])) }));
   await lab.attach(jsonEvidence({ warmed, screenshots: join(state.directory, 'screens'), timeline: watching.timeline, play: evidence }));
+  // Whom she met. A person who came into the game and was reached by nobody fails for that reason, `no-co-player`,
+  // whether her play loop passed (one tap on a tile that was briefly ready) or failed (no tile to vote on): a game
+  // without anybody to play with says nothing about her app (Paseo game 388). One who never came into the game keeps
+  // her own failure.
+  const met = people.map((person, index) => {
+    const meeting = watching.meetings.get(person.id)!;
+    noteDebugLog(meeting, evidence[index]!.debugLog);
+    return { person, meeting, alone: watching.inGame.has(person.id) ? judgeMeeting(meeting) : [] };
+  });
+  await lab.attach(jsonEvidence({ met: Object.fromEntries(met.map(({ person, meeting, alone }) => [person.name, { ...meeting, inGame: watching.inGame.has(person.id), alone }])) }));
   const failed = outcomes.find((outcome): outcome is PromiseRejectedResult => outcome.status === 'rejected');
+  const alone = met.filter(entry => entry.alone.length);
+  if (alone.length) fail('no-co-player', `No co-player reached ${alone.map(entry => entry.person.name).join(' and ')} in game ${game.index}: ${alone.map(entry => `${entry.person.name}: ${entry.alone.join('; ')}`).join(' | ')}${failed ? `. Her play loop: ${String((failed.reason as Error)?.message ?? failed.reason).slice(0, 300)}` : '. Her play loop passed all the same'}`);
   if (failed) throw failed.reason;
 }
 step('{actor} and {actor} play the game and vote for each other', async ({ lab }, first, second) => play(lab, [first, second]), playTakes);

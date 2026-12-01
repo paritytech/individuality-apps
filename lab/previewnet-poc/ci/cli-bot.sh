@@ -60,7 +60,7 @@ status=0
 say "lab: $feature"
 node_modules/.bin/product-lab test "lab/previewnet-poc/$feature" --config "lab/previewnet-poc/$config" \
   --environment "$environment" --own-lab --report-dir "$out/report-game" > "$out/lab-game.log" 2>&1 || status=$?
-grep -E "^Scenario|^ +[✔✖✓✗–-] |^Result|^ +(passed|failed|skipped)|product-lab test " "$out/lab-game.log" | cut -c1-300 || true
+grep -E "^Scenario|^ +[✔✖✓✗–-] |^Result|^ +(passed|failed|skipped)|product-lab test " "$out/lab-game.log" | cut -c1-300 | sed -E 's/(^|[^1-9A-HJ-NP-Za-km-z])5[1-9A-HJ-NP-Za-km-z]{9,47}/\1player-…/g' || true
 
 taken=$(find "$out" .product-lab lab/previewnet-poc/.product-lab -type f -newer "$started" \( -name '*.png' -o -name '*.jpg' -o -name '*.jpeg' -o -name '*.mp4' -o -name '*.webm' \) 2>/dev/null | wc -l | tr -d ' ')
 say "pictures or videos the run wrote: $taken (expected 0)"

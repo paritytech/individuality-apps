@@ -89,6 +89,57 @@ export function judgeMinted(credits: readonly Credit[], game: number): string[] 
 }
 
 /**
+ * What a person's screens and Jollity's debug log said about meeting the others in her game (play-steps.ts). Read
+ * from what the app itself says: the waiting room's "Connected to N of M" (lib/waiting-room.ts), the health notice's
+ * headline (lib/health/copy.ts), and the debug log's seat lines (`seat <peer>: … → live`, lib/webrtc/seat-state.ts) and
+ * "first video after". The debug sheet keeps its last 250 entries only, so the screens are read all game long.
+ */
+export type Meeting = { connectedMost: number; expected: number | null; everyone: boolean; seatsLive: number; firstVideo: number; troubles: string[] };
+
+export const newMeeting = (): Meeting => ({ connectedMost: 0, expected: null, everyone: false, seatsLive: 0, firstVideo: 0, troubles: [] });
+
+/** The health notice's headlines, and what each says went wrong (Jollity's lib/health/copy.ts). */
+const TROUBLES: readonly (readonly [RegExp, string])[] = [
+  [/Nobody else has turned up yet/, 'nobody turned up (signalling)'],
+  [/We couldn.t connect you to anyone/, 'she could connect to nobody (ICE)'],
+  [/The other players can.t see you/, 'her moves were not published (statement store write)'],
+  [/Can.t hear the other players/, 'she heard nobody (statement store read)'],
+  [/You can.t reach the other players/, 'the network blocks the others'],
+];
+
+/** One read of her screen's text, added to what is known. */
+export function noteScreen(meeting: Meeting, text: string): void {
+  for (const found of text.matchAll(/Connected to (\d+) of (\d+)/g)) {
+    meeting.connectedMost = Math.max(meeting.connectedMost, Number(found[1]));
+    meeting.expected = Number(found[2]);
+  }
+  if (/You.re connected to everyone/.test(text)) meeting.everyone = true;
+  for (const [headline, said] of TROUBLES) if (headline.test(text) && !meeting.troubles.includes(said)) meeting.troubles.push(said);
+}
+
+/** Jollity's debug log lines, added to what is known: a seat whose video came through is a player she met. */
+export function noteDebugLog(meeting: Meeting, lines: readonly string[]): void {
+  const live = new Set<string>();
+  for (const line of lines) {
+    const seat = /\[jollity-rtc\] seat (\S+): \S+ → (?:live|weak)\b/.exec(line);
+    if (seat) live.add(seat[1]!);
+    if (/\[jollity-rtc\] first video after/.test(line)) meeting.firstVideo++;
+  }
+  meeting.seatsLive = Math.max(meeting.seatsLive, live.size);
+}
+
+/**
+ * Whether anyone reached her in the game: a player connected in the waiting room, or a co-player's video in the game.
+ * Nobody at all is its own outcome (reason `no-co-player`), apart from a bot that failed among people it reached: in
+ * Paseo game 388 (1,513 players) no bot of ours met anybody, and an Android bot passed on one tap all the same.
+ */
+export function judgeMeeting(meeting: Meeting): string[] {
+  if (meeting.connectedMost > 0 || meeting.everyone || meeting.seatsLive > 0 || meeting.firstVideo > 0) return [];
+  const room = meeting.expected === null ? 'the waiting room never said how many she reached' : `the waiting room said "Connected to 0 of ${meeting.expected}" at most`;
+  return [`nobody reached her: ${room}, no co-player's video came through${meeting.troubles.length ? `, and Jollity said ${meeting.troubles.join('; ')}` : ''}`];
+}
+
+/**
  * The last number from `from` to `to` for which `holds`, where it holds for `from` and, once it stops, never again:
  * the last block of a game, found in a few reads. `from` itself when it holds for nothing after it.
  */

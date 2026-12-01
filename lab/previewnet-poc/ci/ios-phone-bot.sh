@@ -100,7 +100,7 @@ run_lab() {
   local result=0
   PRODUCT_LAB_PHONES="Pat=$udid/$username" node_modules/.bin/product-lab test "$@" --config "$config" \
     --environment live-next-v2 --own-lab --report-dir "$out/report-$name" > "$out/lab-$name.log" 2>&1 || result=$?
-  grep -E "^Scenario|^ +[✔✖✓✗–-] |^Result|^ +(passed|failed|skipped)|^      |product-lab test " "$out/lab-$name.log" | cut -c1-300 || true
+  grep -E "^Scenario|^ +[✔✖✓✗–-] |^Result|^ +(passed|failed|skipped)|^      |product-lab test " "$out/lab-$name.log" | cut -c1-300 | sed -E 's/(^|[^1-9A-HJ-NP-Za-km-z])5[1-9A-HJ-NP-Za-km-z]{9,47}/\1player-…/g' || true
   return "$result"
 }
 

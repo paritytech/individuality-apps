@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { describe, expect, it } from 'vitest';
-import { bookWaitSaid, judgeAttendance, judgeDrawWalk, judgeMinted, judgePieces, lastWhere, type Credit, type DrawPart, type Standing } from '../previewnet-poc/flow-rules.ts';
+import { bookWaitSaid, judgeAttendance, judgeDrawWalk, judgeMeeting, judgeMinted, judgePieces, lastWhere, newMeeting, noteDebugLog, noteScreen, type Credit, type DrawPart, type Standing } from '../previewnet-poc/flow-rules.ts';
 
 // Facts as Paseo Next V2 held them on 30 November 2026 (ci/paseo-facts.mts), for games the bots played.
 const credit = (awardedAt: string, state: Credit['state'] = 'claimable'): Credit => ({ hash: '0x7d922e35', awardBlock: 3758361, awardedAt, state });
@@ -91,5 +91,36 @@ describe("the last block of a game", () => {
   it('is the head while the game still runs, and the first block when the game ended right after it', async () => {
     expect(await lastWhere(10, 20, async () => true)).toBe(20);
     expect(await lastWhere(10, 20, async at => at === 10)).toBe(10);
+  });
+});
+
+// What the bots' screens and debug logs said in Paseo games 387 (real groups) and 388 (1,513 players).
+describe('whether anyone reached her in the game', () => {
+  const seen = (texts: readonly string[], log: readonly string[] = []) => {
+    const meeting = newMeeting();
+    for (const text of texts) noteScreen(meeting, text);
+    noteDebugLog(meeting, log);
+    return meeting;
+  };
+  it('passes the local iOS bot of game 387: the waiting room reached six of eight, and their videos came', () => {
+    const meeting = seen(['Game starting at # AM 40 Connected to 4 of 8 Connecting to the others…', 'Game starting at # AM 20 Connected to 6 of 8 Connecting to the others…'],
+      ['13:59:58.120 rtc [jollity-rtc] seat 5CiD1kg6fdN2fvZmt3brb3rBxNoX8L3NwC7XW8knFbnzUZH4: connecting → live', '13:59:58.300 rtc [jollity-rtc] first video after 812ms']);
+    expect(meeting).toMatchObject({ connectedMost: 6, expected: 8, seatsLive: 1, firstVideo: 1 });
+    expect(judgeMeeting(meeting)).toEqual([]);
+  });
+  it('passes the Android bot of game 388: one player on a relay, for a moment, is someone', () => {
+    expect(judgeMeeting(seen(['Game starting at # AM 50 Connected to 0 of 10 Connecting to the others…', 'Game starting at # AM 00 Connected to 1 of 10 On a relay: this network blocks direct connection',
+      "The other players can't see you — your moves aren't being published. What's wrong?"]))).toEqual([]);
+  });
+  it("fails the iOS bots of game 388 for nobody: 0 of 10, no video, and Jollity's own words why", () => {
+    const meeting = seen(['Game starting at # AM 30 Connected to 0 of 10 Connecting to the others…', "Nobody else has turned up yet. What's wrong? Meet new host Can't connect Can't connect"],
+      ['11:01:56.019 rtc [jollity-rtc] seat 5CFpXVfzxxuuNJDbMpKYP1JYpt9SKHem1Z5vT7XuqRP8gstv: connecting → cant-connect signalingState=have-local-offer']);
+    expect(judgeMeeting(meeting)).toEqual(['nobody reached her: the waiting room said "Connected to 0 of 10" at most, no co-player\'s video came through, and Jollity said nobody turned up (signalling)']);
+  });
+  it('fails a bot that never saw the waiting room count either', () => {
+    expect(judgeMeeting(seen(["CONNECTION TROUBLE Nobody else has turned up yet. Give it a few more seconds."]))[0]).toContain('the waiting room never said how many she reached');
+  });
+  it('passes when the waiting room says she is connected to everyone', () => {
+    expect(judgeMeeting(seen(['You’re connected to everyone']))).toEqual([]);
   });
 });

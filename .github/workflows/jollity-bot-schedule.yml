@@ -1,0 +1,83 @@
+# Copyright 2026 Parity Technologies (UK) Ltd.
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+name: Jollity bot schedule
+run-name: >-
+  ${{ github.event_name == 'push' && 'Jollity bot schedule: registered for dispatch'
+  || format('Jollity bot schedule ({0}{1})', github.event_name, github.event_name == 'workflow_dispatch' && inputs.dry_run && ', dry run' || '') }}
+
+# Bots for the games a live network has scheduled: every half hour it reads the coming games from the People chain and
+# dispatches jollity-bot.yml once per host for each game 40 to 150 minutes away (lab/previewnet-poc/ci/schedule-games.mts).
+# The bookkeeping is the run list of jollity-bot.yml: each run names its host and its game, so a game that has a run for
+# a host gets no second one, whatever became of the first (one username per host and game). Each bot run waits on a
+# small runner until 35 minutes before its game, then takes its Mac or emulator runner.
+#
+# A schedule fires only from the default branch: until this file is on main, dispatch it by hand. Off unless the
+# repository variable JOLLITY_BOT_SCHEDULE is "on". Repository variables:
+#
+#   JOLLITY_BOT_SCHEDULE    "on" to dispatch on the schedule; anything else and a scheduled run does nothing
+#   JOLLITY_BOT_HOSTS       the hosts, comma-separated (default ios)
+#   JOLLITY_BOT_NETWORK     paseo-next-v2 (default) or previewnet
+#   JOLLITY_BOT_REF         the branch whose jollity-bot.yml and scheduler run (default ci/jollity-phone-bot-trial)
+#   JOLLITY_BOT_DUE_SECONDS how long before its game a bot run takes its runner (jollity-bot.yml; default 2100)
+#
+# Never a required check: every bot run claims a username on the live network and plays among real people.
+on:
+  schedule:
+    - cron: "7,37 * * * *"
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Say what would be dispatched, and dispatch nothing
+        type: boolean
+        default: true
+      hosts:
+        description: "The hosts, comma-separated (empty: the variable JOLLITY_BOT_HOSTS, else ios)"
+        type: string
+        default: ""
+  # TRIAL ONLY, to go before this file reaches main: see jollity-bot.yml. A push dispatches nothing.
+  push:
+    branches: [ci/jollity-phone-bot-trial]
+
+permissions:
+  contents: read
+  actions: write
+
+# One pass at a time, so that two passes never both find a game without its run.
+concurrency:
+  group: jollity-bot-schedule
+  cancel-in-progress: false
+
+jobs:
+  registered:
+    name: Registered for dispatch
+    if: github.event_name == 'push'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      - run: echo "This push only makes the workflow known to this repository. Dispatch it, or let main's schedule run it."
+
+  schedule:
+    name: Dispatch the bots for the coming games
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'schedule' && vars.JOLLITY_BOT_SCHEDULE == 'on')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ vars.JOLLITY_BOT_REF || 'ci/jollity-phone-bot-trial' }}
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - name: Dispatch what the coming games need
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          BOT_REF: ${{ vars.JOLLITY_BOT_REF || 'ci/jollity-phone-bot-trial' }}
+          NETWORK: ${{ vars.JOLLITY_BOT_NETWORK || 'paseo-next-v2' }}
+          HOSTS: ${{ inputs.hosts || vars.JOLLITY_BOT_HOSTS || 'ios' }}
+          WINDOW: "2400-9000"
+          DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}
+        run: node --import tsx lab/previewnet-poc/ci/schedule-games.mts
