@@ -25,11 +25,11 @@ export async function withGameAccountSubmission<T>(
         return await Promise.race([submit(signal), stopped.promise]);
       } finally {
         signal.removeEventListener("abort", abort);
+        controller.abort();
       }
     });
   } finally {
     clearTimeout(timer);
-    controller.abort();
   }
 }
 

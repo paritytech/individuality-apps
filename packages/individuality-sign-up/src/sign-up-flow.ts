@@ -1222,6 +1222,7 @@ export function createSignUpFlow(options: SignUpFlowOptions): SignUpFlow {
               // records what it decided.
               run: () => chain.register(capabilities, commId, {
                 gameIndex: run.gameIndex,
+                preparedRoute: route,
                 // given up on, the call is aborted: it sends nothing more
                 signal: abort.signal,
                 onDraws: (draws) => {

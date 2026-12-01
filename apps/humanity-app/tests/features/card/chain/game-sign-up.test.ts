@@ -184,7 +184,7 @@ describe("one returning-player registration", () => {
   const index = 17;
   const ends = () => Math.floor(Date.now() / 1000) + 60;
   async function prepare(path = "returning", sign = async () => "signed") {
-    const seat = { open: true, registered: false, path, requirement: { gameIndex: index } };
+    const seat = { ready: true, open: true, registered: false, path, requirement: { gameIndex: index } };
     const readSeat = vi.fn(async () => seat);
     const game = vi.fn(async () => ({ index, state: { type: "Registration" }, registration_ends: ends() }));
     const submit = vi.fn(async (_tx: object, signer: (payload: object, options: object) => Promise<string>) => {
@@ -273,9 +273,9 @@ describe("one returning-player registration", () => {
     const reloaded = await prepare("returning", sign);
     expect(await reloaded.renew()).toBe("manual");
     const options = mocks.createSignUpFlow.mock.lastCall![0] as { chain: {
-      register(caps: object, id: Uint8Array, options: { gameIndex: number }): Promise<{ok: boolean}>;
+      register(caps: object, id: Uint8Array, options: { gameIndex: number; preparedRoute: string }): Promise<{ok: boolean}>;
     } };
-    expect(await options.chain.register({}, new Uint8Array(32), { gameIndex: index })).toEqual({ ok: true });
+    expect(await options.chain.register({}, new Uint8Array(32), { gameIndex: index, preparedRoute: "returning" })).toEqual({ ok: true });
     expect(sign).toHaveBeenCalledTimes(2);
   });
 
@@ -289,13 +289,28 @@ describe("one returning-player registration", () => {
     expect(await renew()).toBe("unknown");
     const otherTab = await prepare("returning", sign);
     const options = mocks.createSignUpFlow.mock.lastCall![0] as {
-      chain: { register(caps: object, id: Uint8Array, options: { gameIndex: number }): Promise<{ok: boolean}> };
+      chain: { register(caps: object, id: Uint8Array, options: { gameIndex: number; preparedRoute: string }): Promise<{ok: boolean}> };
     };
-    const tap = () => options.chain.register({}, new Uint8Array(32), { gameIndex: index });
+    const tap = () => options.chain.register({}, new Uint8Array(32), { gameIndex: index, preparedRoute: "returning" });
     const [manual] = await Promise.all([tap(), otherTab.renew()]);
     expect(manual.ok).toBe(false);
     await tap();
     expect(sign).toHaveBeenCalledTimes(1);
+  });
+
+  it("passes the freshly checked free seat to the manual SDK call and keeps a bind out of weekly submission", async () => {
+    const { seat, readSeat, register } = await prepare("free");
+    const options = mocks.createSignUpFlow.mock.lastCall![0] as { chain: {
+      register(caps: object, id: Uint8Array, options: { gameIndex: number; preparedRoute: string }): Promise<{ok: boolean}>;
+    } };
+    const tap = () => options.chain.register({}, new Uint8Array(32), { gameIndex: index, preparedRoute: "free" });
+    seat.ready = false;
+    expect((await tap()).ok).toBe(false);
+    expect(register).not.toHaveBeenCalled();
+    seat.ready = true;
+    expect((await tap()).ok).toBe(true);
+    expect(readSeat).toHaveBeenCalledWith(SEAT, { litePerson: true });
+    expect(register).toHaveBeenCalledWith(expect.anything(), expect.anything(), expect.objectContaining({ seat }));
   });
 
   it("does not pin a stored nonce or mortality in the signer", async () => {

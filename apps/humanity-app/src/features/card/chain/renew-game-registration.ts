@@ -38,7 +38,8 @@ export async function submitWeeklyRegistration(
       const store = await getHostLocalStorage();
       if (!store) return { outcome: "manual" };
       const attempt = Date.now();
-      const readSeat = () => chain.seat(account, { litePerson: false });
+      const expectedRoute = automatic ? "returning" : options?.preparedRoute;
+      const readSeat = () => chain.seat(account, { litePerson: expectedRoute === "free" });
       let closesAt = Infinity;
       const check = async (seat: Awaited<ReturnType<typeof readSeat>>, ownAttempt?: number): Promise<RenewalOutcome | undefined> => {
         const [game, player, pending] = await Promise.all([
@@ -52,7 +53,10 @@ export async function submitWeeklyRegistration(
             Date.now() >= closesAt) return "closed";
         if (player?.registered || seat.registered) return "registered";
         if (pending) return "pending";
-        if (automatic && (seat.path !== "returning" || document.visibilityState !== "visible")) return "manual";
+        // A free seat that lost its bind must go back to preparation. The
+        // SDK can otherwise bind it inside register(), before the sign-up.
+        if (!seat.ready || seat.path !== expectedRoute) return "manual";
+        if (automatic && document.visibilityState !== "visible") return "manual";
       };
       automatic?.flow.stage("seat");
       const seat = await readSeat();
@@ -103,7 +107,7 @@ export async function submitWeeklyRegistration(
             return host.submit(tx, guarded, { ...submitOptions, signal });
           },
         }, identifier, {
-          ...options, signal, ...(automatic ? { seat } : {}),
+          ...options, signal, seat,
           onBroadcast: () => { if (!signal.aborted) automatic?.flow.stage("settle"); },
         });
         signal.throwIfAborted();

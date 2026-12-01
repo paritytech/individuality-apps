@@ -147,6 +147,9 @@ describe("a sign-up goes", () => {
     expect(chain.register).toHaveBeenCalledTimes(1)
     expect(flow.signingUp()).toBe(false)
     expect(flow.optimistic().registered).toBe(false)
+    expect(chain.register).toHaveBeenCalledWith(expect.anything(), expect.anything(), expect.objectContaining({
+      gameIndex: WINDOW.index, preparedRoute: "deposit",
+    }))
     expect(failures).toHaveLength(1)
   })
 
