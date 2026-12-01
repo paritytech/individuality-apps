@@ -49,8 +49,7 @@ import { openFlow, runFlow, type OpenFlow } from "@humanity/shared/telemetry/flo
 import { withTimeout } from "@humanity/shared/utils/with-timeout.ts";
 
 import { submitWeeklyRegistration, type RenewalTarget, type RenewalOutcome } from "./renew-game-registration.ts";
-import { guardedAccountSigner, withGameAccountSubmission } from "./game-account-submission.ts";
-import { communicationIdentifier } from "./communication-key.ts";
+import { withGameAccountSubmission } from "./game-account-submission.ts";
 import { hasLinkedSeatName, linkSeatName } from "./seat-name-link.ts";
 
 const logger = loggerFor("card", "game-sign-up");
@@ -115,7 +114,7 @@ export async function createGameSignUp(seatAccount: string): Promise<GameSignUp 
 
   let nameOutcome: NameLinkResult | null = null;
   const nameGate = createNameGate({
-    link: linkSeatName,
+    link: (trigger, signal) => linkSeatName(trigger, signal, seatAccount),
     retryDelay: registrationRetryDelay,
     onOutcome: (outcome, failures, retryInMs) => {
       nameOutcome = outcome;
@@ -135,24 +134,20 @@ export async function createGameSignUp(seatAccount: string): Promise<GameSignUp 
   const flow = createSignUpFlow({
     chain: {
       ...chain,
-      register: async (_caps, identifier, options) => {
-        if (options?.gameIndex === undefined) return { ok: false, error: "Registration game unavailable" };
-        const { outcome, result, detail } = await submitWeeklyRegistration(chain, host, {
-          index: options.gameIndex, key, options, identifier: async () => identifier,
-        });
-        if (outcome === "registered") return { ok: true };
-        return result ?? { ok: false, error: detail ?? "Could not confirm registration" };
-      },
+      bind: (caps, options) => withGameAccountSubmission(seatAccount, (signal) =>
+        chain.bind(caps, { signal }), options?.signal),
+    },
+    submitRegistration: async (options) => {
+      if (options.gameIndex === undefined) return { ok: false, error: "Registration game unavailable" };
+      const { outcome, result, detail } = await submitWeeklyRegistration(chain, host, {
+        index: options.gameIndex, key, options,
+      });
+      if (outcome === "registered") return { ok: true };
+      return result ?? { ok: false, error: detail ?? "Could not confirm registration" };
     },
     retrySubmission: false,
     player: seatAccount,
-    capabilities: {
-      ...host,
-      // The free-seat bind also signs as the game account.
-      submit: (tx, signer, options) => withGameAccountSubmission(seatAccount, (signal) =>
-        host.submit(tx, guardedAccountSigner(signer, signal), { ...options, signal }), options.signal),
-    },
-    communicationIdentifier,
+    capabilities: host,
     nameGate,
     nowSeconds: () => Math.floor(Date.now() / 1000),
     page,
@@ -184,8 +179,8 @@ export async function createGameSignUp(seatAccount: string): Promise<GameSignUp 
     renew: (target) => runFlow<RenewalOutcome>("game.signup", async (flow) => {
       let miss: DrawSkipKind | null = null;
       const { outcome, result, detail } = await submitWeeklyRegistration(chain, host, {
-        index: target.index, key, identifier: () => communicationIdentifier(target.index),
-        automatic: { target, flow, nameLinked: async () => nameGate.ready() || await hasLinkedSeatName(seatAccount) },
+        index: target.index, key,
+        automatic: { target, flow, nameLinked: () => hasLinkedSeatName(seatAccount) },
         options: { onDraws: (draws) => { miss = draws.kind ?? null; } },
       });
       if (result?.ok) void confirmDrawTickets(seatAccount, miss);

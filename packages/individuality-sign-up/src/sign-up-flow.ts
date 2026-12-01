@@ -49,7 +49,7 @@ import { BIND_TIMEOUT_MS } from "./free-seat"
 import type { Funds } from "./funds"
 import type { NameGate, NameLinkTrigger } from "@individuality/name-link"
 import { namedSeat, SeatUnfundedError } from "./seat"
-import { drawResult, type DrawSkipKind, type SignUpChain, type SignUpFlowChain } from "./sign-up-types"
+import { drawResult, type DrawSkipKind, type RegisterOptions, type RegisterResult, type SignUpChain, type SignUpFlowChain } from "./sign-up-types"
 import { signupFailureReason } from "./signup-failure"
 import type { GameRegistration, RegistrationPhase, RegistrationSurface } from "@individuality/shared-records"
 import {
@@ -159,7 +159,13 @@ export interface SignUpRetryOptions<T> {
   signal?: AbortSignal
 }
 
-export interface SignUpFlowOptions {
+type SubmitRegistration = (options: RegisterOptions) => Promise<RegisterResult>
+
+export type SignUpFlowOptions = (
+  | { communicationIdentifier: (gameIndex: number | undefined) => Promise<Uint8Array> }
+  /** A surface that reserves its communication key and signs under one lock. */
+  | { submitRegistration: SubmitRegistration }
+) & {
   /** Return a failed submission to the surface for an explicit retry. Defaults to retrying. */
   retrySubmission?: boolean
   chain: SignUpFlowChain
@@ -171,9 +177,6 @@ export interface SignUpFlowOptions {
    *  and the personhood keys (`hostGameRegistrationCapabilities` of the SDK's
    *  `/host` entry builds them). None: a read-only source. */
   capabilities?: GameRegistrationCapabilities
-  /** the communication identifier this sign-up registers for the game, the
-   *  slot's as last read (./communication-key.ts) */
-  communicationIdentifier: (gameIndex: number | undefined) => Promise<Uint8Array>
   /** the name link the sign-up waits for; none: no name gate */
   nameGate?: NameGate | null
   /** the game reminder gate: null lets the sign-up go; none: no reminder gate.
@@ -334,7 +337,7 @@ const messageOf = (error: unknown) => (error instanceof Error ? error.message : 
 
 /** Builds the sign-up flow a surface runs on a Register tap: every gate in the module header, the sign-up itself and its record. */
 export function createSignUpFlow(options: SignUpFlowOptions): SignUpFlow {
-  const { chain, capabilities, communicationIdentifier, nowSeconds } = options
+  const { chain, capabilities, nowSeconds } = options
   const player = capabilities?.account.address ?? options.player
   const telemetry = options.telemetry ?? NO_TELEMETRY
   const log = options.log ?? (() => {})
@@ -865,13 +868,18 @@ export function createSignUpFlow(options: SignUpFlowOptions): SignUpFlow {
           // is a read that failed, and the attempt goes again
           // the HOST signs (product-sdk) — the app never holds a key
           const readRoute = async () => {
-            const commId = await communicationIdentifier(latestSlotIndex)
+            let submit: SubmitRegistration
+            if ("submitRegistration" in options) submit = options.submitRegistration
+            else {
+              const identifier = await options.communicationIdentifier(latestSlotIndex)
+              submit = (registration) => chain.register(capabilities, identifier, registration)
+            }
             const lite = await retry({ operation: "signup-route", run: seatLite })
             const seat = await retry({
               operation: "signup-seat",
               run: () => readSeat(chain, player, lite, bindState === "bound", nameReady()),
             })
-            return { commId, lite, ...seat }
+            return { submit, lite, ...seat }
           }
           let routed: Awaited<ReturnType<typeof readRoute>>
           try {
@@ -893,7 +901,7 @@ export function createSignUpFlow(options: SignUpFlowOptions): SignUpFlow {
             log("signup", "the route could not be read, trying again", { detail: describe(error) }, "warn")
             return retryAfter(classifyRetry(describe(error)), undefined, { stage: "route", error: describe(error), route: "unknown" })
           }
-          const { commId, seat, funds, bindReady } = routed
+          const { submit, seat, funds, bindReady } = routed
           routeStep.end({ "signup.route": seat.path })
           // amendment A8: the game this sign-up is for goes on the `game.index`
           // tag now, so the sign-up's own events carry it (the join sets it
@@ -1220,7 +1228,7 @@ export function createSignUpFlow(options: SignUpFlowOptions): SignUpFlow {
               // it reads afresh, one ticket or proof per draw the game
               // schedules, and the draws never fail the sign-up. This only
               // records what it decided.
-              run: () => chain.register(capabilities, commId, {
+              run: () => submit({
                 gameIndex: run.gameIndex,
                 preparedRoute: route,
                 // given up on, the call is aborted: it sends nothing more

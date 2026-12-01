@@ -2,12 +2,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { NameLink } from "@individuality/name-link";
+import { linkName, type NameLink } from "@individuality/name-link";
 import { previewnet_individuality } from "@parity/product-sdk-descriptors/previewnet-individuality";
 import { paseo_individuality } from "@parity/product-sdk-descriptors/paseo-individuality";
 
 import { NETWORKS, resolveNetwork } from "@humanity/shared/chain/networks.ts";
 import type { NetworkConfig } from "@humanity/shared/chain/networks.ts";
+import { resolveGameAccount } from "@humanity/shared/identity/game-account.ts";
+import { resolveHumanityUserId } from "@humanity/shared/identity/humanity-user-id.ts";
 import { AccountId } from "polkadot-api";
 import { hasLinkedSeatName, linkSeatName } from "@features/card/chain/seat-name-link.ts";
 
@@ -44,7 +46,7 @@ vi.mock("@humanity/shared/chain/host-api.ts", () => ({
 }));
 vi.mock("@humanity/shared/identity/game-account.ts", () => ({
   CANDIDATE_PRODUCT_DOMAIN: "dim2.testnet",
-  resolveGameAccount: vi.fn(async () => ({ account: { publicKey: new Uint8Array(32) } })),
+  resolveGameAccount: vi.fn(async () => ({ address: "seat-A", account: { publicKey: new Uint8Array(32) } })),
 }));
 vi.mock("@humanity/shared/identity/humanity-user-id.ts", () => ({
   resolveHumanityUserId: vi.fn(async () => ({ username: "alice" })),
@@ -58,6 +60,25 @@ beforeEach(() => {
 });
 
 describe("seat name root signature", () => {
+  it("keeps a delayed link scoped to the account and current username", async () => {
+    state.network = NETWORKS.previewnet;
+    const started = Promise.withResolvers<void>();
+    const answer = Promise.withResolvers<"linked">();
+    vi.mocked(linkName).mockImplementationOnce(() => { started.resolve(); return answer.promise; });
+    const first = linkSeatName("register");
+    await started.promise;
+    const game = await resolveGameAccount();
+    if (!game) throw new Error("Missing fixture game account");
+    vi.mocked(resolveGameAccount).mockResolvedValueOnce({ ...game, address: "seat-B" });
+    vi.mocked(resolveHumanityUserId).mockResolvedValueOnce({ username: "bob", primaryUsername: "bob.paseo", isUpgraded: true });
+    vi.mocked(linkName).mockResolvedValueOnce("unfunded");
+    const second = linkSeatName("register");
+    answer.resolve("linked");
+    expect(await first).toBe("linked");
+    expect(await second).toBe("unfunded");
+
+  });
+
   it("passes the local People genesis to the SDK without changing the descriptor metadata", async () => {
     state.network = resolveNetwork("local", {
       VITE_LOCAL_PEOPLE_WS_URL: "ws://127.0.0.1:9944",

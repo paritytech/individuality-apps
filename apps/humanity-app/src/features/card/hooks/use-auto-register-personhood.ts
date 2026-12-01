@@ -154,6 +154,9 @@ async function runAttempt(
     return outcome;
   };
   try {
+    if (!navigator.locks) {
+      return finish({ kind: "unsupported-host", reason: "account-lock", detail: "The host has no account submission lock" });
+    }
     const candidate = await resolveGameAccount();
     if (candidate == null) {
       const detail = `the game account at index ${GAME_ACCOUNT_INDEX} did not resolve`;
@@ -180,7 +183,7 @@ async function runAttempt(
     );
     return await withGameAccountSubmission(candidate.address, async (signal) => {
       const previous = readPersonhoodRegistration(owner);
-      if (previous === undefined) return finish({ kind: "threw", detail: "Could not read the membership registration receipt" });
+      if (previous === undefined) throw new Error("Could not read the membership registration receipt");
       if (previous && nextAttemptAt(previous) > Date.now()) {
         return finish({ kind: "not-ready", detail: "Membership registration already attempted" });
       }
@@ -191,7 +194,7 @@ async function runAttempt(
         candidate: candidate.address,
         at: Date.now(),
       });
-      if (!remembered) return finish({ kind: "threw", detail: "Could not save the membership registration receipt" });
+      if (!remembered) throw new Error("Could not save the membership registration receipt");
       recordMutation(SCORE_REGISTER, "submitted", `${source} index ${GAME_ACCOUNT_INDEX} ${candidate.address}`);
       const { api, client, network } = await getPeopleClient();
       signal.throwIfAborted();
@@ -305,6 +308,7 @@ export function useAutoRegisterPersonhood(
         : card,
     busy,
     pausedUntil: paused,
+    hasSubmissionLock: !!navigator.locks,
     record: record ?? null,
     now: Date.now(),
   });
@@ -337,5 +341,6 @@ export function useAutoRegisterPersonhood(
   }
   if (resolved == null || !readyToFinishMembership(resolved.state)) return null;
   if (resolved.membershipStanding?.position.kind === "onboarding") return WAITING_FOR_RING_NOTE;
+  if (gate.kind === "unsupported-host") return "Open Humanity in a supported wallet to finish your membership.";
   return busy || record != null ? FINISHING_MEMBERSHIP_NOTE : null;
 }

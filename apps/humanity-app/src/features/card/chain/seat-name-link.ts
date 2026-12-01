@@ -22,7 +22,7 @@
  * game account without PGAS ends `unfunded`, and Register hands the sign-up to
  * Jollity, which asks for the allowance as itself (`use-register-for-game.ts`).
  *
- * One link at a time; it never throws.
+ * One link per game account and username at a time.
  */
 import type { App } from "@parity/product-sdk";
 import { fromHex } from "polkadot-api/utils";
@@ -40,7 +40,7 @@ import { guardedAccountSigner, withGameAccountSubmission } from "./game-account-
 
 const logger = loggerFor("card", "name-link");
 
-let running: Promise<NameLinkResult> | null = null;
+const running = new Map<string, Promise<NameLinkResult>>();
 let app: Promise<App> | null = null;
 
 /** `message`, signed by the root account that owns `username`, as the product SDK has the host sign it. */
@@ -73,26 +73,21 @@ export async function hasLinkedSeatName(account: string): Promise<boolean> {
 
 /**
  * Link the person's username to the game account, unless it already is, and
- * say how it ended. One at a time: a call while a link runs gets that link's
- * answer. `signal` stops the link before its next step (the name gate's
- * deadline). Never throws: a link that threw is `failed`.
+ * say how it ended. Concurrent requests for the same identity share its link.
  */
-export function linkSeatName(trigger: NameLinkTrigger, signal?: AbortSignal): Promise<NameLinkResult> {
-  running ??= link(trigger, signal)
-    .catch((error: unknown): NameLinkResult => {
-      logger.warning("linking the name failed: {detail}", { detail: describeError(error) });
-      return "failed";
-    })
-    .finally(() => {
-      running = null;
-    });
-  return running;
+export async function linkSeatName(trigger: NameLinkTrigger, signal?: AbortSignal, expectedAccount?: string): Promise<NameLinkResult> {
+  try {
+    return await link(trigger, signal, expectedAccount);
+  } catch (error) {
+    logger.warning("linking the name failed: {detail}", { detail: describeError(error) });
+    return "failed";
+  }
 }
 
-async function link(trigger: NameLinkTrigger, signal?: AbortSignal): Promise<NameLinkResult> {
+async function link(trigger: NameLinkTrigger, signal?: AbortSignal, expectedAccount?: string): Promise<NameLinkResult> {
   const accounts = await getAccountsProvider();
   const game = accounts == null ? null : await resolveGameAccount();
-  if (accounts == null || game == null) {
+  if (accounts == null || game == null || (expectedAccount !== undefined && game.address !== expectedAccount)) {
     logger.info("no name link ({trigger}): no host game account", { trigger });
     return "skipped";
   }
@@ -102,8 +97,12 @@ async function link(trigger: NameLinkTrigger, signal?: AbortSignal): Promise<Nam
     return "skipped";
   }
   const [people, assetHub] = await Promise.all([getPeopleClient(), getAssetHubClient()]);
+  signal?.throwIfAborted();
+  const key = JSON.stringify([people.network.peopleChain.genesisHash, game.address, user.username]);
+  const pending = running.get(key);
+  if (pending) return pending;
   const signer = accounts.getProductAccountSigner(game.account, { txExtVersion: 1 });
-  const outcome = await linkName({
+  const request = linkName({
     product: CANDIDATE_PRODUCT_DOMAIN,
     account: game.account.publicKey,
     username: user.username,
@@ -121,6 +120,12 @@ async function link(trigger: NameLinkTrigger, signal?: AbortSignal): Promise<Nam
     },
     signal,
   });
-  logger.info("name link ({trigger}): {outcome}", { trigger, outcome });
-  return outcome;
+  running.set(key, request);
+  try {
+    const outcome = await request;
+    logger.info("name link ({trigger}): {outcome}", { trigger, outcome });
+    return outcome;
+  } finally {
+    running.delete(key);
+  }
 }

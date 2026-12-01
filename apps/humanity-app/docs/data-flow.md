@@ -100,7 +100,7 @@ cannot link (no PGAS on the game account), hands the sign-up to `dim2.<tld>`.
 Signing up in Humanity opts the player into renewal for the following game.
 On a foreground visit, Humanity waits for a fresh identity, card, game and
 registration record. Renewal requires attendance in the immediately preceding
-game, a previous Humanity sign-up, a returning seat and a linked name. The
+game, a previous Humanity sign-up, a returning seat and a fresh name-link read for the game account. The
 manual flow can also prepare a free or deposit seat.
 
 One Web Lock per game account serializes membership promotion, manual and
@@ -111,14 +111,14 @@ both products’ pending records, including at the real signer. A host record
 can stop a signature. The chain seat determines what the card shows.
 
 Humanity keeps two flags in its own host storage, scoped by genesis, account
-and game. One records that automatic approval was requested. The other is
+and game. One records an approval request from either entry point. The other is
 written before a real weekly signature can leave the signer. Both writes
 are monotonic so a slow host write cannot clear a newer decision. An explicit
 tap can retry a declined approval. After a signature may have been released,
 Register checks the seat and cannot issue a second sign-up for that game.
+Only the attempt that reserves release saves its communication key, before returning signed bytes.
 Other tabs and reloads use the same flags. An unanswered host call, timeout
-or disconnection returns the open game to Register. Closing Humanity ends
-the visit. The next game has its own eligibility check and flags.
+or disconnection returns the open game to Register. Hiding or closing Humanity ends the visit. A foreground return can retry a pre-prompt failure. The next game has its own eligibility check and flags.
 
 Q2 is the game's account, `dim2.<tld>` at index 1 by default
 (`GAME_ACCOUNT_INDEX`, overridable with `VITE_GAME_ACCOUNT_INDEX`), the one the

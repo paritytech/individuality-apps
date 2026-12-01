@@ -79,6 +79,7 @@ export type RegistrationGate =
   | { kind: "in-flight"; detail: string }
   | { kind: "paused"; detail: string }
   | { kind: "holding"; detail: string }
+  | { kind: "unsupported-host"; detail: string }
   | { kind: "firing"; detail: string };
 
 export interface RegistrationGateInput {
@@ -89,6 +90,7 @@ export interface RegistrationGateInput {
     | { kind: "account-unavailable" }
     | undefined;
   busy: boolean;
+  hasSubmissionLock?: boolean;
   /** In-memory hold for this launch, from outcomes the record does not
    *  keep: a chain that says not ready yet, or a preview deploy (forever). */
   pausedUntil: number;
@@ -113,6 +115,7 @@ export function registrationGate(input: RegistrationGateInput): RegistrationGate
   if (!readyToFinishMembership(card.state)) {
     return { kind: "not-ready", detail: `card is ${describeState(card.state)}; ${who}` };
   }
+  if (input.hasSubmissionLock === false) return { kind: "unsupported-host", detail: "The host has no account submission lock" };
   if (input.busy) return { kind: "in-flight", detail: `a registration is already running; ${who}` };
   const { record } = input;
   if (record != null && input.now < nextAttemptAt(record)) {

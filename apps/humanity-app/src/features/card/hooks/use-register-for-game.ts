@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { useQueryClient } from "@tanstack/react-query";
-import { useEffect, useLayoutEffect, useReducer, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useLayoutEffect, useReducer, useRef, useState } from "react";
 import { SeatUnfundedError } from "@individuality/sign-up";
 
 import { createGameSignUp, type GameSignUp } from "@features/card/chain/game-sign-up.ts";
@@ -12,6 +12,7 @@ import type { GameRegistration } from "@individuality/shared-records";
 import { readBlockingGameRegistration } from "../chain/game-registration-read.ts";
 import { useWeeklyRenewal } from "./use-weekly-renewal.ts";
 import { recordMutation } from "@features/debug/debug-mutation-journal.ts";
+import { withTimeout } from "@humanity/shared/utils/with-timeout.ts";
 import { describeError } from "@humanity/shared/chain/error-detail.ts";
 import { GameRegistrationError } from "@humanity/shared/chain/individuality.ts";
 import { loggerFor } from "@humanity/shared/logging/logger.ts";
@@ -24,6 +25,7 @@ const logger = loggerFor("card", "register-for-game");
  * the only place a failed sign-up still names itself afterwards.
  */
 const SIGN_UP = "Game.sign_up_with_account_lite_invite";
+const INITIALIZATION_TIMEOUT_MS = 15_000;
 
 /** How a name link ends when this product cannot get past it alone: the game
  *  account has no PGAS (the host funds only a product's own accounts), or
@@ -70,7 +72,8 @@ export function useRegisterForGame(
   const queryClient = useQueryClient();
   const [signUp, setSignUp] = useState<GameSignUp | null>(null);
   /** No sign-up from this host: Register hands off to Jollity. */
-  const [unavailable, setUnavailable] = useState(false);
+  const [unavailableAccount, setUnavailableAccount] = useState<string | null>(null);
+  const [queuedTap, setQueuedTap] = useState<{ account: string; index: number } | null>(null);
   /** The last tap's refusal, until the next tap. */
   const [refusal, setRefusal] = useState<string | null>(null);
   const [, changed] = useReducer((count: number) => count + 1, 0);
@@ -90,8 +93,8 @@ export function useRegisterForGame(
     if (seatAccount == null) return;
     let live = true;
     let created: GameSignUp | null = null;
-    setUnavailable(false);
-    createGameSignUp(seatAccount)
+    setUnavailableAccount(null);
+    withTimeout(createGameSignUp(seatAccount), INITIALIZATION_TIMEOUT_MS, "Registration setup timed out")
       .then((next) => {
         if (!live) {
           next?.flow.cancelRegister();
@@ -99,11 +102,11 @@ export function useRegisterForGame(
         }
         created = next;
         setSignUp(next);
-        setUnavailable(next == null);
+        setUnavailableAccount(next == null ? seatAccount : null);
       })
       .catch((error: unknown) => {
         logger.error("the sign-up could not start: {detail}", { detail: describeError(error) });
-        if (live) setUnavailable(true);
+        if (live) setUnavailableAccount(seatAccount);
       });
     return () => {
       live = false;
@@ -227,7 +230,7 @@ export function useRegisterForGame(
   const belongsToAccount = signUp?.account === seatAccount;
   const otherRegistration = recorded?.gameIndex === index && recorded != null && recorded.phase !== "failed";
   const renewal = useWeeklyRenewal(belongsToAccount ? signUp : null, index, registrationEnds,
-    open && slot?.registered === false && lastAttendedGame != null && lastAttendedGame + 1 === index,
+    !queuedTap && !waitingForTurn && open && slot?.registered === false && lastAttendedGame != null && lastAttendedGame + 1 === index,
     otherRegistration, owner);
   const tapAvailable = useRef(false);
   useLayoutEffect(() => {
@@ -235,6 +238,7 @@ export function useRegisterForGame(
   }, [belongsToAccount, open, slot?.registered]);
   const target = useRef<AbortController | null>(null);
   useEffect(() => {
+    setQueuedTap(null);
     target.current = new AbortController();
     setRefusal(null);
     setWaitingForTurn(false);
@@ -243,57 +247,70 @@ export function useRegisterForGame(
     return () => target.current?.abort();
   }, [seatAccount, index]);
   const words = signUpWords(signUp?.flow.phase() ?? "idle");
-  return {
-    register: () => {
-      if (slot?.registered === null) {
+  function registerForGame() {
+    if (slot?.registered === null) {
+      setRefusal("We couldn’t confirm your place yet. Check again shortly.");
+      void queryClient.invalidateQueries({ queryKey: ["chain", "current-game"] });
+      return;
+    }
+    if (unavailableAccount === seatAccount || seatAccount == null) {
+      handOffRef.current();
+      return;
+    }
+    const register = signUp?.flow.register;
+    if ((!signUp || !belongsToAccount) && open && index !== undefined && slot?.registered === false) {
+      setQueuedTap({ account: seatAccount, index });
+      return;
+    }
+    if (signUp == null || register == null || signUp.flow.signingUp()) return;
+    if (!belongsToAccount || index === undefined || !open || !slot || slot.registered === true ||
+        tapped.current || renewal.working) return;
+    const signal = target.current!.signal;
+    const current = () => !signal.aborted && tapAvailable.current && Date.now() < slot.registrationEndsSeconds * 1000;
+    tapped.current = true;
+    setWaitingForTurn(true);
+    setRefusal(null);
+    renewal.clear();
+    void (async () => {
+      const [record, available] = await Promise.all([
+        readBlockingGameRegistration(index), signUp.canRegister(index),
+      ]);
+      if (!current() || signUp.flow.signingUp()) return;
+      if (record || !available) {
         setRefusal("We couldn’t confirm your place yet. Check again shortly.");
         void queryClient.invalidateQueries({ queryKey: ["chain", "current-game"] });
+        void queryClient.invalidateQueries({ queryKey: ["host", "game-registration"] });
         return;
       }
-      if (unavailable || seatAccount == null) {
+      setWaitingForTurn(false);
+      if (HAND_OFF.has(signUp.nameOutcome() ?? "")) {
         handOffRef.current();
         return;
       }
-      const register = signUp?.flow.register;
-      // Still starting: the host's answer is on its way.
-      if (signUp == null || register == null || signUp.flow.signingUp()) return;
-      if (!belongsToAccount || index === undefined || !open || !slot || slot.registered === true ||
-          tapped.current || renewal.working) return;
-      const signal = target.current!.signal;
-      const current = () => !signal.aborted && tapAvailable.current && Date.now() < slot.registrationEndsSeconds * 1000;
-      tapped.current = true;
-      setWaitingForTurn(true);
-      setRefusal(null);
-      renewal.clear();
-      void (async () => {
-        const [record, available] = await Promise.all([
-          readBlockingGameRegistration(index), signUp.canRegister(index),
-        ]);
-        if (!current() || signUp.flow.signingUp()) return;
-        if (record || !available) {
-          setRefusal("We couldn’t confirm your place yet. Check again shortly.");
-          void queryClient.invalidateQueries({ queryKey: ["chain", "current-game"] });
-          void queryClient.invalidateQueries({ queryKey: ["host", "game-registration"] });
-          return;
-        }
-        setWaitingForTurn(false);
-        if (HAND_OFF.has(signUp.nameOutcome() ?? "")) {
-          handOffRef.current();
-          return;
-        }
-        recordMutation(SIGN_UP, "submitted", seatAccount ?? "-");
-        await register();
-      })().catch((error: unknown) => {
-        if (signal.aborted) return;
-        setRefusal(tapRefusal(error));
-        recordMutation(SIGN_UP, "rejected", describeError(error));
-        logger.warning("game sign-up refused: {detail}", { detail: describeError(error) });
-      }).finally(() => {
-        if (!signal.aborted) { tapped.current = false; setWaitingForTurn(false); }
-      });
-    },
-    registering: waitingForTurn || renewal.working || words.registering || (signUp?.flow.signingUp() ?? false),
-    registeringLabel: words.label,
+      recordMutation(SIGN_UP, "submitted", seatAccount ?? "-");
+      await register();
+    })().catch((error: unknown) => {
+      if (signal.aborted) return;
+      setRefusal(tapRefusal(error));
+      recordMutation(SIGN_UP, "rejected", describeError(error));
+      logger.warning("game sign-up refused: {detail}", { detail: describeError(error) });
+    }).finally(() => {
+      if (!signal.aborted) { tapped.current = false; setWaitingForTurn(false); }
+    });
+  }
+
+  const resumeTap = useEffectEvent(registerForGame);
+  useEffect(() => {
+    if (!queuedTap || queuedTap.account !== seatAccount || queuedTap.index !== index) return;
+    if (!belongsToAccount && unavailableAccount !== seatAccount) return;
+    setQueuedTap(null);
+    if (open && slot?.registered !== true) resumeTap();
+  }, [queuedTap, seatAccount, index, belongsToAccount, unavailableAccount, open, slot?.registered]);
+
+  return {
+    register: registerForGame,
+    registering: !!queuedTap || waitingForTurn || renewal.working || words.registering || (signUp?.flow.signingUp() ?? false),
+    registeringLabel: queuedTap || waitingForTurn ? "Checking your place…" : words.label,
     error: words.note ?? refusal ?? renewal.note,
   };
 }

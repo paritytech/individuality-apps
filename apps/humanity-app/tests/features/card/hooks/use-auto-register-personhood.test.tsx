@@ -16,6 +16,7 @@ const mocks = vi.hoisted(() => ({
   registerPersonhood: vi.fn(),
   resolveGameAccount: vi.fn(),
   loggerInfo: vi.fn(),
+  loggerError: vi.fn(),
 }));
 
 vi.mock("@features/card/chain/register-personhood.ts", () => ({
@@ -26,7 +27,7 @@ vi.mock("@humanity/shared/identity/game-account.ts", () => ({
   resolveGameAccount: mocks.resolveGameAccount,
 }));
 vi.mock("@humanity/shared/logging/logger.ts", () => ({
-  loggerFor: () => ({ info: mocks.loggerInfo, error: vi.fn(), warning: vi.fn(), debug: vi.fn() }),
+  loggerFor: () => ({ info: mocks.loggerInfo, error: mocks.loggerError, warning: vi.fn(), debug: vi.fn() }),
 }));
 vi.mock("@humanity/shared/chain/client.ts", () => ({
   getPeopleClient: vi.fn(() => Promise.resolve({ api: {}, client: {}, network: {} })),
@@ -79,6 +80,7 @@ beforeEach(() => {
   mocks.registerPersonhood.mockReset();
   mocks.resolveGameAccount.mockReset();
   mocks.loggerInfo.mockReset();
+  mocks.loggerError.mockReset();
   resetRegistrationDiagnosticsForTests();
   mocks.resolveGameAccount.mockResolvedValue({ address: CANDIDATE, signer: {} });
 });
@@ -96,6 +98,27 @@ describe("useAutoRegisterPersonhood", () => {
     const outcome = await attemptPersonhoodRegistration(OWNER, { source: "auto" });
     expect(mocks.registerPersonhood).not.toHaveBeenCalled();
     expect(outcome.kind).toBe("threw");
+  });
+
+  it.each(["getItem", "setItem"] as const)("reports one terminal issue when receipt %s fails", async (method) => {
+    vi.spyOn(Storage.prototype, method).mockImplementation(() => { throw new Error("receipt unavailable"); });
+    expect((await attemptPersonhoodRegistration(OWNER, { source: "auto" })).kind).toBe("threw");
+    expect(mocks.loggerError).toHaveBeenCalledTimes(1);
+    expect(mocks.loggerError).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({ detail: expect.stringContaining("receipt") }));
+  });
+
+  it("waits for a capable host without rearming promotion every ten seconds", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    Object.defineProperty(navigator, "locks", { configurable: true, value: undefined });
+    mocks.registerPersonhood.mockResolvedValue({ kind: "not-ready", detail: "pending" });
+    const { result, rerender } = renderHook(() => useAutoRegisterPersonhood(ready(), true), { wrapper });
+    await waitFor(() => expect(result.current).toContain("supported"));
+    await act(() => vi.advanceTimersByTimeAsync(31_000));
+    expect(mocks.resolveGameAccount.mock.calls.length).toBeLessThanOrEqual(1);
+    expect(mocks.registerPersonhood).not.toHaveBeenCalled();
+    Object.defineProperty(navigator, "locks", { configurable: true, value: locks });
+    rerender();
+    await waitFor(() => expect(mocks.registerPersonhood).toHaveBeenCalledOnce());
   });
 
   it("releases the account when a promotion stalls and ignores its late result", async () => {

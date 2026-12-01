@@ -1,7 +1,10 @@
 // Copyright 2026 Parity Technologies (UK) Ltd.
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import type { RegisterOptions, RegisterResult, SignUpFlowChain } from "@individuality/sign-up";
+import {
+  communicationKeyRecord, freshCommunicationKey, type RegisterOptions, type RegisterResult, type SignUpFlowChain,
+} from "@individuality/sign-up";
+import { COMMUNICATION_KEY_KEY } from "@individuality/shared-records";
 import type { GameRegistrationCapabilities } from "@parity/product-sdk-individuality";
 import { getHostLocalStorage } from "@humanity/shared/chain/host-api.ts";
 import { describeError } from "@humanity/shared/chain/error-detail.ts";
@@ -19,7 +22,6 @@ export interface RenewalTarget {
 interface WeeklyRequest {
   index: number;
   key: string;
-  identifier: () => Promise<Uint8Array>;
   options?: RegisterOptions;
   automatic?: { target: RenewalTarget; nameLinked: () => Promise<boolean>; flow: FlowRun };
 }
@@ -32,6 +34,7 @@ export async function submitWeeklyRegistration(
   const marker = key + "." + index;
   let signing = false;
   let released = false;
+  let reserved = false;
   let stopped: RenewalOutcome | undefined;
   try {
     return await withGameAccountSubmission(account, async (signal) => {
@@ -69,8 +72,7 @@ export async function submitWeeklyRegistration(
       if (automatic && !await automatic.nameLinked()) return { outcome: "manual" };
       signal.throwIfAborted();
       automatic?.flow.stage("prepare");
-      const identifier = await request.identifier();
-      signal.throwIfAborted();
+      const communication = freshCommunicationKey();
       // Advertise this attempt to the other product. Only the permanent
       // per-game release marker below prevents a second Humanity submission.
       const record = (phase: "registering" | "registered" | "sent") =>
@@ -89,7 +91,8 @@ export async function submitWeeklyRegistration(
             const guarded = guardedAccountSigner(signer, signal, async () => {
               if (signing) throw new Error("Weekly signature already requested");
               signing = true;
-              if (automatic) await store.writeJSON(marker + ".prompted", true);
+              await stillOpen();
+              await store.writeJSON(marker + ".prompted", true);
               await stillOpen();
               automatic?.flow.stage("sign");
             }, async () => {
@@ -97,7 +100,15 @@ export async function submitWeeklyRegistration(
               // bytes reached the pool, even when the player has no seat yet.
               await stillOpen();
               await store.writeJSON(marker, true);
+              reserved = true;
               signal.throwIfAborted();
+              // Only the reserved submission may write the shared key slot.
+              await store.writeJSON(COMMUNICATION_KEY_KEY, communicationKeyRecord(index, communication));
+              signal.throwIfAborted();
+              if (automatic && document.visibilityState !== "visible") {
+                stopped = "manual";
+                throw new Error("Registration left the foreground");
+              }
               if (Date.now() >= closesAt) {
                 stopped = "closed";
                 throw new Error("Registration closed while saving the sign-up");
@@ -106,9 +117,13 @@ export async function submitWeeklyRegistration(
             });
             return host.submit(tx, guarded, { ...submitOptions, signal });
           },
-        }, identifier, {
+        }, communication.publicKey, {
           ...options, signal, seat,
-          onBroadcast: () => { if (!signal.aborted) automatic?.flow.stage("settle"); },
+          onBroadcast: () => {
+            if (signal.aborted) return;
+            automatic?.flow.stage("settle");
+            options?.onBroadcast?.();
+          },
         });
         signal.throwIfAborted();
         if (stopped) return { outcome: stopped };
@@ -116,8 +131,8 @@ export async function submitWeeklyRegistration(
           confirmed = released;
           return confirmed ? { outcome: "registered", result } : { outcome: "pending" };
         }
-        if (result.code === "SigningRejected" && !released) return { outcome: "refused", result };
-        if (released) return { outcome: "unknown", result, detail: result.error };
+        if (reserved) return { outcome: "unknown", result, detail: result.error };
+        if (result.code === "SigningRejected") return { outcome: "refused", result };
         if (result.code === "NoRegistration" || result.error === "NoRegistration") return { outcome: "closed", result };
         return { outcome: result.landingUnknown ? "unknown" : "failed", result, detail: result.error };
       } finally {
@@ -130,7 +145,7 @@ export async function submitWeeklyRegistration(
       }
     }, automatic?.target.signal ?? options?.signal);
   } catch (error) {
-    const outcome = stopped ?? (released ? "unknown" : "failed");
+    const outcome = stopped ?? (reserved ? "unknown" : "failed");
     return { outcome, detail: describeError(error) };
   }
 }
