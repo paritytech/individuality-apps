@@ -38,10 +38,10 @@ const AFTER_GAME_WAIT_MS = Math.max(1, Number(process.env.PREVIEWNET_POC_AFTER_G
 // Her collectables say "players are still voting" until the game is settled, which is after its `report_ends` on chain
 // (an hour after the game on Paseo Next V2): a person who earned nothing reads the page's last word only then.
 const SETTLE_NEEDS_MS = 5 * 60_000, AFTER_GAME_LIMIT_MS = 80 * 60_000;
-// How long her open book is kept open before its cover is taken. It was 45 s for counting its pieces against her
-// credits; Jollity counts no pieces (1 December 2026), so the count is out of the scenarios and the book is shut at
-// once again. `PREVIEWNET_POC_BOOK_OPEN_SECONDS` keeps it open that many seconds.
-const BOOK_OPEN_MS = Math.max(0, Number(process.env.PREVIEWNET_POC_BOOK_OPEN_SECONDS ?? 0) || 0) * 1000;
+// How long her open book is kept open before its cover is taken: claims that come while the game settles still fly
+// in then, and a book shut at once is counted too early (after-game.ts). Jollity shows no total of its own, so the
+// lab counts the book's items itself. `PREVIEWNET_POC_BOOK_OPEN_SECONDS` names another length; 0 shuts it at once.
+const BOOK_OPEN_MS = Math.max(0, Number(process.env.PREVIEWNET_POC_BOOK_OPEN_SECONDS ?? 45) || 0) * 1000;
 
 /** One person at the game: her page and her game account, asked for once. */
 type Seat = { player: Player; name: string; id: string; page: BrowserPage; account: string };

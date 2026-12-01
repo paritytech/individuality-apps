@@ -122,8 +122,8 @@ step("{actor}'s book held a piece for each collectable the chain awarded her", a
       state.signal.throwIfAborted();
       const read = await readCredits(chains, account, game.index), wrong = judgePieces(pieces, read.credits, game.index);
       if (!wrong.length || Date.now() >= deadline) {
-        const open = { pieces: went.pieces, piecesAtOpen: went.piecesAtOpen, found: went.found, bookOpenMs: went.bookOpenMs }, said = went.book === 'closed' ? bookWaitSaid(open) : null;
-        await lab.attach(jsonEvidence({ collectables: { name: who.name, account, game: game.index, pieces, book: went.book, open: went.book === 'closed' ? { ...open, said } : null, chain: read, wrong } }));
+        const open = { pieces: went.pieces, piecesAtOpen: went.piecesAtOpen, found: went.found, bookOpenMs: went.bookOpenMs }, names = went.pieceNames ?? null, said = went.book === 'closed' ? bookWaitSaid(open) : null;
+        await lab.attach(jsonEvidence({ collectables: { name: who.name, account, game: game.index, pieces, book: went.book, open: went.book === 'closed' ? { ...open, said, names } : null, chain: read, wrong } }));
         if (wrong.length) fail('screen-mismatch', `${wrong.join('; ')}${said ? ` (${said})` : ''}`);
         return;
       }

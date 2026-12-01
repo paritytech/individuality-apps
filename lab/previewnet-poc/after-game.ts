@@ -51,6 +51,8 @@ export type AfterGameView = {
    * piece has flown in yet or not. What is drawn is the scene's canvas, which a page read does not see.
    */
   pieces: number | null;
+  /** on the collectables screen: each piece's name in the screen's list (its "Inspect <name>" button), ten at most */
+  names?: string[];
   /** on the collectables screen: the N of "Found N" under the carried bubble, 0 for "Finding your collectables", or null: no such line */
   found: number | null;
 };
@@ -85,9 +87,11 @@ const view = (): AfterGameView => {
       else draw = goShown ? { way: 'continue', drawing: (document.body.innerText || '').includes('Drawing the winners') } : { way: 'wait', state };
     }
   }
-  let book: AfterGameView['book'] = null, collectables: AfterGameView['collectables'] = null, pieces: AfterGameView['pieces'] = null, found: AfterGameView['found'] = null;
+  let book: AfterGameView['book'] = null, collectables: AfterGameView['collectables'] = null, pieces: AfterGameView['pieces'] = null, found: AfterGameView['found'] = null, names: string[] | undefined;
   if (onCollectables) {
-    pieces = document.querySelectorAll('button[aria-label^="Inspect "]').length;
+    const inspect = Array.from(document.querySelectorAll('button[aria-label^="Inspect "]'));
+    pieces = inspect.length;
+    names = inspect.map(button => (button.getAttribute('aria-label') ?? '').slice('Inspect '.length).trim()).slice(0, 10);
     // The line is under the bubble the draw's hold carried over, only until the bubble opens (collectables-scene.tsx).
     const words = document.body.innerText || '', said = /\bFound (\d+)\b/.exec(words);
     found = said ? Number(said[1]) : words.includes('Finding your collectables') ? 0 : null;
@@ -96,7 +100,7 @@ const view = (): AfterGameView => {
     collectables = book ? 'book' : document.querySelector('[data-testid="collectables-restart"]') ? 'restart'
       : !document.querySelector('[data-testid^="collectables-"]') && goShown ? 'nothing' : 'waiting';
   }
-  return { path, width: innerWidth, height: innerHeight, text: (document.body.innerText || '').replace(/\s+/g, ' ').trim().slice(0, 240), draw, book, collectables, pieces, found };
+  return { path, width: innerWidth, height: innerHeight, text: (document.body.innerText || '').replace(/\s+/g, ' ').trim().slice(0, 240), draw, book, collectables, pieces, ...(names ? { names } : {}), found };
 };
 
 /** One pointer event of a finger, at a point of the page, on the element named or the one under the point. */
@@ -131,6 +135,8 @@ export type AfterGame = {
   pieces: number | null;
   /** how many it held when the book first lay still, before it was kept open; null: no book was met */
   piecesAtOpen: number | null;
+  /** the pieces' names in the screen's list when its count was last read, for the steps that look for them later (Scarcity); null: no book was met */
+  pieceNames?: string[] | null;
   /** the last "Found N" read under the bubble before the book came, 0 for "Finding your collectables"; null: the line was never read */
   found: number | null;
   /** how long the book was kept open before its cover was taken, ms; 0: not kept open */
@@ -155,7 +161,8 @@ export async function goOnAfterGame(page: Page, options: { waitMs: number; signa
   const shoot = async (name: string) => { await options.shot?.(name).catch(() => undefined); };
   let coin: AfterGame['coin'] = 'not-asked', hold: AfterGame['hold'] = 'not-offered', book: AfterGame['book'] = 'not-shown', pieces: AfterGame['pieces'] = null, ended = 'the wait ran out', last: AfterGame['last'] = { unreadable: 'never read' };
   let coins = 0, holds = 0, drags = 0, sawPostGame = false, drawingSince = 0;
-  let found: AfterGame['found'] = null, piecesAtOpen: AfterGame['piecesAtOpen'] = null, keptOpen = false, bookOpenMs = 0;
+  let found: AfterGame['found'] = null, piecesAtOpen: AfterGame['piecesAtOpen'] = null, keptOpen = false, bookOpenMs = 0, pieceNames: string[] | null = null;
+  const named = (seen: AfterGameView) => { if (seen.names) pieceNames = seen.names; };
   const count = (n: number | null) => `${n ?? 'no'} piece${n === 1 ? '' : 's'}`;
   const did = (what: string) => { trail.push({ at: new Date().toISOString(), did: what, path: 'path' in last ? last.path : '?' }); };
   /** Reads the page until `until` holds or the time is up; true when it held. */
@@ -219,7 +226,7 @@ export async function goOnAfterGame(page: Page, options: { waitMs: number; signa
       }
     } else if (seen.collectables === 'book' && seen.book) {
       sawPostGame = true;
-      if (seen.book.shut) { book = 'closed'; pieces ??= seen.pieces; ended = 'the book is shut'; break; }
+      if (seen.book.shut) { book = 'closed'; if (pieces === null) { pieces = seen.pieces; named(seen); } ended = 'the book is shut'; break; }
       if (seen.book.hidden || seen.book.top > seen.height - 40) { await pause(1_000); continue; }
       // The book comes up from below: take its cover once it lies still.
       const before = seen.book;
@@ -228,7 +235,7 @@ export async function goOnAfterGame(page: Page, options: { waitMs: number; signa
       if ('unreadable' in steady || !steady.book || Math.abs(steady.book.top - before.top) > 1 || Math.abs(steady.book.left - before.left) > 1) continue;
       if (!keptOpen) {
         // The book is kept open and the screen's list read on: claims that come now still fly in.
-        keptOpen = true; piecesAtOpen = pieces = steady.pieces;
+        keptOpen = true; piecesAtOpen = pieces = steady.pieces; named(steady);
         did(`the screen holds ${count(pieces)} as the book lies open`);
         await shoot('book-open');
         const asked = Math.max(0, options.bookOpenMs ?? 0), every = Math.min(1_000, Math.max(50, asked / 5));
@@ -240,6 +247,7 @@ export async function goOnAfterGame(page: Page, options: { waitMs: number; signa
           if ('unreadable' in again) continue;
           last = again;
           if (!again.book || again.book.shut) break;
+          named(again);
           if (again.pieces !== pieces) { pieces = again.pieces; did(`the screen holds ${count(pieces)} after ${Math.round((Date.now() - from) / 1000)} s with the book open`); }
         }
         if (asked > 0) {
@@ -252,6 +260,7 @@ export async function goOnAfterGame(page: Page, options: { waitMs: number; signa
       }
       if (drags >= 2) { book = 'still-open'; ended = 'the book stayed open after two drags of its cover'; break; }
       drags++;
+      named(steady);
       if (pieces !== steady.pieces) { pieces = steady.pieces; did(`the screen holds ${count(pieces)} as the cover is taken`); }
       const { from, to, y } = coverDrag(steady.book, steady);
       await page.evaluate(pointer, { type: 'pointerdown', x: from, y, onto: '.pocket-book' });
@@ -282,5 +291,5 @@ export async function goOnAfterGame(page: Page, options: { waitMs: number; signa
     await pause(1_500);
   }
   if (ended === 'the wait ran out') ended = 'unreadable' in last ? `the wait ran out and the page could not be read (${last.unreadable})` : `the wait ran out on ${last.path} ("${last.text.slice(0, 140)}")`;
-  return { coin, hold, book, pieces, piecesAtOpen, found, bookOpenMs, ended, trail, last };
+  return { coin, hold, book, pieces, piecesAtOpen, pieceNames, found, bookOpenMs, ended, trail, last };
 }
