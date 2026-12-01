@@ -48,7 +48,7 @@ export async function readDrawPart(chains: PaseoChains, game: number, account: s
   const holder = (value: unknown) => (plain(value) as { value?: { account_id?: string } })?.value?.account_id ?? JSON.stringify(plain(value));
   const mine = tickets.find(entry => holder(entry.value) === account), won = winners.find(entry => holder(entry.keyArgs[1]) === account);
   const chain = { individuality: api, raw: { individuality: chains.people } };
-  const claim = await readClaimEligibility(chain as never, { gameIndex: game, airdropIndex, registrant: { tag: 'Account', address: account } as never });
+  const claim = await readClaimEligibility(chain as never, { gameIndex: game, airdropIndex, registrant: { tag: 'Account', accountAddress: account } });
   const eligibility = claim.ok ? plain(claim.value) as Record<string, unknown> : { unread: String(claim.error?.message ?? claim.error).slice(0, 300) };
   return {
     game, airdropIndex, eventId: String(plain(eventId)), drawExists: event !== undefined, phase: (plain(event) as { phase?: { type?: string } } | undefined)?.phase?.type ?? null,
