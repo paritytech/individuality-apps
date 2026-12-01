@@ -28,6 +28,7 @@ import {
 import {
   nextAttemptAt,
   readyToFinishMembership,
+  stopBackoffMs,
   registrationGate,
   type PersonhoodRegistrationRecord,
   type RegistrationStopKind,
@@ -151,6 +152,7 @@ async function runAttempt(
     logger.info("{source} registration settled as {kind}", { source, kind: outcome.kind });
     return outcome;
   };
+  if (previous === undefined) return finish({ kind: "threw", detail: "Could not read the membership registration receipt" });
   try {
     const candidate = await resolveGameAccount();
     if (candidate == null) {
@@ -178,11 +180,12 @@ async function runAttempt(
     );
     // Written before anything reaches the host: a reload from here on finds a
     // registration on its way, not a blank slate to send again.
-    writePersonhoodRegistration(owner, {
+    const remembered = writePersonhoodRegistration(owner, {
       status: "sending",
       candidate: candidate.address,
       at: Date.now(),
     });
+    if (!remembered) return finish({ kind: "threw", detail: "Could not save the membership registration receipt" });
     recordMutation(SCORE_REGISTER, "submitted", `${source} index ${GAME_ACCOUNT_INDEX} ${candidate.address}`);
     const { api, client, network } = await getPeopleClient();
     const outcome = await registerPersonhood({
@@ -265,7 +268,8 @@ export function useAutoRegisterPersonhood(
     // the observer that started it.
     mutationFn: async ({ owner, playAccount }) => {
       const outcome = await attemptPersonhoodRegistration(owner, { source: "auto", playAccount });
-      if (outcome.kind === "not-ready") pausedUntil.set(owner, Date.now() + NOT_READY_PAUSE_MS);
+      if (outcome.kind === "threw") pausedUntil.set(owner, Date.now() + stopBackoffMs(1));
+      else if (outcome.kind === "not-ready") pausedUntil.set(owner, Date.now() + NOT_READY_PAUSE_MS);
       // A preview deploy never may send: keep the forever hold.
       else if (outcome.kind !== "not-personhood-product") pausedUntil.delete(owner);
       return outcome;
@@ -296,10 +300,10 @@ export function useAutoRegisterPersonhood(
         : card,
     busy,
     pausedUntil: paused,
-    record,
+    record: record ?? null,
     now: Date.now(),
   });
-  const wakeAt = gate.kind === "holding" ? nextAttemptAt(record) : gate.kind === "paused" ? paused : 0;
+  const wakeAt = gate.kind === "holding" ? nextAttemptAt(record ?? null) : gate.kind === "paused" ? paused : 0;
 
   useEffect(() => {
     const signature = `${gate.kind}|${gate.detail}`;

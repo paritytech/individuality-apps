@@ -33,6 +33,7 @@ vi.mock("@humanity/shared/chain/client.ts", () => ({
 vi.mock("@features/debug/debug-mutation-journal.ts", () => ({ recordMutation: vi.fn() }));
 
 import {
+  attemptPersonhoodRegistration,
   FINISHING_MEMBERSHIP_NOTE,
   WAITING_FOR_RING_NOTE,
   resetAutoRegisterPersonhoodForTests,
@@ -87,6 +88,14 @@ afterEach(() => {
 });
 
 describe("useAutoRegisterPersonhood", () => {
+  it("stops before submitting when the promotion receipt cannot be written", async () => {
+    vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => { throw new Error("quota exceeded"); });
+    mocks.registerPersonhood.mockResolvedValue({ kind: "registered", confirmed: false, txHash: "0xbeef", candidate: CANDIDATE });
+    const outcome = await attemptPersonhoodRegistration(OWNER, { source: "auto" });
+    expect(mocks.registerPersonhood).not.toHaveBeenCalled();
+    expect(outcome.kind).toBe("threw");
+  });
+
   it("persists the broadcast hash while the membership watcher is still running", async () => {
     const lost = Promise.withResolvers<{ kind: string; txHash: string; confirmed: boolean; candidate: string }>();
     mocks.registerPersonhood.mockImplementation(({ onBroadcast }) => {

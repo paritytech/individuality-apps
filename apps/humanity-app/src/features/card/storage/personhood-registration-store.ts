@@ -23,38 +23,48 @@ const STATUSES: Record<PersonhoodRegistrationRecord["status"], true> = {
   stopped: true,
 };
 
-export function readPersonhoodRegistration(owner: string): PersonhoodRegistrationRecord | null {
+/** Null means absent. Undefined means storage or the stored receipt could not be read. */
+export function readPersonhoodRegistration(owner: string): PersonhoodRegistrationRecord | null | undefined {
   try {
     const raw = window.localStorage.getItem(PREFIX + owner);
     if (raw == null) return null;
     const parsed = JSON.parse(raw) as {
       version?: unknown;
-      record?: { status?: unknown; at?: unknown };
+      record?: Partial<PersonhoodRegistrationRecord>;
     } | null;
     const record = parsed?.record;
     if (
       parsed?.version !== VERSION ||
       record == null ||
-      typeof record.at !== "number" ||
+      !Number.isFinite(record.at) ||
       typeof record.status !== "string" ||
-      !(record.status in STATUSES)
+      !Object.hasOwn(STATUSES, record.status) ||
+      (record.status === "stopped"
+        ? (record.candidate !== null && typeof record.candidate !== "string") ||
+          typeof record.attempts !== "number" || !Number.isInteger(record.attempts) || record.attempts < 1 ||
+          (record.kind !== "failed" && record.kind !== "refused" && record.kind !== "unsupported-host")
+        : typeof record.candidate !== "string" || record.candidate.length === 0) ||
+      (record.status === "sent" && (typeof record.txHash !== "string" ||
+        (record.confirmed !== undefined && typeof record.confirmed !== "boolean")))
     ) {
-      return null;
+      return undefined;
     }
     return record as PersonhoodRegistrationRecord;
   } catch {
-    return null;
+    return undefined;
   }
 }
 
 export function writePersonhoodRegistration(
   owner: string,
   record: PersonhoodRegistrationRecord,
-): void {
+): boolean {
   try {
     window.localStorage.setItem(PREFIX + owner, JSON.stringify({ version: VERSION, record }));
+    return true;
   } catch (error: unknown) {
     logger.warning("could not remember the registration: {error}", { error });
+    return false;
   }
 }
 

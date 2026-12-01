@@ -112,13 +112,20 @@ The automatic path uses the SDK's checked returning seat and the shared draw
 policy. Membership promotion and renewal queue their submissions under the
 same game-account Web Lock, through finality or a terminal watcher result.
 Renewal takes the lock before it reads the seat and prepares the draw proof,
-since promotion changes which proof the chain accepts. The promotion records
-its broadcast hash immediately. While confirmation is missing, renewal releases
-the lock between reads and waits for finalized recognition before preparing a
-proof. It checks the game, player and both products’ pending records again at
-the signer, ignoring its own attempt. Closing the game, leaving the session or
-reaching the attempt deadline releases the lock even if a host read stalls.
-An uncertain weekly broadcast is left for the next game read to reconcile.
+since promotion changes which proof the chain accepts. Promotion must save its
+sending receipt before submitting, then updates it with the broadcast hash.
+If the receipt is unreadable, renewal waits. An unconfirmed broadcast, or an old
+sending receipt whose update may have failed, needs finalized recognition.
+Renewal releases the lock between recognition reads. It checks the game, player
+and both products’ records again at the signer. If another product has finished,
+Humanity clears its own unsent attempt and shows the player as registered.
+
+Leaving the session or reaching the deadline releases a stalled pre-signing read.
+Before releasing a real weekly signature, Humanity records its nonce and era
+in browser storage for that network and account. The session can close while
+the account lock stays with the watcher. After an uncertain result or reload,
+the next submission waits for the finalized nonce to advance or the signed era
+to expire. A confirmed submission or a definitive failure clears the receipt.
 An explicit tap queues behind a receipt check and rechecks the seat and records
 when its turn starts.
 Nothing schedules work after Humanity closes.

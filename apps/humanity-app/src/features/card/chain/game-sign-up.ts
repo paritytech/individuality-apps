@@ -49,6 +49,8 @@ import { openFlow, type OpenFlow } from "@humanity/shared/telemetry/flow.ts";
 import { withTimeout } from "@humanity/shared/utils/with-timeout.ts";
 
 import { renewGameRegistration, type RenewalTarget, type RenewalOutcome } from "./renew-game-registration.ts";
+import { pendingWeeklySubmission } from "./pending-weekly-submission.ts";
+import { withGameAccountSubmission } from "./game-account-submission.ts";
 import { membershipPromotionSettled } from "./membership-settlement.ts";
 import { communicationIdentifier } from "./communication-key.ts";
 import { ownGameRegistration } from "./game-registration-read.ts";
@@ -130,12 +132,21 @@ export async function createGameSignUp(seatAccount: string): Promise<GameSignUp 
   });
 
   const chain = signUpFlowChain({ client, api: client.getTypedApi(paseo_individuality) }, { tld });
+  const weekly = pendingWeeklySubmission({ client, api, network }, seatAccount);
+  const host = capabilities.value;
   const flow = createSignUpFlow({
     // Jollity's chain shape over this product's People client, typed by the
     // SDK's descriptors as Jollity's is.
     chain,
     player: seatAccount,
-    capabilities: capabilities.value,
+    capabilities: {
+      ...host,
+      submit: (tx, signer, options) => withGameAccountSubmission(seatAccount, async () => {
+        await weekly.wait(options.signal);
+        options.signal?.throwIfAborted();
+        return host.submit(tx, signer, options);
+      }),
+    },
     communicationIdentifier,
     // The record of this home's sign-up, in this product's own storage, where
     // Jollity's chat and app read it as this home reads theirs.
@@ -174,7 +185,7 @@ export async function createGameSignUp(seatAccount: string): Promise<GameSignUp 
     },
     renew: (target) => renewGameRegistration(chain, capabilities.value, target,
       () => nameGate.ready() ? Promise.resolve(true) : hasLinkedSeatName(seatAccount), confirmDrawTickets,
-      (signal) => membershipPromotionSettled(client, api, target.owner, seatAccount, signal)),
+      (signal) => membershipPromotionSettled(client, api, target.owner, seatAccount, signal), weekly),
     nameOutcome: () => nameOutcome,
   };
 }

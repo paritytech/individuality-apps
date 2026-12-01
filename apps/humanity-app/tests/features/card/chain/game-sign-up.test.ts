@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 // Copyright 2026 Parity Technologies (UK) Ltd.
 // SPDX-License-Identifier: GPL-3.0-or-later
 
@@ -8,11 +9,13 @@
  *  success; and the ticket check reads the game's draws back and says plainly
  *  at error level when the player holds no ticket in a scheduled draw. */
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { locks } from "node:worker_threads";
 
 const mocks = vi.hoisted(() => ({
   promotionRecord: vi.fn(),
   eligibility: vi.fn(),
   blockingRecord: vi.fn(),
+  writeRegistration: vi.fn(async () => {}),
   hasLinkedSeatName: vi.fn(async () => false),
   createSignUpFlow: vi.fn(),
   createNameGate: vi.fn(() => ({ ready: (): boolean => true, request: vi.fn() })),
@@ -47,7 +50,7 @@ vi.mock("@humanity/shared/logging/logger.ts", () => ({
 vi.mock("@humanity/shared/telemetry/flow.ts", async (original) => ({ ...(await original<object>()), openFlow: mocks.openFlow }));
 vi.mock("@features/card/storage/personhood-registration-store.ts", () => ({ readPersonhoodRegistration: mocks.promotionRecord }));
 vi.mock("@features/card/chain/communication-key.ts", () => ({ communicationIdentifier: vi.fn(async () => new Uint8Array(65)) }));
-vi.mock("@features/card/chain/game-registration-read.ts", () => ({ readBlockingGameRegistration: mocks.blockingRecord, ownGameRegistration: { write: vi.fn(async () => {}) } }));
+vi.mock("@features/card/chain/game-registration-read.ts", () => ({ readBlockingGameRegistration: mocks.blockingRecord, ownGameRegistration: { write: mocks.writeRegistration } }));
 vi.mock("@features/card/chain/seat-name-link.ts", () => ({ linkSeatName: vi.fn(), hasLinkedSeatName: mocks.hasLinkedSeatName }));
 
 import { confirmDrawTickets, createGameSignUp } from "@features/card/chain/game-sign-up.ts";
@@ -81,12 +84,14 @@ async function flowOptions() {
 }
 
 beforeEach(() => {
+  Object.defineProperty(navigator, "locks", { configurable: true, value: locks });
+  localStorage.clear();
   vi.clearAllMocks();
   mocks.promotionRecord.mockReset().mockReturnValue(null);
   mocks.blockingRecord.mockReset().mockResolvedValue(null);
   mocks.getAccountsProvider.mockResolvedValue({});
   mocks.hostGameRegistrationCapabilities.mockResolvedValue({ ok: true, value: { account: { address: SEAT, publicKey: new Uint8Array(32) } } });
-  mocks.getPeopleClient.mockResolvedValue({ client: { getTypedApi: () => ({}) }, network: { dotnsSuffix: "paseo", peopleChain: { genesisHash: "test" } } });
+  mocks.getPeopleClient.mockResolvedValue({ client: { getTypedApi: () => ({}) }, api: { apis: { AccountNonceApi: { account_nonce: async () => 7 } } }, network: { dotnsSuffix: "paseo", peopleChain: { genesisHash: "test" } } });
   mocks.gameAirdropEventIds.mockReturnValue(["0xevent01"]);
 });
 
@@ -181,8 +186,8 @@ describe("one returning-player registration", () => {
     const seat = { open: true, registered: false, path, requirement: { gameIndex: index } };
     const readSeat = vi.fn(async () => seat);
     const game = vi.fn(async () => ({ index, state: { type: "Registration" }, registration_ends: ends() }));
-    const submit = vi.fn(async (_tx: object, signer: () => Promise<string>) => {
-      await signer();
+    const submit = vi.fn(async (_tx: object, signer: (payload: object, options: object) => Promise<string>) => {
+      await signer({ context: { bestBlockHash: "best", bestBlockHeight: 100 }, extensions: [] }, {});
       return { ok: true };
     });
     const signer = Object.assign(sign, { publicKey: new Uint8Array(32), signBytes: vi.fn() });
@@ -258,6 +263,29 @@ describe("one returning-player registration", () => {
     } finally { vi.useRealTimers(); }
   });
 
+  it("waits for recognition when a failed broadcast update leaves only an old sending receipt", async () => {
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+    const store = await vi.importActual<typeof import("@features/card/storage/personhood-registration-store.ts")>(
+      "@features/card/storage/personhood-registration-store.ts");
+    const { SENT_SETTLE_MS } = await import("@features/card/domain/personhood-registration.ts");
+    store.writePersonhoodRegistration(OTHER, { status: "sending", candidate: SEAT, at: Date.now() - SENT_SETTLE_MS });
+    const write = vi.spyOn(Storage.prototype, "setItem").mockImplementationOnce(() => { throw new Error("quota exceeded"); });
+    store.writePersonhoodRegistration(OTHER, { status: "sent", candidate: SEAT, txHash: "0xbeef", confirmed: false, at: Date.now() });
+    write.mockRestore();
+    mocks.promotionRecord.mockImplementation(store.readPersonhoodRegistration);
+    mocks.eligibility.mockResolvedValue({ ok: true, value: { participant: { recognition: "NotRecognized" } } });
+    const { register, renew } = await prepare();
+    try {
+      const renewal = renew();
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      expect(register).not.toHaveBeenCalled();
+      expect(mocks.eligibility).toHaveBeenCalled();
+      mocks.eligibility.mockResolvedValue({ ok: true, value: { participant: { recognition: "Recognized" } } });
+      await vi.advanceTimersByTimeAsync(2_001);
+      expect(await renewal).toBe("registered");
+    } finally { vi.useRealTimers(); }
+  });
+
   it("leaves the signature to Jollity when its sign-up starts while membership holds the lock", async () => {
     const sign = vi.fn(async () => "signed");
     const { renew, register } = await prepare("returning", sign);
@@ -271,12 +299,49 @@ describe("one returning-player registration", () => {
     expect(register).not.toHaveBeenCalled();
   });
 
+  it("ends Humanity’s unsent attempt when Jollity completes the registration", async () => {
+    const sign = vi.fn(async () => "signed");
+    const { renew } = await prepare("returning", sign);
+    mocks.writeRegistration.mockImplementationOnce(async () => {
+      mocks.blockingRecord.mockResolvedValue({ gameIndex: index, phase: "registered", surface: "app" });
+    });
+    expect(await renew()).toBe("registered");
+    expect(sign).not.toHaveBeenCalled();
+    expect(mocks.writeRegistration.mock.calls).toEqual([
+      [expect.objectContaining({ surface: "humanity", phase: "registering" })], [null],
+    ]);
+  });
+
+  it("defers proof preparation while the promotion receipt cannot be read", async () => {
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+    const store = await vi.importActual<typeof import("@features/card/storage/personhood-registration-store.ts")>(
+      "@features/card/storage/personhood-registration-store.ts");
+    const getItem = vi.spyOn(Storage.prototype, "getItem").mockImplementation((key) => {
+      if (key.includes("personhood-registration")) throw new Error("storage unavailable");
+      return null;
+    });
+    mocks.promotionRecord.mockImplementation(store.readPersonhoodRegistration);
+    const { register, renew } = await prepare();
+    try {
+      const renewal = renew();
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      expect(getItem).toHaveBeenCalled();
+      expect(register).not.toHaveBeenCalled();
+      getItem.mockRestore();
+      await vi.advanceTimersByTimeAsync(2_001);
+      expect(await renewal).toBe("registered");
+    } finally {
+      getItem.mockRestore();
+      vi.useRealTimers();
+    }
+  });
+
   it("checks for a competing sign-up at the real signer after the adapter starts", async () => {
     const sign = vi.fn(async () => "signed");
     const { renew, submit } = await prepare("returning", sign);
     submit.mockImplementationOnce(async (_tx, signer) => {
       mocks.blockingRecord.mockResolvedValue({ gameIndex: index, phase: "sent", surface: "app" });
-      await signer();
+      await signer({ context: { bestBlockHash: "best", bestBlockHeight: 100 }, extensions: [] }, {});
       return { ok: true };
     });
     await renew();

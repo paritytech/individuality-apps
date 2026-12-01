@@ -1,7 +1,9 @@
+// @vitest-environment jsdom
 // Copyright 2026 Parity Technologies (UK) Ltd.
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { locks } from "node:worker_threads";
 import type * as Individuality from "@humanity/shared/chain/individuality.ts";
 import type * as TransactionSubmission from "@humanity/shared/chain/transaction-submission.ts";
 
@@ -45,6 +47,7 @@ import {
   REGISTER_UNSUPPORTED_MESSAGE,
   registerPersonhood,
 } from "@features/card/chain/register-personhood.ts";
+import { pendingWeeklySubmission } from "@features/card/chain/pending-weekly-submission.ts";
 import { membershipPromotionSettled } from "@features/card/chain/membership-settlement.ts";
 import { renewGameRegistration } from "@features/card/chain/renew-game-registration.ts";
 import type { GameRegistrationCapabilities } from "@parity/product-sdk-individuality";
@@ -78,7 +81,9 @@ const peopleKey = () => ({
 });
 
 const register = vi.fn(() => TX);
-const api = { tx: { Score: { register } } };
+const finalizedBlock = vi.fn(async () => ({ hash: "finalized", number: 102 }));
+const accountNonce = vi.fn(async (_account: string, _options: { at: string }) => 7);
+const api = { apis: { AccountNonceApi: { account_nonce: accountNonce } }, tx: { Score: { register } } };
 const listRingVrfKeys = vi.fn();
 const registerRingVrfKey = vi.fn();
 const ringVrfSign = vi.fn();
@@ -86,7 +91,7 @@ const provider = { listRingVrfKeys, registerRingVrfKey, ringVrfSign };
 
 const promotionArgs = {
   api,
-  client: {},
+  client: { getFinalizedBlock: finalizedBlock },
   network,
   candidate: { address: CANDIDATE, signer: CANDIDATE_SIGNER },
 } as unknown as Parameters<typeof registerPersonhood>[0];
@@ -94,8 +99,14 @@ const promotionArgs = {
 const run = (onStage?: (stage: string) => void, onBroadcast?: (hash: string) => void) =>
   registerPersonhood({ ...promotionArgs, onStage, onBroadcast });
 
+afterEach(() => vi.useRealTimers());
+
 beforeEach(() => {
+  Object.defineProperty(navigator, "locks", { configurable: true, value: locks });
+  localStorage.clear();
   vi.clearAllMocks();
+  finalizedBlock.mockResolvedValue({ hash: "finalized", number: 102 });
+  accountNonce.mockReset().mockResolvedValue(7);
   mocks.promotionRecord.mockReset().mockReturnValue(null);
   mocks.isPersonhoodProduct.mockReturnValue(true);
   mocks.getAccountsProvider.mockResolvedValue(provider);
@@ -114,6 +125,7 @@ beforeEach(() => {
 
 describe("registerPersonhood", () => {
   it.each(["finalized", "unknown"] as const)("waits for membership before preparing the draw proof when the watcher returns %s", async (status) => {
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
     const scoreSigned = Promise.withResolvers<void>();
     const includeScore = Promise.withResolvers<void>();
     const signed: [string, number][] = [];
@@ -168,22 +180,102 @@ describe("registerPersonhood", () => {
     } as unknown as GameRegistrationCapabilities;
     const renewal = renewGameRegistration(chain, capabilities,
       { owner: "owner", index: 344, ends, signal: new AbortController().signal }, async () => true, async () => {},
-      (signal) => membershipPromotionSettled(promotionArgs.client, promotionArgs.api, "owner", CANDIDATE, signal));
+      (signal) => membershipPromotionSettled(promotionArgs.client, promotionArgs.api, "owner", CANDIDATE, signal),
+      pendingWeeklySubmission(promotionArgs, CANDIDATE));
     // Allow the renewal to start before the block includes the promotion.
     if (status === "unknown") {
       expect(await promotion).toMatchObject({ confirmed: false, txHash: "0xfeed" });
       await queriedRecognition.promise;
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      await vi.advanceTimersByTimeAsync(2_001);
+      await new Promise<void>((resolve) => setImmediate(resolve));
       expect(prepared).toEqual([]);
+      expect(mocks.readRegistrationEligibility.mock.calls.length).toBeGreaterThanOrEqual(3);
     }
     recognition = "member";
     nonce++;
     includeScore.resolve();
     expect(await promotion).toMatchObject({ confirmed: status === "finalized", txHash: "0xfeed" });
     expect(membershipStage).toHaveBeenCalledWith("broadcast Score.register 0xfeed; waiting for finality");
+    await vi.advanceTimersByTimeAsync(2_001);
     expect(await renewal).toBe("registered");
     expect(prepared).toEqual(["member"]);
     expect(signed).toEqual([["Score.register", 7], ["Game.sign_up_with_account", 8]]);
   });
+
+  it.each(["finalized", "disconnected", "expired", "rejected"] as const)(
+    "queues promotion after cancelling a broadcast weekly registration whose watcher is %s", async (status) => {
+      vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+      const broadcast = Promise.withResolvers<void>();
+      const endWatch = Promise.withResolvers<void>();
+      const controller = new AbortController();
+      const signed: [string, number][] = [];
+      let nonce = 7;
+      let expiresAt = 0;
+      accountNonce.mockImplementation(async () => nonce);
+      const ends = Math.floor(Date.now() / 1000) + 300;
+      const seat = { open: true, path: "returning", requirement: { gameIndex: 344 } };
+      const signer = Object.assign(async (_payload: object, opts: { nonce: number; mortality?: { at: { number: number }; period: number } }) => {
+        if (opts.mortality) expiresAt = opts.mortality.at.number + opts.mortality.period;
+        signed.push(["weekly", opts.nonce]);
+        return "signed";
+      }, { publicKey: new Uint8Array(32), signBytes: vi.fn() });
+      const host = {
+        account: { address: CANDIDATE },
+        submit: async (_tx: object, sign: typeof signer, options: { onBroadcast(): void }) => {
+          // PAPI supplies an empty extension list and a pinned best block to the real signer.
+          await sign({ context: { bestBlockHash: "best", bestBlockHeight: 100 }, extensions: [] }, { nonce });
+          options.onBroadcast();
+          broadcast.resolve();
+          await endWatch.promise;
+          if (status === "disconnected" || status === "expired") return { ok: false, code: "Timeout", landingUnknown: true };
+          if (status === "rejected") return { ok: false, code: "Invalid.Payment" };
+          nonce++;
+          return { ok: true };
+        },
+      };
+      const chain = {
+        game: async () => ({ index: 344, state: { type: "Registration" }, registration_ends: ends }),
+        seat: async () => seat,
+        player: async () => ({ registered: false }),
+        register: async (caps: typeof host, _id: Uint8Array, options: { onBroadcast(): void }) =>
+          caps.submit(TX, signer, options),
+      } as unknown as SignUpFlowChain;
+      const renewal = renewGameRegistration(chain, host as unknown as GameRegistrationCapabilities,
+        { owner: "owner", index: 344, ends, signal: controller.signal }, async () => true, async () => {}, async () => true,
+        pendingWeeklySubmission(promotionArgs, CANDIDATE));
+      await broadcast.promise;
+      mocks.watchTransactionSubmission.mockImplementationOnce(async () => {
+        signed.push(["promotion", nonce]);
+        return { status: "finalized", txHash: "0xfeed" };
+      });
+      const queued = Promise.withResolvers<void>();
+      const promotion = run((stage) => { if (stage.startsWith("submit:")) queued.resolve(); });
+      await queued.promise;
+      controller.abort();
+      try {
+        expect(await renewal).toBe("unknown");
+        await new Promise<void>((resolve) => setImmediate(resolve));
+        expect(signed).toEqual([["weekly", 7]]);
+        endWatch.resolve();
+        if (status === "disconnected" || status === "expired") {
+          expect(expiresAt).toBeGreaterThan(100);
+          finalizedBlock.mockResolvedValue({ hash: "finalized", number: expiresAt - 1 });
+          await new Promise<void>((resolve) => setImmediate(resolve));
+          await vi.advanceTimersByTimeAsync(2_001);
+          expect(accountNonce).toHaveBeenCalledWith(CANDIDATE, expect.objectContaining({ at: "finalized" }));
+          expect(signed).toEqual([["weekly", 7]]);
+          if (status === "expired") finalizedBlock.mockResolvedValue({ hash: "next", number: expiresAt });
+          else nonce++;
+          await vi.advanceTimersByTimeAsync(2_001);
+        }
+        await expect(promotion).resolves.toMatchObject({ confirmed: true, txHash: "0xfeed" });
+        expect(signed).toEqual([["weekly", 7], ["promotion", status === "rejected" || status === "expired" ? 7 : 8]]);
+      } finally {
+        endWatch.resolve();
+      }
+    },
+  );
 
   it("signs the candidate's register message and sends key=[32B, 64B] as the participant", async () => {
     await expect(run()).resolves.toEqual({

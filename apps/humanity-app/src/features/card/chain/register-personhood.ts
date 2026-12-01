@@ -59,6 +59,7 @@ import {
 import { loggerFor } from "@humanity/shared/logging/logger.ts";
 import { withTimeout } from "@humanity/shared/utils/with-timeout.ts";
 
+import { pendingWeeklySubmission } from "./pending-weekly-submission.ts";
 import { withGameAccountSubmission } from "./game-account-submission.ts";
 
 const logger = loggerFor("card", "register-personhood");
@@ -296,22 +297,25 @@ export async function registerPersonhood({
       "stage submit: Score.register from {candidate} with member key {memberKey}",
       { candidate: candidate.address, memberKey: toHex(memberKey) },
     );
-    const submission = await withGameAccountSubmission(candidate.address, () => watchTransactionSubmission(
-      tx,
-      withScoreParticipant(candidate.signer),
-      {},
-      {
-        signingTimeoutMs: SIGNING_TIMEOUT_MS,
-        finalityTimeoutMs: FINALITY_TIMEOUT_MS,
-        signingFailureMessage: REGISTER_REFUSED_MESSAGE,
-        finalityFailureMessage: FINALITY_FAILURE_MESSAGE,
-        onBroadcast: (txHash) => {
-          onBroadcast?.(txHash);
-          onStage?.(`broadcast Score.register ${txHash}; waiting for finality`);
-          logger.info("Score.register broadcast: {txHash}", { txHash });
+    const submission = await withGameAccountSubmission(candidate.address, async () => {
+      await pendingWeeklySubmission({ client, api, network }, candidate.address).wait();
+      return watchTransactionSubmission(
+        tx,
+        withScoreParticipant(candidate.signer),
+        {},
+        {
+          signingTimeoutMs: SIGNING_TIMEOUT_MS,
+          finalityTimeoutMs: FINALITY_TIMEOUT_MS,
+          signingFailureMessage: REGISTER_REFUSED_MESSAGE,
+          finalityFailureMessage: FINALITY_FAILURE_MESSAGE,
+          onBroadcast: (txHash) => {
+            onBroadcast?.(txHash);
+            onStage?.(`broadcast Score.register ${txHash}; waiting for finality`);
+            logger.info("Score.register broadcast: {txHash}", { txHash });
+          },
         },
-      },
-    ));
+      );
+    });
     if (submission.status === "unknown") {
       logger.warning("Score.register unconfirmed {txHash}: {detail}", {
         txHash: submission.txHash,

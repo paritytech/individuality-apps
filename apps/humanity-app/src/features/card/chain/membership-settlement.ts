@@ -13,9 +13,11 @@ export async function membershipPromotionSettled(
   client: PolkadotClient, api: PeopleApi, owner: string, account: string, signal: AbortSignal,
 ): Promise<boolean> {
   const record = readPersonhoodRegistration(owner);
+  if (record === undefined) return false;
   if (!record || record.candidate !== account || record.status === "stopped") return true;
-  if (record.status === "sending") return Date.now() >= nextAttemptAt(record);
-  if (record.confirmed) return true;
+  if (record.status === "sending" && Date.now() < nextAttemptAt(record)) return false;
+  // A failed broadcast-receipt update can leave only the pre-submit marker.
+  if (record.status === "sent" && record.confirmed) return true;
   const state = await readRegistrationEligibility(individualityChain(client, api), {
     registrant: { tag: "Account", accountAddress: account }, signal,
   });

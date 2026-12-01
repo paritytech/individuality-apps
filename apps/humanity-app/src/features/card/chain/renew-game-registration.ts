@@ -11,6 +11,7 @@ import { loggerFor } from "@humanity/shared/logging/logger.ts";
 import { describeError } from "@humanity/shared/chain/error-detail.ts";
 import { runFlow } from "@humanity/shared/telemetry/flow.ts";
 import { withTimeout } from "@humanity/shared/utils/with-timeout.ts";
+import type { PendingWeeklySubmission } from "./pending-weekly-submission.ts";
 import { withGameAccountSubmission } from "./game-account-submission.ts";
 import { communicationIdentifier } from "./communication-key.ts";
 import { ownGameRegistration, readBlockingGameRegistration } from "./game-registration-read.ts";
@@ -49,6 +50,7 @@ export function renewGameRegistration(
   nameLinked: () => Promise<boolean>,
   confirmTickets: (account: string, miss: DrawSkipKind | null) => Promise<void>,
   membershipSettled: (signal: AbortSignal) => Promise<boolean>,
+  weekly: PendingWeeklySubmission,
 ): Promise<RenewalOutcome> {
   return runFlow<RenewalOutcome>("game.signup", async (flow) => {
     const attempt = Date.now();
@@ -58,7 +60,9 @@ export function renewGameRegistration(
     let failureDetail: string | undefined;
     let sent = false;
     let signed = false;
+    let watcher: ReturnType<GameRegistrationCapabilities["submit"]> | undefined;
     let stopped: "pending" | "registered" | "closed" | null = null;
+    let completedSubmission = false;
     let recording = false;
     let broadcastRecord: Promise<void> | undefined;
     const sameWindow = (game: Awaited<ReturnType<SignUpFlowChain["game"]>>) =>
@@ -70,8 +74,8 @@ export function renewGameRegistration(
       if (timeLeft() <= 0) throw new Error("Registration closed before signing finished");
     };
     let miss: DrawSkipKind | null = null;
-    const record = (phase: GameRegistration["phase"]) =>
-      withTimeout(ownGameRegistration.write({
+    const record = (phase: GameRegistration["phase"] | null) =>
+      withTimeout(ownGameRegistration.write(phase === null ? null : {
         gameIndex: target.index, surface: "humanity", phase, attempt, at: Date.now(),
       }), 5_000, "Registration record timed out");
     const account = capabilities.account.address;
@@ -89,6 +93,8 @@ export function renewGameRegistration(
       return !sameWindow(game) ? "closed" : player?.registered ? "registered" : other;
     };
     const submit = async (): Promise<RenewalOutcome | "waiting-for-membership"> => {
+      checkDeadline();
+      await weekly.wait(signal);
       checkDeadline();
       if (!(await membershipSettled(signal))) return "waiting-for-membership";
       checkDeadline();
@@ -117,22 +123,22 @@ export function renewGameRegistration(
           // Check the clock on both sides of the host prompt before releasing it.
           const guardedSigner = Object.assign(async <Chain extends TxChainDefinition>(...args: Parameters<typeof signer<Chain>>) => {
             checkDeadline();
-            if (!args[3]) {
-              stopped = await beforeSign();
-              if (stopped) throw new Error("Registration is no longer available");
-            }
+            if (args[3]) return signer<Chain>(...args);
+            const options = await weekly.signingOptions(args[0], signal);
+            stopped = await beforeSign();
+            if (stopped) throw new Error("Registration is no longer available");
             checkDeadline();
-            const result = await signer<Chain>(...args);
+            const result = await signer<Chain>(args[0], { ...args[1], ...options }, args[2], false);
             checkDeadline();
-            if (!args[3]) {
-              if (!sameWindow(await chain.game())) stopped = "closed";
-              checkDeadline();
-              if (stopped) throw new Error("Registration closed while waiting for approval");
-              signed = true;
-            }
+            if (!sameWindow(await chain.game())) stopped = "closed";
+            checkDeadline();
+            if (stopped) throw new Error("Registration closed while waiting for approval");
+            weekly.remember(options.nonce, options.mortality.at.number);
+            signed = true;
             return result;
           }, { publicKey: signer.publicKey, signBytes: signer.signBytes.bind(signer) });
-          return capabilities.submit(tx, guardedSigner, options);
+          watcher = capabilities.submit(tx, guardedSigner, options);
+          return watcher;
         },
       }, identifier, {
         seat, signal,
@@ -147,7 +153,10 @@ export function renewGameRegistration(
       signal.throwIfAborted();
       if (stopped) return stopped;
       if (result.ok || result.code === "AlreadyRegistered" || result.error === "AlreadyRegistered") {
-        if (result.ok) void confirmTickets(capabilities.account.address, miss);
+        if (result.ok) {
+          completedSubmission = true;
+          void confirmTickets(capabilities.account.address, miss);
+        }
         return "registered";
       }
       if (result.code === "SigningRejected") {
@@ -167,7 +176,22 @@ export function renewGameRegistration(
     const deadline = setTimeout(() => timeout.abort(new Error("Weekly registration timed out")), ATTEMPT_TIMEOUT_MS);
     try {
       for (;;) {
-        const result = await withGameAccountSubmission(account, () => untilAborted(signal, submit), signal);
+        const result = await untilAborted(signal, () => withGameAccountSubmission(account, async () => {
+          try {
+            return await untilAborted(signal, submit);
+          } finally {
+            // The view may leave immediately. After signing, the lock belongs to
+            // the host watcher. A disconnected or stalled watcher leaves the
+            // nonce receipt for the next lock holder (including another tab).
+            if (signed && watcher) {
+              const result = await withTimeout(watcher, ATTEMPT_TIMEOUT_MS, "Weekly watcher timed out");
+              if (result.ok || !result.landingUnknown && (
+                result.cause == null || result.cause instanceof Error &&
+                (result.cause.name === "TxDispatchError" || result.cause.name === "TxValidityError")
+              )) weekly.clear();
+            }
+          }
+        }, signal));
         if (result !== "waiting-for-membership") {
           outcome = result;
           break;
@@ -189,7 +213,8 @@ export function renewGameRegistration(
     }
     if (recording) {
       await broadcastRecord;
-      const phase = outcome === "registered" ? "registered" : outcome === "unknown" ? "sent" : "failed";
+      const phase = outcome === "registered" ? (completedSubmission ? "registered" : null)
+        : outcome === "unknown" ? "sent" : "failed";
       await record(phase).catch((error: unknown) => logger.warning("could not record registration outcome: {detail}", { detail: describeError(error) }));
     }
     return outcome;
