@@ -16,7 +16,8 @@ import type { HumanityCardState } from "@humanity/shared/card/humanity-card-stat
 /** Why the last attempt stopped, kept for the debug panel and the log. */
 export type RegistrationStopKind = "unsupported-host" | "refused" | "failed";
 
-export type PersonhoodRegistrationRecord =
+// The signed nonce is shared with other tabs, including after a finalized failure.
+export type PersonhoodRegistrationRecord = (
   /** Handed to the chain (or about to be): blocks resends. */
   | { status: "sending"; candidate: string; at: number }
   | { status: "sent"; candidate: string; at: number; txHash: string }
@@ -27,7 +28,8 @@ export type PersonhoodRegistrationRecord =
       kind: RegistrationStopKind;
       /** Consecutive stops, which sets the backoff before the next try. */
       attempts: number;
-    };
+    }
+) & { nonce?: number };
 
 /** A sent registration that the card has still not caught up with after
  *  this long has either landed unseen or been dropped: the chain decides. */

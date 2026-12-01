@@ -248,7 +248,7 @@ describe("useRegisterForGame", () => {
   it("starts one flow for the game account and tells it the open game", async () => {
     const { flow } = setup();
     await waitFor(() => expect(flow.setSlot).toHaveBeenCalled());
-    expect(mocks.createGameSignUp).toHaveBeenCalledWith(SEAT);
+    expect(mocks.createGameSignUp).toHaveBeenCalledWith(SEAT, "owner");
     expect(flow.setSlot).toHaveBeenLastCalledWith(7, { index: 7, registrationEnds: ENDS, gamePlayTime: 2_000 });
     expect(flow.newSlot).toHaveBeenCalledWith(7);
   });

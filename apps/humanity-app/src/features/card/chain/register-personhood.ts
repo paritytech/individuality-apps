@@ -59,6 +59,7 @@ import {
 import { loggerFor } from "@humanity/shared/logging/logger.ts";
 import { withTimeout } from "@humanity/shared/utils/with-timeout.ts";
 
+import { signedAccountNonce } from "./promotion-nonce.ts";
 import { guardedAccountSigner } from "./game-account-submission.ts";
 
 const logger = loggerFor("card", "register-personhood");
@@ -96,7 +97,8 @@ export interface RegisterPersonhoodArgs {
    *  (the debug panel). The same facts also go to the log. */
   signal?: AbortSignal;
   onStage?: (stage: string) => void;
-  onSigning?: () => void;
+  onSigning?: (nonce: number) => void;
+  onFinalized?: (result: { txHash: string; ok: boolean }) => void;
   onBroadcast?: (txHash: string) => void;
 }
 
@@ -179,6 +181,7 @@ export async function registerPersonhood({
   signal,
   onStage,
   onSigning,
+  onFinalized,
   onBroadcast,
 }: RegisterPersonhoodArgs): Promise<RegisterPersonhoodOutcome> {
   if (!isPersonhoodProduct()) {
@@ -304,12 +307,17 @@ export async function registerPersonhood({
       { candidate: candidate.address, memberKey: toHex(memberKey) },
     );
     signal?.throwIfAborted();
+    const signer = signal
+      ? guardedAccountSigner(candidate.signer, signal, (payload) => onSigning?.(signedAccountNonce(payload)))
+      : candidate.signer;
     const submission = await watchTransactionSubmission(
       tx,
-      withScoreParticipant(signal ? guardedAccountSigner(candidate.signer, signal, onSigning) : candidate.signer),
+      withScoreParticipant(signer),
       {},
       {
         settleOn: "bestBlock",
+        provisionalDispatchFailure: true,
+        onFinalized,
         signingTimeoutMs: SIGNING_TIMEOUT_MS,
         finalityTimeoutMs: FINALITY_TIMEOUT_MS,
         signingFailureMessage: REGISTER_REFUSED_MESSAGE,

@@ -5,6 +5,7 @@ import {
   communicationKeyRecord, freshCommunicationKey, type RegisterOptions, type RegisterResult, type SignUpFlowChain,
 } from "@individuality/sign-up";
 import { COMMUNICATION_KEY_KEY, GAME_REGISTRATION_KEY, type GameRegistration } from "@individuality/shared-records";
+import { withNonce } from "@polkadot-api/signers-common";
 import type { GameRegistrationCapabilities } from "@parity/product-sdk-individuality";
 import { getHostLocalStorage } from "@humanity/shared/chain/host-api.ts";
 import { describeError } from "@humanity/shared/chain/error-detail.ts";
@@ -12,6 +13,8 @@ import { recordMutation } from "@features/debug/debug-mutation-journal.ts";
 import { loggerFor } from "@humanity/shared/logging/logger.ts";
 import type { FlowRun } from "@humanity/shared/telemetry/flow.ts";
 import { guardedAccountSigner, untilSubmissionStops, withGameAccountSubmission } from "./game-account-submission.ts";
+import { signedAccountNonce } from "./promotion-nonce.ts";
+import { readPersonhoodRegistration } from "../storage/personhood-registration-store.ts";
 import { readBlockingGameRegistration } from "./game-registration-read.ts";
 
 const logger = loggerFor("card", "weekly-registration");
@@ -26,6 +29,7 @@ export interface RenewalTarget {
 interface WeeklyRequest {
   index: number;
   key: string;
+  owner: string | null;
   options?: RegisterOptions;
   automatic?: { target: RenewalTarget; nameLinked: () => Promise<boolean>; flow: FlowRun };
 }
@@ -36,6 +40,7 @@ export async function submitWeeklyRegistration(
   const { index, key, options, automatic } = request;
   const account = host.account.address;
   const marker = key + "." + index;
+  let closesAt = (automatic?.target.ends ?? Infinity) * 1000;
   let signing = false;
   let released = false;
   let reserved = false;
@@ -43,21 +48,35 @@ export async function submitWeeklyRegistration(
   try {
     return await withGameAccountSubmission(account, async (signal, deadline) => {
       const store = await getHostLocalStorage();
+      deadline.check();
       if (!store) return { outcome: "manual" };
       const attempt = Date.now();
       const expectedRoute = automatic ? "returning" : options?.preparedRoute;
       const readSeat = () => chain.seat(account, { litePerson: expectedRoute === "free" });
-      let closesAt = Infinity;
+      const promotion = request.owner ? readPersonhoodRegistration(request.owner) : null;
+      if (promotion === undefined) return { outcome: "manual" };
+      const receipt = promotion?.candidate === account ? promotion : null;
+      const promotionNonce = receipt?.nonce;
+      if (automatic && receipt && receipt.status !== "stopped" && promotionNonce === undefined) {
+        return { outcome: "manual" };
+      }
+      const readGame = async () => {
+        const game = await chain.game();
+        deadline.check();
+        if (game?.index === index && Number.isFinite(game.registration_ends)) {
+          closesAt = Math.min(closesAt, game.registration_ends * 1000);
+          deadline.closeAt(closesAt);
+        }
+        return game;
+      };
       const check = async (seat: Awaited<ReturnType<typeof readSeat>>, ownAttempt?: number): Promise<RenewalOutcome | undefined> => {
         const [game, player, pending] = await Promise.all([
-          chain.game(), chain.player(account), readBlockingGameRegistration(index, ownAttempt),
+          readGame(), chain.player(account), readBlockingGameRegistration(index, ownAttempt),
         ]);
-        signal.throwIfAborted();
+        deadline.check();
         if (!game || !Number.isFinite(game.registration_ends)) return "manual";
-        closesAt = Math.min(game.registration_ends, automatic?.target.ends ?? Infinity) * 1000;
         if (seat.requirement.gameIndex !== index || !seat.open || game.index !== index ||
-            game.state.type !== "Registration" ||
-            Date.now() >= closesAt) return "closed";
+            game.state.type !== "Registration") return "closed";
         if (player?.registered || seat.registered) return "already-registered";
         if (pending) return "pending";
         // A free seat that lost its bind must go back to preparation. The
@@ -67,14 +86,20 @@ export async function submitWeeklyRegistration(
       };
       automatic?.flow.stage("seat");
       const seat = await readSeat();
+      deadline.check();
       const blocked = await check(seat);
+      deadline.check();
       if (blocked) return { outcome: blocked };
-      if (await store.readJSON(marker) !== null) return { outcome: "pending" };
-      if (automatic && (await store.readJSON(key + "." + (index - 1) + ".submitted") !== true ||
-          await store.readJSON(marker + ".prompted") !== null)) return { outcome: "manual" };
-      signal.throwIfAborted();
+      const [reservedGame, previousSubmission, prompted] = await Promise.all([
+        store.readJSON(marker),
+        automatic && store.readJSON(key + "." + (index - 1) + ".submitted"),
+        automatic && store.readJSON(marker + ".prompted"),
+      ]);
+      deadline.check();
+      if (reservedGame !== null) return { outcome: "pending" };
+      if (automatic && (previousSubmission !== true || prompted !== null)) return { outcome: "manual" };
       if (automatic && !await automatic.nameLinked()) return { outcome: "manual" };
-      signal.throwIfAborted();
+      deadline.check();
       automatic?.flow.stage("prepare");
       const communication = freshCommunicationKey();
       const pair = communicationKeyRecord(index, communication);
@@ -89,7 +114,11 @@ export async function submitWeeklyRegistration(
         } satisfies GameRegistration);
       await record("registering");
       const stillOpen = async () => {
-        stopped = await check(await readSeat(), attempt);
+        deadline.check();
+        const seat = await readSeat();
+        deadline.check();
+        stopped = await check(seat, attempt);
+        deadline.check();
         if (stopped) throw new Error("Weekly registration is no longer available");
       };
       let confirmed = false;
@@ -104,23 +133,39 @@ export async function submitWeeklyRegistration(
         });
       };
       try {
-        signal.throwIfAborted();
+        deadline.check();
+        // The SDK fills CheckNonce before calling this signer. Guard the actual
+        // host request, including when its nonce read outlives cancellation.
+        const accountSigner = guardedAccountSigner(host.signer, signal, async (payload) => {
+          if (signing) throw new Error("Weekly signature already requested");
+          signing = true;
+          if (promotionNonce !== undefined && signedAccountNonce(payload) <= promotionNonce) {
+            stopped = "manual";
+            throw new Error("The weekly signer has not seen the promotion nonce advance");
+          }
+          await stillOpen();
+          deadline.check();
+          await store.writeJSON(marker + ".prompted", true);
+          await stillOpen();
+          deadline.check();
+          automatic?.flow.stage("sign");
+          const now = Date.now();
+          logger.info("signing weekly registration with {submissionSecondsLeft}s left and {gameSecondsLeft}s until registration closes", {
+            submissionSecondsLeft: Math.max(0, Math.floor((deadline.submissionEndsAt - now) / 1000)),
+            gameSecondsLeft: Math.max(0, Math.floor((closesAt - now) / 1000)),
+          });
+        }, undefined, deadline.check);
         const result = await chain.register({
           ...host,
-          submit: async (tx, signer, submitOptions) => {
-            const guarded = guardedAccountSigner(signer, signal, async () => {
-              if (signing) throw new Error("Weekly signature already requested");
-              signing = true;
-              await stillOpen();
-              await store.writeJSON(marker + ".prompted", true);
-              await stillOpen();
-              automatic?.flow.stage("sign");
-              const now = Date.now();
-              logger.info("signing weekly registration with {submissionSecondsLeft}s left and {gameSecondsLeft}s until registration closes", {
-                submissionSecondsLeft: Math.max(0, Math.floor((deadline - now) / 1000)),
-                gameSecondsLeft: Math.max(0, Math.floor((closesAt - now) / 1000)),
-              });
-            }, async () => {
+          // Plain account routes can reach us without CheckNonce. Fill it from
+          // this client when comparing a receipt. The SDK keeps an existing slot.
+          signer: promotionNonce === undefined ? accountSigner : Object.assign(
+            (...args: Parameters<typeof accountSigner>) => args[3] ? accountSigner(...args)
+              : withNonce(host.signer.publicKey)(accountSigner)(...args), accountSigner,
+          ),
+          submit: (tx, signer, submitOptions) => {
+            deadline.check();
+            const guarded = guardedAccountSigner(signer, signal, undefined, async () => {
               // Never clear this marker. A reload cannot tell whether signed
               // bytes reached the pool, even when the player has no seat yet.
               // The account lock expires even if the host still has a write
@@ -129,16 +174,18 @@ export async function submitWeeklyRegistration(
               await navigator.locks.request(COMMUNICATION_KEY_KEY, { signal }, async () => {
                 await untilSubmissionStops(signal, async () => {
                   await stillOpen();
+                  deadline.check();
                   await store.writeJSON(marker, true);
                   reserved = true;
                 });
-                signal.throwIfAborted();
+                deadline.check();
                 await store.writeJSON(COMMUNICATION_KEY_KEY, pair);
               });
-              signal.throwIfAborted();
+              deadline.check();
               await stillOpen();
+              deadline.check();
               released = true;
-            });
+            }, deadline.check);
             return host.submit(tx, guarded, { ...submitOptions, signal });
           },
         }, communication.publicKey, {
@@ -150,7 +197,7 @@ export async function submitWeeklyRegistration(
             options?.onBroadcast?.();
           },
         });
-        signal.throwIfAborted();
+        deadline.check();
         if (stopped) return { outcome: stopped };
         if (result.ok) {
           confirmed = released;
@@ -169,13 +216,14 @@ export async function submitWeeklyRegistration(
         // Cross-product status is advisory. A terminated tab leaves its
         // short-lived record to expire under the shared record contract.
         if (!signal.aborted) {
+          deadline.check();
           if (released) await record(confirmed ? "registered" : "sent");
           else await store.writeJSON(GAME_REGISTRATION_KEY, null);
         }
       }
-    }, automatic?.target.signal ?? options?.signal, "acquisition");
+    }, automatic?.target.signal ?? options?.signal, { closesAt });
   } catch (error) {
-    const outcome = stopped ?? (reserved ? "unknown" : "failed");
+    const outcome = stopped ?? (reserved ? "unknown" : Date.now() >= closesAt ? "closed" : "failed");
     return { outcome, detail: describeError(error) };
   }
 }

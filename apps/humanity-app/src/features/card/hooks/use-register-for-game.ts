@@ -64,7 +64,8 @@ export function useRegisterForGame(
   prepareForTap = true,
 ): RegisterForGameState {
   const queryClient = useQueryClient();
-  const [signUp, setSignUp] = useState<GameSignUp | null>(null);
+  const [setup, setSetup] = useState<{ owner: string | null; signUp: GameSignUp } | null>(null);
+  const signUp = setup?.owner === owner && setup.signUp.account === seatAccount ? setup.signUp : null;
   const visit = useForegroundSession().id;
   /** The host missed this visit's setup deadline or could not supply a signer. */
   const [unavailable, setUnavailable] = useState<{ account: string; visit: number } | null>(null);
@@ -93,7 +94,7 @@ export function useRegisterForGame(
     };
     const expiresAt = Date.now() + INITIALIZATION_TIMEOUT_MS;
     const deadline = setTimeout(markUnavailable, INITIALIZATION_TIMEOUT_MS);
-    createGameSignUp(seatAccount)
+    createGameSignUp(seatAccount, owner)
       .then((next) => {
         clearTimeout(deadline);
         if (!live) {
@@ -101,7 +102,7 @@ export function useRegisterForGame(
           return;
         }
         created = next;
-        setSignUp(next);
+        setSetup(next ? { owner, signUp: next } : null);
         // A recovered host can take a new tap. The queued tap keeps its handoff.
         if (!next || Date.now() >= expiresAt) markUnavailable();
       })
@@ -114,10 +115,10 @@ export function useRegisterForGame(
       clearTimeout(deadline);
       live = false;
       tapped.current = false;
-      setSignUp(null);
+      setSetup(null);
       created?.flow.cancelRegister();
     };
-  }, [seatAccount]);
+  }, [seatAccount, owner]);
 
   // Every move of the flow re-renders the block; the landing refreshes the game read.
   useEffect(() => {

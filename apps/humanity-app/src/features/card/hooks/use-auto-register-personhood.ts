@@ -106,12 +106,14 @@ function stoppedAfter(
   previous: PersonhoodRegistrationRecord | null,
   candidate: string | null,
   kind: RegistrationStopKind,
+  nonce: number | undefined,
 ): PersonhoodRegistrationRecord {
   return {
     status: "stopped",
     candidate,
     at: Date.now(),
     kind,
+    nonce,
     attempts: previous?.status === "stopped" ? previous.attempts + 1 : 1,
   };
 }
@@ -189,8 +191,10 @@ async function runAttempt(
       }
       // Written before anything reaches the host: a reload from here on finds a
       // registration on its way, not a blank slate to send again.
+      const previousNonce = previous?.candidate === candidate.address ? previous.nonce : undefined;
       const remembered = writePersonhoodRegistration(owner, {
         status: "sending",
+        nonce: previousNonce,
         candidate: candidate.address,
         at: Date.now(),
       });
@@ -198,18 +202,36 @@ async function runAttempt(
       recordMutation(SCORE_REGISTER, "submitted", `${source} index ${GAME_ACCOUNT_INDEX} ${candidate.address}`);
       const { api, client, network } = await getPeopleClient();
       signal.throwIfAborted();
+      let nonce: number | undefined;
       const outcome = await registerPersonhood({
         signal,
         api,
         client,
         network,
         candidate,
-        onSigning: () => logger.info("signing Score.register with {submissionSecondsLeft}s left", {
-          submissionSecondsLeft: Math.max(0, Math.floor((deadline - Date.now()) / 1000)),
-        }),
+        onSigning: (signedNonce) => {
+          deadline.check();
+          nonce = Math.max(previousNonce ?? signedNonce, signedNonce);
+          if (!writePersonhoodRegistration(owner, {
+            status: "sending", candidate: candidate.address, at: Date.now(), nonce,
+          })) throw new Error("Could not save the promotion nonce");
+          logger.info("signing Score.register with {submissionSecondsLeft}s left", {
+            submissionSecondsLeft: Math.max(0, Math.floor((deadline.submissionEndsAt - Date.now()) / 1000)),
+          });
+        },
         onBroadcast: (txHash) => writePersonhoodRegistration(owner, {
-          status: "sent", candidate: candidate.address, at: Date.now(), txHash,
+          status: "sent", candidate: candidate.address, at: Date.now(), txHash, nonce,
         }),
+        onFinalized: ({ txHash, ok }) => {
+          // Finality can arrive in the same event burst as inclusion. Apply it
+          // after the lock holder saves the sent receipt, only to this hash.
+          void withGameAccountSubmission(candidate.address, async () => {
+            const receipt = readPersonhoodRegistration(owner);
+            if (receipt?.status !== "sent" || receipt.txHash !== txHash) return;
+            if (!ok) writePersonhoodRegistration(owner, stoppedAfter(previous, candidate.address, "failed", receipt.nonce));
+            recordMutation(SCORE_REGISTER, ok ? "finalized" : "failed", txHash);
+          }).catch((error: unknown) => logger.warning("could not record membership finality: {detail}", { detail: describeError(error) }));
+        },
         onStage: (stage) => {
           recordRegistrationStage(stage);
           // The panel reads the whole line; the span only its stable head
@@ -226,6 +248,7 @@ async function runAttempt(
             candidate: candidate.address,
             at: Date.now(),
             txHash: outcome.txHash,
+            nonce,
           });
           recordMutation(
             SCORE_REGISTER,
@@ -241,7 +264,8 @@ async function runAttempt(
           recordMutation(SCORE_REGISTER, "rejected", `${outcome.kind}: ${outcome.detail}`);
           break;
         default:
-          writePersonhoodRegistration(owner, stoppedAfter(previous, candidate.address, outcome.kind));
+          writePersonhoodRegistration(owner, stoppedAfter(previous, candidate.address, outcome.kind,
+            outcome.kind === "failed" ? nonce ?? previousNonce : previousNonce));
           recordMutation(
             SCORE_REGISTER,
             outcome.kind === "failed" ? "failed" : "rejected",

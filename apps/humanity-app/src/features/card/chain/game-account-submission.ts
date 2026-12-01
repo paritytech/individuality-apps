@@ -2,33 +2,57 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import type { CommonSignerTxCreator } from "@polkadot-api/signers-common";
-import type { TxChainDefinition } from "@polkadot-api/tx-creator";
+import type { TxChainDefinition, TxPayloadV1 } from "@polkadot-api/tx-creator";
 
 const SUBMISSION_TIMEOUT_MS = 120_000;
 
-/** One transaction for this account, including its last checks and the host's
- * answer. Discard late answers even when a host call ignores cancellation. */
+interface SubmissionDeadline {
+  submissionEndsAt: number;
+  check(): void;
+  closeAt(time: number): void;
+}
+
+/** Bound the wait for the account, the work under its lock and unanswered host calls. */
 export async function withGameAccountSubmission<T>(
-  account: string, submit: (signal: AbortSignal, deadline: number) => Promise<T>, parent?: AbortSignal,
-  deadlineFrom: "request" | "acquisition" = "request",
+  account: string, submit: (signal: AbortSignal, deadline: SubmissionDeadline) => Promise<T>, parent?: AbortSignal,
+  weekly?: { closesAt: number },
 ): Promise<T> {
   const controller = new AbortController();
   const signal = parent ? AbortSignal.any([parent, controller.signal]) : controller.signal;
   const timeout = () => controller.abort(new Error("Account submission timed out"));
-  // Bound the queue even when a different tab holds the lock indefinitely.
-  let deadline = Date.now() + SUBMISSION_TIMEOUT_MS;
-  let timer = setTimeout(timeout, SUBMISSION_TIMEOUT_MS);
-  try {
-    signal.throwIfAborted();
-    return await navigator.locks.request("humanity.game-account-submit." + account, { signal }, async () => {
+  let closesAt = weekly?.closesAt ?? Infinity;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const deadline = {
+    submissionEndsAt: Date.now() + SUBMISSION_TIMEOUT_MS,
+    check() {
+      if (Date.now() >= Math.min(closesAt, deadline.submissionEndsAt)) timeout();
       signal.throwIfAborted();
-      if (deadlineFrom === "acquisition") {
-        clearTimeout(timer);
-        deadline = Date.now() + SUBMISSION_TIMEOUT_MS;
-        timer = setTimeout(timeout, SUBMISSION_TIMEOUT_MS);
+    },
+    closeAt(time: number) {
+      if (time < closesAt) {
+        closesAt = time;
+        armTimer();
+      }
+      deadline.check();
+    },
+  };
+  function armTimer() {
+    clearTimeout(timer);
+    timer = setTimeout(timeout, Math.max(0, Math.min(closesAt, deadline.submissionEndsAt) - Date.now()));
+  }
+  armTimer();
+  try {
+    deadline.check();
+    return await navigator.locks.request("humanity.game-account-submit." + account, { signal }, async () => {
+      deadline.check();
+      if (weekly) {
+        deadline.submissionEndsAt = Date.now() + SUBMISSION_TIMEOUT_MS;
+        armTimer();
       }
       try {
-        return await untilSubmissionStops(signal, () => submit(signal, deadline));
+        const result = await untilSubmissionStops(signal, () => submit(signal, deadline));
+        deadline.check();
+        return result;
       } finally {
         controller.abort();
       }
@@ -56,16 +80,17 @@ export async function untilSubmissionStops<T>(signal: AbortSignal, run: () => Pr
  * host signer resolves nonce and mortality from the chain as usual. */
 export function guardedAccountSigner(
   signer: CommonSignerTxCreator, signal: AbortSignal,
-  before?: () => void | Promise<void>, after?: () => Promise<void>,
+  before?: (payload: TxPayloadV1) => void | Promise<void>, after?: () => Promise<void>,
+  check = () => signal.throwIfAborted(),
 ): CommonSignerTxCreator {
   return Object.assign(async <Chain extends TxChainDefinition>(...args: Parameters<typeof signer<Chain>>) => {
-    signal.throwIfAborted();
-    if (!args[3]) await before?.();
-    signal.throwIfAborted();
+    check();
+    if (!args[3]) await before?.(args[0]);
+    check();
     const result = await signer<Chain>(...args);
-    signal.throwIfAborted();
+    check();
     if (!args[3]) await after?.();
-    signal.throwIfAborted();
+    check();
     return result;
   }, { publicKey: signer.publicKey, signBytes: signer.signBytes.bind(signer) });
 }

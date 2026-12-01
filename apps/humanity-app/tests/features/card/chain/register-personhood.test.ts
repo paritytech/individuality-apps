@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { signAtTip } from "./weekly-signer-fixture.ts";
 import { Subject } from "rxjs";
 import type { TxEvent } from "polkadot-api";
 import { attemptPersonhoodRegistration } from "@features/card/hooks/use-auto-register-personhood.ts";
@@ -158,7 +159,7 @@ describe("registerPersonhood", () => {
       "@humanity/shared/chain/transaction-submission.ts",
     );
     mocks.watchTransactionSubmission.mockImplementationOnce(async (_tx, signer, options, watch) => {
-      await signer.wrapped({}, {}, undefined, false);
+      await signAtTip(signer.wrapped, 101, async () => 7);
       const result = watchTransactionSubmission({ createSubmitAndWatch: () => events }, signer, options, watch);
       watching.resolve();
       return result;
@@ -200,6 +201,35 @@ describe("registerPersonhood", () => {
       events.complete();
       await promotion;
     }
+  });
+
+  it("hands the signed promotion nonce to the next tab in the membership receipt", async () => {
+    const { promotion, events, include, txHash } = await broadcastPromotion();
+    include();
+    await promotion;
+    events.complete();
+    expect(readPersonhoodRegistration(CANDIDATE)).toMatchObject({ status: "sent", txHash, nonce: 7 });
+  });
+
+  it.each(["removed", "finalized"])("holds a failed best-block dispatch until its outcome is known: %s", async (outcome) => {
+    const { promotion, events, txHash } = await broadcastPromotion();
+    const failure = { txHash, ok: false as const, dispatchError: { type: "Other", value: undefined }, events: [], block: { hash: "0xbeef", number: 42, index: 0 } };
+    try {
+      events.next({ ...failure, type: "inBestBlock" });
+      await promotion;
+      expect(readPersonhoodRegistration(CANDIDATE)).toMatchObject({ status: "sent", txHash });
+      expect(mutationJournal().at(-1)?.outcome).toBe("unknown");
+      if (outcome === "removed") {
+        events.next({ type: "notInBestBlock", txHash });
+        vi.spyOn(Date, "now").mockReturnValue(Date.now() + 11_000);
+        await expect(attemptPersonhoodRegistration(CANDIDATE, { source: "auto" })).resolves.toMatchObject({ kind: "not-ready" });
+        expect(readPersonhoodRegistration(CANDIDATE)).toMatchObject({ status: "sent", txHash });
+      } else {
+        events.next({ ...failure, type: "finalized" });
+        await vi.waitFor(() => expect(readPersonhoodRegistration(CANDIDATE)).toMatchObject({ status: "stopped", kind: "failed", nonce: 7 }));
+        expect(mutationJournal().at(-1)?.outcome).toBe("failed");
+      }
+    } finally { events.complete(); vi.restoreAllMocks(); }
   });
 
   it("asks the chain first, and sends nothing for a candidate it has nothing to register for", async () => {

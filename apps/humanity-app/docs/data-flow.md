@@ -106,9 +106,14 @@ manual flow can also prepare a free or deposit seat.
 One Web Lock per game account serializes membership promotion, manual and
 automatic weekly sign-up, seat binding and each transaction that links the seat
 name. Membership releases the lock when its transaction is included in a best
-block. The sent receipt guards against a duplicate if that block is replaced.
+block. A failed dispatch there also keeps the sent receipt. Only a finalized
+dispatch failure permits the shorter retry backoff. The membership receipt
+carries the signed account nonce. A returning player whose signer still sees
+that nonce or an older one gets Register before any approval request or weekly reservation.
 Weekly sign-up can wait up to two minutes for the lock, then has two minutes
-of its own within the game’s registration window. Other account transactions
+of its own. Both waits end at game closure, including an earlier close learned
+from the chain. The app checks the clock at the host prompt and before releasing
+signed bytes even if the timeout callback has been delayed. Other account transactions
 share one two-minute deadline for the wait and submission. The signer obtains the nonce
 from the chain. Weekly sign-up checks the game index, phase, deadline, seat and
 both products’ pending records, including at the real signer. A host record

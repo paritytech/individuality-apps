@@ -44,6 +44,8 @@ export function readPersonhoodRegistration(owner: string): PersonhoodRegistratio
           typeof record.attempts !== "number" || !Number.isInteger(record.attempts) || record.attempts < 1 ||
           (record.kind !== "failed" && record.kind !== "refused" && record.kind !== "unsupported-host")
         : typeof record.candidate !== "string" || record.candidate.length === 0) ||
+      (record.nonce !== undefined &&
+        (!Number.isSafeInteger(record.nonce) || record.nonce < 0)) ||
       (record.status === "sent" && typeof record.txHash !== "string")
     ) {
       return undefined;
