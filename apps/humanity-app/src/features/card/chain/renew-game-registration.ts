@@ -11,6 +11,7 @@ import { loggerFor } from "@humanity/shared/logging/logger.ts";
 import { describeError } from "@humanity/shared/chain/error-detail.ts";
 import { runFlow } from "@humanity/shared/telemetry/flow.ts";
 import { withTimeout } from "@humanity/shared/utils/with-timeout.ts";
+import { withGameAccountSubmission } from "./game-account-submission.ts";
 import { communicationIdentifier } from "./communication-key.ts";
 import { ownGameRegistration } from "./game-registration-read.ts";
 
@@ -66,7 +67,7 @@ export function renewGameRegistration(
       signal.throwIfAborted();
       const result = await chain.register({
         ...capabilities,
-        submit: async (tx, signer, options) => {
+        submit: (tx, signer, options) => withGameAccountSubmission(capabilities.account.address, async () => {
           // Proofs can take time. Check the slot again immediately before asking the signer.
           const [game, player] = await Promise.all([chain.game(), chain.player(capabilities.account.address)]);
           signal.throwIfAborted();
@@ -90,7 +91,7 @@ export function renewGameRegistration(
             return result;
           }, { publicKey: signer.publicKey, signBytes: signer.signBytes.bind(signer) });
           return capabilities.submit(tx, guardedSigner, options);
-        },
+        }, signal),
       }, identifier, {
         seat, signal,
         onDraws: (draws) => { miss = draws.kind ?? null; },

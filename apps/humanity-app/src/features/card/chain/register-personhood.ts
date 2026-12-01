@@ -59,6 +59,8 @@ import {
 import { loggerFor } from "@humanity/shared/logging/logger.ts";
 import { withTimeout } from "@humanity/shared/utils/with-timeout.ts";
 
+import { withGameAccountSubmission } from "./game-account-submission.ts";
+
 const logger = loggerFor("card", "register-personhood");
 
 /** Per host registry call; a dropped call must not hang the button. */
@@ -292,7 +294,7 @@ export async function registerPersonhood({
       "stage submit: Score.register from {candidate} with member key {memberKey}",
       { candidate: candidate.address, memberKey: toHex(memberKey) },
     );
-    const submission = await watchTransactionSubmission(
+    const submission = await withGameAccountSubmission(candidate.address, () => watchTransactionSubmission(
       tx,
       withScoreParticipant(candidate.signer),
       {},
@@ -302,13 +304,13 @@ export async function registerPersonhood({
         signingFailureMessage: REGISTER_REFUSED_MESSAGE,
         finalityFailureMessage: FINALITY_FAILURE_MESSAGE,
         onBroadcast: (txHash) => {
-          onStage?.(`broadcast ${txHash}; waiting for finality`);
-          logger.info("stage broadcast: {txHash}", { txHash });
+          onStage?.(`broadcast Score.register ${txHash}; waiting for finality`);
+          logger.info("Score.register broadcast: {txHash}", { txHash });
         },
       },
-    );
+    ));
     if (submission.status === "unknown") {
-      logger.warning("stage settle: unconfirmed {txHash}: {detail}", {
+      logger.warning("Score.register unconfirmed {txHash}: {detail}", {
         txHash: submission.txHash,
         detail: submission.detail,
       });
@@ -319,7 +321,7 @@ export async function registerPersonhood({
         candidate: candidate.address,
       };
     }
-    logger.info("stage settle: finalized {txHash}", { txHash: submission.txHash });
+    logger.info("Score.register finalized {txHash}", { txHash: submission.txHash });
     return {
       kind: "registered",
       confirmed: true,

@@ -35,11 +35,17 @@ vi.mock("@humanity/shared/logging/logger.ts", () => ({
   loggerFor: () => ({ error: vi.fn(), info: vi.fn(), warning: vi.fn(), debug: vi.fn() }),
 }));
 
+vi.mock("@features/card/chain/communication-key.ts", () => ({ communicationIdentifier: async () => new Uint8Array(65) }));
+vi.mock("@features/card/chain/game-registration-read.ts", () => ({ ownGameRegistration: { write: async () => {} } }));
+
 import {
   REGISTER_REFUSED_MESSAGE,
   REGISTER_UNSUPPORTED_MESSAGE,
   registerPersonhood,
 } from "@features/card/chain/register-personhood.ts";
+import { renewGameRegistration } from "@features/card/chain/renew-game-registration.ts";
+import type { GameRegistrationCapabilities } from "@parity/product-sdk-individuality";
+import type { SignUpFlowChain } from "@individuality/sign-up";
 import { membershipRingLocation, registerMessage } from "@humanity/shared/chain/individuality.ts";
 import type { NetworkConfig } from "@humanity/shared/chain/networks.ts";
 import { TransactionSubmissionError } from "@humanity/shared/chain/transaction-submission.ts";
@@ -75,12 +81,13 @@ const registerRingVrfKey = vi.fn();
 const ringVrfSign = vi.fn();
 const provider = { listRingVrfKeys, registerRingVrfKey, ringVrfSign };
 
-const run = () =>
+const run = (onStage?: (stage: string) => void) =>
   registerPersonhood({
     api,
     client: {},
     network,
     candidate: { address: CANDIDATE, signer: CANDIDATE_SIGNER },
+    onStage,
   } as unknown as Parameters<
     typeof registerPersonhood
   >[0]);
@@ -103,6 +110,55 @@ beforeEach(() => {
 });
 
 describe("registerPersonhood", () => {
+  it("waits for the competing membership submission before signing the weekly renewal", async () => {
+    const scoreSigned = Promise.withResolvers<void>();
+    const includeScore = Promise.withResolvers<void>();
+    const signed: [string, number][] = [];
+    let nonce = 7;
+    mocks.watchTransactionSubmission.mockImplementationOnce(async (tx, _signer, _opts, watch) => {
+      expect(tx).toBe(TX);
+      signed.push(["Score.register", nonce]);
+      watch.onBroadcast("0xfeed");
+      scoreSigned.resolve();
+      await includeScore.promise;
+      nonce++;
+      return { status: "finalized", txHash: "0xfeed" };
+    });
+    const membershipStage = vi.fn();
+    const promotion = run(membershipStage);
+    await scoreSigned.promise;
+
+    const ends = Math.floor(Date.now() / 1000) + 60;
+    const seat = { open: true, path: "returning", requirement: { gameIndex: 344 } };
+    const signer = Object.assign(vi.fn(), { publicKey: new Uint8Array(32), signBytes: vi.fn() });
+    const chain = {
+      game: async () => ({ index: 344, state: { type: "Registration" }, registration_ends: ends }),
+      seat: async () => seat,
+      player: async () => ({ registered: false }),
+      register: async (caps: GameRegistrationCapabilities) => {
+        // Both calls are ready before the next block includes the promotion.
+        setTimeout(includeScore.resolve, 0);
+        const result = await caps.submit({} as never, signer, { waitFor: "finalized" });
+        return result.ok ? result : { ...result, error: result.code };
+      },
+    } as unknown as SignUpFlowChain;
+    const capabilities = {
+      account: { address: CANDIDATE },
+      submit: async () => {
+        const signedNonce = nonce;
+        signed.push(["Game.sign_up_with_account", signedNonce]);
+        await promotion;
+        return signedNonce === nonce ? { ok: true } : { ok: false, code: "Invalid.Stale" };
+      },
+    } as unknown as GameRegistrationCapabilities;
+    const renewal = await renewGameRegistration(chain, capabilities,
+      { index: 344, ends, signal: new AbortController().signal }, async () => true, async () => {});
+    expect(await promotion).toMatchObject({ confirmed: true, txHash: "0xfeed" });
+    expect(membershipStage).toHaveBeenCalledWith("broadcast Score.register 0xfeed; waiting for finality");
+    expect(signed).toEqual([["Score.register", 7], ["Game.sign_up_with_account", 8]]);
+    expect(renewal).toBe("registered");
+  });
+
   it("signs the candidate's register message and sends key=[32B, 64B] as the participant", async () => {
     await expect(run()).resolves.toEqual({
       kind: "registered",
