@@ -119,6 +119,17 @@ from the chain. Weekly sign-up checks the game index, phase, deadline, seat and
 both products’ pending records, including at the real signer. A host record
 can stop a signature. The chain seat determines what the card shows.
 
+When the SDK requests a full prize-draw proof, both registration paths show
+“Getting your ticket ready…”. Humanity looks up the host's declared People key.
+On each finalized block it checks the key's slot and ring at that block hash.
+The host can prove the ticket once the ring has a root and its included-key count
+exceeds the slot index, even while later slots await a rebuild. The wait uses at
+most 45 seconds of the account lock and ends at least 30 seconds before the
+submission deadline or registration close. Manual registration also counts time
+spent queuing for the lock against its ticket budget. If coverage has not arrived
+by the cutoff, the SDK can still submit the seat without the ticket. An attempt
+already inside the signing margin uses the SDK's usual proof attempt immediately.
+
 Humanity keeps three flags in its own host storage, scoped by genesis, account
 and game. One records an approval request from either entry point. A second is
 written before a real weekly signature can leave the signer. A third records a Humanity broadcast or successful submission for next-game eligibility. These writes

@@ -84,14 +84,17 @@ const page = {
  * than the one the card reads (the sign-up would register a seat the home
  * never shows).
  */
-export async function createGameSignUp(seatAccount: string, owner: string | null = null): Promise<GameSignUp | null> {
+export async function createGameSignUp(
+  seatAccount: string, owner: string | null = null, onTicketWait?: (game: number | null) => void,
+): Promise<GameSignUp | null> {
   if (!navigator.locks) return null;
   const accounts = await getAccountsProvider();
   if (accounts == null) {
     logger.warning("no sign-up: no host accounts");
     return null;
   }
-  const { client, network } = await getPeopleClient();
+  const people = await getPeopleClient();
+  const { client, network } = people;
   const tld = network.dotnsSuffix;
   const capabilities = await hostGameRegistrationCapabilities({
     tld,
@@ -141,7 +144,7 @@ export async function createGameSignUp(seatAccount: string, owner: string | null
     submitRegistration: async (options) => {
       if (options.gameIndex === undefined) return { ok: false, error: "Registration game unavailable" };
       const { outcome, result, detail } = await submitWeeklyRegistration(chain, host, {
-        index: options.gameIndex, key, owner, options,
+        index: options.gameIndex, key, owner, options, people, onTicketWait,
       });
       if (outcome === "already-registered") return { ok: true, alreadyRegistered: true };
       if (outcome === "refused") throw new GameRegistrationError("sign", "SigningRejected", { retryable: false });
@@ -183,9 +186,12 @@ export async function createGameSignUp(seatAccount: string, owner: string | null
     renew: (target) => runFlow<RenewalOutcome>("game.signup", async (flow) => {
       let miss: DrawSkipKind | null = null;
       const { outcome, result, detail } = await submitWeeklyRegistration(chain, host, {
-        index: target.index, key, owner,
+        index: target.index, key, owner, people, onTicketWait,
         automatic: { target, flow, nameLinked: () => hasLinkedSeatName(seatAccount) },
-        options: { onDraws: (draws) => { miss = draws.kind ?? null; } },
+        options: { onDraws: (draws) => {
+          miss = draws.kind ?? null;
+          if (draws.skipped) logger.warning("weekly draw skipped: {kind}: {reason}", { kind: miss, reason: draws.skipped });
+        } },
       });
       if (outcome === "registered" && result?.ok) void confirmDrawTickets(seatAccount, miss);
       if (!target.signal.aborted && (outcome === "unknown" || outcome === "failed")) {

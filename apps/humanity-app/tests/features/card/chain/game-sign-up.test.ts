@@ -8,15 +8,19 @@
  *  otherwise; draw-skipped is no higher than warning; bind outcomes finish as
  *  success; and the ticket check reads the game's draws back and says plainly
  *  at error level when the player holds no ticket in a scheduled draw. */
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { reusableCommunicationKey, type RegisterOptions, type SignUpFlowOptions } from "@individuality/sign-up";
 import { communicationKeyStore, COMMUNICATION_KEY_KEY, GAME_REGISTRATION_KEY, matchCommunicationKey, type CommunicationKey, type GameRegistration } from "@individuality/shared-records";
 import type { GameEngine } from "@jollity/protocol";
 import { signAtTip } from "./weekly-signer-fixture.ts";
 import { writePersonhoodRegistration } from "@features/card/storage/personhood-registration-store.ts";
+import { BehaviorSubject } from "rxjs";
+import { mintAliasAirdropVrfs, peopleRing, productContext, type PersonhoodProver } from "@parity/product-sdk-individuality";
+import { toHex } from "polkadot-api/utils";
 import { locks } from "node:worker_threads";
 
 const mocks = vi.hoisted(() => ({
+  readDeclaredRingKey: vi.fn(),
   recordMutation: vi.fn(),
   beforeWrite: vi.fn(async (_key: string) => {}),
   markers: new Map<string, unknown>(),
@@ -37,13 +41,14 @@ const mocks = vi.hoisted(() => ({
   debug: vi.fn(),
 }));
 
+vi.mock("@humanity/shared/identity/personhood-ring-key.ts", () => ({ readDeclaredRingKey: mocks.readDeclaredRingKey }));
 vi.mock("@features/debug/debug-mutation-journal.ts", () => ({ recordMutation: mocks.recordMutation }));
 vi.mock("@parity/product-sdk-descriptors/paseo-individuality", () => ({ paseo_individuality: {} }));
 vi.mock("@individuality/name-link", () => ({ createNameGate: mocks.createNameGate }));
 vi.mock("@individuality/sign-up", async (original) => ({ ...await original<object>(), createSignUpFlow: mocks.createSignUpFlow }));
 vi.mock("@individuality/sign-up/chain", () => ({ signUpFlowChain: mocks.signUpFlowChain }));
 vi.mock("@humanity/shared/chain/client.ts", () => ({ getPeopleClient: mocks.getPeopleClient }));
-vi.mock("@humanity/shared/chain/host-api.ts", () => ({ getAccountsProvider: mocks.getAccountsProvider, getHostLocalStorage: async () => ({
+vi.mock("@humanity/shared/chain/host-api.ts", () => ({ toHex: (bytes: Uint8Array) => toHex(bytes), getAccountsProvider: mocks.getAccountsProvider, getHostLocalStorage: async () => ({
   readJSON: async (key: string) => mocks.markers.get(key) ?? null,
   writeJSON: async (key: string, value: unknown) => {
     await mocks.beforeWrite(key);
@@ -247,7 +252,7 @@ describe("one returning-player registration", () => {
     return flow;
   }
 
-  async function prepare(path = "returning", sign = async () => "signed", gameIndex = index) {
+  async function prepare(path = "returning", sign = async () => "signed", gameIndex = index, personhood?: PersonhoodProver) {
     const seat = { ready: true, open: true, registered: false, path, required: 0n, funds: { free: 1n, deposit: 0n }, requirement: { gameIndex } };
     const readSeat = vi.fn(async () => seat);
     const game = vi.fn(async () => ({ index: gameIndex, state: { type: "Registration" }, registration_ends: ends() }));
@@ -256,18 +261,112 @@ describe("one returning-player registration", () => {
       return { ok: true };
     });
     const signer = Object.assign(sign, { publicKey: new Uint8Array(32), signBytes: vi.fn() });
-    const register = vi.fn(async (caps: { signer: typeof signer; submit: (tx: object, sign: typeof signer, options: object) => Promise<{ ok: boolean; code?: string }> }, _identifier: Uint8Array, _options: RegisterOptions) => {
+    const register = vi.fn(async (caps: { personhood?: PersonhoodProver; signer: typeof signer; submit: (tx: object, sign: typeof signer, options: object) => Promise<{ ok: boolean; code?: string }> }, _identifier: Uint8Array, _options: RegisterOptions) => {
       const result = await caps.submit({}, caps.signer, {});
       return result.ok ? result : { ...result, error: result.code };
     });
     const player = vi.fn(async () => ({ registered: false }));
     mocks.signUpFlowChain.mockReturnValue({ seat: readSeat, player, game, register });
-    mocks.hostGameRegistrationCapabilities.mockResolvedValue({ ok: true, value: { account: { address: SEAT }, signer, submit } });
+    mocks.hostGameRegistrationCapabilities.mockResolvedValue({ ok: true, value: { account: { address: SEAT }, signer, submit, personhood } });
     const signUp = await createGameSignUp(SEAT, OTHER);
     if (!signUp) throw new Error("fixture has no sign-up");
     const renew = (seconds = 60, signal = new AbortController().signal) => signUp.renew({ index: gameIndex, ends: Math.floor(Date.now() / 1000) + seconds, signal });
     return { seat, readSeat, player, game, register, submit, renew };
   }
+
+  describe("prize-draw tickets after a promotion", () => {
+    const start = new Date("2026-12-01T12:00:00Z").getTime();
+    beforeEach(() => {
+      vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+      vi.setSystemTime(start);
+    });
+    afterEach(() => { vi.useRealTimers(); });
+
+    async function promotedPlayer(stalledRead = false) {
+      const finalizedBlock$ = new BehaviorSubject({ hash: "old" });
+      const key = "0x" + "ab".repeat(32);
+      mocks.readDeclaredRingKey.mockResolvedValue({ kind: "found", key });
+      // Slot 5 is already assigned. Only the rebuilt root covers it.
+      const member = vi.fn(async () => ({ type: "Included", value: { ring_index: 0, ring_page: 0, ring_position: 5 } }));
+      const status = async (_ring: string, _index: number, at: { at: string }) =>
+        stalledRead ? new Promise<never>(() => {}) : { total: 7, included: at.at === "rebuilt" ? 6 : 5 };
+      const root = async (_ring: string, _index: number, at: { at: string }) => ({ revision: at.at === "rebuilt" ? 5 : 4 });
+      mocks.getPeopleClient.mockResolvedValue({
+        network: { dotnsSuffix: "paseo", peopleChain: { genesisHash: "test" } },
+        client: { getTypedApi: () => ({}), finalizedBlock$ },
+        api: { query: { Members: { Members: { getValue: member }, RingKeysStatus: { getValue: status },
+          Root: { getValue: root }, StaleRings: { getEntries: async () => [] } } } },
+      });
+      const prove: PersonhoodProver["prove"] = async (_ring, context) => {
+        if (finalizedBlock$.value.hash !== "rebuilt") throw new Error("NotMember");
+        const suffix = { tag: "Raw", value: new Uint8Array(32) } as const;
+        return { ringIndex: 0, ringRevision: 5, proof: Uint8Array.of(1),
+          contextualAlias: { alias: new Uint8Array(32), context: productContext(context.productId, suffix) } };
+      };
+      const { register, submit, renew, game } = await prepare("returning", async () => "signed", index, { holds: async () => true, prove });
+      game.mockResolvedValue({ index, state: { type: "Registration" }, registration_ends: start / 1000 + 60 });
+      writePersonhoodRegistration(OTHER, { status: "sent", candidate: SEAT, txHash: "0xfeed", at: start, nonce: 7 });
+      const preparing = Promise.withResolvers<void>();
+      register.mockImplementation(async (caps) => {
+        preparing.resolve();
+        const ring = { key: "full", owner: "peopl.paseo", ring: peopleRing("0x00") } as const;
+        const entries = await mintAliasAirdropVrfs((context, message) => caps.personhood!.prove(ring, context, message), {
+          eventIds: ["0x" + "00".repeat(32)], productId: "dim2.paseo", registrant: { tag: "Account", accountAddress: SEAT },
+        });
+        await caps.submit({ ticket: entries.ok ? entries.value.revision : null }, Object.assign(
+          () => signAtTip(caps.signer, 102, async () => 8), caps.signer), {});
+        return { ok: true };
+      });
+      const flow = await realManualFlow();
+      return { finalizedBlock$, member, key, submit, renew, tap: flow.register!, preparing: preparing.promise };
+    }
+
+    it.each(["renewal", "manual tap"])("%s waits for the finalized root and submits one seat with its ticket", async (source) => {
+      const { renew, tap, preparing, submit, finalizedBlock$, member, key } = await promotedPlayer();
+      const attempt = source === "renewal" ? renew(60) : tap();
+      await preparing;
+      await vi.advanceTimersByTimeAsync(16_000);
+      expect(submit).not.toHaveBeenCalled();
+      expect(member).toHaveBeenCalledWith(expect.any(String), key, expect.objectContaining({ at: "old" }));
+      finalizedBlock$.next({ hash: "rebuilt" });
+      await attempt;
+      expect(submit).toHaveBeenCalledOnce();
+      expect(submit.mock.calls[0]![0]).toEqual({ ticket: 5 });
+      expect(mocks.markers.get("humanity.weekly-registration.test." + SEAT + ".17.submitted")).toBe(true);
+      expect(mocks.info).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({ outcome: "covered", waitMs: 16_000 }));
+      expect(finalizedBlock$.observed).toBe(false);
+    });
+
+    it.each(["uncovered slot", "stalled read"])("%s preserves the seat with 30 seconds left to register", async (reason) => {
+      const { renew, preparing, submit, finalizedBlock$ } = await promotedPlayer(reason === "stalled read");
+      const attempt = renew(60);
+      await preparing;
+      await vi.advanceTimersByTimeAsync(29_999);
+      expect(submit).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(await attempt).toBe("registered");
+      expect(submit).toHaveBeenCalledOnce();
+      expect(submit.mock.calls[0]![0]).toEqual({ ticket: null });
+      expect(mocks.info).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({ outcome: "cutoff", waitMs: 30_000 }));
+      expect(finalizedBlock$.observed).toBe(false);
+    });
+
+    it("releases the wait on cancellation and never signs when a later root covers the slot", async () => {
+      const { renew, preparing, submit, finalizedBlock$ } = await promotedPlayer();
+      const controller = new AbortController();
+      const attempt = renew(60, controller.signal);
+      await preparing;
+      await vi.advanceTimersByTimeAsync(1);
+      expect(finalizedBlock$.observed).toBe(true);
+      controller.abort();
+      await attempt;
+      finalizedBlock$.next({ hash: "rebuilt" });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(finalizedBlock$.observed).toBe(false);
+      expect(submit).not.toHaveBeenCalled();
+      expect(mocks.markers.has("humanity.weekly-registration.test." + SEAT + ".17.prompted")).toBe(false);
+    });
+  });
 
   it("keeps the submitted identifier when a manual tap overlaps a delayed automatic key write", async () => {
     const { renew, register } = await prepare();

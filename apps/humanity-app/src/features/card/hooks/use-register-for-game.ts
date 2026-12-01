@@ -76,6 +76,7 @@ export function useRegisterForGame(
   const handOffRef = useRef(handOff);
   /** A tap still being seen through, which may still be handed off. */
   const tapped = useRef(false);
+  const [ticketGame, setTicketGame] = useState<number | null>(null);
   const [waitingForTurn, setWaitingForTurn] = useState(false);
 
   useEffect(() => {
@@ -94,7 +95,7 @@ export function useRegisterForGame(
     };
     const expiresAt = Date.now() + INITIALIZATION_TIMEOUT_MS;
     const deadline = setTimeout(markUnavailable, INITIALIZATION_TIMEOUT_MS);
-    createGameSignUp(seatAccount, owner)
+    createGameSignUp(seatAccount, owner, (game) => { if (live) setTicketGame(game); })
       .then((next) => {
         clearTimeout(deadline);
         if (!live) {
@@ -115,6 +116,7 @@ export function useRegisterForGame(
       clearTimeout(deadline);
       live = false;
       tapped.current = false;
+      setTicketGame(null);
       setSetup(null);
       created?.flow.cancelRegister();
     };
@@ -306,10 +308,12 @@ export function useRegisterForGame(
     if (open && slot?.registered !== true) resumeTap(true);
   }, [queuedTap, seatAccount, index, belongsToAccount, hostUnavailable, open, slot?.registered]);
 
+  const gettingTicket = ticketGame !== null && ticketGame === index;
+  const label = queuedTap || waitingForTurn ? "Checking your place…" : words.label;
   return {
     register: () => registerForGame(),
-    registering: !!queuedTap || waitingForTurn || renewal.working || words.registering || (signUp?.flow.signingUp() ?? false),
-    registeringLabel: queuedTap || waitingForTurn ? "Checking your place…" : words.label,
+    registering: gettingTicket || !!queuedTap || waitingForTurn || renewal.working || words.registering || (signUp?.flow.signingUp() ?? false),
+    registeringLabel: gettingTicket ? "Getting your ticket ready…" : label,
     error: refusal ?? words.note ?? renewal.note,
   };
 }

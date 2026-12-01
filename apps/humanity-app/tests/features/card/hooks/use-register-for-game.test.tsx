@@ -248,9 +248,22 @@ describe("useRegisterForGame", () => {
   it("starts one flow for the game account and tells it the open game", async () => {
     const { flow } = setup();
     await waitFor(() => expect(flow.setSlot).toHaveBeenCalled());
-    expect(mocks.createGameSignUp).toHaveBeenCalledWith(SEAT, "owner");
+    expect(mocks.createGameSignUp).toHaveBeenCalledWith(SEAT, "owner", expect.any(Function));
     expect(flow.setSlot).toHaveBeenLastCalledWith(7, { index: 7, registrationEnds: ENDS, gamePlayTime: 2_000 });
     expect(flow.newSlot).toHaveBeenCalledWith(7);
+  });
+
+  it("shows the ticket status only for the current game while its proof is being prepared", async () => {
+    const { flow, hook } = setup();
+    await waitFor(() => expect(flow.setSlot).toHaveBeenCalled());
+    const onTicketWait = mocks.createGameSignUp.mock.lastCall![2];
+    act(() => onTicketWait(7));
+    expect(hook.result.current.registering).toBe(true);
+    expect(hook.result.current.registeringLabel).toBe("Getting your ticket ready…");
+    act(() => onTicketWait(6));
+    expect(hook.result.current.registeringLabel).toBeNull();
+    act(() => onTicketWait(null));
+    expect(hook.result.current.registeringLabel).toBeNull();
   });
 
   it("prepares the seat while registration is open: the name link, and the bind of an unbound free seat", async () => {

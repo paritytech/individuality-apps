@@ -7,15 +7,21 @@ import {
 import { COMMUNICATION_KEY_KEY, GAME_REGISTRATION_KEY, type GameRegistration } from "@individuality/shared-records";
 import { withNonce } from "@polkadot-api/signers-common";
 import type { GameRegistrationCapabilities } from "@parity/product-sdk-individuality";
+import type { PeopleClient } from "@humanity/shared/chain/client.ts";
 import { getHostLocalStorage } from "@humanity/shared/chain/host-api.ts";
 import { describeError } from "@humanity/shared/chain/error-detail.ts";
 import { recordMutation } from "@features/debug/debug-mutation-journal.ts";
 import { loggerFor } from "@humanity/shared/logging/logger.ts";
 import type { FlowRun } from "@humanity/shared/telemetry/flow.ts";
 import { guardedAccountSigner, untilSubmissionStops, withGameAccountSubmission } from "./game-account-submission.ts";
+import { weeklyTicketProver } from "./weekly-ticket-proof.ts";
 import { signedAccountNonce } from "./promotion-nonce.ts";
 import { readPersonhoodRegistration } from "../storage/personhood-registration-store.ts";
 import { readBlockingGameRegistration } from "./game-registration-read.ts";
+
+// Leave time for approval and submission. Manual sign-up also has a 90s pre-broadcast timer.
+const SIGNING_MARGIN_MS = 30_000;
+const TICKET_WAIT_MS = 45_000;
 
 const logger = loggerFor("card", "weekly-registration");
 
@@ -30,6 +36,8 @@ interface WeeklyRequest {
   index: number;
   key: string;
   owner: string | null;
+  people: PeopleClient;
+  onTicketWait?: (game: number | null) => void;
   options?: RegisterOptions;
   automatic?: { target: RenewalTarget; nameLinked: () => Promise<boolean>; flow: FlowRun };
 }
@@ -41,6 +49,7 @@ export async function submitWeeklyRegistration(
   const account = host.account.address;
   const marker = key + "." + index;
   let closesAt = (automatic?.target.ends ?? Infinity) * 1000;
+  const manualTicketCutoff = automatic ? Infinity : Date.now() + TICKET_WAIT_MS;
   let signing = false;
   let released = false;
   let reserved = false;
@@ -155,8 +164,12 @@ export async function submitWeeklyRegistration(
             gameSecondsLeft: Math.max(0, Math.floor((closesAt - now) / 1000)),
           });
         }, undefined, deadline.check);
+        const ticketCutoff = Math.min(manualTicketCutoff, Date.now() + TICKET_WAIT_MS,
+          Math.min(closesAt, deadline.submissionEndsAt) - SIGNING_MARGIN_MS);
         const result = await chain.register({
           ...host,
+          personhood: weeklyTicketProver(host.personhood, request.people, signal, ticketCutoff,
+            (waiting) => request.onTicketWait?.(waiting ? index : null)),
           // Plain account routes can reach us without CheckNonce. Fill it from
           // this client when comparing a receipt. The SDK keeps an existing slot.
           signer: promotionNonce === undefined ? accountSigner : Object.assign(
