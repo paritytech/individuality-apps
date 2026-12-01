@@ -9,20 +9,29 @@ const SUBMISSION_TIMEOUT_MS = 120_000;
 /** One transaction for this account, including its last checks and the host's
  * answer. Discard late answers even when a host call ignores cancellation. */
 export async function withGameAccountSubmission<T>(
-  account: string, submit: (signal: AbortSignal) => Promise<T>, parent?: AbortSignal,
+  account: string, submit: (signal: AbortSignal, deadline: number) => Promise<T>, parent?: AbortSignal,
+  deadlineFrom: "request" | "acquisition" = "request",
 ): Promise<T> {
   const controller = new AbortController();
   const signal = parent ? AbortSignal.any([parent, controller.signal]) : controller.signal;
-  const timer = setTimeout(() => controller.abort(new Error("Account submission timed out")), SUBMISSION_TIMEOUT_MS);
+  const timeout = () => controller.abort(new Error("Account submission timed out"));
+  // Bound the queue even when a different tab holds the lock indefinitely.
+  let deadline = Date.now() + SUBMISSION_TIMEOUT_MS;
+  let timer = setTimeout(timeout, SUBMISSION_TIMEOUT_MS);
   try {
     signal.throwIfAborted();
     return await navigator.locks.request("humanity.game-account-submit." + account, { signal }, async () => {
       signal.throwIfAborted();
+      if (deadlineFrom === "acquisition") {
+        clearTimeout(timer);
+        deadline = Date.now() + SUBMISSION_TIMEOUT_MS;
+        timer = setTimeout(timeout, SUBMISSION_TIMEOUT_MS);
+      }
       const stopped = Promise.withResolvers<never>();
       const abort = () => stopped.reject(signal.reason);
       signal.addEventListener("abort", abort, { once: true });
       try {
-        return await Promise.race([submit(signal), stopped.promise]);
+        return await Promise.race([submit(signal, deadline), stopped.promise]);
       } finally {
         signal.removeEventListener("abort", abort);
         controller.abort();
@@ -37,7 +46,7 @@ export async function withGameAccountSubmission<T>(
  * host signer resolves nonce and mortality from the chain as usual. */
 export function guardedAccountSigner(
   signer: CommonSignerTxCreator, signal: AbortSignal,
-  before?: () => Promise<void>, after?: () => Promise<void>,
+  before?: () => void | Promise<void>, after?: () => Promise<void>,
 ): CommonSignerTxCreator {
   return Object.assign(async <Chain extends TxChainDefinition>(...args: Parameters<typeof signer<Chain>>) => {
     signal.throwIfAborted();

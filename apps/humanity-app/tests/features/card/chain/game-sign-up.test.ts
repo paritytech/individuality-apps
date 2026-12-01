@@ -506,6 +506,38 @@ describe("one returning-player registration", () => {
     } finally { vi.useRealTimers(); }
   });
 
+  it("gives renewal its full signing deadline after a slow promotion releases the account", async () => {
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+    const included = Promise.withResolvers<void>();
+    const reading = Promise.withResolvers<void>();
+    const resume = Promise.withResolvers<void>();
+    try {
+      vi.setSystemTime(new Date("2026-12-01T12:00:00Z"));
+      const sign = vi.fn(async () => "signed");
+      const { seat, readSeat, renew } = await prepare("returning", sign);
+      readSeat.mockImplementationOnce(async () => {
+        reading.resolve();
+        await resume.promise;
+        return seat;
+      });
+      const promotion = locks.request("humanity.game-account-submit." + SEAT, () => included.promise);
+      const renewal = renew(300);
+      await vi.advanceTimersByTimeAsync(115_000);
+      included.resolve();
+      await promotion;
+      await reading.promise;
+      await vi.advanceTimersByTimeAsync(20_000);
+      resume.resolve();
+      expect(await renewal).toBe("registered");
+      expect(sign).toHaveBeenCalledOnce();
+      expect(mocks.info).toHaveBeenCalledWith(expect.any(String), { submissionSecondsLeft: 100, gameSecondsLeft: 165 });
+    } finally {
+      included.resolve();
+      resume.resolve();
+      vi.useRealTimers();
+    }
+  });
+
   it("releases a stalled seat read at the deadline and discards its late result", async () => {
     vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
     const { seat, readSeat, submit, renew } = await prepare();

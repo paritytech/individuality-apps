@@ -41,7 +41,7 @@ export async function submitWeeklyRegistration(
   let reserved = false;
   let stopped: RenewalOutcome | undefined;
   try {
-    return await withGameAccountSubmission(account, async (signal) => {
+    return await withGameAccountSubmission(account, async (signal, deadline) => {
       const store = await getHostLocalStorage();
       if (!store) return { outcome: "manual" };
       const attempt = Date.now();
@@ -115,6 +115,11 @@ export async function submitWeeklyRegistration(
               await store.writeJSON(marker + ".prompted", true);
               await stillOpen();
               automatic?.flow.stage("sign");
+              const now = Date.now();
+              logger.info("signing weekly registration with {submissionSecondsLeft}s left and {gameSecondsLeft}s until registration closes", {
+                submissionSecondsLeft: Math.max(0, Math.floor((deadline - now) / 1000)),
+                gameSecondsLeft: Math.max(0, Math.floor((closesAt - now) / 1000)),
+              });
             }, async () => {
               // Never clear this marker. A reload cannot tell whether signed
               // bytes reached the pool, even when the player has no seat yet.
@@ -163,7 +168,7 @@ export async function submitWeeklyRegistration(
           else await store.writeJSON(GAME_REGISTRATION_KEY, null);
         }
       }
-    }, automatic?.target.signal ?? options?.signal);
+    }, automatic?.target.signal ?? options?.signal, "acquisition");
   } catch (error) {
     const outcome = stopped ?? (reserved ? "unknown" : "failed");
     return { outcome, detail: describeError(error) };

@@ -181,7 +181,7 @@ async function runAttempt(
               : "DIFFERENT: the card was read on another account",
       },
     );
-    return await withGameAccountSubmission(candidate.address, async (signal) => {
+    return await withGameAccountSubmission(candidate.address, async (signal, deadline) => {
       const previous = readPersonhoodRegistration(owner);
       if (previous === undefined) throw new Error("Could not read the membership registration receipt");
       if (previous && nextAttemptAt(previous) > Date.now()) {
@@ -204,6 +204,9 @@ async function runAttempt(
         client,
         network,
         candidate,
+        onSigning: () => logger.info("signing Score.register with {submissionSecondsLeft}s left", {
+          submissionSecondsLeft: Math.max(0, Math.floor((deadline - Date.now()) / 1000)),
+        }),
         onBroadcast: (txHash) => writePersonhoodRegistration(owner, {
           status: "sent", candidate: candidate.address, at: Date.now(), txHash,
         }),

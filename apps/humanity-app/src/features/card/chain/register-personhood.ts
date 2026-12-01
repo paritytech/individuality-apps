@@ -96,12 +96,13 @@ export interface RegisterPersonhoodArgs {
    *  (the debug panel). The same facts also go to the log. */
   signal?: AbortSignal;
   onStage?: (stage: string) => void;
+  onSigning?: () => void;
   onBroadcast?: (txHash: string) => void;
 }
 
 export type RegisterPersonhoodOutcome =
-  /** Sent. `confirmed` is false when it was broadcast but finality was not
-   *  seen in time: the card read decides, and nothing may send it again. */
+  /** Only a finalized dispatch is confirmed. After broadcast or best-block
+   *  inclusion the receipt stays sent and the card reads the chain. */
   | { kind: "registered"; confirmed: boolean; txHash: string; candidate: string }
   /** Re-read before sending: the chain has nothing to register for this
    *  candidate (already recognised, suspended, or below the threshold). */
@@ -177,6 +178,7 @@ export async function registerPersonhood({
   candidate,
   signal,
   onStage,
+  onSigning,
   onBroadcast,
 }: RegisterPersonhoodArgs): Promise<RegisterPersonhoodOutcome> {
   if (!isPersonhoodProduct()) {
@@ -304,9 +306,10 @@ export async function registerPersonhood({
     signal?.throwIfAborted();
     const submission = await watchTransactionSubmission(
       tx,
-      withScoreParticipant(signal ? guardedAccountSigner(candidate.signer, signal) : candidate.signer),
+      withScoreParticipant(signal ? guardedAccountSigner(candidate.signer, signal, onSigning) : candidate.signer),
       {},
       {
+        settleOn: "bestBlock",
         signingTimeoutMs: SIGNING_TIMEOUT_MS,
         finalityTimeoutMs: FINALITY_TIMEOUT_MS,
         signingFailureMessage: REGISTER_REFUSED_MESSAGE,
@@ -314,7 +317,7 @@ export async function registerPersonhood({
         onBroadcast: (txHash) => {
           if (signal?.aborted) return;
           onBroadcast?.(txHash);
-          onStage?.(`broadcast Score.register ${txHash}; waiting for finality`);
+          onStage?.(`broadcast Score.register ${txHash}; waiting for inclusion`);
           logger.info("Score.register broadcast: {txHash}", { txHash });
         },
       },
@@ -324,17 +327,12 @@ export async function registerPersonhood({
         txHash: submission.txHash,
         detail: submission.detail,
       });
-      return {
-        kind: "registered",
-        confirmed: false,
-        txHash: submission.txHash,
-        candidate: candidate.address,
-      };
+    } else {
+      logger.info("Score.register {status} {txHash}", { status: submission.status, txHash: submission.txHash });
     }
-    logger.info("Score.register finalized {txHash}", { txHash: submission.txHash });
     return {
       kind: "registered",
-      confirmed: true,
+      confirmed: submission.status === "finalized",
       txHash: submission.txHash,
       candidate: candidate.address,
     };

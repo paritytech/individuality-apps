@@ -128,9 +128,8 @@ export interface TransactionUnknownResult {
 export type TransactionSubmissionResult<
   Mode extends SettleMode = "finalized",
 > =
-  | (Mode extends "bestBlock"
-      ? TransactionIncludedResult
-      : TransactionFinalizedResult)
+  | TransactionFinalizedResult
+  | (Mode extends "bestBlock" ? TransactionIncludedResult : never)
   | TransactionUnknownResult;
 
 /**
