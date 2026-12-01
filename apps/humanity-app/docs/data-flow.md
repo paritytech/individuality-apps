@@ -112,9 +112,15 @@ The automatic path uses the SDK's checked returning seat and the shared draw
 policy. Membership promotion and renewal queue their submissions under the
 same game-account Web Lock, through finality or a terminal watcher result.
 Renewal takes the lock before it reads the seat and prepares the draw proof,
-since promotion changes which proof the chain accepts. It checks the game
-and player again before signing, bounds the wait,
-and leaves an uncertain broadcast for the next game read to reconcile.
+since promotion changes which proof the chain accepts. The promotion records
+its broadcast hash immediately. While confirmation is missing, renewal releases
+the lock between reads and waits for finalized recognition before preparing a
+proof. It checks the game, player and both products’ pending records again at
+the signer, ignoring its own attempt. Closing the game, leaving the session or
+reaching the attempt deadline releases the lock even if a host read stalls.
+An uncertain weekly broadcast is left for the next game read to reconcile.
+An explicit tap queues behind a receipt check and rechecks the seat and records
+when its turn starts.
 Nothing schedules work after Humanity closes.
 
 Q2 is the game's account, `dim2.<tld>` at index 1 by default

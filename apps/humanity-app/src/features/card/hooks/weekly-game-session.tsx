@@ -18,7 +18,7 @@ export function WeeklyGameSession({ enabled, register, prepareForTap = true, chi
   const seat = register && enabled ? card?.playerIdentities.accountAddress ?? null : null;
   const previousGame = data.canStart && card?.state.kind !== "not-enrolled" &&
     card?.playerIdentities.accountAddress === seat ? card?.participant?.lastAttendedGame : null;
-  const signUp = useRegisterForGame(seat, game, openGame, previousGame, data.registration, prepareForTap);
+  const signUp = useRegisterForGame(seat, game, openGame, previousGame, data.registration, card?.accountAddress ?? null, prepareForTap);
   return <Context.Provider value={{ ...data, signUp }}>{children}</Context.Provider>;
 }
 

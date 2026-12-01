@@ -30,14 +30,14 @@ export function RootLayout() {
   const fixture = location.pathname === "/claim-username"
     ? import.meta.env.DEV && typeof demo === "string"
     : parsePrizeDemoState(demo, import.meta.env.DEV) !== "live";
-  const live = !fixture && location.pathname !== "/status";
+  const live = !fixture && !(DEBUG_PANEL && location.pathname === "/status");
 
   return (
     <>
       <HumanityActionSessionProvider>
         <WeeklyGameSession
           enabled={live}
-          register={location.pathname !== "/debug"}
+          register={!(DEBUG_PANEL && location.pathname === "/debug")}
           prepareForTap={location.pathname !== "/claim-username" && location.pathname !== "/scratch"}
         >
           <Outlet />

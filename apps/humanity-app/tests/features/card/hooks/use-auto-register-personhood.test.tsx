@@ -87,6 +87,21 @@ afterEach(() => {
 });
 
 describe("useAutoRegisterPersonhood", () => {
+  it("persists the broadcast hash while the membership watcher is still running", async () => {
+    const lost = Promise.withResolvers<{ kind: string; txHash: string; confirmed: boolean; candidate: string }>();
+    mocks.registerPersonhood.mockImplementation(({ onBroadcast }) => {
+      onBroadcast?.("0xbeef");
+      return lost.promise;
+    });
+    renderHook(() => useAutoRegisterPersonhood(ready(), true), { wrapper });
+    await waitFor(() => expect(mocks.registerPersonhood).toHaveBeenCalledOnce());
+    try {
+      expect(readPersonhoodRegistration(OWNER)).toMatchObject({ status: "sent", candidate: CANDIDATE, txHash: "0xbeef" });
+    } finally {
+      await act(async () => lost.resolve({ kind: "registered", confirmed: false, txHash: "0xbeef", candidate: CANDIDATE }));
+    }
+  });
+
   it("fires once when the card clears the threshold, whatever re-renders follow", async () => {
     mocks.registerPersonhood.mockResolvedValue({
       kind: "registered",

@@ -190,6 +190,9 @@ async function runAttempt(
       client,
       network,
       candidate,
+      onBroadcast: (txHash) => writePersonhoodRegistration(owner, {
+        status: "sent", candidate: candidate.address, at: Date.now(), txHash, confirmed: false,
+      }),
       onStage: (stage) => {
         recordRegistrationStage(stage);
         // The panel reads the whole line; the span only its stable head
@@ -205,6 +208,7 @@ async function runAttempt(
           candidate: candidate.address,
           at: Date.now(),
           txHash: outcome.txHash,
+          confirmed: outcome.confirmed,
         });
         recordMutation(
           SCORE_REGISTER,

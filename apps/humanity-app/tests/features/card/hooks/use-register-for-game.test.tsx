@@ -33,7 +33,7 @@ vi.mock("@features/card/storage/game-registration-turn.ts", async (original) => 
 vi.mock("@humanity/shared/chain/connection.ts", () => ({ isInHost: () => true }));
 
 vi.mock("@features/card/chain/game-registration-read.ts", () => ({
-  readGameRegistration: mocks.readGameRegistration,
+  readBlockingGameRegistration: mocks.readGameRegistration,
 }));
 
 vi.mock("@features/card/chain/game-sign-up.ts", () => ({
@@ -110,7 +110,7 @@ function setup(options: { name?: string | null; signUp?: "none"; attended?: numb
   const fake = fakeFlow();
   let name = options.name ?? null;
   mocks.createGameSignUp.mockResolvedValue(
-    options.signUp === "none" ? null : { account: SEAT, registrationKey: SEAT, renew: mocks.renew, flow: fake.flow, nameOutcome: () => name },
+    options.signUp === "none" ? null : { account: SEAT, registrationKey: SEAT, canRegister: async () => true, renew: mocks.renew, flow: fake.flow, nameOutcome: () => name },
   );
   const client = new QueryClient();
   const invalidate = vi.spyOn(client, "invalidateQueries");
@@ -118,7 +118,7 @@ function setup(options: { name?: string | null; signUp?: "none"; attended?: numb
   const wrapper = ({ children }: { children: ReactNode }) =>
     createElement(QueryClientProvider, { client }, children);
   const hook = renderHook(
-    ({ game }: { game: CurrentGameResult }) => useRegisterForGame(SEAT, game, handOff, options.attended, null),
+    ({ game }: { game: CurrentGameResult }) => useRegisterForGame(SEAT, game, handOff, options.attended, null, "owner"),
     { wrapper, initialProps: { game: options.game ?? openGame() } },
   );
   return { ...fake, hook, handOff, invalidate, setName: (next: string | null) => (name = next) };
@@ -166,7 +166,7 @@ describe("useRegisterForGame", () => {
     mocks.readGameRegistration.mockResolvedValue({ gameIndex: 7, phase: "sent" });
     const { flow } = setup({ attended: 6, name: "linked" });
     await waitFor(() => expect(flow.setSlot).toHaveBeenCalled());
-    expect(mocks.readGameRegistration).toHaveBeenCalledWith(expect.any(Number), true);
+    expect(mocks.readGameRegistration).toHaveBeenCalledWith(7);
     expect(mocks.renew).not.toHaveBeenCalled();
   });
 
@@ -189,6 +189,19 @@ describe("useRegisterForGame", () => {
     await waitFor(() => expect(flow.setSlot).toHaveBeenCalled());
     hook.rerender({ game: openGame(true) });
     expect(flow.confirmRegistered).toHaveBeenCalled();
+  });
+
+  it("shows a queued tap and drops it when the current game gains a seat", async () => {
+    const record = Promise.withResolvers<null>();
+    mocks.readGameRegistration.mockReturnValueOnce(record.promise);
+    const { hook, flow } = setup();
+    await waitFor(() => expect(flow.setSlot).toHaveBeenCalled());
+    act(() => hook.result.current.register());
+    expect(hook.result.current.registering).toBe(true);
+    hook.rerender({ game: openGame(true) });
+    await act(async () => record.resolve(null));
+    expect(flow.register).not.toHaveBeenCalled();
+    expect(hook.result.current.registering).toBe(false);
   });
 
   it("signs up through the flow on a tap", async () => {

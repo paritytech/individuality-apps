@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { describe, expect, it, vi } from "vitest";
-import { runRegistrationTurn } from "@features/card/storage/game-registration-turn.ts";
+import { registrationTurnDependencies, runRegistrationTurn } from "@features/card/storage/game-registration-turn.ts";
 
 function host() {
   const records = new Map<string, unknown>();
@@ -22,6 +22,27 @@ function host() {
 const current = () => true;
 
 describe("weekly registration across opens", () => {
+  it("queues a manual tap behind an automatic check that finds no prior receipt", async () => {
+    const reading = Promise.withResolvers<void>();
+    const receipt = Promise.withResolvers<null>();
+    const deps = {
+      ...registrationTurnDependencies(),
+      storage: async () => ({
+        readJSON: async () => { reading.resolve(); return receipt.promise; },
+        writeJSON: async () => {},
+      }),
+    };
+    const manual = vi.fn(async () => {});
+    const automatic = vi.fn(async () => {});
+    const checking = runRegistrationTurn(deps, "weekly", 8, "automatic", current, automatic);
+    await reading.promise;
+    const tap = runRegistrationTurn(deps, "weekly", 8, "manual", current, manual);
+    receipt.resolve(null);
+    await Promise.all([checking, tap]);
+    expect(manual).toHaveBeenCalledOnce();
+    expect(automatic).not.toHaveBeenCalled();
+  });
+
   it("requires an explicit registration, then admits only one renewal across tabs and reloads", async () => {
     const deps = host();
     const submit = vi.fn(async () => {});

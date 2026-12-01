@@ -10,7 +10,7 @@ import { withTimeout } from "@humanity/shared/utils/with-timeout.ts";
 
 type Source = "manual" | "automatic";
 interface Dependencies {
-  lock: ((key: string, run: () => Promise<void>) => Promise<void>) | undefined;
+  lock: ((key: string, run: () => Promise<void>, source: Source) => Promise<void>) | undefined;
   storage: () => Promise<{
     readJSON(key: string): Promise<unknown>;
     writeJSON(key: string, value: unknown): Promise<void>;
@@ -21,8 +21,8 @@ const logger = loggerFor("card", "registration-turn");
 export function registrationTurnDependencies(): Dependencies {
   return {
     storage: getHostLocalStorage,
-    lock: navigator.locks && (async (key, run) => {
-      await navigator.locks.request(key, { ifAvailable: true }, async (lock) => {
+    lock: navigator.locks && (async (key, run, source) => {
+      await navigator.locks.request(key, { ifAvailable: source === "automatic" }, async (lock) => {
         if (lock) await run();
       });
     }),
@@ -64,7 +64,7 @@ export async function runRegistrationTurn(
     await deps.lock(key, async () => {
       acquired = true;
       await takeTurn();
-    });
+    }, source);
   } catch (error) {
     // Some embedded pages expose Web Locks but refuse to grant them. A tap
     // still works there. An error after acquisition must never replay it.

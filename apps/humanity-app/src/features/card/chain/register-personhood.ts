@@ -95,6 +95,7 @@ export interface RegisterPersonhoodArgs {
   /** Called with a short line as each stage starts, for a live readout
    *  (the debug panel). The same facts also go to the log. */
   onStage?: (stage: string) => void;
+  onBroadcast?: (txHash: string) => void;
 }
 
 export type RegisterPersonhoodOutcome =
@@ -174,6 +175,7 @@ export async function registerPersonhood({
   network,
   candidate,
   onStage,
+  onBroadcast,
 }: RegisterPersonhoodArgs): Promise<RegisterPersonhoodOutcome> {
   if (!isPersonhoodProduct()) {
     return stop(
@@ -304,6 +306,7 @@ export async function registerPersonhood({
         signingFailureMessage: REGISTER_REFUSED_MESSAGE,
         finalityFailureMessage: FINALITY_FAILURE_MESSAGE,
         onBroadcast: (txHash) => {
+          onBroadcast?.(txHash);
           onStage?.(`broadcast Score.register ${txHash}; waiting for finality`);
           logger.info("Score.register broadcast: {txHash}", { txHash });
         },

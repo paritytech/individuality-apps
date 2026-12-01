@@ -8,9 +8,12 @@ import { paseo_individuality } from "@parity/product-sdk-descriptors/paseo-indiv
 
 import { NETWORKS, resolveNetwork } from "@humanity/shared/chain/networks.ts";
 import type { NetworkConfig } from "@humanity/shared/chain/networks.ts";
-import { linkSeatName } from "@features/card/chain/seat-name-link.ts";
+import { AccountId } from "polkadot-api";
+import { hasLinkedSeatName, linkSeatName } from "@features/card/chain/seat-name-link.ts";
 
 const state = vi.hoisted(() => ({
+  lookup: vi.fn(),
+  owner: vi.fn(),
   network: null as NetworkConfig | null,
   sign: vi.fn(async () => ({
     accountId: `0x${"01".repeat(32)}`,
@@ -21,14 +24,17 @@ const state = vi.hoisted(() => ({
 vi.mock("@parity/product-sdk", () => ({
   createApp: vi.fn(async () => ({ wallet: { signMessageWithDotNsIdentity: state.sign } })),
 }));
-vi.mock("@individuality/name-link", () => ({
+vi.mock("@individuality/name-link", async (original) => ({
+  ...(await original<object>()),
+  dotnsNames: () => ({ lookup: state.lookup }),
+  reviveCall: vi.fn(), peopleNames: vi.fn(),
   linkName: vi.fn(async (link: NameLink) => {
     await link.signAsRoot(link.username, new Uint8Array([1, 2]));
     return "linked";
   }),
 }));
 vi.mock("@humanity/shared/chain/client.ts", () => ({
-  getPeopleClient: vi.fn(async () => ({ network: state.network, client: {} })),
+  getPeopleClient: vi.fn(async () => ({ network: state.network, client: { getUnsafeApi: () => ({ query: { Resources: { UsernameOwnerOf: { getValue: state.owner } } } }) } })),
 }));
 vi.mock("@humanity/shared/chain/asset-hub-client.ts", () => ({
   getAssetHubClient: vi.fn(async () => ({ client: {} })),
@@ -96,5 +102,19 @@ describe("seat name root signature", () => {
       username: "alice",
       message: new Uint8Array([1, 2]),
     });
+  });
+});
+
+describe("read-only seat name", () => {
+  const root = AccountId().dec(new Uint8Array(32).fill(1));
+  it.each([
+    ["the signing root owns the host username", root, true],
+    ["the host username has no owner", undefined, true],
+    ["another root owns the host username", AccountId().dec(new Uint8Array(32).fill(2)), false],
+  ] as const)("%s", async (_label, owner, accepted) => {
+    state.lookup.mockResolvedValue({ name: "old-name", reason: "named", root });
+    state.owner.mockResolvedValue(owner);
+    expect(await hasLinkedSeatName("seat")).toBe(accepted);
+    expect(state.sign).not.toHaveBeenCalled();
   });
 });

@@ -7,6 +7,7 @@ import type * as TransactionSubmission from "@humanity/shared/chain/transaction-
 
 const mocks = vi.hoisted(() => ({
   getAccountsProvider: vi.fn(),
+  promotionRecord: vi.fn(),
   readRegistrationEligibility: vi.fn(),
   isPersonhoodProduct: vi.fn(() => true),
   watchTransactionSubmission: vi.fn(),
@@ -35,14 +36,16 @@ vi.mock("@humanity/shared/logging/logger.ts", () => ({
   loggerFor: () => ({ error: vi.fn(), info: vi.fn(), warning: vi.fn(), debug: vi.fn() }),
 }));
 
+vi.mock("@features/card/storage/personhood-registration-store.ts", () => ({ readPersonhoodRegistration: mocks.promotionRecord }));
 vi.mock("@features/card/chain/communication-key.ts", () => ({ communicationIdentifier: async () => new Uint8Array(65) }));
-vi.mock("@features/card/chain/game-registration-read.ts", () => ({ ownGameRegistration: { write: async () => {} } }));
+vi.mock("@features/card/chain/game-registration-read.ts", () => ({ readBlockingGameRegistration: async () => null, ownGameRegistration: { write: async () => {} } }));
 
 import {
   REGISTER_REFUSED_MESSAGE,
   REGISTER_UNSUPPORTED_MESSAGE,
   registerPersonhood,
 } from "@features/card/chain/register-personhood.ts";
+import { membershipPromotionSettled } from "@features/card/chain/membership-settlement.ts";
 import { renewGameRegistration } from "@features/card/chain/renew-game-registration.ts";
 import type { GameRegistrationCapabilities } from "@parity/product-sdk-individuality";
 import type { SignUpFlowChain } from "@individuality/sign-up";
@@ -81,19 +84,19 @@ const registerRingVrfKey = vi.fn();
 const ringVrfSign = vi.fn();
 const provider = { listRingVrfKeys, registerRingVrfKey, ringVrfSign };
 
-const run = (onStage?: (stage: string) => void) =>
-  registerPersonhood({
-    api,
-    client: {},
-    network,
-    candidate: { address: CANDIDATE, signer: CANDIDATE_SIGNER },
-    onStage,
-  } as unknown as Parameters<
-    typeof registerPersonhood
-  >[0]);
+const promotionArgs = {
+  api,
+  client: {},
+  network,
+  candidate: { address: CANDIDATE, signer: CANDIDATE_SIGNER },
+} as unknown as Parameters<typeof registerPersonhood>[0];
+
+const run = (onStage?: (stage: string) => void, onBroadcast?: (hash: string) => void) =>
+  registerPersonhood({ ...promotionArgs, onStage, onBroadcast });
 
 beforeEach(() => {
   vi.clearAllMocks();
+  mocks.promotionRecord.mockReset().mockReturnValue(null);
   mocks.isPersonhoodProduct.mockReturnValue(true);
   mocks.getAccountsProvider.mockResolvedValue(provider);
   mocks.readRegistrationEligibility.mockResolvedValue({
@@ -110,7 +113,7 @@ beforeEach(() => {
 });
 
 describe("registerPersonhood", () => {
-  it("waits for membership before preparing the draw proof and signing the weekly renewal", async () => {
+  it.each(["finalized", "unknown"] as const)("waits for membership before preparing the draw proof when the watcher returns %s", async (status) => {
     const scoreSigned = Promise.withResolvers<void>();
     const includeScore = Promise.withResolvers<void>();
     const signed: [string, number][] = [];
@@ -121,24 +124,32 @@ describe("registerPersonhood", () => {
       signed.push(["Score.register", nonce]);
       watch.onBroadcast("0xfeed");
       scoreSigned.resolve();
+      if (status === "unknown") return { status, txHash: "0xfeed", detail: "watch disconnected" };
       await includeScore.promise;
-      recognition = "member";
-      nonce++;
       return { status: "finalized", txHash: "0xfeed" };
     });
     const membershipStage = vi.fn();
-    const promotion = run(membershipStage);
+    const queriedRecognition = Promise.withResolvers<void>();
+    const promotion = run(membershipStage, (txHash) => {
+      mocks.promotionRecord.mockReturnValue({ status: "sent", txHash, candidate: CANDIDATE, at: Date.now() });
+      mocks.readRegistrationEligibility.mockImplementation(async () => {
+        queriedRecognition.resolve();
+        return { ok: true, value: { participant: { recognition: recognition === "member" ? "Recognized" : "NotRecognized" } } };
+      });
+    });
     await scoreSigned.promise;
 
     const ends = Math.floor(Date.now() / 1000) + 60;
     const seat = { open: true, path: "returning", requirement: { gameIndex: 344 } };
     const signer = Object.assign(vi.fn(), { publicKey: new Uint8Array(32), signBytes: vi.fn() });
+    const prepared: string[] = [];
     const chain = {
       game: async () => ({ index: 344, state: { type: "Registration" }, registration_ends: ends }),
       seat: async () => seat,
       player: async () => ({ registered: false }),
       register: async (caps: GameRegistrationCapabilities) => {
         // The SDK chooses the draw proof for the current recognition.
+        prepared.push(recognition);
         const tx = { proofFor: recognition };
         const result = await caps.submit(tx as never, signer, { waitFor: "finalized" });
         return result.ok ? result : { ...result, error: result.code };
@@ -156,12 +167,21 @@ describe("registerPersonhood", () => {
       },
     } as unknown as GameRegistrationCapabilities;
     const renewal = renewGameRegistration(chain, capabilities,
-      { index: 344, ends, signal: new AbortController().signal }, async () => true, async () => {});
+      { owner: "owner", index: 344, ends, signal: new AbortController().signal }, async () => true, async () => {},
+      (signal) => membershipPromotionSettled(promotionArgs.client, promotionArgs.api, "owner", CANDIDATE, signal));
     // Allow the renewal to start before the block includes the promotion.
-    setTimeout(includeScore.resolve, 0);
-    expect(await promotion).toMatchObject({ confirmed: true, txHash: "0xfeed" });
+    if (status === "unknown") {
+      expect(await promotion).toMatchObject({ confirmed: false, txHash: "0xfeed" });
+      await queriedRecognition.promise;
+      expect(prepared).toEqual([]);
+    }
+    recognition = "member";
+    nonce++;
+    includeScore.resolve();
+    expect(await promotion).toMatchObject({ confirmed: status === "finalized", txHash: "0xfeed" });
     expect(membershipStage).toHaveBeenCalledWith("broadcast Score.register 0xfeed; waiting for finality");
     expect(await renewal).toBe("registered");
+    expect(prepared).toEqual(["member"]);
     expect(signed).toEqual([["Score.register", 7], ["Game.sign_up_with_account", 8]]);
   });
 
@@ -256,13 +276,18 @@ describe("registerPersonhood", () => {
     expect(mocks.getAccountsProvider).not.toHaveBeenCalled();
   });
 
-  it("returns an unconfirmed registration when finality is not seen", async () => {
-    mocks.watchTransactionSubmission.mockResolvedValue({
-      status: "unknown",
-      txHash: "0xbeef",
-      detail: "timeout",
+  it("hands the broadcast hash to the receipt store before returning an unconfirmed promotion", async () => {
+    const broadcast = Promise.withResolvers<string>();
+    const disconnected = Promise.withResolvers<void>();
+    mocks.watchTransactionSubmission.mockImplementationOnce(async (_tx, _signer, _options, watch) => {
+      watch.onBroadcast("0xbeef");
+      await disconnected.promise;
+      return { status: "unknown", txHash: "0xbeef", detail: "timeout" };
     });
-    await expect(run()).resolves.toMatchObject({ kind: "registered", confirmed: false });
+    const promotion = run(undefined, broadcast.resolve);
+    expect(await broadcast.promise).toBe("0xbeef");
+    disconnected.resolve();
+    await expect(promotion).resolves.toMatchObject({ kind: "registered", confirmed: false, txHash: "0xbeef" });
   });
 
   it("fails on a signature of the wrong width rather than spending the allowance", async () => {

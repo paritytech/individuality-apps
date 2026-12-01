@@ -19,7 +19,7 @@ export type RegistrationStopKind = "unsupported-host" | "refused" | "failed";
 export type PersonhoodRegistrationRecord =
   /** Handed to the chain (or about to be): blocks resends. */
   | { status: "sending"; candidate: string; at: number }
-  | { status: "sent"; candidate: string; at: number; txHash: string }
+  | { status: "sent"; candidate: string; at: number; txHash: string; confirmed?: boolean }
   | {
       status: "stopped";
       candidate: string | null;

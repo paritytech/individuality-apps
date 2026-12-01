@@ -42,6 +42,7 @@ import {
   encodeNote,
   linkMessage,
   NOTE_KEY,
+  type NameLookup,
   peopleNames,
   reviveCall,
   selector,
@@ -216,6 +217,20 @@ interface AssetHubLinkApi {
 const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error))
 const units = (amount: bigint) => Number(amount) / 1e10
 
+/** Decide whether the verified note already serves this player, without funding or signing. */
+export async function existingNameLink(now: NameLookup, people: PolkadotClient, username: string) {
+  if (now.name && bareUsername(now.name) === bareUsername(username))
+    return { linked: true, reason: "matched" } as const
+  try {
+    const owner = await usernameOwner(people, username, AT_BEST)
+    if (!owner) return { linked: now.reason === "named", reason: "unowned" } as const
+    const matched = AccountId().dec(owner) === now.root
+    return { linked: matched, reason: matched ? "matched" : "different" } as const
+  } catch (error) {
+    return { linked: now.reason === "named", reason: "owner-read-failed", error } as const
+  }
+}
+
 /** Links the player's username to their playing account, the steps in the module header. Never throws: the outcome says what happened. */
 export async function linkName(link: NameLink): Promise<LinkOutcome> {
   const { log } = link
@@ -272,48 +287,23 @@ export async function linkName(link: NameLink): Promise<LinkOutcome> {
       names.storeOf(link.account),
       balances().catch(() => null),
     ])
-    const sameName = !!now.name && bareUsername(now.name) === bareUsername(link.username)
-    // The username's owner on the People chain, read once. A read that
-    // answered "nobody" is the one sign of an unowned username before the
-    // deposit; a read that failed says nothing, and the link goes on (#1115).
-    // At the best block, as every read here: a username claimed a few blocks
-    // ago is not "nobody".
-    const ownerRead: { owner: Uint8Array | null } | { error: unknown } | null = sameName
-      ? null
-      : await usernameOwner(link.people, link.username, AT_BEST).then(
-          (owner) => ({ owner }),
-          (error: unknown) => ({ error }),
-        )
-    const owner = ownerRead && "owner" in ownerRead ? ownerRead.owner : null
-    const sameRoot = !!owner && !!now.root && AccountId().dec(owner) === now.root
-    const alreadyLinked = sameName || sameRoot
-    facts({ "name_link.lookup_reason": now.reason, "name_link.already_linked": alreadyLinked ? "true" : "false" })
-    if (alreadyLinked) {
-      log(`already linked: ${now.name}`)
-      return "already-linked"
-    }
-    /** The account carries a note its root signed for it, and the root has a
-     *  name; the host's username has no owner, so there is no better link to
-     *  make. The valid link stands (apps#38): a member must not lose games over
-     *  a username the chain never gave them. */
-    const keepsValidLink = () => now.reason === "named"
+    const existing = await existingNameLink(now, link.people, link.username)
+    facts({ "name_link.lookup_reason": now.reason, "name_link.already_linked": existing.reason === "matched" ? "true" : "false" })
     const kept = (): LinkOutcome => {
       log(`kept the existing link: nobody owns ${link.username} on the People chain`)
       facts({ "name_link.kept": "host-name-unowned" })
       return "already-linked"
     }
-    if (ownerRead && "owner" in ownerRead && !ownerRead.owner) {
-      if (keepsValidLink()) return kept()
-      // no root can sign for it: the allowance and the signature would only be asked for in vain
+    if (existing.reason === "unowned") {
+      if (existing.linked) return kept()
       log("no account owns the username on the People chain", undefined, "warn")
       return "unowned"
     }
-    // A failed owner read: a valid named note never blocks the sign-up (#176),
-    // so the link stands before the allowance, the signature and the deposit.
-    // Relinking to a newer name is best effort and waits for a later link.
-    if (ownerRead && "error" in ownerRead && keepsValidLink()) {
-      log("kept the existing link: the owner read failed", { detail: messageOf(ownerRead.error) })
-      facts({ "name_link.kept": "owner-read-failed" })
+    if (existing.linked) {
+      if (existing.reason === "owner-read-failed") {
+        log("kept the existing link: the owner read failed", { detail: messageOf(existing.error) })
+        facts({ "name_link.kept": "owner-read-failed" })
+      } else log(`already linked: ${now.name}`)
       return "already-linked"
     }
 
@@ -361,7 +351,7 @@ export async function linkName(link: NameLink): Promise<LinkOutcome> {
       log("the root did not sign the note", { detail: messageOf(answer.error) }, "warn")
       if (!UNOWNED_USERNAME.test(messageOf(answer.error))) return "not-signed"
       // the owner read failed before, so only the signature found that nobody owns the name
-      return keepsValidLink() ? kept() : "unowned"
+      return now.reason === "named" ? kept() : "unowned"
     }
     const { signed } = answer
     if (!verifyLink(link.product, link.account, signed.root, signed.signature)) {

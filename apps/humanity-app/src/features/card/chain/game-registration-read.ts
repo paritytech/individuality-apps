@@ -108,6 +108,21 @@ async function readOne(
   }
 }
 
+async function readStores(now: number, strict: boolean) {
+  return Promise.all([
+    readOne("jollity", jollity, now, strict),
+    readOne("humanity", ownGameRegistration, now, strict),
+  ]);
+}
+
+/** Filter before choosing the latest: our own registering record can be newer
+ * than a competing sign-up, and a live record may belong to another game. */
+export async function readBlockingGameRegistration(game: number, ownAttempt?: number, strict = true) {
+  const records = await readStores(Date.now(), strict);
+  return latestGameRegistration(records.filter((record) => record?.gameIndex === game &&
+    record.phase !== "failed" && !(record.surface === "humanity" && record.attempt === ownAttempt)));
+}
+
 /**
  * The latest record of a sign-up, Jollity's or this home's, or null: none,
  * outside a host, refused by a manifest that grants no storage, malformed,
@@ -118,10 +133,5 @@ export async function readGameRegistration(
   now: number = Date.now(),
   strict = false,
 ): Promise<GameRegistration | null> {
-  return latestGameRegistration(
-    await Promise.all([
-      readOne("jollity", jollity, now, strict),
-      readOne("humanity", ownGameRegistration, now, strict),
-    ]),
-  );
+  return latestGameRegistration(await readStores(now, strict));
 }

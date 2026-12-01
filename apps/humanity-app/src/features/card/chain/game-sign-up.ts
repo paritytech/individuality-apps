@@ -49,6 +49,7 @@ import { openFlow, type OpenFlow } from "@humanity/shared/telemetry/flow.ts";
 import { withTimeout } from "@humanity/shared/utils/with-timeout.ts";
 
 import { renewGameRegistration, type RenewalTarget, type RenewalOutcome } from "./renew-game-registration.ts";
+import { membershipPromotionSettled } from "./membership-settlement.ts";
 import { communicationIdentifier } from "./communication-key.ts";
 import { ownGameRegistration } from "./game-registration-read.ts";
 import { hasLinkedSeatName, linkSeatName } from "./seat-name-link.ts";
@@ -62,6 +63,7 @@ export interface GameSignUp {
   readonly flow: SignUpFlow;
   readonly account: string;
   readonly registrationKey: string;
+  canRegister(index: number): Promise<boolean>;
   renew(target: RenewalTarget): Promise<RenewalOutcome>;
   /** How the name link last ended, or null before it first did. */
   nameOutcome(): NameLinkResult | null;
@@ -89,7 +91,7 @@ export async function createGameSignUp(seatAccount: string): Promise<GameSignUp 
     logger.warning("no sign-up: no host accounts");
     return null;
   }
-  const { client, network } = await getPeopleClient();
+  const { client, api, network } = await getPeopleClient();
   const tld = network.dotnsSuffix;
   const capabilities = await hostGameRegistrationCapabilities({
     tld,
@@ -164,8 +166,15 @@ export async function createGameSignUp(seatAccount: string): Promise<GameSignUp 
   return {
     flow, account: seatAccount,
     registrationKey: ["humanity.weekly-registration", network.peopleChain.genesisHash, seatAccount].join("."),
+    canRegister: async (index) => {
+      const [game, player] = await withTimeout(Promise.all([chain.game(), chain.player(seatAccount)]),
+        DRAW_READ_TIMEOUT_MS, "Registration check timed out");
+      return game?.index === index && game.state.type === "Registration" &&
+        game.registration_ends * 1000 > Date.now() && !player?.registered;
+    },
     renew: (target) => renewGameRegistration(chain, capabilities.value, target,
-      () => nameGate.ready() ? Promise.resolve(true) : hasLinkedSeatName(seatAccount), confirmDrawTickets),
+      () => nameGate.ready() ? Promise.resolve(true) : hasLinkedSeatName(seatAccount), confirmDrawTickets,
+      (signal) => membershipPromotionSettled(client, api, target.owner, seatAccount, signal)),
     nameOutcome: () => nameOutcome,
   };
 }

@@ -21,7 +21,7 @@ vi.mock("@humanity/shared/logging/logger.ts", () => ({
   loggerFor: () => ({ info: vi.fn(), debug: vi.fn(), warning: vi.fn(), error: vi.fn() }),
 }));
 
-import { ownGameRegistration, readGameRegistration } from "@features/card/chain/game-registration-read.ts";
+import { ownGameRegistration, readBlockingGameRegistration, readGameRegistration } from "@features/card/chain/game-registration-read.ts";
 
 const NOW = 1_800_000_000_000;
 
@@ -88,6 +88,17 @@ describe("readGameRegistration", () => {
     mocks.own.readJSON.mockResolvedValueOnce(own);
     await expect(readGameRegistration(NOW)).resolves.toEqual(own);
     expect(mocks.own.readJSON).toHaveBeenCalledWith(GAME_REGISTRATION_KEY);
+  });
+
+  it("ignores only the current attempt, even when its record is newer than Jollity’s", async () => {
+    const now = Date.now();
+    const own = { gameIndex: 7, phase: "registering", surface: "humanity", at: now, attempt: 21 };
+    const chat = { gameIndex: 7, phase: "sent", surface: "chat", at: now - 500, attempt: 21 };
+    mocks.own.readJSON.mockResolvedValue(own);
+    mocks.read.mockResolvedValue(ok(stored(chat)));
+    expect(await readBlockingGameRegistration(7, 21)).toEqual(chat);
+    expect(await readBlockingGameRegistration(7)).toEqual(own);
+    expect(await readBlockingGameRegistration(8, 21)).toBeNull();
   });
 
   it("keeps one store's record when the other refuses or fails", async () => {

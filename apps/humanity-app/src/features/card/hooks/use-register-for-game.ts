@@ -2,14 +2,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { useQueryClient } from "@tanstack/react-query";
-import { useEffect, useReducer, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useReducer, useRef, useState } from "react";
 import { SeatUnfundedError } from "@individuality/sign-up";
 
 import { createGameSignUp, type GameSignUp } from "@features/card/chain/game-sign-up.ts";
 import type { CurrentGameResult } from "@features/card/domain/current-game.ts";
 import { signUpWords } from "@features/card/domain/sign-up-words.ts";
 import type { GameRegistration } from "@individuality/shared-records";
-import { readGameRegistration } from "../chain/game-registration-read.ts";
+import { readBlockingGameRegistration } from "../chain/game-registration-read.ts";
 import { registrationTurnDependencies, runRegistrationTurn } from "../storage/game-registration-turn.ts";
 import { useWeeklyRenewal } from "./use-weekly-renewal.ts";
 import { recordMutation } from "@features/debug/debug-mutation-journal.ts";
@@ -65,6 +65,7 @@ export function useRegisterForGame(
   handOff: () => void,
   lastAttendedGame: number | null | undefined,
   recorded: GameRegistration | null,
+  owner: string | null,
   prepareForTap = true,
 ): RegisterForGameState {
   const queryClient = useQueryClient();
@@ -77,6 +78,7 @@ export function useRegisterForGame(
   const handOffRef = useRef(handOff);
   /** A tap still being seen through, which may still be handed off. */
   const tapped = useRef(false);
+  const [waitingForTurn, setWaitingForTurn] = useState(false);
   /** A sign-up from here is on the wire, until the chain's row shows it. */
   const sent = useRef(false);
 
@@ -227,11 +229,16 @@ export function useRegisterForGame(
   const otherRegistration = recorded?.gameIndex === index && recorded != null && recorded.phase !== "failed";
   const renewal = useWeeklyRenewal(belongsToAccount ? signUp : null, index, registrationEnds,
     open && slot?.registered === false && lastAttendedGame != null && lastAttendedGame + 1 === index,
-    otherRegistration);
+    otherRegistration, owner);
+  const tapAvailable = useRef(false);
+  useLayoutEffect(() => {
+    tapAvailable.current = belongsToAccount && open && slot?.registered === false && !otherRegistration;
+  }, [belongsToAccount, open, slot?.registered, otherRegistration]);
   const target = useRef<AbortController | null>(null);
   useEffect(() => {
     target.current = new AbortController();
     setRefusal(null);
+    setWaitingForTurn(false);
     sent.current = false;
     tapped.current = false;
     return () => target.current?.abort();
@@ -249,13 +256,22 @@ export function useRegisterForGame(
       if (!belongsToAccount || index === undefined || !open || slot?.registered !== false ||
           otherRegistration || tapped.current || renewal.working) return;
       const signal = target.current!.signal;
-      const current = () => !signal.aborted && Date.now() < slot.registrationEndsSeconds * 1000;
+      const current = () => !signal.aborted && tapAvailable.current && Date.now() < slot.registrationEndsSeconds * 1000;
       tapped.current = true;
+      setWaitingForTurn(true);
       setRefusal(null);
       renewal.clear();
       void runRegistrationTurn(registrationTurnDependencies(), signUp.registrationKey, index, "manual", current, async () => {
-        const latest = await readGameRegistration();
-        if (!current() || (latest?.gameIndex === index && latest.phase !== "failed")) return;
+        const [record, available] = await Promise.all([
+          readBlockingGameRegistration(index, undefined, false), signUp.canRegister(index),
+        ]);
+        if (!current() || signUp.flow.signingUp()) return;
+        if (record || !available) {
+          void queryClient.invalidateQueries({ queryKey: ["chain", "current-game"] });
+          void queryClient.invalidateQueries({ queryKey: ["host", "game-registration"] });
+          return;
+        }
+        setWaitingForTurn(false);
         if (HAND_OFF.has(signUp.nameOutcome() ?? "")) {
           handOffRef.current();
           return;
@@ -273,9 +289,11 @@ export function useRegisterForGame(
         setRefusal(tapRefusal(error));
         recordMutation(SIGN_UP, "rejected", describeError(error));
         logger.warning("game sign-up refused: {detail}", { detail: describeError(error) });
-      }).finally(() => { if (!signal.aborted) tapped.current = false; });
+      }).finally(() => {
+        if (!signal.aborted) { tapped.current = false; setWaitingForTurn(false); }
+      });
     },
-    registering: renewal.working || words.registering || (signUp?.flow.signingUp() ?? false),
+    registering: waitingForTurn || renewal.working || words.registering || (signUp?.flow.signingUp() ?? false),
     registeringLabel: words.label,
     error: words.note ?? refusal ?? renewal.note,
   };

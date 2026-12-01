@@ -19,7 +19,7 @@ export {
   type NameReason,
   type PeopleName,
 } from "./dotns-names"
-export { linkName, type LinkOutcome, type LinkStage, type NameLink } from "./link"
+export { existingNameLink, linkName, type LinkOutcome, type LinkStage, type NameLink } from "./link"
 export {
   createNameGate,
   NAME_LINK_GRACE_MS,

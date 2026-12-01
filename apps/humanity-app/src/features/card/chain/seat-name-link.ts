@@ -26,7 +26,7 @@
  */
 import type { App } from "@parity/product-sdk";
 import { fromHex } from "polkadot-api/utils";
-import { dotnsNames, linkName, peopleNames, reviveCall, type NameLinkResult, type NameLinkTrigger } from "@individuality/name-link";
+import { dotnsNames, existingNameLink, linkName, peopleNames, reviveCall, type NameLinkResult, type NameLinkTrigger } from "@individuality/name-link";
 
 import { getAssetHubClient } from "@humanity/shared/chain/asset-hub-client.ts";
 import { getPeopleClient } from "@humanity/shared/chain/client.ts";
@@ -66,7 +66,7 @@ export async function hasLinkedSeatName(account: string): Promise<boolean> {
   if (!user) return false;
   const names = dotnsNames(reviveCall(hub.client, { at: "best" }), peopleNames(people.client), CANDIDATE_PRODUCT_DOMAIN);
   const link = await names.lookup(account);
-  return link.reason === "named" && link.name?.replace(/\.dot$/, "") === user.username.replace(/\.dot$/, "");
+  return (await existingNameLink(link, people.client, user.username)).linked;
 }
 
 /**
