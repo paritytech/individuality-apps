@@ -4,9 +4,7 @@
 import { describe, expect, it } from "vitest"
 import {
   COMMUNICATION_KEY_KEY,
-  KEY_FROM_REGISTRATION,
   communicationKeyStore,
-  communicationKeySlot,
   fromHex,
   matchCommunicationKey,
   parseCommunicationKey,
@@ -59,18 +57,6 @@ describe("communication key", () => {
     await store.write(key(7, 1))
     expect(stored.has(COMMUNICATION_KEY_KEY)).toBe(true)
     expect(await store.read()).toEqual(key(7, 1))
-  })
-
-  it("finds the submitted identifier even if an earlier game's registration record replaced the lookup hint", async () => {
-    const winner = key(18, 4)
-    const storage = new Map<string, unknown>([
-      [COMMUNICATION_KEY_KEY, KEY_FROM_REGISTRATION],
-      [communicationKeySlot(winner.publicKey), winner],
-      ["jollity.registration", { gameIndex: 17, phase: "registering", surface: "humanity", attempt: 1, at: 1 }],
-    ])
-    const reader = communicationKeyStore(async () => ({ readJSON: async (slot) => storage.get(slot) }))
-    expect(await reader.read()).toBeNull()
-    expect((await reader.read(fromHex(winner.publicKey)))?.gameIndex).toBe(18)
   })
 
   it("rejects a write with no storage to keep it in", async () => {

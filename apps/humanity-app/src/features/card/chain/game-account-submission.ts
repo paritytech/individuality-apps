@@ -27,18 +27,28 @@ export async function withGameAccountSubmission<T>(
         deadline = Date.now() + SUBMISSION_TIMEOUT_MS;
         timer = setTimeout(timeout, SUBMISSION_TIMEOUT_MS);
       }
-      const stopped = Promise.withResolvers<never>();
-      const abort = () => stopped.reject(signal.reason);
-      signal.addEventListener("abort", abort, { once: true });
       try {
-        return await Promise.race([submit(signal, deadline), stopped.promise]);
+        return await untilSubmissionStops(signal, () => submit(signal, deadline));
       } finally {
-        signal.removeEventListener("abort", abort);
         controller.abort();
       }
     });
   } finally {
     clearTimeout(timer);
+  }
+}
+
+/** Stop waiting when this attempt ends. A host operation already in flight
+ * can still finish, so callers must check the signal before their next write. */
+export async function untilSubmissionStops<T>(signal: AbortSignal, run: () => Promise<T>): Promise<T> {
+  signal.throwIfAborted();
+  const stopped = Promise.withResolvers<never>();
+  const abort = () => stopped.reject(signal.reason);
+  signal.addEventListener("abort", abort, { once: true });
+  try {
+    return await Promise.race([run(), stopped.promise]);
+  } finally {
+    signal.removeEventListener("abort", abort);
   }
 }
 

@@ -10,7 +10,8 @@
  *  at error level when the player holds no ticket in a scheduled draw. */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { reusableCommunicationKey, type RegisterOptions, type SignUpFlowOptions } from "@individuality/sign-up";
-import { communicationKeyStore, COMMUNICATION_KEY_KEY, GAME_REGISTRATION_KEY, matchCommunicationKey, type GameRegistration } from "@individuality/shared-records";
+import { communicationKeyStore, COMMUNICATION_KEY_KEY, GAME_REGISTRATION_KEY, matchCommunicationKey, type CommunicationKey, type GameRegistration } from "@individuality/shared-records";
+import type { GameEngine } from "@jollity/protocol";
 import { locks } from "node:worker_threads";
 
 const mocks = vi.hoisted(() => ({
@@ -60,6 +61,36 @@ vi.mock("@humanity/shared/logging/logger.ts", () => ({
 vi.mock("@humanity/shared/telemetry/flow.ts", async (original) => ({ ...(await original<object>()), openFlow: mocks.openFlow }));
 vi.mock("@features/card/chain/game-registration-read.ts", async (original) => ({ ...await original<object>(), readBlockingGameRegistration: mocks.blockingRecord }));
 vi.mock("@features/card/chain/seat-name-link.ts", () => ({ linkSeatName: vi.fn(), hasLinkedSeatName: mocks.hasLinkedSeatName }));
+
+// Jollity build 99cb3752 reads one v1 record through humanityKeys.read().
+// Expose only that deployed slot, even if a future writer also keeps an archive.
+vi.mock("../../../../../jollity-app/lib/host/game-registration", () => ({
+  humanityStorage: async () => ({
+    readJSON: async (key: string) => key === "individuality.communication-key" ? mocks.markers.get(key) : null,
+  }),
+}));
+vi.mock("../../../../../jollity-app/lib/host/storage", () => ({ hostStorage: async () => null }));
+vi.mock("../../../../../jollity-app/lib/debug/log-store", () => ({ devLog: vi.fn() }));
+
+async function expectJollityCanSignal(identifier: Uint8Array) {
+  // Load the real module at runtime. Jollity typechecks its dependencies with
+  // its own tsconfig, while Humanity enables noUncheckedIndexedAccess.
+  const { signallingSecret } = await vi.importActual<{
+    signallingSecret(player: string, engine: Pick<GameEngine, "communicationIdentifier" | "game">): Promise<Uint8Array | null>;
+  }>("../../../../../jollity-app/lib/host/communication-key");
+  const fallback = vi.fn(async () => undefined);
+  const secret = await signallingSecret(SEAT, { communicationIdentifier: async () => identifier, game: fallback });
+  expect(fallback).not.toHaveBeenCalled();
+  expect(secret?.length).toBe(32);
+  // Assert the wire fields independently, too: coordinated writer and reader
+  // changes in this checkout must still interoperate with the deployed v1.
+  const record = mocks.markers.get("individuality.communication-key") as Partial<CommunicationKey> | null;
+  expect(record?.version).toBe(1);
+  expect(Number.isInteger(record?.gameIndex)).toBe(true);
+  expect(typeof record?.at).toBe("number");
+  expect(/^0x04[0-9a-f]{128}$/i.test(record?.publicKey ?? "")).toBe(true);
+  expect(/^0x[0-9a-f]{64}$/i.test(record?.secret ?? "")).toBe(true);
+}
 
 import { confirmDrawTickets, createGameSignUp } from "@features/card/chain/game-sign-up.ts";
 
@@ -243,7 +274,7 @@ describe("one returning-player registration", () => {
     const resume = Promise.withResolvers<void>();
     let keyWrites = 0;
     mocks.beforeWrite.mockImplementation(async (key) => {
-      if (key.startsWith(COMMUNICATION_KEY_KEY + ".") && ++keyWrites === 1) {
+      if (key === COMMUNICATION_KEY_KEY && ++keyWrites === 1) {
         writing.resolve();
         await resume.promise;
       }
@@ -312,7 +343,7 @@ describe("one returning-player registration", () => {
     } finally { resume.resolve(); vi.useRealTimers(); }
   });
 
-  it.each(["game key", "format tag"])("retains the winning key when the previous game's %s write finishes late", async (delayed) => {
+  it("orders a new game's handoff after the previous game's timed-out key write", async () => {
     vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
     const writing = Promise.withResolvers<void>();
     const resume = Promise.withResolvers<void>();
@@ -324,8 +355,7 @@ describe("one returning-player registration", () => {
         return { ok: true };
       });
       mocks.beforeWrite.mockImplementation(async (key) => {
-        const hold = delayed === "format tag" ? key === COMMUNICATION_KEY_KEY : key.startsWith(COMMUNICATION_KEY_KEY + ".");
-        if (!hold) return;
+        if (key !== COMMUNICATION_KEY_KEY) return;
         mocks.beforeWrite.mockResolvedValue(undefined);
         writing.resolve();
         await resume.promise;
@@ -333,16 +363,74 @@ describe("one returning-player registration", () => {
       const stalled = first.renew(300);
       await writing.promise;
       await vi.advanceTimersByTimeAsync(120_001);
-      await stalled;
+      expect(await stalled).toBe("unknown");
+
+      const approved = Promise.withResolvers<void>();
+      const next = await prepare("returning", async () => { approved.resolve(); return "signed"; }, index + 1);
+      const registration = submitManual({ gameIndex: index + 1, preparedRoute: "returning" });
+      await approved.promise;
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      resume.resolve();
+      expect((await registration).ok).toBe(true);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(delivered).not.toHaveBeenCalled();
+      await expectJollityCanSignal(next.register.mock.calls[0]![1]);
+    } finally { resume.resolve(); vi.useRealTimers(); }
+  });
+
+  it("leaves a game available for a fresh tap when its wait for the key slot expires", async () => {
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+    const resume = Promise.withResolvers<void>();
+    try {
+      const { register } = await prepare();
+      const tap = () => submitManual({ gameIndex: index, preparedRoute: "returning" });
+      const holding = Promise.withResolvers<void>();
+      const previous = navigator.locks.request(COMMUNICATION_KEY_KEY, () => {
+        holding.resolve();
+        return resume.promise;
+      });
+      await holding.promise;
+      const waiting = tap();
+      await vi.waitFor(async () => {
+        const { pending } = await navigator.locks.query();
+        expect(pending?.some((lock) => lock.name === COMMUNICATION_KEY_KEY)).toBe(true);
+      });
+      await vi.advanceTimersByTimeAsync(120_001);
+      expect((await waiting).ok).toBe(false);
+      resume.resolve();
+      await previous;
+      expect(mocks.markers.has(COMMUNICATION_KEY_KEY)).toBe(false);
+      expect((await tap()).ok).toBe(true);
+      await expectJollityCanSignal(register.mock.calls[1]![1]);
+    } finally { resume.resolve(); vi.useRealTimers(); }
+  });
+
+  it("keeps the new game's key when the previous game's reservation lands after it", async () => {
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+    const writing = Promise.withResolvers<void>();
+    const resume = Promise.withResolvers<void>();
+    try {
+      const first = await prepare();
+      const delivered = vi.fn();
+      first.submit.mockImplementation(async (_tx, signer) => {
+        delivered(await signer({}, {}));
+        return { ok: true };
+      });
+      mocks.beforeWrite.mockImplementation(async (key) => {
+        if (!key.endsWith("." + index)) return;
+        writing.resolve();
+        await resume.promise;
+      });
+      const stalled = first.renew(300);
+      await writing.promise;
+      await vi.advanceTimersByTimeAsync(120_001);
+      expect(await stalled).toBe("failed");
       const next = await prepare("returning", undefined, index + 1);
       expect((await submitManual({ gameIndex: index + 1, preparedRoute: "returning" })).ok).toBe(true);
       resume.resolve();
       await vi.advanceTimersByTimeAsync(0);
-      const reader = communicationKeyStore(async () => ({ readJSON: async (key) => mocks.markers.get(key) }));
-      const winner = next.register.mock.calls[0]![1];
-      expect(matchCommunicationKey([await reader.read(winner)], winner) !== null).toBe(true);
-      expect(matchCommunicationKey([await reader.read()], winner) !== null).toBe(true);
       expect(delivered).not.toHaveBeenCalled();
+      await expectJollityCanSignal(next.register.mock.calls[0]![1]);
     } finally { resume.resolve(); vi.useRealTimers(); }
   });
 
@@ -585,7 +673,9 @@ describe("one returning-player registration", () => {
     const first = await prepare("returning", sign);
     const second = await prepare("returning", sign);
     const results = await Promise.all([first.renew(), second.renew()]);
-    expect(results.sort()).toEqual(["pending", "registered"]);
+    expect([...results].sort()).toEqual(["pending", "registered"]);
+    const winner = results[0] === "registered" ? first : second;
+    await expectJollityCanSignal(winner.register.mock.calls[0]![1]);
     expect(await (await prepare("returning", sign)).renew()).toBe("pending");
     expect(sign).toHaveBeenCalledOnce();
   });
@@ -697,6 +787,7 @@ describe("one returning-player registration", () => {
     expect(await renew()).toBe("registered");
     expect(register).toHaveBeenCalledWith(expect.anything(), expect.anything(), expect.objectContaining({ seat }));
     expect(submit).toHaveBeenCalledTimes(1);
+    await expectJollityCanSignal(register.mock.calls[0]![1]);
   });
 
   it.each(["free", "deposit", "unfunded"])("leaves a %s seat to Register", async (path) => {

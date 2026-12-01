@@ -4,14 +4,14 @@
 import {
   communicationKeyRecord, freshCommunicationKey, type RegisterOptions, type RegisterResult, type SignUpFlowChain,
 } from "@individuality/sign-up";
-import { COMMUNICATION_KEY_KEY, GAME_REGISTRATION_KEY, KEY_FROM_REGISTRATION, communicationKeySlot, type GameRegistration } from "@individuality/shared-records";
+import { COMMUNICATION_KEY_KEY, GAME_REGISTRATION_KEY, type GameRegistration } from "@individuality/shared-records";
 import type { GameRegistrationCapabilities } from "@parity/product-sdk-individuality";
 import { getHostLocalStorage } from "@humanity/shared/chain/host-api.ts";
 import { describeError } from "@humanity/shared/chain/error-detail.ts";
 import { recordMutation } from "@features/debug/debug-mutation-journal.ts";
 import { loggerFor } from "@humanity/shared/logging/logger.ts";
 import type { FlowRun } from "@humanity/shared/telemetry/flow.ts";
-import { guardedAccountSigner, withGameAccountSubmission } from "./game-account-submission.ts";
+import { guardedAccountSigner, untilSubmissionStops, withGameAccountSubmission } from "./game-account-submission.ts";
 import { readBlockingGameRegistration } from "./game-registration-read.ts";
 
 const logger = loggerFor("card", "weekly-registration");
@@ -85,7 +85,7 @@ export async function submitWeeklyRegistration(
       // acknowledges one must not hold the next lock holder's writes.
       const record = (phase: "registering" | "registered" | "sent") =>
         store.writeJSON(GAME_REGISTRATION_KEY, {
-          gameIndex: index, attempt, surface: "humanity", at: Date.now(), phase, communicationIdentifier: pair.publicKey,
+          gameIndex: index, attempt, surface: "humanity", at: Date.now(), phase,
         } satisfies GameRegistration);
       await record("registering");
       const stillOpen = async () => {
@@ -123,13 +123,18 @@ export async function submitWeeklyRegistration(
             }, async () => {
               // Never clear this marker. A reload cannot tell whether signed
               // bytes reached the pool, even when the player has no seat yet.
-              await stillOpen();
-              await store.writeJSON(marker, true);
-              reserved = true;
-              signal.throwIfAborted();
-              await store.writeJSON(communicationKeySlot(pair.publicKey), pair);
-              signal.throwIfAborted();
-              await store.writeJSON(COMMUNICATION_KEY_KEY, KEY_FROM_REGISTRATION);
+              // The account lock expires even if the host still has a write
+              // in flight. Keep the shared slot locked until the host answers.
+              // An expired waiter cannot reserve the next game or write a key.
+              await navigator.locks.request(COMMUNICATION_KEY_KEY, { signal }, async () => {
+                await untilSubmissionStops(signal, async () => {
+                  await stillOpen();
+                  await store.writeJSON(marker, true);
+                  reserved = true;
+                });
+                signal.throwIfAborted();
+                await store.writeJSON(COMMUNICATION_KEY_KEY, pair);
+              });
               signal.throwIfAborted();
               await stillOpen();
               released = true;

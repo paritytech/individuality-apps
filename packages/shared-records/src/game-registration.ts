@@ -107,8 +107,6 @@ export type GameRegistration = {
   attempt: number
   /** Why a `failed` sign-up ended, a short tag safe to log; absent otherwise. */
   reason?: string
-  /** Public communication identifier prepared for this sign-up, when available. */
-  communicationIdentifier?: string
 }
 
 /** Whether the record is of a sign-up still on its way, rather than an ended one. */
@@ -119,18 +117,14 @@ export function registrationInFlight(record: Pick<GameRegistration, "phase"> | n
 /** The record if it is well formed and within the lifetime of its phase at `now`, else null. */
 export function liveGameRegistration(stored: unknown, now: number): GameRegistration | null {
   if (typeof stored !== "object" || stored === null) return null
-  const { gameIndex, phase, surface, at, attempt, reason, communicationIdentifier } = stored as Record<string, unknown>
+  const { gameIndex, phase, surface, at, attempt, reason } = stored as Record<string, unknown>
   if (typeof gameIndex !== "number" || !Number.isInteger(gameIndex)) return null
   if (phase !== "registering" && phase !== "sent" && phase !== "registered" && phase !== "failed") return null
   if (surface !== "chat" && surface !== "app" && surface !== "humanity") return null
   if (typeof at !== "number" || typeof attempt !== "number") return null
   const lifetime = phase === "registering" ? REGISTERING_TTL_MS : phase === "sent" ? SENT_TTL_MS : ENDED_TTL_MS
   if (now - at > lifetime || at - now > MAX_CLOCK_SKEW_MS) return null
-  return {
-    gameIndex, phase, surface, at, attempt,
-    ...(typeof reason === "string" ? { reason } : {}),
-    ...(typeof communicationIdentifier === "string" && /^0x04[0-9a-f]{128}$/.test(communicationIdentifier) ? { communicationIdentifier } : {}),
-  }
+  return { gameIndex, phase, surface, at, attempt, ...(typeof reason === "string" ? { reason } : {}) }
 }
 
 

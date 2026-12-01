@@ -121,7 +121,10 @@ are monotonic so a slow host write cannot clear a newer decision. An explicit
 tap can retry a declined approval. After a signature may have been released,
 Register checks the seat and cannot issue a second sign-up for that game.
 A seat observed on return updates the card. Only a successful local submission credits Humanity with a landing and triggers its ticket check.
-Only the attempt that reserves release saves its communication key, under its public identifier. The shared registration record names that identifier. Humanity checks the game again after saving the key and before releasing the signature.
+The attempt that reserves release saves the full communication key in the slot Jollity reads.
+A separate Web Lock on that slot lasts until the host acknowledges the write, even if the
+account submission times out. A later game waits for that write before reserving its own
+signature. Humanity checks the game again before releasing the signed transaction.
 Other tabs and reloads use the same flags. An unanswered host call, timeout
 or disconnection returns the open game to Register. If host setup misses its deadline, a queued tap hands off once. A recovered host can take a fresh tap that visit, and automatic renewal can run on a later visit. Hiding or closing Humanity ends the visit. A foreground return can retry a pre-prompt failure. The next game has its own eligibility check and flags.
 
