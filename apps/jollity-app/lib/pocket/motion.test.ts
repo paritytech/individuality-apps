@@ -14,6 +14,9 @@ import {
   follow,
   ghostAt,
   invitation,
+  inviteFrom,
+  INVITE_AFTER_OPEN,
+  INVITE_LATE,
   puffAt,
   squash,
   thud,
@@ -140,6 +143,12 @@ describe("a landing", () => {
 })
 
 describe("the invitation", () => {
+  it("may start INVITE_LATE after the Pocket came up, or INVITE_AFTER_OPEN after the first piece was opened, whichever is sooner", () => {
+    expect(inviteFrom(-1)).toBe(INVITE_LATE)
+    expect(inviteFrom(2)).toBe(2 + INVITE_AFTER_OPEN)
+    expect(inviteFrom(9)).toBe(INVITE_LATE)
+  })
+
   it("lifts the cover a little and shows the finger, every 3.4 s", () => {
     // When
     const lifted = invitation(0.75)

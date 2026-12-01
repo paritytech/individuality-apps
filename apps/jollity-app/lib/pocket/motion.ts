@@ -63,6 +63,17 @@ export const thud = (k: number) => ({
 /** the invitation comes round every this many seconds, and lasts this long */
 const INVITE_EVERY = 3.4
 const INVITE_FOR = 1.5
+/** the invitation starts this long after the Pocket came up, s, at the latest: until then the collectables screen's
+ *  own finger shows how to look at a piece (lib/collectables-scene/hints) */
+export const INVITE_LATE = 11
+/** or this long after a piece is first opened, s, if that comes sooner: the collectables screen's finger first shows
+ *  that a tap on it swaps its collection */
+export const INVITE_AFTER_OPEN = 6
+
+/** When the invitation may start, s on the Pocket's clock: INVITE_LATE, or INVITE_AFTER_OPEN after the first piece
+ *  was opened (`openedAt`; -1 before), whichever comes first. The Pocket tells the collectables screen this time, so
+ *  that its hints play out before the book's finger. */
+export const inviteFrom = (openedAt: number) => (openedAt >= 0 ? Math.min(INVITE_LATE, openedAt + INVITE_AFTER_OPEN) : INVITE_LATE)
 
 /**
  * The invitation, `since` seconds after the pieces began to float: the cover lifts a little off the table and
