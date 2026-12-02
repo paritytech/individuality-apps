@@ -238,12 +238,25 @@ type DevLogLine = { tag: string; message: string; ts: number }
 /** The first open timestamp for every distinct peer in a round. Repeated
  * snapshots and duplicate channel-open lines must not satisfy a count gate. */
 export function roundChannelOpenPeers(lines: readonly DevLogLine[], round: number, expectedPeers?: readonly string[]): Map<string, number> {
+  return roundLinkPeers(lines, "channel-open", round, expectedPeers)
+}
+
+/** The first inbound video timestamp for every distinct peer in a round. */
+export function roundFirstVideoPeers(lines: readonly DevLogLine[], round: number, expectedPeers?: readonly string[]): Map<string, number> {
+  return roundLinkPeers(lines, "first-video", round, expectedPeers)
+}
+
+function rtcFields(message: string): Record<string, string> {
+  return Object.fromEntries([...message.matchAll(/(?:^|\s)([a-zA-Z][\w-]*)=([^\s]+)/g)].map((match) => [match[1], match[2]]))
+}
+
+function roundLinkPeers(lines: readonly DevLogLine[], stage: string, round: number, expectedPeers?: readonly string[]): Map<string, number> {
   const allowed = expectedPeers ? new Set(expectedPeers) : null
   const peers = new Map<string, number>()
   for (const line of lines) {
     if (line.tag !== "rtc" || !line.message.includes("[jollity-rtc] round-link")) continue
-    const fields = Object.fromEntries([...line.message.matchAll(/(?:^|\s)([a-zA-Z][\w-]*)=([^\s]+)/g)].map((match) => [match[1], match[2]]))
-    if (fields.stage !== "channel-open" || fields.round !== String(round) || !fields.peer || (allowed && !allowed.has(fields.peer))) continue
+    const fields = rtcFields(line.message)
+    if (fields.stage !== stage || fields.round !== String(round) || !fields.peer || (allowed && !allowed.has(fields.peer))) continue
     peers.set(fields.peer, Math.min(line.ts, peers.get(fields.peer) ?? Number.POSITIVE_INFINITY))
   }
   return new Map([...peers].sort((a, b) => a[1] - b[1] || a[0].localeCompare(b[0])))
@@ -325,8 +338,9 @@ export async function waitForRoundChannelGate(options: {
 }
 
 /** Acceptance evidence for the recalibrated game259 path: all expected
- * channels opened before the burst, every lane renegotiated under it, and the
- * explicit finally path restored the named base profile. */
+ * channels opened before the burst, every lane that carried video
+ * renegotiated under it, and the explicit finally path restored the named
+ * base profile. */
 export function postOpenBurstChecks(
   slot: number,
   lines: readonly DevLogLine[],
@@ -367,7 +381,7 @@ export function postOpenBurstChecks(
   const proofLines = lines.filter((line) => line.tag === "rtc" && line.message.includes("[jollity-rtc] e2e-renegotiation") && line.message.includes(`request=${requestId}`))
   const proofByPeer = new Map<string, Map<string, number[]>>()
   for (const line of proofLines) {
-    const fields = Object.fromEntries([...line.message.matchAll(/(?:^|\s)([a-zA-Z][\w-]*)=([^\s]+)/g)].map((match) => [match[1], match[2]]))
+    const fields = rtcFields(line.message)
     if (!fields.peer || !fields.stage || fields.round !== String(expected.round)) continue
     const stages = proofByPeer.get(fields.peer) ?? new Map<string, number[]>()
     const family = fields.stage === "requested" ? "requested" : fields.stage.startsWith("offer-") ? "offer" : fields.stage.startsWith("answer-") ? "answer" : fields.stage
@@ -382,35 +396,50 @@ export function postOpenBurstChecks(
   const firstVideoSeen = new Set<string>()
   for (const line of lines) {
     if (line.tag !== "rtc" || !line.message.includes("[jollity-rtc] round-link")) continue
-    const fields = Object.fromEntries([...line.message.matchAll(/(?:^|\s)([a-zA-Z][\w-]*)=([^\s]+)/g)].map((match) => [match[1], match[2]]))
+    const fields = rtcFields(line.message)
     if (fields.stage === "first-video" && fields.peer) firstVideoSeen.add(fields.peer)
   }
   const noVideoPeers = new Set(firstVideoSeen.size > 0 && expectedPeers.some((peerId) => firstVideoSeen.has(peerId)) ? expectedPeers.filter((peerId) => !firstVideoSeen.has(peerId)) : [])
+  const videoPeers = roundFirstVideoPeers(lines, expected.round, expectedPeers)
+  const carriedVideo = (peerId: string) => videoPeers.has(peerId) || proofByPeer.get(peerId)?.has("fresh-video") === true
+  const rebuilt = new Set(lines.flatMap((line) => {
+    if (line.tag !== "rtc" || !line.message.includes("[jollity-rtc] media-stall: no-video-rebuild")) return []
+    const fields = rtcFields(line.message)
+    return fields.round === String(expected.round) && fields.peer ? [fields.peer] : []
+  }))
+  const videoLanes = expectedPeers.filter(carriedVideo)
+  const silent = expectedPeers.filter((peerId) => !carriedVideo(peerId) && rebuilt.has(peerId))
+  const senderless = expectedPeers.filter((peerId) => !carriedVideo(peerId) && !rebuilt.has(peerId) && noVideoPeers.has(peerId))
+  const unexplained = expectedPeers.filter((peerId) => !carriedVideo(peerId) && !rebuilt.has(peerId) && !noVideoPeers.has(peerId))
   const recoveryDeadline = restored.endMs + 20_000
   const offerDeadline = restored.endMs + 5_000
-  const bad = expectedPeers.flatMap((peerId) => {
+  const bad = [...videoLanes, ...senderless].flatMap((peerId) => {
     const stages = proofByPeer.get(peerId)
     const requested = stages?.get("requested") ?? []
     const offer = stages?.get("offer") ?? []
     const answer = stages?.get("answer") ?? []
     const fresh = stages?.get("fresh-video") ?? []
     const dropped = stages?.get("request-dropped") ?? []
-    const noVideo = noVideoPeers.has(peerId)
+    const noVideo = !carriedVideo(peerId)
     const exact = [requested, offer, answer, ...(noVideo ? [] : [fresh])].every((values) => values.length === 1) && dropped.length === 0
     const ordered = exact && requested[0] >= burst.endMs && offer[0] >= requested[0] && offer[0] <= offerDeadline && answer[0] >= offer[0] && (noVideo || (fresh[0] > answer[0] && fresh[0] <= recoveryDeadline))
     return exact && ordered ? [] : [peerId]
   })
+  const outside = [...proofByPeer.keys()].filter((peerId) => !expectedPeers.includes(peerId))
+  const unproven = [...bad, ...unexplained, ...outside]
+  const leftOut = `${senderless.length > 0 ? `; request, offer and answer only for ${senderless.join(", ")}, which sent no video at any point in the log` : ""}${silent.length > 0 ? `. ${silent.join(", ")} sent no video in round ${expected.round}, so the stall watchdog of the app owns that lane` : ""}`
+  const proof: Check = gateAtMs === null
+    ? { name: proofName, status: "fail", detail: `NOT PROVEN: only ${peers.size}/${expected.count} distinct channels opened` }
+    : videoLanes.length === 0
+      ? { name: proofName, status: "fail", detail: `NOT PROVEN: no final-group lane carried video in round ${expected.round}` }
+      : unproven.length > 0
+        ? { name: proofName, status: "fail", detail: `NOT PROVEN: missing, duplicate, or late forced renegotiation evidence for ${unproven.join(", ")}` }
+        : { name: proofName, status: "pass", detail: `exactly one request, offer, answer, and post-answer fresh-video proof for peers ${videoLanes.join(", ")}${leftOut}` }
   return [order, {
     name: restoreName,
     status: before.ok && !before.inconclusive && burst.ok && !burst.inconclusive && restored.ok && !restored.inconclusive && elapsedMs >= expectedMs && elapsedMs <= expectedMs + 1_000 ? "pass" : "fail",
     detail: `${expected.baseProfile} was in force before the burst and restored after ${Math.round(elapsedMs / 10) / 100} s`,
-  }, {
-    name: proofName,
-    status: bad.length === 0 && proofByPeer.size === expected.count ? "pass" : "fail",
-    detail: bad.length === 0 && proofByPeer.size === expected.count
-      ? `exactly one request, offer, answer, and post-answer fresh-video proof for peers ${expectedPeers.filter((peerId) => !noVideoPeers.has(peerId)).join(", ")}${noVideoPeers.size ? `; request, offer and answer only for ${[...noVideoPeers].join(", ")}, which sent no video at any point in the log` : ""}`
-      : `NOT PROVEN: missing, duplicate, or late forced renegotiation evidence for ${bad.join(", ") || "unexpected peers"}`,
-  }]
+  }, proof]
 }
 
 export async function waitForSurvivalWindow(options: {
