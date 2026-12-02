@@ -175,6 +175,10 @@ export type TurnPassOutcome =
 export interface WorkerHost {
   /** The native app around this worker, when truApi can identify it. */
   hostInfo?(): Promise<WorkerHostInfoRead>
+  /** Whether the host draws materials of format version 1, and false for any host that cannot say. */
+  drawsMaterials?(): Promise<boolean>
+  /** Whether the host draws Touch nodes and fills the touch arguments, and false for any host that cannot say. */
+  takesTouch?(): Promise<boolean>
   chat: {
     registerBot(botId: string, name: string, icon: string): Promise<ChatBotRegistrationStatus>
     registerRoom(roomId: string, name: string, icon: string): Promise<ChatRoomRegistrationStatus>
@@ -332,6 +336,36 @@ function enqueuePost<T>(post: () => Promise<T>): Promise<T> {
   lastPost = turn.catch(() => undefined)
   return turn
 }
+
+/** The materials question of `system.featureSupported`, in the shape the generated client of trinity-user-agents main writes. */
+const MATERIALS_QUESTION = { tag: "Materials", value: { formatVersion: 1, features: [] as string[] } } as const
+
+/** The touch question, which truapi 0.32.0 cannot write: its codec throws before anything reaches the host. */
+const TOUCH_QUESTION = { tag: "RendererTouch", value: undefined } as const
+
+type FeatureQuestion = typeof MATERIALS_QUESTION | typeof TOUCH_QUESTION
+
+interface FeatureQuestionClient {
+  system: {
+    featureSupported(request: FeatureQuestion): PromiseLike<{ isOk(): boolean; value?: { supported?: boolean } }>
+  }
+}
+
+async function answersYes(question: FeatureQuestion): Promise<boolean> {
+  try {
+    const read = await hostInfoWithinDeadline(async () => {
+      const truApi = (await getTruApi()) as unknown as FeatureQuestionClient | null
+      return truApi ? truApi.system.featureSupported(question) : null
+    })
+    if (read === HOST_INFO_TIMED_OUT || read === null) return false
+    return read.isOk() && read.value?.supported === true
+  } catch {
+    return false
+  }
+}
+
+const answersMaterials = (): Promise<boolean> => answersYes(MATERIALS_QUESTION)
+const answersTouch = (): Promise<boolean> => answersYes(TOUCH_QUESTION)
 
 interface RoomFooterContext {
   roomId: string
@@ -689,6 +723,8 @@ async function turnPass(request: TurnPassRequest): Promise<TurnPassOutcome> {
 
 export function createWorkerHost(): WorkerHost {
   return {
+    drawsMaterials: answersMaterials,
+    takesTouch: answersTouch,
     async hostInfo() {
       try {
         const read = await hostInfoWithinDeadline(async () => {

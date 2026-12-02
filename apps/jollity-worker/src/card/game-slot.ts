@@ -124,6 +124,8 @@ export interface SlotInput {
   /** The report of the player landed, by `jollity.seen:<game>` of the app or the stored outcome of the chain. */
   reported?: boolean
   earned?: number
+  /** The collectibles co-players' votes have earned the player so far, while the game is still in reporting. */
+  earnedSoFar?: SlotCollectable[]
   /** When the game after this one starts, which a card whose sign-up has closed shows instead. */
   nextGameAt?: number
   /** The votes on the player in a game that has been played, and the most that can come, both weights. */
@@ -148,7 +150,7 @@ export type GameSlot =
   | ({ kind: "registered"; startAt: number } & Progress)
   | ({ kind: "starting"; startAt: number } & Progress)
   | ({ kind: "closed"; startAt: number; nextStartAt?: number } & Progress)
-  | ({ kind: "pending"; endedAt: number; resultsAt?: number; votes?: Votes } & Progress)
+  | ({ kind: "pending"; endedAt: number; resultsAt?: number; votes?: Votes; earnedSoFar?: SlotCollectable[] } & Progress)
   | { kind: "results"; results: GameResults }
   | {
       kind: "missed"
@@ -214,6 +216,7 @@ function baseSlot(input: SlotInput): GameSlot {
         endedAt: game.startAt,
         ...(input.resultsAt === undefined ? {} : { resultsAt: input.resultsAt }),
         ...(input.votes === undefined ? {} : { votes: input.votes }),
+        ...(input.earnedSoFar?.length ? { earnedSoFar: input.earnedSoFar } : {}),
       }
     case "finished":
       if (!registered && !input.reported) return missed(input, "never-registered")

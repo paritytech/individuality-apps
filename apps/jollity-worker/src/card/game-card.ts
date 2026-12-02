@@ -16,7 +16,8 @@
  * membership along the top. The words, and the button where there is one,
  * carry the state. Before the window opens the button is there in grey, so the
  * card holds its shape when it goes live. While the results are pending, the
- * same frame holds the votes on the player, with no circles.
+ * glass well of a finished game counts down to the end of the votes, over the
+ * votes on the player.
  *
  * After the game, the card is the results in the words of the native results
  * card. A new member gets the moment of the design. Everyone else gets the
@@ -46,7 +47,9 @@ import {
   slideToConfirm,
   spacer,
   text,
+  touch,
   width,
+  type TouchRegion,
   type ColorToken,
   type HorizontalAlignment,
   type Modifier,
@@ -60,6 +63,7 @@ import {
   ACTION_TURN_ON_CAMERA,
 } from "./actions"
 import * as copy from "./copy"
+import { COIN_ENTRANCE_SECONDS, COIN_STAGE, coinAmount, collectiblesRow, foil, gamesLeftStory, glassWell, membershipRing, mesh, prizeCoin, registerSlide, RING_NAME_CORE, SLIDE, SLIDE_WORDS_LEFT, type SlidePhase, RING_SWATCH, RING_SWATCHES, STORY_SWATCH, STORY_SWATCHES, type FlyIn, type MeshTone, type RingStory } from "./materials"
 import { formatCountdown, formatGameDate, formatGameTime, formatPrize, formatPrizeAmount, formatSpokenTime, prizeUnit } from "./format"
 import { JOIN_WINDOW_S, payoff, type GameResults, type GameSlot, type Payoff, type SlotCollectable } from "./game-slot"
 import { claimRefusalWords } from "@jollity/protocol"
@@ -93,40 +97,16 @@ export const IDLE_UI: CardUi = { busy: false, notice: null }
  */
 export type SignupStep = "reminders" | "name" | "signer" | "route" | "bind" | "draws" | "sign"
 
-// The tiles of the collectables card of the design. The host has no
-// proportional width, so every row is pinned to GALLERY_WIDTH, three small
-// tiles or two large ones with TILE_GAP between, which fits a 375pt phone. iOS
-// stretches an unpinned row across the card, which widened the gap of a row of
-// two. The row is spaceBetween, which drops the stack spacing iOS adds, so the
-// gap is TILE_GAP on the phone. The hosts draw the padding of a node outside
-// its declared size, so a padded tile declares its content size and its outer
-// size is the tile constant.
-const TILE_GAP = 8
-const GALLERY_WIDTH = 304
-const SMALL_TILE = {
-  width: (GALLERY_WIDTH - 2 * TILE_GAP) / 3,
-  height: 142,
-  art: 96,
-  padding: [10, 10, 12, 10] as const,
-  glow: "chat-card/rare-glow-small.png",
-}
-const LARGE_TILE = {
-  width: (GALLERY_WIDTH - TILE_GAP) / 2,
-  height: 196,
-  art: 150,
-  padding: [10, 12, 12, 12] as const,
-  glow: "chat-card/rare-glow-large.png",
-}
-// The host draws no gradient and no icon, so the amber glow and the star of a
-// rare tile are pictures of the CSS of the design, at the size of each tile
-// with its corners, laid over the tile in a Box.
-const RARE_BADGE = { path: "chat-card/rare-badge.png", size: 24 }
 const BELL_OFF = { path: "chat-card/bell-off.png", size: 16 }
 const CAMERA_OFF = { path: "chat-card/camera-off.png", size: 16 }
 // The ticket of a won draw is the rainbow of the design with a notch cut out
 // of each side, baked by apps/jollity-app/scripts/bake-prize-ticket.mjs at the width of the
 // card of the design and stretched to the width of this one.
 const TICKET = { path: "chat-card/prize-ticket.png", height: 136 }
+// The letters of the prize coin, which the card host cannot set in the type
+// of the design, baked by apps/jollity-app/scripts/bake-coin-letters.mjs into
+// an atlas the size of the stage of the coin, which its material reads.
+const COIN_LETTERS = "chat-card/coin-letters.png"
 // The host draws no icon, so the tick of a vote that is in is a picture,
 // baked by apps/jollity-app/scripts/bake-vote-tick.mjs in the ink of the main
 // surface, which does not follow a light theme.
@@ -224,10 +204,26 @@ export interface CardOptions {
    * I'll be there button, which sends the same action.
    */
   slide?: boolean
+  /** Whether the host draws materials, so a won prize is the prize coin of the design rather than the ticket. */
+  materials?: boolean
+  /**
+   * Whether the host takes the finger on a Touch node, so a card in the feed
+   * of a host that also draws materials registers with the slide of the
+   * design. A docked card keeps I'll be there, since the room footer draws
+   * no materials and takes no touch.
+   */
+  touch?: boolean
+  /** The pieces at the end of the row of a pending card that fly in, from `flyIn` of the pieces it shows. */
+  flyIn?: FlyIn
+  /** The seconds of the entrance of the prize coin already played when the tree is built, from `coinPlayed`. */
+  coinPlayed?: number
 }
 
 /** The 24 under a card in the feed, the gap of the native results card. */
-const FEED_GAP: Modifier = { tag: "padding", value: [0, 0, 24, 0] }
+const FEED_GAP_HEIGHT = 24
+// The host gives a message 370 pt on a 402 pt phone, where the card of the design is 354 wide.
+const DESIGN_INSET = 8
+const FEED_GAP: Modifier = { tag: "padding", value: [0, 0, FEED_GAP_HEIGHT, 0] }
 const cardFrame = (docked: boolean | undefined): Modifier[] => (docked ? [fill] : [fill, FEED_GAP])
 
 export interface ClaimUi {
@@ -248,13 +244,20 @@ export function gameCardNode(slot: GameSlot, ui: CardUi, nowSeconds: number, opt
       return nil()
 
     case "next":
-      return openingSoon(slot.startAt, { gamesLeft: slot.gamesToMembership, counting: slot.counting })
+      return openingSoon(slot.startAt, { gamesLeft: slot.gamesToMembership, counting: slot.counting, tone: "off" })
 
     case "register": {
       const blocked = ui.notice?.blocked === true
       const off = Boolean(ui.notice?.registerOff)
       const notice = ui.notice ? registerFoot(ui.notice) : undefined
       const date = options.registerCountdown ? formatCountdown(slot.startAt, nowSeconds) : formatGameTime(slot.startAt)
+      if (slidesToRegister(options) && !blocked && !off)
+        return partyClock([slideToRegister(date, ui.busy ? "pending" : "rest", ui.notice !== null)], {
+          gamesLeft: slot.gamesToMembership,
+          counting: slot.counting,
+          foot: notice,
+          bare: true,
+        })
       // The slide stands in for the label, the time and the button: it says the
       // time on its second line. A blocked or greyed-out sign-up keeps the
       // button, whose look carries why, and the slide shows no fill of progress,
@@ -269,11 +272,14 @@ export function gameCardNode(slot: GameSlot, ui: CardUi, nowSeconds: number, opt
               loading: ui.busy,
             }),
           ],
-          { gamesLeft: slot.gamesToMembership, counting: slot.counting, foot: notice },
+          { gamesLeft: slot.gamesToMembership, counting: slot.counting, foot: notice, tone: "warning" },
         )
       if (ui.busy && !blocked && !off) {
         const progress = { gamesLeft: slot.gamesToMembership, counting: slot.counting }
-        const face = slot.startAt - nowSeconds > JOIN_WINDOW_S ? seeYouSoon(slot.startAt, nowSeconds, progress) : leftToJoin(slot.startAt, nowSeconds, progress)
+        const face =
+          slot.startAt - nowSeconds > JOIN_WINDOW_S
+            ? seeYouSoon(slot.startAt, nowSeconds, { ...progress, tone: "success" })
+            : leftToJoin(slot.startAt, nowSeconds, progress)
         return withNotice(face, ui)
       }
       return partyClock(
@@ -289,6 +295,7 @@ export function gameCardNode(slot: GameSlot, ui: CardUi, nowSeconds: number, opt
           counting: slot.counting,
           foot: notice && blocked && ui.camera === "off" ? [notice, cameraFoot(ui.busy)] : notice,
           footPadding: blocked ? BLOCKED_FOOT_PADDING : undefined,
+          tone: off ? "off" : "warning",
         },
       )
     }
@@ -306,18 +313,29 @@ export function gameCardNode(slot: GameSlot, ui: CardUi, nowSeconds: number, opt
             spacer(12),
             actionPill(copy.START_PLAYING, "fg.primary", "bg.surface.main", ACTION_OPEN_GAME),
           ],
-          progress,
+          { ...progress, tone: "warning" },
         ),
         ui,
       )
     }
 
     case "registered":
+      if (slidesToRegister(options))
+        return withNotice(
+          partyClock([slideToRegister(formatSpokenTime(slot.startAt, nowSeconds), "done")], {
+            gamesLeft: slot.gamesToMembership,
+            counting: slot.counting,
+            foot: ui.camera === "off" ? cameraFoot(ui.busy) : undefined,
+            bare: true,
+          }),
+          ui,
+        )
       return withNotice(
         seeYouSoon(slot.startAt, nowSeconds, {
           gamesLeft: slot.gamesToMembership,
           counting: slot.counting,
           foot: ui.camera === "off" ? cameraFoot(ui.busy) : undefined,
+          tone: "success",
         }),
         ui,
       )
@@ -325,18 +343,34 @@ export function gameCardNode(slot: GameSlot, ui: CardUi, nowSeconds: number, opt
     // The game after, where the chain lists one, since nothing is left to tap
     // for this one. Without it, Registration closed where the date was.
     case "closed":
-      if (slot.nextStartAt !== undefined) return withNotice(openingSoon(slot.nextStartAt, { gamesLeft: slot.gamesToMembership, counting: slot.counting }), ui)
-      return withNotice(partyClock(heading(copy.NEXT_GAME, copy.REGISTRATION_CLOSED), { gamesLeft: slot.gamesToMembership, counting: slot.counting, off: true }), ui)
+      if (slot.nextStartAt !== undefined)
+        return withNotice(openingSoon(slot.nextStartAt, { gamesLeft: slot.gamesToMembership, counting: slot.counting, tone: "off" }), ui)
+      return withNotice(
+        partyClock(heading(copy.NEXT_GAME, copy.REGISTRATION_CLOSED), { gamesLeft: slot.gamesToMembership, counting: slot.counting, off: true, tone: "off" }),
+        ui,
+      )
 
+    // The box that says Game finished once the results land counts down to
+    // the end of the votes, the votes on the player stand under it, and the
+    // line under them says they are coming, over the still row of the
+    // collectibles the votes have earned so far, which takes the gap under the
+    // card, where the glow of a rare piece spills. The footer keeps to the box,
+    // the votes and the line.
     case "pending": {
       const votingEnds = slot.resultsAt !== undefined && nowSeconds < slot.resultsAt ? formatCountdown(slot.resultsAt, nowSeconds) : null
-      return column([partyClock(
+      const earned = slot.earnedSoFar?.length && !options.docked ? slot.earnedSoFar : []
+      return column(
         [
-          text(copy.VOTES_COMING, { style: "body.large.regular", color: "fg.primary" }),
-          ...(slot.votes ? [spacer(12), votesRow(slot.votes)] : []),
-          ...(votingEnds === null ? [] : [spacer(12), text(copy.VOTING_ENDS(votingEnds), { style: "body.large.regular", color: "fg.secondary" })]),
+          votingEnds === null ? finishedWell(copy.RESULTS_PENDING) : finishedWell(copy.VOTING_ENDS_IN, votingEnds),
+          spacer(4),
+          ...(slot.votes ? [votesRow(slot.votes), spacer(8)] : []),
+          earned.length
+            ? stillCollectibles(copy.VOTES_COMING, earned, { below: FEED_GAP_HEIGHT, fly: options.flyIn })
+            : text(copy.VOTES_COMING, { style: "body.medium.regular", color: "fg.secondary" }),
         ],
-      )], frame)
+        options.docked ? frame : [fill, { tag: "padding", value: [0, DESIGN_INSET, earned.length ? 0 : FEED_GAP_HEIGHT, DESIGN_INSET] }],
+        { horizontalAlignment: "center", verticalArrangement: "spaceBetween" },
+      )
     }
 
     // Never registered and registered but no show read the same to the player.
@@ -352,15 +386,22 @@ export function gameCardNode(slot: GameSlot, ui: CardUi, nowSeconds: number, opt
           verticalArrangement: "spaceBetween",
         })
       }
-      const [verdict, next] = slot.member && !slot.membershipPaused
+      const standing = slot.member && !slot.membershipPaused
+      const [verdict, next] = standing
         ? memberMissedLines(slot.missesLeft, slot.reason === "not-passed")
         : missedLines(slot.membershipPaused, slot.gamesToMembership, slot.reason === "not-passed")
+      const earned = slot.earned ? playedEarned(slot.earned) : []
+      if ((standing || slot.membershipPaused) && !options.docked) {
+        const story = placeStory(slot.membershipPaused ? "leaves" : slot.missesLeft === 0 ? "last" : "holds", options.materials ?? false)
+        const lines = [lineBox(verdict), ...earned, ...(next === null ? [] : [spacer(4), lineBox(next)])]
+        return endedLayout(copy.GAME_ENDED, slot.endedAt, lines, [], { docked: false, story: story ?? undefined })
+      }
       return column(
         [
           endedBox(copy.GAME_ENDED, slot.endedAt),
           spacer(4),
           statusLine(verdict, "fg.secondary"),
-          ...(slot.earned ? playedEarned(slot.earned) : []),
+          ...earned,
           ...(next === null ? [] : [statusLine(next, "fg.secondary")]),
         ],
         // 4 under the box and 24 below the card, the gaps of the native results card.
@@ -371,13 +412,18 @@ export function gameCardNode(slot: GameSlot, ui: CardUi, nowSeconds: number, opt
     }
 
     case "results":
-      return resultsCard(slot.results, options.claim, options.nameSet, options.nameReady, options.docked)
+      return resultsCard(slot.results, options.claim, options.nameSet, options.nameReady, options.docked, options.materials, options.coinPlayed)
   }
 }
 
-/** A member the chain did not suspend is still a member, so the card warns only when no miss is left. */
+/**
+ * A member the chain did not suspend is still a member, so the card warns
+ * only when no miss is left. One who played reads the words of a member's
+ * failed game, that this one got away.
+ */
 function memberMissedLines(missesLeft: number | null, played: boolean): [string, string | null] {
-  return [played ? copy.PLAYED_NOT_PASSED : copy.MISSED, missesLeft === 0 ? copy.LAST_MISS : null]
+  const last = missesLeft === 0 ? copy.LAST_MISS : null
+  return played ? [copy.GOT_AWAY, last ?? copy.NEXT_CHANCE] : [copy.MISSED, last]
 }
 
 function missedLines(membershipPaused: boolean, gamesToMembership: number | null, played: boolean): [string, string] {
@@ -441,7 +487,7 @@ function wonTicket(amountUsd: number): RenderNode {
     [fill, { tag: "padding", value: [16, 20, 16, 20] }],
     { horizontalAlignment: "center", verticalArrangement: "spaceBetween" },
   )
-  return box([image(TICKET.path, [fill, height(TICKET.height)], "fill"), lines], [fill])
+  return foil(box([image(TICKET.path, [fill, height(TICKET.height)], "fill"), lines], [fill]))
 }
 
 /**
@@ -453,196 +499,426 @@ function wonTicket(amountUsd: number): RenderNode {
  * got away, and a non-member reads the lines of the missed card, since
  * native says the same for a miss and a fail.
  */
-export function resultsCard(results: GameResults, claim?: ClaimUi, nameSet = false, nameReady = false, docked = false): RenderNode {
-  const remaining = payoff(results)
-  const frame = cardFrame(docked)
+export function resultsCard(
+  results: GameResults,
+  claim?: ClaimUi,
+  nameSet = false,
+  nameReady = false,
+  docked = false,
+  materials = false,
+  coinPlayed = 0,
+): RenderNode {
+  const sheet = drawSheet(results, payoff(results), claim, materials ? { coinPlayed } : null)
   const { member, justBecameMember, gamesToMembership } = results.membership
-  if (justBecameMember) return newMemberCard(results, remaining, claim, nameSet, nameReady, frame)
+  if (justBecameMember) return newMemberCard(results, sheet, nameSet, nameReady, docked)
+  const ended = { docked }
   if (member) {
     return results.passed
-      ? endedCard(results, remaining, copy.GAME_SUCCEEDED, [copy.GOT_MEMBERSHIP], claim, frame)
-      : endedCard(results, remaining, copy.GAME_ENDED, [copy.GOT_AWAY, copy.NEXT_CHANCE], claim, frame)
+      ? endedCard(results, copy.GAME_FINISHED, [copy.GOT_MEMBERSHIP], sheet, ended)
+      : endedCard(results, copy.GAME_ENDED, [copy.GOT_AWAY, copy.NEXT_CHANCE], sheet, { docked, story: placeStory("holds", materials) ?? undefined })
   }
-  if (!results.passed) return endedCard(results, remaining, copy.GAME_ENDED, missedLines(false, gamesToMembership, true), claim, frame)
-  const step = gamesToMembership !== null && gamesToMembership > 0 ? copy.N_MORE_TO_MEMBER(gamesToMembership) : copy.PLAY_AGAIN
-  return endedCard(results, remaining, copy.GAME_SUCCEEDED, [step], claim, frame)
+  if (!results.passed) return endedCard(results, copy.GAME_ENDED, missedLines(false, gamesToMembership, true), sheet, ended)
+  if (gamesToMembership === null || gamesToMembership <= 0) return endedCard(results, copy.GAME_FINISHED, [copy.PLAY_AGAIN], sheet, ended)
+  const story = gamesStory(gamesToMembership, true, materials)
+  return endedCard(results, copy.GAME_FINISHED, [copy.N_MORE_TO_MEMBER(gamesToMembership)], sheet, { docked, story })
 }
 
 /**
- * The card of a game that is over, laid out as the missed card is.
+ * The card of a game that is over, as the Extended worker look of the chat design has it.
  *
- * The verdict sits over the date in the grey box, the lines stand under the
- * box, and the collectibles and the draw follow in boxes of their own, in the
- * order of the design.
+ * The verdict sits over the date in the glass well, the lines stand under the
+ * well, then the story that acts them out when there is one, the
+ * collectibles still in a row, and the draw. The card is inset to the 354
+ * points of the design, and the row takes the gap under the card when it
+ * comes last, since the glow of a rare piece spills into it.
  */
-function endedCard(results: GameResults, remaining: Payoff, verdict: string, lines: string[], claim: ClaimUi | undefined, frame: Modifier[]): RenderNode {
-  const earned = collectiblesBox(results)
+function endedCard(results: GameResults, verdict: string, lines: string[], sheet: RenderNode[], options: { docked: boolean; story?: RenderNode }): RenderNode {
+  const rowLast = sheet.length === 0 && earnedPieces(results).length > 0 && earnedCount(results) !== 0
+  const earned = earnedRow(results, rowLast && !options.docked ? FEED_GAP_HEIGHT : 0)
+  const boxes = lines.flatMap((line, index) => (index ? [spacer(4), lineBox(line)] : [lineBox(line)]))
+  return endedLayout(verdict, results.endedAt, boxes, [...(earned ? [spacer(4), earned] : []), ...sheet], { ...options, rowLast })
+}
+
+/**
+ * The verdict over the date in the glass well, the lines under it, the story
+ * that acts them out when there is one, then what comes `after`, inset to the
+ * 354 points of the design. `rowLast` leaves the gap under the card to a still
+ * row that comes last.
+ */
+function endedLayout(verdict: string, endedAt: number, lines: RenderNode[], after: RenderNode[], options: { docked: boolean; story?: RenderNode; rowLast?: boolean }): RenderNode {
+  const gap = options.docked ? 0 : FEED_GAP_HEIGHT
   return column(
     [
-      endedBox(verdict, results.endedAt),
+      finishedWell(verdict, formatGameDate(endedAt)),
       spacer(4),
-      ...lines.map((line) => text(line, { style: "body.medium.regular", color: "fg.secondary" })),
-      ...(earned ? [spacer(8), earned] : []),
-      ...drawSheet(results, remaining, claim),
+      ...lines,
+      ...(options.story ? [spacer(4 + STORY_MARGIN), options.story, spacer(STORY_MARGIN)] : []),
+      ...after,
     ],
-    frame,
+    options.docked ? [fill] : [fill, { tag: "padding", value: [0, DESIGN_INSET, options.rowLast ? 0 : gap, DESIGN_INSET] }],
     { horizontalAlignment: "center", verticalArrangement: "spaceBetween" },
   )
 }
 
+/** A line under the well, in the 20 point line box of the design, which the host would set a few points shorter. */
+function lineBox(line: string): RenderNode {
+  return column([text(line, { style: "body.medium.regular", color: "fg.secondary" })], [fill, height(STILL_ROW.line)], {
+    horizontalAlignment: "center",
+    verticalArrangement: "center",
+  })
+}
+
+/** How many collectibles a game earned, from the claims, or null until they are counted. */
+const earnedCount = (results: GameResults): number | null => results.earned ?? results.collectables?.length ?? null
+
+/** The pieces a game earned whose pictures are read. */
+const earnedPieces = (results: GameResults): SlotCollectable[] => results.collectables ?? []
+
 /**
- * The card of a game that made the player a member, as the chat design has it.
- *
- * The moment gets a box of its own with the name button, the status line sits
- * under it, then a box that opens the collectibles in the stash, and the prize
- * draw last when there is one. Once the full username is set, the note of an
- * upgraded username stands under the status line in place of the name button.
- * Until the people ring holds the member's key the name cannot be claimed, so
- * the button waits and a line under the status says the membership is finishing.
- * The gaps between and below are the 4 and 24 of the native results card.
+ * What a game earned, under the lines: the count over the pieces still in a
+ * row, or the count alone until the pictures are read, and nothing for a game
+ * that earned nothing or whose count is not read yet. `below` is the gap under
+ * the card, which the row takes when it comes last.
  */
-function newMemberCard(results: GameResults, remaining: Payoff, claim: ClaimUi | undefined, nameSet: boolean, nameReady: boolean, frame: Modifier[]): RenderNode {
-  const note = { style: "body.medium.regular", color: "fg.tertiary" } as const
-  const moment = column(
+function earnedRow(results: GameResults, below: number): RenderNode | null {
+  const count = earnedCount(results)
+  if (!count) return null
+  const pieces = earnedPieces(results)
+  if (!pieces.length) return lineBox(copy.EARNED_COLLECTIBLES(count))
+  return stillCollectibles(copy.EARNED_COLLECTIBLES(count), pieces, { below })
+}
+
+/** The margin the design keeps above and below a story, beside the 4 between the children of the card. */
+const STORY_MARGIN = 8
+
+/** The stage of the games to membership, as tall as the design draws it. */
+const GAMES_STAGE = 64
+
+/** The circles of the games stage: 20 points across with a 2 point line, 30 points apart from middle to middle. */
+const GAMES_CIRCLE = { side: 20, line: 2, apart: 30 }
+
+/**
+ * The games still between the player and membership acting out the game just
+ * played, the `games` story of the design: `counted`, the first circle fills
+ * orange and stays, otherwise it starts to fill and drains away. A host that
+ * draws no materials gets the circles as the story ends.
+ *
+ * `left` is the games to go after this one, so a counted game draws one circle more.
+ */
+export function gamesStory(left: number, counted: boolean, materials: boolean): RenderNode {
+  if (!materials) return gamesAtRest(left, counted)
+  const swatches = row(
+    STORY_SWATCHES.map((color) => column([], [width(STORY_SWATCH), height(STORY_SWATCH), background(color, 0)])),
+    "spaceBetween",
+    [width(STORY_SWATCH * STORY_SWATCHES.length), height(STORY_SWATCH)],
+  )
+  const stage = column([swatches], [fill, height(GAMES_STAGE)], { horizontalAlignment: "start", verticalArrangement: "start" })
+  return gamesLeftStory(stage, { left, counted })
+}
+
+/**
+ * The circles of the games story as it ends, the first filled when the game counted.
+ *
+ * The host draws a border outside the shape, so a circle is a padded hole in
+ * the colour of the chat around which its line shows.
+ */
+function gamesAtRest(left: number, counted: boolean): RenderNode {
+  const { side, line, apart } = GAMES_CIRCLE
+  const outer = side + line
+  const hole = side - line
+  const open = () => column([column([spacer(hole)], [width(hole), height(hole), background("bg.surface.main", hole / 2)])], [pad(line), background("fg.secondary", outer / 2)])
+  const circles = Array.from({ length: left + (counted ? 1 : 0) }, (_, index) => (index === 0 && counted ? filledDot(outer, "fg.warning") : open()))
+  return column([inline(circles.flatMap((node, index) => (index ? [horizontalSpacer(apart - outer), node] : [node])))], [fill, height(GAMES_STAGE)], {
+    horizontalAlignment: "center",
+    verticalArrangement: "center",
+  })
+}
+
+/**
+ * The card of a game that made the player a member, as the Extended worker look of the chat design has it.
+ *
+ * Game finished over the date in the grey box, the membership a line under it,
+ * then the ring of members closing around the player, with the name in its
+ * middle, the collectibles still in a row under it, and the prize draw last when there is one. Until the
+ * people ring holds the member's key the name cannot be claimed, so the middle
+ * says the membership is finishing, and once the full username is set it says so.
+ * The row takes the gap under the card when it comes last, as on the other cards.
+ */
+function newMemberCard(results: GameResults, sheet: RenderNode[], nameSet: boolean, nameReady: boolean, docked: boolean): RenderNode {
+  const rowLast = sheet.length === 0 && earnedPieces(results).length > 0 && earnedCount(results) !== 0
+  return column(
     [
-      text(copy.GAME_SUCCEEDED, { style: "title.medium.regular", color: "fg.primary" }),
-      text(copy.GOT_MEMBERSHIP, { style: "title.medium.regular", color: "fg.primary" }),
-      ...(nameSet || !nameReady ? [] : [spacer(16), button(copy.MEMBER_NAME, ACTION_USERNAME, "primary")]),
+      finishedWell(copy.GAME_FINISHED, formatGameDate(results.endedAt)),
+      spacer(4),
+      text(copy.GOT_MEMBERSHIP, { style: "body.medium.regular", color: "fg.secondary" }),
+      spacer(12),
+      ringStage(nameSet, nameReady),
+      spacer(12),
+      newMemberCollectibles(results, rowLast && !docked ? FEED_GAP_HEIGHT : 0),
+      ...sheet,
     ],
-    [fill, pad(20), background("bg.surface.container", 20)],
+    rowLast ? [fill] : cardFrame(docked),
     { horizontalAlignment: "center", verticalArrangement: "spaceBetween" },
   )
-  const status = [text(copy.MEMBER_STATUS, note), ...(nameSet ? [text(copy.NAME_UPGRADED, note)] : nameReady ? [] : [text(copy.NAME_PENDING, note)])]
-  const collectibles = [spacer(8), collectiblesBox(results, { announce: true })!]
-  return column([moment, spacer(4), ...status, ...collectibles, ...drawSheet(results, remaining, claim)], frame, {
+}
+
+/** The grey box of a finished game, a glass well as tall as the design draws it. */
+const FINISHED_WELL = { height: 132, radius: 24 }
+
+/** The line boxes of the label and the line of the well, as tall as the design sets them, which the host would set a few points shorter. */
+const WELL_LINES = { label: 20, line: 24 }
+
+/** The well with its label over its line, a date or a countdown, or the label alone. */
+function finishedWell(label: string, line?: string): RenderNode {
+  const inner = FINISHED_WELL.height - 40
+  const inBox = (node: RenderNode, tall: number) => column([node], [fill, height(tall)], { horizontalAlignment: "center", verticalArrangement: "center" })
+  const words = inBox(text(label, { style: "body.medium.regular", color: "fg.primary" }), WELL_LINES.label)
+  const box = column(
+    [line === undefined ? words : labelOverDate(words, inBox(text(line, { style: "title.medium.regular", color: "fg.primary" }), WELL_LINES.line), "center")],
+    [fill, height(inner), pad(20), background("bg.surface.container", FINISHED_WELL.radius)],
+    { horizontalAlignment: "center", verticalArrangement: "center" },
+  )
+  return glassWell(box, FINISHED_WELL)
+}
+
+/** The height of the stage the ring of a new member card closes on. */
+const RING_STAGE = 208
+
+/** The side of the middle of the ring, which the design draws 38 points inside four fifths of the stage. */
+const RING_CORE = 128
+
+/** The whole of a Touch node, in the per mille its regions are given in. */
+const WHOLE: TouchRegion = { x: 0, y: 0, width: 1000, height: 1000 }
+
+/**
+ * The ring of members over a stage that holds the words of its middle.
+ *
+ * The middle takes the tap on the name, as the button of the design does. A
+ * host that takes touch sends it from the Touch node over the middle. Any
+ * other host gets the clear button under it, which lies outside the Materials
+ * node, since iOS hides the children of a drawn Materials node from taps.
+ */
+function ringStage(nameSet: boolean, nameReady: boolean): RenderNode {
+  const offered = nameReady && !nameSet
+  const words = nameSet ? copy.NAME_UPGRADED : nameReady ? copy.MEMBER_NAME : copy.NAME_PENDING
+  const middle = column(
+    words.map((line) => text(line, { style: "body.medium.regular", color: offered ? "fg.secondary" : "fg.tertiary" })),
+    [fill],
+    { horizontalAlignment: "center", verticalArrangement: "spaceBetween" },
+  )
+  const ring = membershipRing(box([middle, ringSwatches()], [fill, height(RING_STAGE)], "centerStart"), { story: "join", pulse: !nameSet, core: RING_NAME_CORE })
+  if (!offered) return ring
+  const name = box([button(NAME_TAP_AREA, ACTION_USERNAME, "text")], [width(RING_CORE), height(RING_CORE)])
+  return box([ring, touch([{ region: WHOLE, action: ACTION_USERNAME }], name)], [fill, height(RING_STAGE)])
+}
+
+/** The colours of the ring, which its stage holds at the start of its middle row. */
+function ringSwatches(): RenderNode {
+  return row(
+    RING_SWATCHES.map((color) => column([], [width(RING_SWATCH), height(RING_SWATCH), background(color, 0)])),
+    "spaceBetween",
+    [width(RING_SWATCH * RING_SWATCHES.length), height(RING_SWATCH)],
+  )
+}
+
+/**
+ * The ring of members acting out a story of `membershipRing` on a stage as
+ * tall as the design draws it, with nothing in its middle. A touch plays it
+ * again once it has played out. A host that draws no materials gets no story.
+ */
+export function placeStory(story: RingStory, materials: boolean): RenderNode | null {
+  if (!materials) return null
+  return membershipRing(box([ringSwatches()], [fill, height(RING_STAGE)], "centerStart"), { story, pulse: false, core: 0 })
+}
+
+/**
+ * The collectibles of a new member card: the count over the pieces still in
+ * a row, the count alone until the chest is read, and the box that says so for
+ * a game that earned nothing.
+ */
+function newMemberCollectibles(results: GameResults, below: number): RenderNode {
+  const count = earnedCount(results)
+  if (count === 0) return noRewardsBox()
+  const pieces = earnedPieces(results)
+  if (!pieces.length) return text(copy.EARNED_COLLECTIBLES(count), { style: "body.medium.regular", color: "fg.secondary" })
+  return stillCollectibles(copy.EARNED_COLLECTIBLES(count), pieces, { below })
+}
+
+/**
+ * The still row of the design: 64 pt pieces 12 pt apart, centred under the
+ * line over them, wrapping as the 354 pt card of the design wraps them, four
+ * to a row.
+ */
+export const STILL_ROW = { side: 64, gap: 12, width: 354, pad: 8, line: 20, lineGap: 8 }
+
+/** How many pieces each row of the still row holds, in order. */
+export function stillRows(count: number): number[] {
+  const perRow = Math.max(1, Math.floor((STILL_ROW.width + STILL_ROW.gap) / (STILL_ROW.side + STILL_ROW.gap)))
+  return Array.from({ length: Math.ceil(count / perRow) }, (_, index) => Math.min(perRow, count - index * perRow))
+}
+
+/**
+ * A line with the collectibles of a card still in a row under it, as the
+ * cards of the design show what a game earned, with the amber glow behind a
+ * rare piece.
+ *
+ * The line sits in the 20 pt line box of the design, which the host would
+ * set a few points shorter. The glow and the orbs of a fly-in spill over the
+ * line, so the stage holds it, and `below` is the empty room under the row
+ * the card would otherwise leave, which the stage takes over for the same
+ * reason. `fly` flies in the last pieces of the row.
+ */
+export function stillCollectibles(line: string, collectables: SlotCollectable[], room: { below?: number; fly?: FlyIn } = {}): RenderNode {
+  const { side, gap, pad: rowPad, line: lineHeight, lineGap } = STILL_ROW
+  const top = lineHeight + lineGap + rowPad
+  const bottom = rowPad + (room.below ?? 0)
+  const counts = stillRows(collectables.length)
+  let start = 0
+  const rows = counts.map((count, index) => {
+    const pieces = collectables.slice(start, start + count).map((collectable) =>
+      collectable.image ? bulletinImage(collectable.image, [width(side), height(side)], "contain") : horizontalSpacer(side),
+    )
+    start += count
+    const children = pieces.flatMap((piece, at) => (at ? [horizontalSpacer(gap), piece] : [piece]))
+    const pieceRow = row(children, count === 1 ? "center" : "spaceBetween", [width(count * side + (count - 1) * gap), height(side)])
+    return index ? [spacer(gap), pieceRow] : [pieceRow]
+  })
+  const words = column([text(line, { style: "body.medium.regular", color: "fg.secondary" })], [fill, height(lineHeight)], {
+    horizontalAlignment: "center",
+    verticalArrangement: "center",
+  })
+  const stageHeight = top + counts.length * side + (counts.length - 1) * gap + bottom
+  const stage = column([words, spacer(top - lineHeight), ...rows.flat(), spacer(bottom)], [fill, height(stageHeight)], {
+    horizontalAlignment: "center",
+    verticalArrangement: "spaceBetween",
+  })
+  return collectiblesRow(stage, {
+    height: stageHeight,
+    side,
+    gap,
+    top,
+    pad: rowPad,
+    perRow: counts[0] ?? 1,
+    rare: collectables.map((collectable) => collectable.rarity === "rare"),
+    ...(room.fly ? { fly: room.fly } : {}),
+  })
+}
+
+/** The pieces a pending card shows, in its order, how many at the end joined last, and when they joined, in ms. */
+export interface ShownPieces {
+  pieces: SlotCollectable[]
+  incoming: number
+  since: number
+}
+
+const pieceKey = (piece: SlotCollectable) => piece.image ?? piece.name
+
+/**
+ * The pieces a pending card shows once `pieces` are read at `nowMs`: the
+ * ones it showed before keep their places and the new ones join the end,
+ * where they fly in. The first row a card shows has nothing to fly in, as in
+ * the design, where only a piece that joins a row on screen flies.
+ */
+export function showPieces(shown: ShownPieces | undefined, pieces: SlotCollectable[], nowMs: number): ShownPieces {
+  if (!shown?.pieces.length) return { pieces, incoming: 0, since: nowMs }
+  const left = [...pieces]
+  const kept = shown.pieces.flatMap((piece) => {
+    const at = left.findIndex((candidate) => pieceKey(candidate) === pieceKey(piece))
+    return at < 0 ? [] : left.splice(at, 1)
+  })
+  if (left.length) return { pieces: [...kept, ...left], incoming: left.length, since: nowMs }
+  return kept.length === shown.pieces.length ? shown : { pieces: kept, incoming: 0, since: nowMs }
+}
+
+/** How long a fly-in of `incoming` pieces plays, as CollectiblesRow.jsx of the design times it: the last orb lands, then pops out for 0.8 s. */
+export const flyInSeconds = (incoming: number) => 0.6 + 0.24 * (incoming - 1) + 0.95 + 0.8
+
+/** Whether the card of `slot` draws the prize coin on a host that draws materials. */
+export function showsPrizeCoin(slot: GameSlot): boolean {
+  if (slot.kind !== "results") return false
+  const remaining = payoff(slot.results)
+  const amountUsd = remaining.draw === "members-only" ? null : wonAmountUsd(slot.results, remaining)
+  return amountUsd !== null && coinEngraves(amountUsd) !== null
+}
+
+/** The seconds of its entrance a prize coin a card first showed at `sinceMs` has played at `nowMs`, up to the whole entrance, after which the tree stays the same. */
+export const coinPlayed = (sinceMs: number, nowMs: number) => Math.min(COIN_ENTRANCE_SECONDS, Math.max(0, (nowMs - sinceMs) / 1000))
+
+/** The fly-in a pending card draws at `nowMs`, until its last piece has landed and popped out. */
+export function flyIn(shown: ShownPieces, nowMs: number): FlyIn | undefined {
+  const played = (nowMs - shown.since) / 1000
+  return shown.incoming > 0 && played < flyInSeconds(shown.incoming) ? { incoming: shown.incoming, played } : undefined
+}
+
+/** The box of a new member card whose game earned nothing, in the words of the native results card. */
+function noRewardsBox(): RenderNode {
+  return column([text(copy.NO_REWARDS, { style: "body.medium.regular", color: "fg.primary" })], [fill, pad(16), background("bg.surface.container", 20)], {
     horizontalAlignment: "center",
     verticalArrangement: "spaceBetween",
   })
 }
 
 /**
- * The collectibles a game earned, a tile with the picture of each, and the way to them in the stash.
+ * The amount of a won draw once the draw is watched, claimable, claimed or over, and null before.
  *
- * The count comes from the claims and the tiles from the collectables screen, which the
- * worker reads once every claim can be dealt, so the count can stand alone
- * for a while. A game that earned nothing, or whose count is not read yet,
- * gets no box, unless `announce` asks for one anyway, as the new member card
- * does, which says so in words.
+ * It is null for a draw still ahead, for a held draw not yet watched, for a
+ * lost one, without a ticket, and for a win the chain will not pay the
+ * player: the card never says they won what they cannot have.
  */
-function collectiblesBox(results: GameResults, options: { announce?: boolean } = {}): RenderNode | null {
-  const count = results.earned ?? results.collectables?.length ?? null
-  const surface = [fill, pad(16), background("bg.surface.container", 20)]
-  const centred = { horizontalAlignment: "center", verticalArrangement: "spaceBetween" } as const
-  if (count === 0) {
-    return options.announce ? column([text(copy.NO_REWARDS, { style: "body.medium.regular", color: "fg.primary" })], surface, centred) : null
-  }
-  if (count === null && !options.announce) return null
-  const tiles = galleryRows(results.collectables ?? []).flatMap((tileRow) => [spacer(TILE_GAP), tileRow])
-  return column(
-    [
-      text(copy.EARNED_COLLECTIBLES(count), { style: "body.large.regular", color: "fg.tertiary" }),
-      ...(tiles.length ? [spacer(TILE_GAP), ...tiles] : []),
-      spacer(TILE_GAP),
-      button(copy.OPEN_COLLECTIBLES, ACTION_STASH, "secondary"),
-    ],
-    surface,
-    centred,
-  )
-}
-
-/**
- * How many tiles each row of the gallery holds, and whether they are the large two-across ones.
- *
- * Rows of three, except that four left over become two rows of two rather
- * than three and one, and two left over are one row of two. A single tile is
- * a large one, centred, rather than a tile stretched across the card.
- */
-export function galleryLayout(count: number): { count: number; large: boolean }[] {
-  if (count === 1) return [{ count: 1, large: true }]
-  const rows: { count: number; large: boolean }[] = []
-  let remaining = count
-  while (remaining > 0) {
-    if (remaining === 4) {
-      rows.push({ count: 2, large: true }, { count: 2, large: true })
-      break
-    }
-    if (remaining >= 3) {
-      rows.push({ count: 3, large: false })
-      remaining -= 3
-      continue
-    }
-    rows.push({ count: remaining, large: true })
-    break
-  }
-  return rows
-}
-
-function galleryRows(collectables: SlotCollectable[]): RenderNode[] {
-  let start = 0
-  return galleryLayout(collectables.length).map(({ count, large }) => {
-    const tiles = collectables.slice(start, start + count).map((collectable) => collectibleTile(collectable, large ? LARGE_TILE : SMALL_TILE))
-    start += count
-    const children = tiles.flatMap((tile, index) => (index ? [horizontalSpacer(TILE_GAP), tile] : [tile]))
-    return row(children, tiles.length === 1 ? "center" : "spaceBetween", [width(GALLERY_WIDTH)])
-  })
-}
-
-/** One collectible, its picture over its name, the name in amber when it is rare. */
-function collectibleTile(collectable: SlotCollectable, size: typeof SMALL_TILE | typeof LARGE_TILE): RenderNode {
-  const [top, end, bottom, start] = size.padding
-  const rare = collectable.rarity === "rare"
-  const art = collectable.image
-    ? bulletinImage(collectable.image, [width(size.width - start - end), height(size.art)], "contain")
-    : spacer(size.art)
-  const tileSize = [width(size.width), height(size.height)]
-  const inner = [width(size.width - start - end), height(size.height - top - bottom)]
-  const content = column(
-    [art, text(collectable.name, { style: "body.large.regular", color: rare ? "fg.warning" : "fg.secondary" })],
-    [...inner, { tag: "padding", value: [top, end, bottom, start] }, ...(rare ? [] : [background("bg.surface.nested", 20)])],
-    { horizontalAlignment: "center", verticalArrangement: "spaceBetween" },
-  )
-  if (!rare) return content
-  const badge = column(
-    [image(RARE_BADGE.path, [width(RARE_BADGE.size), height(RARE_BADGE.size)], "fill")],
-    [width(size.width - 2 * start), height(size.height - 2 * top), { tag: "padding", value: [top, start, top, start] }],
-    { horizontalAlignment: "start", verticalArrangement: "start" },
-  )
-  return box([image(size.glow, tileSize, "fill"), content, badge], [...tileSize, background("bg.surface.nested", 20)])
-}
-
-/**
- * The won ticket once the draw is watched, claimable, claimed or over, and nothing before.
- *
- * It shows nothing for a draw still ahead, nothing for a held draw not yet
- * watched, nothing for a lost one, nothing without a ticket, and nothing for
- * a win the chain will not pay the player: the card never says they won what
- * they cannot have.
- */
-function prizeDraw(results: GameResults, remaining: Payoff): RenderNode | null {
+function wonAmountUsd(results: GameResults, remaining: Payoff): number | null {
   const prize = results.prize
-  if (!prize) return null
+  if (!prize?.won) return null
   switch (remaining.draw) {
     case "claim":
     case "claimed":
     case "revealed":
-      return prize.won ? wonTicket(prize.amountUsd) : null
+      return prize.amountUsd
     default:
       return null
   }
 }
 
 /**
- * The prize part of the card: the won ticket 4 under what comes before it, with
- * where its claim stands under the ticket, or the lines of a player the chain
- * will not pay, or nothing.
+ * The prize part of the card: the won prize 4 under what comes before it, with
+ * where its claim stands under it, or the lines of a player the chain will not
+ * pay, or nothing. On a host that draws materials, `coin` is the clock of the
+ * coin of the design, which is the prize, and on any other host the ticket is.
  */
-function drawSheet(results: GameResults, remaining: Payoff, claim?: ClaimUi): RenderNode[] {
+function drawSheet(results: GameResults, remaining: Payoff, claim: ClaimUi | undefined, coin: { coinPlayed: number } | null): RenderNode[] {
   if (remaining.draw === "members-only") return notEligibleLines()
-  const ticket = prizeDraw(results, remaining)
-  if (!ticket) return []
+  const amountUsd = wonAmountUsd(results, remaining)
+  if (amountUsd === null) return []
+  const sheet = coin ? coinSheet(amountUsd, remaining, coin.coinPlayed, claim) : null
+  if (sheet) return sheet
+  const ticket = wonTicket(amountUsd)
   if (remaining.draw === "claimed") return [spacer(4), ticket, spacer(8), statusLine(copy.CLAIMED, "fg.secondary")]
   return [spacer(4), ticket, ...(remaining.draw === "claim" && claim ? claimStatus(claim) : [])]
 }
+
+/**
+ * The prize coin of the Extended worker look: You won the prize over the coin,
+ * and where its claim stands under it, or null for a prize the coin cannot
+ * engrave, which keeps the ticket.
+ *
+ * The design sets the line 12 over the coin, says that the claim is under way
+ * in 12 tertiary right under it, says nothing once it landed, and leaves 8
+ * below. The host draws the line shorter than the 20 of the design, so the
+ * coin goes 13 under it, which puts it as far under the letters as the 8 of
+ * the design does. A claim that did not land says so in the words of the
+ * ticket.
+ */
+function coinSheet(amountUsd: number, remaining: Payoff, played: number, claim?: ClaimUi): RenderNode[] | null {
+  const amount = coinEngraves(amountUsd)
+  if (amount === null) return null
+  const stage = image(COIN_LETTERS, [width(COIN_STAGE), height(COIN_STAGE)], "fill")
+  const coin = [spacer(4), text(copy.YOU_WON, { style: "body.medium.regular", color: "fg.secondary" }), spacer(13), prizeCoin(stage, amount, played)]
+  if (remaining.draw !== "claim" || !claim) return [...coin, spacer(8)]
+  if (claim.busy) return [...coin, text(copy.CLAIMING, { style: "body.small.regular", color: "fg.tertiary" }), spacer(8)]
+  return [...coin, ...(claim.failure ? claimStatus(claim) : [spacer(8)])]
+}
+
+/** The amount as the prize coin engraves it, or null for a prize the coin cannot show, which keeps the ticket. */
+const coinEngraves = (amountUsd: number) => (prizeUnit() === "CASH" ? coinAmount(amountUsd) : null)
 
 /** Why there is no prize for this player: one sentence a line, as the missed card has them. */
 function notEligibleLines(): RenderNode[] {
@@ -685,6 +961,8 @@ function claimStatus(claim: ClaimUi): RenderNode[] {
 const TAP_AREA = " ".repeat(28)
 /** The same for the button across the slab, about 261pt of spaces, so the ends of a wider pill take no tap on iOS. */
 const ACTION_TAP_AREA = " ".repeat(60)
+/** The same for the name in the middle of the ring of a new member card, about as wide as its words. */
+const NAME_TAP_AREA = " ".repeat(26)
 
 /**
  * The Party clock of the design: a nested card in a frame of the container
@@ -696,15 +974,132 @@ const ACTION_TAP_AREA = " ".repeat(60)
  */
 function partyClock(
   content: RenderNode[],
-  options: { gamesLeft?: number | null; caption?: (count: number) => string; counting?: boolean; off?: boolean; foot?: RenderNode | RenderNode[]; footPadding?: number } = {},
+  options: {
+    gamesLeft?: number | null
+    caption?: (count: number) => string
+    counting?: boolean
+    off?: boolean
+    foot?: RenderNode | RenderNode[]
+    footPadding?: number
+    /** The tone of the moving gradient under the card, and none for a card with no gradient. */
+    tone?: MeshTone
+    /** Whether the content draws its own slab, with no padding and no surface round it. */
+    bare?: boolean
+  } = {},
 ): RenderNode {
   const games = options.gamesLeft ? gamesRow(options.gamesLeft, options) : null
-  const slab = column(content, [fill, pad(16), background("bg.surface.nested", 20)], { horizontalAlignment: "start", verticalArrangement: "spaceBetween" })
+  const slab = options.bare
+    ? column(content, [fill], { horizontalAlignment: "start", verticalArrangement: "spaceBetween" })
+    : column(content, [fill, pad(16), background("bg.surface.nested", 20)], { horizontalAlignment: "start", verticalArrangement: "spaceBetween" })
   const foot = options.foot ? column([options.foot].flat(), [fill, pad(options.footPadding ?? 12)], { horizontalAlignment: "start" }) : null
-  return column([games, slab, foot].filter((node) => node !== null), [fill, pad(4), background("bg.surface.container", 24)], {
+  const clock = column([games, slab, foot].filter((node) => node !== null), [fill, pad(4), background("bg.surface.container", 24)], {
     horizontalAlignment: "start",
     verticalArrangement: "spaceBetween",
   })
+  return options.tone ? mesh(clock, options.tone) : clock
+}
+
+/** The slab of the countdown to the join, and the line boxes of its label and its time, as the design sets them. */
+const COUNTDOWN_SLAB = { height: 82, radius: 20, inset: 20, label: 22, gap: 2, line: 36 }
+
+/**
+ * The light lines and the sheen of the glass of the slab, baked by
+ * apps/jollity-app/scripts/bake-dock-glass.mjs, since the room footer of the
+ * iOS host draws a Materials node plain.
+ */
+const DOCK_GLASS = {
+  left: { path: "chat-card/dock-glass-left.png", width: 130 },
+  middle: "chat-card/dock-glass-middle.png",
+  right: { path: "chat-card/dock-glass-right.png", width: 24 },
+}
+
+/**
+ * The countdown to the join: the circles of the games left over a glass slab
+ * with Left to join over the time, and no frame round them.
+ */
+function leftToJoin(startAt: number, nowSeconds: number, progress: { gamesLeft?: number | null; counting?: boolean }): RenderNode {
+  const countdown = formatCountdown(startAt - JOIN_LEAD_S, nowSeconds)
+  const { height: tall, radius, inset, label, gap, line } = COUNTDOWN_SLAB
+  const inBox = (node: RenderNode, boxHeight: number) => column([node], [fill, height(boxHeight)], { horizontalAlignment: "start", verticalArrangement: "center" })
+  const words = column(
+    [
+      inBox(text(copy.LEFT_TO_JOIN, { style: "body.large.regular", color: "fg.secondary" }), label),
+      spacer(gap),
+      inBox(text(countdown, { style: "headline.large", color: "fg.primary" }), line),
+    ],
+    [fill, height(label + gap + line), { tag: "padding", value: [(tall - label - gap - line) / 2, inset, (tall - label - gap - line) / 2, inset] }],
+    { horizontalAlignment: "start", verticalArrangement: "spaceBetween" },
+  )
+  const { left, middle, right } = DOCK_GLASS
+  const slab = column([spacer(tall)], [fill, height(tall), background("bg.surface.container", radius)])
+  const lines = column([image(middle, [fill, height(tall)], "fill")], [fill, height(tall), { tag: "padding", value: [0, right.width, 0, left.width] }])
+  const leftEnd = box([image(left.path, [width(left.width), height(tall)], "fill")], [fill, height(tall)], "centerStart")
+  const rightEnd = box([image(right.path, [width(right.width), height(tall)], "fill")], [fill, height(tall)], "centerEnd")
+  const games = progress.gamesLeft ? gamesRow(progress.gamesLeft, { caption: copy.GAMES_LEFT, counting: progress.counting }) : null
+  return column([games, box([slab, lines, leftEnd, rightEnd, words], [fill])].filter((node) => node !== null), [fill, pad(4)], {
+    horizontalAlignment: "start",
+    verticalArrangement: "spaceBetween",
+  })
+}
+
+/**
+ * Whether the card registers with the slide of the design, in the feed of a
+ * host that draws materials and takes the finger. The slide lands on the
+ * plain card of a registered player, which such a host draws on the slab of
+ * the slide, with no gradient under it.
+ */
+function slidesToRegister(options: CardOptions): boolean {
+  return options.materials === true && options.touch === true && options.docked !== true
+}
+
+/**
+ * The line boxes of the label of the slide, 22 tall and 4.6 apart, as the
+ * design sets them, how far the host sets its letters lower in a line box than
+ * the design does, which the base takes back, and how far right of
+ * Registering the base holds the date as it reads at rest.
+ */
+const SLIDE_LINES = { line: 22, gap: 4.6, rightAtRest: 16, hostDrop: 2, held: 136 }
+
+/**
+ * How much the material grows each line of the slide so its letters stand as
+ * tall as the type of the design: Slide to register, Registering and the date
+ * while the sign-up runs are 18 point regular, set in body.large.regular, the
+ * date at rest is 18 point semibold, set in title.medium.regular, and See you
+ * soon is 16 point, which body.large.regular already is.
+ */
+export const SLIDE_GROW = { regular: 1.125, date: 1.1, label: 1 }
+
+/**
+ * The slide to register of the chat design, over the words it moves: Slide to
+ * register over the date at rest, Registering over the date while the sign-up
+ * runs, and See you soon over the start time in words once the player is in,
+ * the swatch of the track at the top left. `again` is a slide back at rest after a refusal.
+ */
+function slideToRegister(date: string, phase: SlidePhase, again = false): RenderNode {
+  const { line, gap, rightAtRest, hostDrop, held } = SLIDE_LINES
+  const left = SLIDE_WORDS_LEFT[phase === "pending" ? "gone" : phase]
+  const inBox = (node: RenderNode, from = 0) =>
+    column([node], [fill, height(line), { tag: "padding", value: [0, 0, 0, from] }], { horizontalAlignment: "start", verticalArrangement: "center" })
+  const regular = (words: string) => text(words, { style: "body.large.regular", color: "fg.primary" })
+  const atRest = text(date, { style: "title.medium.regular", color: "fg.primary" })
+  const first =
+    phase === "done"
+      ? inBox(text(copy.SEE_YOU_SOON, { style: "body.large.regular", color: "fg.success" }))
+      : phase === "pending"
+        ? box([inBox(regular(copy.REGISTERING)), inBox(atRest, held)], [fill, height(line)], "centerStart")
+        : inBox(regular(copy.SLIDE_TO_REGISTER))
+  const second = inBox(phase === "pending" ? regular(date) : atRest)
+  const swatch = 2
+  const above = (SLIDE.height - 2 * line - gap) / 2
+  const words = column(
+    [first, spacer(gap), second],
+    [fill, height(2 * line + gap), { tag: "padding", value: [above - swatch - hostDrop, rightAtRest, above + hostDrop, left] }],
+    { horizontalAlignment: "start", verticalArrangement: "spaceBetween" },
+  )
+  const track = column([], [width(swatch), height(swatch), background("bg.surface.nested", 0)])
+  const base = column([track, words], [fill, height(SLIDE.height)], { horizontalAlignment: "start", verticalArrangement: "spaceBetween" })
+  const grow: [number, number] = [phase === "done" ? SLIDE_GROW.label : SLIDE_GROW.regular, phase === "pending" ? SLIDE_GROW.regular : SLIDE_GROW.date]
+  return registerSlide(base, { phase, grow, action: ACTION_REGISTER, again, held: phase === "pending" ? { left: left + held, grow: SLIDE_GROW.date } : undefined })
 }
 
 /** The label over the big line of the card, a date, a countdown or a verdict. */
@@ -720,10 +1115,6 @@ function openingSoon(startAt: number, options: Parameters<typeof partyClock>[1])
   return partyClock([...heading(copy.NEXT_GAME, dateLine(startAt)), spacer(12), actionPill(copy.OPENING_SOON, "bg.surface.container", "fg.tertiary")], options)
 }
 
-function leftToJoin(startAt: number, nowSeconds: number, options: Parameters<typeof partyClock>[1]): RenderNode {
-  return partyClock(heading(copy.LEFT_TO_JOIN, formatCountdown(startAt - JOIN_LEAD_S, nowSeconds)), { ...options, caption: copy.GAMES_LEFT })
-}
-
 function seeYouSoon(startAt: number, nowSeconds: number, options: Parameters<typeof partyClock>[1]): RenderNode {
   return partyClock(heading(text(copy.SEE_YOU_SOON, { style: "body.large.regular", color: "fg.success" }), formatSpokenTime(startAt, nowSeconds)), options)
 }
@@ -735,7 +1126,7 @@ function votesRow(votes: { received: number; most: number }): RenderNode {
 
 function voteToCome(): RenderNode {
   const hole = VOTE_CIRCLE - 2 * VOTE_RING
-  return column([column([spacer(hole)], [width(hole), height(hole), background("bg.surface.nested", hole / 2)])], [
+  return column([column([spacer(hole)], [width(hole), height(hole), background("bg.surface.main", hole / 2)])], [
     pad(VOTE_RING),
     background("fg.tertiary", VOTE_CIRCLE / 2),
   ])

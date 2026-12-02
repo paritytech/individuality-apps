@@ -1,7 +1,19 @@
 // Copyright 2026 Parity Technologies (UK) Ltd.
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import { beforeEach, describe, expect, it } from "vitest";
+import { JOLLITY_DAILY_DOLLAR_SCRATCH_KEY } from "@individuality/shared-records";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+const jollity = vi.hoisted(() => ({ records: new Map<string, unknown>(), refused: false }));
+
+vi.mock("@features/card/chain/game-registration-read.ts", () => ({
+  jollityStorage: async () => ({
+    readJSON: async (key: string) => {
+      if (jollity.refused) throw new Error("Jollity's storage refused the read: AccessNotGranted");
+      return jollity.records.get(key) ?? null;
+    },
+  }),
+}));
 
 import { buildDrawEventId } from "@humanity/shared/airdrops/chain/draw-event-id.ts";
 import {
@@ -61,6 +73,8 @@ let host: FakeHostLocalStorage;
 
 describe("daily scratch log", () => {
   beforeEach(async () => {
+    jollity.records.clear();
+    jollity.refused = false;
     resetLocalKvStore();
     host = new FakeHostLocalStorage();
     await getLocalKvStore(host);
@@ -133,5 +147,21 @@ describe("daily scratch log", () => {
       host.entries.set(`humanity:daily-scratch:${ACCOUNT}`, raw);
       expect(await hasScratchedDailyPrize(ACCOUNT, DRAW_A)).toBe(false);
     }
+  });
+
+  it("a ticket scratched in Jollity's chat reports scratched, whatever the case of its id", async () => {
+    jollity.records.set(JOLLITY_DAILY_DOLLAR_SCRATCH_KEY, { [DRAW_A.toLowerCase()]: 1_800_000_000 });
+
+    expect(await hasScratchedDailyPrize(ACCOUNT, DRAW_A)).toBe(true);
+    expect(await hasScratchedDailyPrize(ACCOUNT, DRAW_A.toUpperCase().replace("0X", "0x"))).toBe(true);
+    expect(await hasScratchedDailyPrize(ACCOUNT, DRAW_B)).toBe(false);
+  });
+
+  it("leaves the answer to its own log when Jollity's storage refuses the read", async () => {
+    jollity.refused = true;
+    expect(await hasScratchedDailyPrize(ACCOUNT, DRAW_A)).toBe(false);
+
+    await recordDailyScratch(ACCOUNT, DRAW_A);
+    expect(await hasScratchedDailyPrize(ACCOUNT, DRAW_A)).toBe(true);
   });
 });

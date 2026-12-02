@@ -116,7 +116,7 @@ export const DAILY_DOLLAR_CHAT_COPY: ChatCopy = {
   scratchable: (record) => ({
     text: SCRATCH_INVITE,
     buttons: [{ actionId: OPEN_CARD_ACTION_ID, title: "Scratch" }],
-    card: { kind: "ticket", eventId: record.eventId, drawTimeSeconds: record.drawTimeSeconds },
+    card: { kind: "ticket", eventId: record.eventId, drawTimeSeconds: record.drawTimeSeconds, prize: record.outcome === "miss" ? null : prizeText(record) },
   }),
 
   // No deadline and no balance: the line goes out around the moment the app

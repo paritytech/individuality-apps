@@ -1,0 +1,250 @@
+// @material 1
+// @control {"name":"stage","label":"Stage height, piece side, gap and the room above the first row, in points","type":"vec4","default":[144,64,12,36]}
+// @control {"name":"row","label":"How many pieces, the most in one row, and the padding of the row above and below its pieces","type":"vec3","default":[0,4,8]}
+// @control {"name":"rare","label":"Which pieces are rare, one bit each from the first","type":"float","default":0}
+// @control {"name":"fly","label":"How many of the last pieces fly in, and the seconds of the fly-in already played when the tree was built","type":"vec2","default":[0,0]}
+// @control {"name":"clock","label":"Seconds since the card got its tree, or -1 when the host keeps no such clock","type":"float","default":-1}
+// The still row of collectibles as the tree draws it, with the drop shadow of the design behind
+// each rare piece: `drop-shadow(0 0 14px)` in the warning colour at 55%, which Chrome draws as a
+// Gaussian of deviation 14 over the alpha of the piece alone.
+// The last `fly.x` pieces fly in as CollectiblesRow.jsx of the design has them: their places open
+// as the others slide to make room, then each comes in as an orb of the chest from beyond the
+// card, pops out where it lands and leaves a ring there.
+const float GLOW_SIGMA = 14.0;
+const float GLOW_ALPHA = 0.55;
+const vec3 WARNING = vec3(0.961, 0.62, 0.043);
+const int MOST = 24;
+
+const float ORB_DELAY = 0.6;
+const float ORB_GAP = 0.24;
+const float ORB_TIME = 0.95;
+const float FLASH_TIME = 0.4;
+const float ORB_UNIT = 10.0;
+const float BLEED = 48.0;
+// The orb colours of the chest, legendary for a rare piece and common for the rest.
+const vec3 RARE_ORB = vec3(1.0, 0.788, 0.302);
+const vec3 COMMON_ORB = vec3(0.89, 0.925, 1.0);
+// The CSS transition that opens a place and the keyframes a landed piece pops out with.
+const float ROOM_TIME = 0.8;
+const float LAND_TIME = 0.8;
+const float LAND_RISE = 14.0;
+// The design keeps nine positions of an orb, one per frame of the page.
+const int TRAIL = 9;
+const float FRAME = 1.0 / 60.0;
+// A host clock reads an hour under reduced motion, where the design shows the pieces landed.
+const float STILL_CLOCK = 3600.0;
+
+vec4 over(vec4 under, vec3 colour, float alpha) {
+    return vec4(colour * alpha + under.rgb * (1.0 - alpha), alpha + under.a * (1.0 - alpha));
+}
+
+float hash(float n) {
+    return fract(sin(n * 78.233 + 12.9898) * 43758.5453);
+}
+
+bool isRare(int i) {
+    return mod(floor(p_rare / exp2(float(i))), 2.0) > 0.5;
+}
+
+// The y of cubic-bezier(.2, .7, .2, 1) at x, the easing of the design's transition and keyframes.
+float settle(float x) {
+    x = clamp(x, 0.0, 1.0);
+    float lo = 0.0;
+    float hi = 1.0;
+    for (int i = 0; i < 24; i++) {
+        float m = 0.5 * (lo + hi);
+        float u = 1.0 - m;
+        float bx = 3.0 * u * u * m * 0.2 + 3.0 * u * m * m * 0.2 + m * m * m;
+        if (bx < x) lo = m; else hi = m;
+    }
+    float m = 0.5 * (lo + hi);
+    float u = 1.0 - m;
+    return 3.0 * u * u * m * 0.7 + 3.0 * u * m * m + m * m * m;
+}
+
+float easeInOut(float k) {
+    return k < 0.5 ? 4.0 * k * k * k : 1.0 - pow(-2.0 * k + 2.0, 3.0) / 2.0;
+}
+
+// The centre of piece `i` at rest in points from the top middle of the stage, its rows centred as the design wraps them.
+vec2 restOf(int i, int count, int perRow) {
+    float side = p_stage.y;
+    float step = side + p_stage.z;
+    int row = i / perRow;
+    int inRow = min(perRow, count - row * perRow);
+    float k = float(i - row * perRow) - 0.5 * float(inRow - 1);
+    return vec2(k * step, p_stage.w + float(row) * step + 0.5 * side);
+}
+
+float landOf(int j) {
+    return ORB_DELAY + float(j) * ORB_GAP + ORB_TIME;
+}
+
+// The centre of piece `i` of the last row at time `t`, while the places of the `incoming` last
+// pieces open from no width, with a negative margin of half the gap on each side, to a whole place.
+vec2 movingOf(int i, int count, int perRow, int incoming, float t) {
+    int first = ((count - 1) / perRow) * perRow;
+    float side = p_stage.y;
+    float gap = p_stage.z;
+    float room = settle(t / ROOM_TIME);
+    float cursor = 0.0;
+    float centre = 0.0;
+    for (int k = 0; k < MOST; k++) {
+        int at = first + k;
+        if (at >= count) break;
+        int j = at - (count - incoming);
+        bool opening = j >= 0 && t < landOf(j);
+        float wide = opening ? side * room : side;
+        float margin = opening ? -0.5 * gap * (1.0 - room) : 0.0;
+        float left = cursor + margin;
+        if (at == i) centre = left + 0.5 * wide;
+        cursor = left + wide + margin + gap;
+    }
+    float total = cursor - gap;
+    return vec2(centre - 0.5 * total, restOf(i, count, perRow).y);
+}
+
+// How a piece that has landed pops out: its rise in points and its scale, the keyframes of art-piece-land.
+vec2 popOf(float since) {
+    float a = since / LAND_TIME;
+    if (a >= 1.0) return vec2(0.0, 1.0);
+    if (a < 0.4) {
+        float q = settle(a / 0.4);
+        return vec2(-LAND_RISE * q, 0.3 + 0.62 * q);
+    }
+    float q = settle((a - 0.4) / 0.6);
+    return vec2(-LAND_RISE * (1.0 - q), 0.92 + 0.08 * q);
+}
+
+float alphaAt(vec2 q, vec2 rest, vec2 size) {
+    vec2 off = abs(q - rest);
+    if (max(off.x, off.y) > 0.5 * p_stage.y) return 0.0;
+    return texture(r_base, vec2(0.5 + q.x / size.x, q.y / size.y)).a;
+}
+
+// The glow of the piece resting at `rest`, at `local`, a point of the drawing of that piece at rest.
+float glowOf(vec2 local, vec2 px, vec2 rest, vec2 size) {
+    float turn = 6.2831853 * hash(dot(floor(px * 3.0), vec2(0.1031, 0.1030)));
+    mat2 spin = mat2(cos(turn), sin(turn), -sin(turn), cos(turn));
+    float step = GLOW_SIGMA * 0.5;
+    float sum = 0.0;
+    float weights = 0.0;
+    for (int i = -6; i <= 6; i++) {
+        for (int j = -6; j <= 6; j++) {
+            vec2 at = spin * (vec2(float(i), float(j)) * step);
+            float w = exp(-dot(at, at) / (2.0 * GLOW_SIGMA * GLOW_SIGMA));
+            sum += w * alphaAt(local + at, rest, size);
+            weights += w;
+        }
+    }
+    return GLOW_ALPHA * sum / weights;
+}
+
+float disc(vec2 px, vec2 at, float radius, float aa) {
+    return clamp(0.5 - (length(px - at) - radius) / aa, 0.0, 1.0);
+}
+
+// Where the orb `j` flies at time `t`, in points from the top middle of the stage, on the curve of the design.
+vec2 orbAt(int j, float t, int count, int perRow, int incoming, vec2 size, float rowTop, float rowHeight) {
+    float s = clamp((t - ORB_DELAY - float(j) * ORB_GAP) / ORB_TIME, 0.0, 1.0);
+    float k = easeInOut(s);
+    float fromRight = mod(float(j), 2.0) < 0.5 ? 1.0 : 0.0;
+    float sy = 0.1 + 0.12 * mod(float(j), 3.0);
+    float lift = 0.3 + 0.1 * mod(float(j), 2.0);
+    vec2 target = movingOf(count - incoming + j, count, perRow, incoming, t);
+    vec2 end = vec2(target.x + 0.5 * size.x, target.y - rowTop);
+    vec2 start = vec2(fromRight > 0.5 ? size.x + BLEED : -BLEED, sy * rowHeight);
+    vec2 bend = vec2(0.5 * (start.x + end.x), min(start.y, end.y) - lift * rowHeight);
+    float u = 1.0 - k;
+    vec2 at = u * u * start + 2.0 * u * k * bend + k * k * end;
+    return vec2(at.x - 0.5 * size.x, at.y + rowTop);
+}
+
+vec4 orbs(vec4 art, vec2 px, float t, int count, int perRow, int incoming, vec2 size, float aa) {
+    float rowPad = p_row.z;
+    float rowTop = p_stage.w - rowPad;
+    int rows = (count - 1) / perRow + 1;
+    float rowHeight = 2.0 * rowPad + float(rows) * p_stage.y + float(rows - 1) * p_stage.z;
+    for (int j = 0; j < MOST; j++) {
+        if (j >= incoming) break;
+        int at = count - incoming + j;
+        vec3 tint = isRare(at) ? RARE_ORB : COMMON_ORB;
+        float launch = ORB_DELAY + float(j) * ORB_GAP;
+        float land = landOf(j);
+        if (t >= land) {
+            float k = (t - land) / FLASH_TIME;
+            if (k >= 1.0) continue;
+            vec2 centre = restOf(at, count, perRow);
+            float radius = ORB_UNIT * (1.0 + k * 2.6);
+            float line = max(1.0, ORB_UNIT * 0.35 * (1.0 - k));
+            float cover = clamp(0.5 - (abs(length(px - centre) - radius) - 0.5 * line) / aa, 0.0, 1.0);
+            art = over(art, tint, cover * (1.0 - k) * 0.85);
+            continue;
+        }
+        if (t < launch) continue;
+        int kept = min(TRAIL, int(floor((t - launch) / FRAME)) + 1);
+        for (int m = TRAIL - 1; m >= 1; m--) {
+            if (m >= kept) continue;
+            vec2 then = orbAt(j, t - float(m) * FRAME, count, perRow, incoming, size, rowTop, rowHeight);
+            float cover = disc(px, then, ORB_UNIT * (0.62 - float(m) * 0.045), aa);
+            art = over(art, tint, cover * 0.28 * (1.0 - float(m) / float(kept)));
+        }
+        vec2 now = orbAt(j, t, count, perRow, incoming, size, rowTop, rowHeight);
+        float r = length(px - now) / (ORB_UNIT * 2.4);
+        if (r < 1.0) art = over(art, tint, r < 0.35 ? mix(0.75, 0.28, r / 0.35) : mix(0.28, 0.0, (r - 0.35) / 0.65));
+        art = over(art, vec3(1.0), disc(px, now, ORB_UNIT * 0.55, aa) * 0.95);
+    }
+    return art;
+}
+
+vec4 material(vec2 uv) {
+    vec2 size = vec2(sl_resolution.x / sl_resolution.y, 1.0) * p_stage.x;
+    float aa = p_stage.x / sl_resolution.y;
+    vec2 px = vec2(uv.x - 0.5, uv.y) * size;
+    int count = int(p_row.x + 0.5);
+    int perRow = max(1, int(p_row.y + 0.5));
+    int first = ((count - 1) / perRow) * perRow;
+    int incoming = min(int(p_fly.x + 0.5), count - first);
+    float t = p_fly.y + p_clock;
+    float end = landOf(incoming - 1) + max(LAND_TIME, FLASH_TIME);
+    bool flying = incoming > 0 && p_clock >= 0.0 && p_clock != STILL_CLOCK && t < end;
+    float reach = 0.5 * p_stage.y + 3.0 * GLOW_SIGMA;
+    float halfSide = 0.5 * p_stage.y;
+    float lastTop = restOf(first, count, perRow).y - halfSide;
+    // A landing piece rises at most 11.5 points over its place, so the gap over the row holds it.
+    bool lastBand = flying && px.y >= lastTop - p_stage.z && px.y <= lastTop + p_stage.y;
+
+    vec4 art = vec4(0.0);
+    vec4 pieces = vec4(0.0);
+    for (int i = 0; i < MOST; i++) {
+        if (i >= count) break;
+        vec2 rest = restOf(i, count, perRow);
+        vec2 centre = rest;
+        float scale = 1.0;
+        float shown = 1.0;
+        if (flying && i >= first) {
+            centre = movingOf(i, count, perRow, incoming, t);
+            int j = i - (count - incoming);
+            if (j >= 0) {
+                float since = t - landOf(j);
+                vec2 pop = popOf(max(since, 0.0));
+                centre.y += pop.x;
+                scale = pop.y;
+                shown = since >= 0.0 ? 1.0 : 0.0;
+            }
+        }
+        vec2 off = abs(px - centre);
+        if (shown == 0.0 || max(off.x, off.y) > reach) continue;
+        vec2 local = rest + (px - centre) / scale;
+        if (isRare(i)) art = over(art, WARNING, glowOf(local, px, rest, size));
+        if (flying && i >= first && max(off.x, off.y) <= halfSide * scale) {
+            vec4 seen = texture(r_base, vec2(0.5 + local.x / size.x, local.y / size.y));
+            pieces = over(pieces, seen.rgb, seen.a);
+        }
+    }
+    vec4 seen = lastBand ? vec4(0.0) : texture(r_base, uv);
+    art = over(art, seen.rgb, seen.a);
+    art = over(art, pieces.a > 0.0 ? pieces.rgb / pieces.a : pieces.rgb, pieces.a);
+    if (flying) art = orbs(art, px, t, count, perRow, incoming, size, aa);
+    return vec4(art.a > 0.0 ? art.rgb / art.a : art.rgb, art.a);
+}

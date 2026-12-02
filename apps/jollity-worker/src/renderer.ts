@@ -26,9 +26,10 @@ import type {
   Modifier as WireModifier,
   RendererNode,
   Shape as WireShape,
-  TypographyStyle as WireTypography,
+  TypographyStyle as TruapiTypography,
   VerticalAlignment as WireVertical,
 } from "@parity/truapi"
+import { MAX_BLEED } from "./card/render-node"
 import type {
   Arrangement,
   ButtonVariant,
@@ -36,6 +37,7 @@ import type {
   ContentAlignment,
   HorizontalAlignment,
   ImageFit,
+  MaterialArg,
   Modifier,
   RenderNode,
   Shape,
@@ -57,12 +59,22 @@ const COLOR: Record<ColorToken, WireColorToken> = {
   "fg.warning": "FgWarning",
 }
 
+/** The typography styles of truapi, with the medium body weight of trinity-user-agents 05d95fb5e6 that 0.27.0 lacks. */
+type WireTypography = TruapiTypography | "BodyMediumMedium"
+
 const TYPOGRAPHY: Record<Typography, WireTypography> = {
   "headline.large": "HeadlineLarge",
   "title.medium.regular": "TitleMediumRegular",
   "body.large.regular": "BodyLargeRegular",
   "body.medium.regular": "BodyMediumRegular",
   "body.small.regular": "BodySmallRegular",
+  "body.medium.medium": "BodyMediumMedium",
+}
+
+/** The wire style of `style`, where a host that draws no materials gets the regular weight for the medium one, since it predates it. */
+function wireTypography(style: Typography, drawsMaterials: boolean): TruapiTypography {
+  const wire = !drawsMaterials && style === "body.medium.medium" ? "BodyMediumRegular" : TYPOGRAPHY[style]
+  return wire as TruapiTypography
 }
 
 // iOS draws a Secondary button white on white on a card surface, which made
@@ -181,6 +193,192 @@ function toWireSlide(node: Extract<RenderNode, { tag: "SlideToConfirm" }>): Wire
 }
 
 /**
+ * The Materials node of truapi, which 0.27.0, the
+ * one this worker ships with, does not carry. The shapes are the ones the
+ * generated client of trinity-user-agents 05d95fb5e6 writes, and their own
+ * types replace these once a truapi release carries them.
+ */
+type WireParameter =
+  | { tag: "Float"; value: number }
+  | { tag: "Vec2" | "Vec3" | "Vec4"; value: number[] }
+  | { tag: "Touch" | "TouchState" | "Elapsed" | "Replay"; value: undefined }
+  | { tag: "SamplerFloat"; value: { tag: "Trail" | "Noise"; value: undefined } }
+
+/** The Touch node and its props, which truapi writes as renderer variant 13. */
+type WireRegion = { x: number; y: number; width: number; height: number }
+type WireTrigger = {
+  when: { tag: "Tap"; value: WireRegion } | { tag: "Drag"; value: { from: WireRegion; to: WireRegion } } | { tag: "TrailCovers"; value: number }
+  action: string
+}
+type WireTouch = {
+  tag: "Touch"
+  value: {
+    props: {
+      drag: "Horizontal" | "Any"
+      trail: { radius: number } | undefined
+      triggers: WireTrigger[]
+      replay: { length: number } | undefined
+    }
+    children: RendererNode[]
+  }
+}
+
+type WireMaterials = {
+  tag: "Materials"
+  value: { props: { layers: { material: string; args: WireParameter[] }[]; bleed: number }; children: RendererNode[] }
+}
+
+const floatBits = new Float32Array(1)
+const floatWord = new Uint32Array(floatBits.buffer)
+
+/** A number as the bit pattern of an IEEE 754 single, as truapi carries a material argument. */
+export function singleBits(value: number): number {
+  floatBits[0] = value
+  return floatWord[0]!
+}
+
+function toWireArg(arg: MaterialArg, drawsTouch: boolean): WireParameter {
+  switch (arg.tag) {
+    case "float":
+      return { tag: "Float", value: singleBits(arg.value) }
+    case "vec2":
+      return { tag: "Vec2", value: arg.value.map(singleBits) }
+    case "vec3":
+      return { tag: "Vec3", value: arg.value.map(singleBits) }
+    case "vec4":
+      return { tag: "Vec4", value: arg.value.map(singleBits) }
+    case "touch":
+      return drawsTouch ? { tag: "Touch", value: undefined } : { tag: "Vec4", value: [0, 0, 0, 0].map(singleBits) }
+    case "touchState":
+      return drawsTouch ? { tag: "TouchState", value: undefined } : { tag: "Vec2", value: [0, -1].map(singleBits) }
+    case "elapsed":
+      return drawsTouch ? { tag: "Elapsed", value: undefined } : { tag: "Float", value: singleBits(-1) }
+    case "replay":
+      return drawsTouch ? { tag: "Replay", value: undefined } : { tag: "Float", value: singleBits(-1) }
+    case "trail":
+      // A card sends a trail only to a host that takes touch, so the noise never stands in for one on a host that draws it.
+      return { tag: "SamplerFloat", value: { tag: drawsTouch ? "Trail" : "Noise", value: undefined } }
+  }
+}
+
+function toWireMaterials(node: Extract<RenderNode, { tag: "Materials" }>, child: RendererNode, drawsTouch: boolean): WireMaterials {
+  return {
+    tag: "Materials",
+    value: {
+      props: {
+        layers: node.value.props.layers.map(({ material, args }) => ({ material, args: args.map((arg) => toWireArg(arg, drawsTouch)) })),
+        bleed: Math.min(Math.max(Math.round(node.value.props.bleed ?? 0), 0), MAX_BLEED),
+      },
+      children: [child],
+    },
+  }
+}
+
+function toWireTouch(node: Extract<RenderNode, { tag: "Touch" }>, child: RendererNode): WireTouch {
+  const { taps, drag, trail, slides = [], replay } = node.value.props
+  const triggers: WireTrigger[] = taps.map(({ region, action }) => ({ when: { tag: "Tap", value: region }, action }))
+  for (const { from, to, action } of slides) triggers.push({ when: { tag: "Drag", value: { from, to } }, action })
+  if (trail) triggers.push({ when: { tag: "TrailCovers", value: trail.covers }, action: trail.action })
+  return {
+    tag: "Touch",
+    value: {
+      props: {
+        drag: drag === "any" ? "Any" : "Horizontal",
+        trail: trail ? { radius: trail.radius } : undefined,
+        triggers,
+        replay: replay ? { length: replay.length } : undefined,
+      },
+      children: [child],
+    },
+  }
+}
+
+let materialsEncode: boolean | undefined
+
+/**
+ * Whether the truapi codec this worker is built with writes a Materials node
+ * with its bleed.
+ *
+ * truapi 0.32.0 writes the node without the bleed, so a host that reads one
+ * would decode the rest of the tree wrong.
+ */
+function codecWritesMaterials(): boolean {
+  if (materialsEncode === undefined) {
+    const probe = (bleed: number) =>
+      RendererNodeCodec.enc({ tag: "Materials", value: { props: { layers: [], bleed }, children: [] } } satisfies WireMaterials as unknown as RendererNode).join()
+    try {
+      materialsEncode = probe(0) !== probe(1)
+    } catch {
+      materialsEncode = false
+    }
+  }
+  return materialsEncode
+}
+
+let hostDrawsMaterials = false
+
+/**
+ * Sends the host Materials nodes from now on only when the codec of the worker
+ * writes the node and the host answered yes to the materials question. A host
+ * that cannot read the question answers with an error, which is a no, and a
+ * host that cannot decode the node would show no card at all.
+ */
+export function admitMaterials(hostAnswered: boolean, writes: () => boolean = codecWritesMaterials): boolean {
+  hostDrawsMaterials = hostAnswered && writes()
+  return hostDrawsMaterials
+}
+
+/** Whether the host draws materials, as `admitMaterials` last decided, for a card laid out another way without them. */
+export function materialsDrawn(): boolean {
+  return hostDrawsMaterials
+}
+
+let touchEncode: boolean | undefined
+
+/** Whether the truapi codec this worker is built with can write a Touch node with its replay clock, and the touch arguments. */
+function codecWritesTouch(): boolean {
+  if (touchEncode === undefined) {
+    const args: WireParameter[] = [
+      { tag: "Elapsed", value: undefined },
+      { tag: "Replay", value: undefined },
+    ]
+    const materials: WireMaterials = { tag: "Materials", value: { props: { layers: [{ material: `0x${"00".repeat(32)}`, args }], bleed: 0 }, children: [] } }
+    const probe: WireTouch = {
+      tag: "Touch",
+      value: {
+        props: { drag: "Horizontal", trail: undefined, triggers: [], replay: { length: 1 } },
+        children: [materials as unknown as RendererNode],
+      },
+    }
+    try {
+      RendererNodeCodec.enc(probe as unknown as RendererNode)
+      touchEncode = true
+    } catch {
+      touchEncode = false
+    }
+  }
+  return touchEncode
+}
+
+let hostTakesTouch = false
+
+/**
+ * Sends the host Touch nodes and the touch arguments from now on only when
+ * the host draws materials, answered yes to the touch question, and the codec
+ * of the worker writes them. Any other host gets the child of each Touch node
+ * and the value each touch argument reads before any touch.
+ */
+export function admitTouch(hostAnswered: boolean, writes: () => boolean = codecWritesTouch): boolean {
+  hostTakesTouch = hostDrawsMaterials && hostAnswered && writes()
+  return hostTakesTouch
+}
+
+/** Whether the host takes touch, as `admitTouch` last decided, for a card laid out another way without it. */
+export function touchTaken(): boolean {
+  return hostTakesTouch && hostDrawsMaterials
+}
+
+/**
  * The hosts that draw a SlideToConfirm, by the platform they report, each with
  * the first truapi release whose runtime carries the node.
  *
@@ -258,9 +456,21 @@ export function drawsSlideToConfirm(
   return writes()
 }
 
-/** A card in the vocabulary of src/card, as the host takes it. */
-export function toWire(node: RenderNode): RendererNode {
+/**
+ * A card in the vocabulary of src/card, as the host takes it.
+ *
+ * `drawsMaterials` is whether the host draws materials, as `admitMaterials`
+ * last decided. Any other host gets the child of each Materials node in its
+ * place, which is how a host that draws them shows a node it cannot draw.
+ */
+export function toWire(node: RenderNode, drawsMaterials = hostDrawsMaterials, takesTouch = hostTakesTouch && drawsMaterials): RendererNode {
   switch (node.tag) {
+    case "Materials":
+      if (!drawsMaterials) return toWire(node.value.children[0], false, false)
+      return toWireMaterials(node, toWire(node.value.children[0], true, takesTouch), takesTouch) as unknown as RendererNode
+    case "Touch":
+      if (!takesTouch || !drawsMaterials) return toWire(node.value.children[0], drawsMaterials, false)
+      return toWireTouch(node, toWire(node.value.children[0], drawsMaterials, true)) as unknown as RendererNode
     case "Nil":
       return { tag: "Nil" }
     case "String":
@@ -277,7 +487,7 @@ export function toWire(node: RenderNode): RendererNode {
             horizontalAlignment: horizontalAlignment && HORIZONTAL[horizontalAlignment],
             verticalArrangement: verticalArrangement && ARRANGEMENT[verticalArrangement],
           },
-          children: node.value.children.map(toWire),
+          children: node.value.children.map((child) => toWire(child, drawsMaterials, takesTouch)),
         },
       }
     }
@@ -291,7 +501,7 @@ export function toWire(node: RenderNode): RendererNode {
             verticalAlignment: verticalAlignment && VERTICAL[verticalAlignment],
             horizontalArrangement: horizontalArrangement && ARRANGEMENT[horizontalArrangement],
           },
-          children: node.value.children.map(toWire),
+          children: node.value.children.map((child) => toWire(child, drawsMaterials, takesTouch)),
         },
       }
     }
@@ -301,7 +511,7 @@ export function toWire(node: RenderNode): RendererNode {
         value: {
           modifiers: node.value.modifiers.map(toWireModifier),
           props: { contentAlignment: node.value.props.contentAlignment && CONTENT[node.value.props.contentAlignment] },
-          children: node.value.children.map(toWire),
+          children: node.value.children.map((child) => toWire(child, drawsMaterials, takesTouch)),
         },
       }
     case "Text": {
@@ -310,8 +520,8 @@ export function toWire(node: RenderNode): RendererNode {
         tag: "Text",
         value: {
           modifiers: node.value.modifiers.map(toWireModifier),
-          props: { style: style && TYPOGRAPHY[style], color: color && COLOR[color] },
-          children: node.value.children.map(toWire),
+          props: { style: style && wireTypography(style, drawsMaterials), color: color && COLOR[color] },
+          children: node.value.children.map((child) => toWire(child, drawsMaterials, takesTouch)),
         },
       }
     }

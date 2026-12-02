@@ -1,0 +1,567 @@
+// @material 1
+// @control {"name":"coin","label":"Stage width and height in points, and the turns of the entrance","type":"vec3","default":[175,175,4]}
+// @control {"name":"amount0","label":"Glyphs 1 to 4 of the amount, by place in the atlas","type":"vec4","default":[-1,-1,-1,-1]}
+// @control {"name":"amount1","label":"Glyphs 5 to 8 of the amount, by place in the atlas","type":"vec4","default":[-1,-1,-1,-1]}
+// @control {"name":"played","label":"Seconds of the entrance already played when the tree was built","type":"float","default":0}
+// @control {"name":"clock","label":"Seconds since the card got its tree, or -1 when the host keeps no such clock","type":"float","default":-1}
+// The prize coin of the design as a win leaves it: a brushed silver coin with the amount and CASH
+// raised on a guilloche field, spinning in with four turns that slow onto its face, then still.
+// Each pixel casts a ray into the coin, so it turns as a solid with the tilt.
+// The base carries the atlas of the letters: the digits and the comma in a grid, CASH under them,
+// and the LUCKY YOU of the back under CASH, the fill in red, the halo round each letter in green
+// and the depth inside it in blue.
+
+const float PI = 3.14159265;
+// The coin of the design is 70 points across its radius, and its camera stands 454.6 points in
+// front of the page, 42.5 points under the middle of the coin.
+const float RADIUS = 70.0;
+const vec3 CAMERA = vec3(0.0, -42.55, 454.6);
+// A host clock reads an hour under reduced motion, where the design shows the coin at rest.
+const float STILL_CLOCK = 3600.0;
+
+// The profile, in radii: the rim, the inner wall up to it, the dished field and the letters.
+const float RIM_Z = 0.015;
+const float FIELD_R = 0.88;
+const float FIELD_Z = 0.0066;
+const float DISH = 0.003;
+const float WALL_RUN = 0.042;
+const float RIM_H = 0.0084;
+const float LETTER_TOP = 0.0276;
+
+// The atlas, in points: cells of 35 by 42 four to a row, the glyph origin at PAD and ASCENT.
+const vec2 CELL = vec2(35.0, 42.0);
+const float PAD = 3.156;
+const float ASCENT = 29.1443;
+const float CASH_TOP = 126.0;
+const float CASH_WIDTH = 42.9325;
+const float CASH_ASCENT = 10.6881;
+const float LINE_GAP = 6.16;
+const float FIT_WIDTH = 91.168;
+const float BACK_TOP = 144.0;
+const float BACK_ASCENT = 11.809;
+const float BACK_GAP = 4.8048;
+const float LUCKY_WIDTH = 56.4545;
+const float YOU_LEFT = 63.0;
+const float YOU_WIDTH = 35.5456;
+const float WORD_HEIGHT = 19.0;
+
+// The studio, turned so its key light stands where the design aims it.
+const vec3 KEY = vec3(0.1772, 0.9511, 0.2531);
+const vec3 ROOM_UP = vec3(-0.4394, 0.6428, -0.6275);
+const float ROOM = 3.6;
+const float GLINT = 12.0;
+const vec3 METAL = vec3(0.3916, 0.3916, 0.3916);
+// How wide the GGX lobe of a level of the design's cube spreads a reflection, a unit of its alpha,
+// fitted to the design's coin at roughness 0.1, 0.18 and 0.3.
+const float BLUR = 3.7;
+const float TEXEL = 2.0 / 512.0;
+const float SHOULDER = 0.45;
+const float SHOULDER_SLOPE = 1.5;
+const float SHOULDER_ROUGH = 0.22;
+
+float clamp01(float x) {
+    return clamp(x, 0.0, 1.0);
+}
+
+float smoothUnit(float x) {
+    return x * x * (3.0 - 2.0 * x);
+}
+
+float advance(float code) {
+    if (code < 0.5) return 27.7022;
+    if (code < 1.5) return 20.378;
+    if (code < 2.5) return 25.3799;
+    if (code < 3.5) return 26.4716;
+    if (code < 4.5) return 27.2655;
+    if (code < 5.5) return 26.3128;
+    if (code < 6.5) return 27.3449;
+    if (code < 7.5) return 23.9706;
+    if (code < 8.5) return 27.4243;
+    if (code < 9.5) return 27.3449;
+    return 10.5133;
+}
+
+float glyphCode(int i) {
+    vec4 four = i < 4 ? p_amount0 : p_amount1;
+    int j = i - 4 * (i / 4);
+    if (j == 0) return four.x;
+    if (j == 1) return four.y;
+    if (j == 2) return four.z;
+    return four.w;
+}
+
+float amountWidth() {
+    float w = 0.0;
+    for (int i = 0; i < 8; i++) {
+        float code = glyphCode(i);
+        if (code >= 0.0) w += advance(code);
+    }
+    return w;
+}
+
+// The fill and the halo of the atlas at a point of a cell, in points of the cell.
+vec3 atlas(vec2 cellOrigin, vec2 at, vec2 cellSize) {
+    if (at.x < 0.0 || at.y < 0.0 || at.x > cellSize.x || at.y > cellSize.y) return vec3(0.0);
+    return texture(r_base, (cellOrigin + at) / p_coin.xy).rgb;
+}
+
+// The amount and CASH at a point of the front in points from its middle, y up.
+vec3 front(vec2 q, float width, float fit) {
+    float top = (ASCENT * fit + CASH_ASCENT + LINE_GAP) * 0.5;
+    float baseline = top - ASCENT * fit;
+    vec3 found = vec3(0.0);
+    vec2 g = vec2(q.x + width * fit * 0.5, baseline - q.y) / fit;
+    if (g.y > -ASCENT - PAD && g.y < CELL.y - ASCENT - PAD) {
+        float x = 0.0;
+        for (int i = 0; i < 8; i++) {
+            float code = glyphCode(i);
+            if (code < 0.0) break;
+            float a = advance(code);
+            if (g.x > x - 2.0 * PAD && g.x < x + a + 2.0 * PAD) {
+                vec2 origin = vec2(mod(code, 4.0), floor(code / 4.0)) * CELL;
+                found = max(found, atlas(origin, vec2(g.x - x + PAD, g.y + ASCENT + PAD), CELL));
+            }
+            x += a;
+        }
+    }
+    float cashBase = baseline - LINE_GAP - CASH_ASCENT;
+    vec2 c = vec2(q.x + CASH_WIDTH * 0.5 + PAD, cashBase - q.y + CASH_ASCENT + PAD);
+    found = max(found, atlas(vec2(0.0, CASH_TOP), c, vec2(CASH_WIDTH + 2.0 * PAD, WORD_HEIGHT - 1.0)));
+    return found;
+}
+
+// LUCKY over YOU at a point of the back in points from its middle, as read from behind.
+vec3 back(vec2 q) {
+    float lucky = (BACK_GAP + BACK_ASCENT) * 0.5;
+    float you = lucky - BACK_GAP - BACK_ASCENT;
+    vec2 size = vec2(0.0, WORD_HEIGHT);
+    vec3 a = atlas(vec2(0.0, BACK_TOP), vec2(q.x + LUCKY_WIDTH * 0.5 + PAD, lucky - q.y + BACK_ASCENT + PAD), size + vec2(LUCKY_WIDTH + 2.0 * PAD, 0.0));
+    vec3 b = atlas(vec2(YOU_LEFT, BACK_TOP), vec2(q.x + YOU_WIDTH * 0.5 + PAD, you - q.y + BACK_ASCENT + PAD), size + vec2(YOU_WIDTH + 2.0 * PAD, 0.0));
+    return max(a, b);
+}
+
+// The letters of one face at a point in points from its middle, as that face is read.
+vec3 letters(vec2 q, bool rear, float width, float fit) {
+    return rear ? back(q) : front(q, width, fit);
+}
+
+// The height of the face over its plane at a radius, without the letters.
+float faceZ(float r) {
+    if (r < FIELD_R) {
+        float k = r / FIELD_R;
+        return FIELD_Z - DISH * (1.0 - k * k);
+    }
+    float u = clamp01((r - FIELD_R) / WALL_RUN);
+    return FIELD_Z + RIM_H * smoothUnit(u);
+}
+
+float faceSlope(float r) {
+    if (r < FIELD_R) return 2.0 * DISH * r / (FIELD_R * FIELD_R);
+    float u = clamp01((r - FIELD_R) / WALL_RUN);
+    return RIM_H * 6.0 * u * (1.0 - u) / WALL_RUN;
+}
+
+// Whether a point of the coin, in radii, is inside the metal.
+bool solid(vec3 p, float width, float fit) {
+    float r = length(p.xy);
+    if (r > 1.0) return false;
+    float face = faceZ(r);
+    if (abs(p.z) <= face) return true;
+    if (r >= FIELD_R || abs(p.z) > LETTER_TOP) return false;
+    bool rear = p.z < 0.0;
+    return letters(vec2(rear ? -p.x : p.x, p.y) * RADIUS, rear, width, fit).r > 0.5;
+}
+
+// Where a ray enters and leaves the cylinder that holds the coin, or a miss.
+vec2 bounds(vec3 o, vec3 d, float bottom, float top) {
+    float tz0 = (bottom - o.z) / d.z;
+    float tz1 = (top - o.z) / d.z;
+    float near = min(tz0, tz1);
+    float far = max(tz0, tz1);
+    float a = dot(d.xy, d.xy);
+    float b = dot(o.xy, d.xy);
+    float c = dot(o.xy, o.xy) - 1.0;
+    float disc = b * b - a * c;
+    if (disc < 0.0) return vec2(1.0, -1.0);
+    float s = sqrt(disc);
+    near = max(near, (-b - s) / a);
+    far = min(far, (-b + s) / a);
+    return vec2(near, far);
+}
+
+// One strand of the rosette: how much of a texel at `p`, `r` and `angle` its line covers.
+float strand(float r, float angle, float k) {
+    float mid = 0.62 * FIELD_R;
+    float amp = 0.26 * FIELD_R;
+    float phase = 18.0 * angle + k / 16.0 * 2.0 * PI;
+    float slope = 18.0 * amp * cos(phase) / max(r, 0.01);
+    float d = abs(r - mid - amp * sin(phase)) / sqrt(1.0 + slope * slope);
+    return clamp01(1.0 - d / TEXEL);
+}
+
+// The rosette of the field at a texel of the design's 512 map: sixteen strands of eighteen lobes
+// round a circle, each line a texel wide, of which only the strands that pass near are measured.
+float rosette(vec2 p) {
+    float r = length(p);
+    if (r > FIELD_R * 0.97) return 0.0;
+    float angle = atan(p.y, p.x);
+    float q = asin(clamp((r - 0.62 * FIELD_R) / (0.26 * FIELD_R), -1.0, 1.0));
+    float rising = floor(16.0 * (q - 18.0 * angle) / (2.0 * PI) + 0.5);
+    float falling = floor(16.0 * (PI - q - 18.0 * angle) / (2.0 * PI) + 0.5);
+    float line = 0.0;
+    for (int i = -1; i <= 1; i++) {
+        line = max(line, strand(r, angle, rising + float(i)));
+        line = max(line, strand(r, angle, falling + float(i)));
+    }
+    return line;
+}
+
+// The cut of the field where a point falls and its slope, read from the design's 512 map as its
+// GPU reads it: between the four nearest texels, and between the map and its first mip, a texel
+// of which is the mean of four, by how many texels a pixel spans. The map's lines are cut 0.15
+// letter heights deep, and it tilts 2.56 a letter height for a step across two texels, by 1.2.
+vec3 guilloche(vec2 p, float texelsPerPixel) {
+    vec2 x = p / TEXEL;
+    vec2 base = floor((x - 1.0) * 0.5) * 2.0 - 1.0;
+    float h[36];
+    for (int j = 0; j < 6; j++) {
+        for (int i = 0; i < 6; i++) {
+            bool corner = (i == 0 || i == 5) && (j == 0 || j == 5);
+            h[j * 6 + i] = corner ? 0.0 : rosette((base + vec2(float(i), float(j)) + 0.5) * TEXEL);
+        }
+    }
+    vec3 texel[16];
+    for (int j = 0; j < 4; j++) {
+        for (int i = 0; i < 4; i++) {
+            int at = (j + 1) * 6 + i + 1;
+            texel[j * 4 + i] = vec3(vec2(h[at + 1] - h[at - 1], h[at + 6] - h[at - 6]) * (0.15 * 2.56 * 1.2), h[at]);
+        }
+    }
+    vec2 t0 = x - 0.5 - (base + 1.0);
+    ivec2 i0 = ivec2(floor(t0));
+    vec2 f0 = t0 - vec2(i0);
+    int a0 = i0.y * 4 + i0.x;
+    vec3 level0 = mix(mix(texel[a0], texel[a0 + 1], f0.x), mix(texel[a0 + 4], texel[a0 + 5], f0.x), f0.y);
+    vec3 m00 = 0.25 * (texel[0] + texel[1] + texel[4] + texel[5]);
+    vec3 m10 = 0.25 * (texel[2] + texel[3] + texel[6] + texel[7]);
+    vec3 m01 = 0.25 * (texel[8] + texel[9] + texel[12] + texel[13]);
+    vec3 m11 = 0.25 * (texel[10] + texel[11] + texel[14] + texel[15]);
+    vec2 f1 = clamp((x - (base + 1.0)) * 0.5 - 0.5, 0.0, 1.0);
+    vec3 level1 = mix(mix(m00, m10, f1.x), mix(m01, m11, f1.x), f1.y);
+    return mix(level0, level1, clamp(log2(max(texelsPerPixel, 1.0)), 0.0, 1.0));
+}
+
+vec3 room(vec3 d) {
+    float y = dot(d, ROOM_UP);
+    float v = y > 0.0 ? 0.05 + 0.05 * (1.0 - y) : 0.05 * (1.0 + y) + 0.012;
+    return vec3(v, v, v * 1.05);
+}
+
+float erfApprox(float x) {
+    float x2 = x * x;
+    float e = 1.0 - exp(-x2 * (1.2732395 + 0.147 * x2) / (1.0 + 0.147 * x2));
+    return sign(x) * sqrt(max(e, 0.0));
+}
+
+// How much of a panel a direction sees, under a Gaussian of `blur` radians.
+vec4 panel(vec3 d, vec3 centre, vec3 ex, vec3 ey, vec2 extent, float blur) {
+    float k = dot(d, centre);
+    if (k <= 0.05) return vec4(0.0);
+    vec2 p = vec2(dot(d, ex), dot(d, ey)) / k;
+    float s = 1.4142136 * blur / k;
+    vec2 near = vec2(erfApprox((extent.x - p.x) / s), erfApprox((extent.y - p.y) / s));
+    vec2 far = vec2(erfApprox((extent.x + p.x) / s), erfApprox((extent.y + p.y) / s));
+    vec2 cover = 0.5 * (near + far);
+    return vec4(cover.x * cover.y);
+}
+
+// The mip of the design's prefiltered cube a roughness reads, as three's cube_uv_reflection has it.
+float roughnessToMip(float r) {
+    if (r >= 0.8) return (1.0 - r) * 5.0 - 2.0;
+    if (r >= 0.4) return (0.8 - r) * 7.5 - 1.0;
+    if (r >= 0.305) return (0.4 - r) / 0.095 + 2.0;
+    if (r >= 0.21) return (0.305 - r) / 0.095 + 3.0;
+    return -2.0 * log2(1.16 * r);
+}
+
+// The GGX width the cube's levels were filtered to, level by level, from three's PMREMGenerator.
+float levelAlpha(float i) {
+    if (i < 1.0) return mix(0.0, 0.00016, i);
+    if (i < 2.0) return mix(0.00016, 0.0019, i - 1.0);
+    if (i < 3.0) return mix(0.0019, 0.0073, i - 2.0);
+    if (i < 4.0) return mix(0.0073, 0.019, i - 3.0);
+    if (i < 5.0) return mix(0.019, 0.040, i - 4.0);
+    if (i < 6.0) return mix(0.040, 0.074, i - 5.0);
+    if (i < 7.0) return mix(0.074, 0.124, i - 6.0);
+    if (i < 8.0) return mix(0.124, 0.195, i - 7.0);
+    if (i < 9.0) return mix(0.195, 0.29, i - 8.0);
+    return mix(0.29, 0.41, clamp(i - 9.0, 0.0, 1.0));
+}
+
+// How far the cube blurs a reflection at a roughness: a texel of its level, and the GGX width.
+float cubeBlur(float roughness) {
+    float mip = clamp(roughnessToMip(roughness), -2.0, 8.0);
+    float texel = 1.5707963 / exp2(max(mip, 4.0));
+    float spread = BLUR * levelAlpha(8.0 - mip);
+    return sqrt(texel * texel + spread * spread);
+}
+
+// The studio the coin reflects, blurred as far as the roughness spreads a reflection.
+vec3 studio(vec3 d, float roughness) {
+    float soft = cubeBlur(roughness);
+    vec3 c = room(d);
+    vec4 key = panel(d, vec3(0.2921, 0.9483, -0.1243), vec3(-0.6214, 0.287, 0.7291), vec3(-0.727, 0.1357, -0.6731), vec2(0.5667, 0.0833), soft);
+    vec4 window = panel(d, vec3(0.1772, 0.9511, 0.2531), vec3(-0.8192, 0.0, 0.5736), vec3(-0.5455, 0.309, -0.7791), vec2(0.0533, 0.0533), soft);
+    vec4 fill = panel(d, vec3(0.8842, -0.014, -0.4669), vec3(0.3106, 0.7642, 0.5653), vec3(-0.3489, 0.6449, -0.68), vec2(0.1667, 0.3333), soft);
+    vec4 kicker = panel(d, vec3(0.0577, -0.4876, -0.8712), vec3(0.8853, 0.4284, -0.1811), vec3(-0.4615, 0.7608, -0.4564), vec2(0.1, 0.4333), soft);
+    vec4 floorPanel = panel(d, vec3(0.7465, -0.2694, 0.6084), vec3(-0.4729, 0.4284, 0.77), vec3(0.468, 0.8625, -0.1924), vec2(1.0, 0.4), soft);
+    c = mix(c, vec3(0.5, 0.43, 0.36), floorPanel.x);
+    c = mix(c, vec3(1.4), fill.x);
+    c = mix(c, vec3(3.325, 3.395, 3.5), kicker.x);
+    c = mix(c, vec3(5.0), key.x);
+    c = mix(c, vec3(22.0), window.x);
+    return c * ROOM;
+}
+
+vec2 dfgApprox(float dotNV, float roughness) {
+    vec4 r = roughness * vec4(-1.0, -0.0275, -0.572, 0.022) + vec4(1.0, 0.0425, 1.04, -0.04);
+    float a004 = min(r.x * r.x, exp2(-9.28 * dotNV)) * r.x + r.y;
+    return vec2(-1.04, 1.04) * a004 + r.zw;
+}
+
+// The metal of the design: three's physical metal with an anisotropic brush along `along`.
+vec3 shade(vec3 n, vec3 v, vec3 along, float anisotropy, float roughness, float occlusion) {
+    vec3 across = normalize(cross(n, along));
+    vec3 tangent = cross(across, n);
+    float alpha = roughness * roughness;
+    float alphaT = mix(alpha, 1.0, anisotropy * anisotropy);
+
+    vec3 bent = normalize(cross(cross(across, v), across));
+    float keep = pow(1.0 - anisotropy * (1.0 - roughness), 4.0);
+    bent = normalize(mix(bent, n, keep));
+    vec3 reflected = reflect(-v, bent);
+    reflected = normalize(mix(reflected, bent, pow(roughness, 4.0)));
+    vec3 radiance = studio(reflected, roughness);
+
+    float dotNV = clamp(dot(n, v), 1e-4, 1.0);
+    vec2 fab = dfgApprox(dotNV, roughness);
+    vec3 single = METAL * fab.x + fab.y;
+    float ess = fab.x + fab.y;
+    vec3 average = METAL + (1.0 - METAL) * 0.047619;
+    vec3 multi = single * average / (1.0 - (1.0 - ess) * average) * (1.0 - ess);
+    vec3 colour = radiance * (single + multi) * occlusion;
+
+    float dotNL = dot(n, KEY);
+    if (dotNL > 0.0) {
+        vec3 h = normalize(KEY + v);
+        float dotVH = clamp(dot(v, h), 0.0, 1.0);
+        vec3 fresnel = METAL + (1.0 - METAL) * pow(1.0 - dotVH, 5.0);
+        float dotTH = dot(tangent, h);
+        float dotBH = dot(across, h);
+        float a2 = alphaT * alpha;
+        vec3 w = vec3(alpha * dotTH, alphaT * dotBH, a2 * dot(n, h));
+        float w2 = a2 / dot(w, w);
+        float d = a2 * w2 * w2 / PI;
+        float gv = dotNL * length(vec3(alphaT * dot(tangent, v), alpha * dot(across, v), dotNV));
+        float gl = dotNV * length(vec3(alphaT * dot(tangent, KEY), alpha * dot(across, KEY), dotNL));
+        float vis = clamp01(0.5 / (gv + gl));
+        colour += GLINT * dotNL * fresnel * vis * d;
+    }
+    return colour;
+}
+
+vec3 neutral(vec3 c) {
+    float x = min(c.r, min(c.g, c.b));
+    float offset = x < 0.08 ? x - 6.25 * x * x : 0.04;
+    c -= offset;
+    float peak = max(c.r, max(c.g, c.b));
+    if (peak < 0.76) return c;
+    float d = 0.24;
+    float newPeak = 1.0 - d * d / (peak + d - 0.76);
+    c *= newPeak / peak;
+    float g = 1.0 - 1.0 / (0.15 * (peak - newPeak) + 1.0);
+    return mix(c, vec3(newPeak), g);
+}
+
+vec3 toSrgb(vec3 c) {
+    c = clamp(c, 0.0, 1.0);
+    return mix(c * 12.92, 1.055 * pow(c, vec3(1.0 / 2.4)) - 0.055, step(0.0031308, c));
+}
+
+mat3 turn(float pitch, float yaw) {
+    float cp = cos(pitch);
+    float sp = sin(pitch);
+    float cy = cos(yaw);
+    float sy = sin(yaw);
+    mat3 x = mat3(1.0, 0.0, 0.0, 0.0, cp, sp, 0.0, -sp, cp);
+    mat3 y = mat3(cy, 0.0, -sy, 0.0, 1.0, 0.0, sy, 0.0, cy);
+    return x * y;
+}
+
+vec4 material(vec2 uv) {
+    vec2 size = p_coin.xy;
+    float perPoint = sl_resolution.y / size.y;
+    vec2 at = (uv - 0.5) * size * vec2(1.0, -1.0);
+
+    // The entrance plays on the seconds played before the tree plus the host clock, since a card
+    // that redraws sends a new tree, which starts that clock again. A host with no such clock
+    // draws one frame at time zero with reduced motion, and that frame is the coin at rest.
+    bool hostClock = p_clock >= 0.0;
+    bool still = hostClock ? p_clock == STILL_CLOCK : sl_time <= 0.0;
+    float e = still ? 30.0 : hostClock ? p_played + p_clock : sl_time;
+    float u = clamp01(e / 1.94);
+    float yaw = p_coin.z * 2.0 * PI * (1.0 - pow(1.0 - u, 3.0));
+    float jump = 1.0 - pow(1.0 - clamp01(e / 1.15), 4.0);
+    float radius = RADIUS * (0.6 + 0.4 * jump);
+    float shown = smoothUnit(clamp01(e / 0.3));
+
+    // The phone's lean turns the camera round the coin and its studio together, as the lab's
+    // pointer does, from the way a phone is held. No reading at all is the coin face on.
+    mat3 view = mat3(1.0);
+    if (sl_tilt != vec2(0.0)) {
+        vec2 lean = clamp(vec2(sl_tilt.x, sl_tilt.y - 0.55) * 45.0, vec2(-30.0), vec2(30.0)) * PI / 180.0;
+        view = turn(lean.y, -lean.x);
+    }
+    mat3 pose = turn(0.0, yaw);
+    mat3 toCoin = transpose(pose);
+
+    vec3 eye = view * CAMERA;
+    float width = amountWidth();
+    float fit = min(1.0, FIT_WIDTH / max(width, 1.0));
+
+    // Four rays a pixel find how much of it the coin covers, and the first that hits is shaded.
+    float covered = 0.0;
+    vec3 origin = vec3(0.0);
+    vec3 direction = vec3(0.0);
+    vec2 span = vec2(1.0, -1.0);
+    bool found = false;
+    for (int i = 0; i < 5; i++) {
+        vec2 jitter = i == 0 ? vec2(0.0) : (vec2(float(i - 1 - 2 * ((i - 1) / 2)), float((i - 1) / 2)) - 0.5) * 0.5;
+        vec3 target = view * vec3(at + jitter / perPoint, 0.0);
+        vec3 o = toCoin * eye / radius;
+        vec3 d = normalize(toCoin * (target - eye));
+        vec2 b = bounds(o, d, -RIM_Z, RIM_Z);
+        bool hit = b.x < b.y;
+        if (i > 0 && hit) covered += 0.25;
+        if (!found && hit) {
+            found = true;
+            origin = o;
+            direction = d;
+            span = bounds(o, d, -LETTER_TOP, LETTER_TOP);
+        }
+    }
+
+    vec3 colour = vec3(0.0);
+    float alpha = 0.0;
+    vec3 n = vec3(0.0, 0.0, 1.0);
+    vec3 smoothNormal = n;
+    vec3 along = vec3(1.0, 0.0, 0.0);
+    float anisotropy = 0.0;
+    float roughness = 0.18;
+    float occlusion = 1.0;
+    vec3 v = vec3(0.0, 0.0, 1.0);
+    // The design draws its coin at a pixel ratio of at most 2 and the page scales it up, so its
+    // pixels, and what it reads off their size, are this many of ours.
+    float drawScale = max(1.0, perPoint / 2.0);
+    float pixel = 1.0 / (radius * perPoint);
+
+    if (found) {
+        float t0 = span.x;
+        float t1 = span.y;
+        float stride = (t1 - t0) / 40.0;
+        float t = t0;
+        float inside = -1.0;
+        for (int i = 0; i <= 40; i++) {
+            if (solid(origin + direction * t, width, fit)) {
+                inside = t;
+                break;
+            }
+            t += stride;
+        }
+        if (inside >= 0.0) {
+            float lo = max(t0, inside - stride);
+            float hi = inside;
+            for (int i = 0; i < 7; i++) {
+                float mid = 0.5 * (lo + hi);
+                if (solid(origin + direction * mid, width, fit)) hi = mid;
+                else lo = mid;
+            }
+            vec3 p = origin + direction * hi;
+            vec3 before = origin + direction * lo;
+            float r = length(p.xy);
+            vec2 radial = r > 1e-4 ? p.xy / r : vec2(0.0, 1.0);
+            v = -direction;
+            alpha = max(covered, 0.5);
+            if (length(before.xy) > 1.0 && abs(p.z) <= RIM_Z) {
+                n = vec3(radial, 0.0);
+                smoothNormal = n;
+                along = vec3(0.0, 0.0, 1.0);
+                anisotropy = 0.33;
+            } else {
+                // The face the ray met, as that face is read: x mirrored on the back.
+                bool rear = p.z < 0.0;
+                float mirror = rear ? -1.0 : 1.0;
+                vec2 f = vec2(p.x * mirror, p.y);
+                vec2 outward = vec2(radial.x * mirror, radial.y);
+                float height = abs(p.z);
+                vec3 ink = r < FIELD_R ? letters(f * RADIUS, rear, width, fit) : vec3(0.0);
+                bool onLetter = ink.r > 0.5 && height > FIELD_Z;
+                float slope = faceSlope(r);
+                vec3 m = normalize(vec3(-slope * outward, 1.0));
+                vec3 tangent = vec3(1.0, 0.0, 0.0);
+                if (onLetter && height > LETTER_TOP - 0.002) {
+                    roughness = 0.08;
+                    // The struck shoulder: the cap rolls down to the wall over its last half point.
+                    float u = clamp01(ink.b / SHOULDER);
+                    if (u < 1.0) {
+                        float e1 = 0.2;
+                        float gx = letters(f * RADIUS + vec2(e1, 0.0), rear, width, fit).b - letters(f * RADIUS - vec2(e1, 0.0), rear, width, fit).b;
+                        float gy = letters(f * RADIUS + vec2(0.0, e1), rear, width, fit).b - letters(f * RADIUS - vec2(0.0, e1), rear, width, fit).b;
+                        vec2 g = vec2(gx, gy);
+                        m = length(g) > 1e-4 ? normalize(vec3(-normalize(g) * SHOULDER_SLOPE * (1.0 - u) * (1.0 - u), 1.0)) : vec3(0.0, 0.0, 1.0);
+                        roughness = mix(SHOULDER_ROUGH, 0.08, u);
+                    } else {
+                        m = vec3(0.0, 0.0, 1.0);
+                    }
+                } else if (onLetter) {
+                    float e1 = 0.15;
+                    float gx = letters(f * RADIUS + vec2(e1, 0.0), rear, width, fit).r - letters(f * RADIUS - vec2(e1, 0.0), rear, width, fit).r;
+                    float gy = letters(f * RADIUS + vec2(0.0, e1), rear, width, fit).r - letters(f * RADIUS - vec2(0.0, e1), rear, width, fit).r;
+                    vec2 g = vec2(gx, gy);
+                    m = length(g) > 1e-4 ? vec3(-normalize(g), 0.0) : vec3(outward, 0.0);
+                    tangent = vec3(0.0, 0.0, 1.0);
+                    roughness = 0.8;
+                } else {
+                    float clear = 1.0 - smoothstep(0.45, 0.6, ink.g);
+                    vec3 cut = r < FIELD_R ? guilloche(f, drawScale * pixel / TEXEL) * clear : vec3(0.0);
+                    float foot = smoothstep(0.5, 1.0, ink.g) * (1.0 - ink.r);
+                    float corner = exp(-pow((r - FIELD_R) / 0.018, 2.0));
+                    occlusion = (1.0 - 0.3 * cut.z) * (1.0 - 0.275 * foot) * (1.0 - 0.2 * corner);
+                    m = normalize(vec3(-slope * outward + cut.xy, 1.0));
+                    tangent = vec3(outward, 0.0);
+                    anisotropy = 0.33 * smoothstep(0.0, 0.06, r);
+                }
+                n = vec3(m.x * mirror, m.y, m.z * mirror);
+                along = vec3(tangent.x * mirror, tangent.y, tangent.z * mirror);
+                smoothNormal = normalize(vec3(-slope * radial, mirror));
+            }
+        }
+    }
+
+    // The normals in the frame of the studio, which turns with the coin when the phone leans.
+    vec3 worldN = pose * n;
+    vec3 worldSmooth = pose * smoothNormal;
+    vec3 worldV = pose * v;
+    vec3 worldAlong = pose * along;
+    vec3 dxy = max(abs(dFdx(worldSmooth)), abs(dFdy(worldSmooth)));
+    // Twice the turn of the profile itself, fitted to the design's rim wall, whose mesh turns in coarse rings.
+    float geometry = 2.0 * drawScale * max(max(dxy.x, dxy.y), dxy.z);
+    float turnRate = drawScale * length(fwidth(worldN));
+    float rough = min(1.0, max(roughness, 0.0525) + geometry + min(turnRate * 0.57, 0.5));
+    if (alpha > 0.0) {
+        colour = shade(normalize(worldN), normalize(worldV), worldAlong, anisotropy, rough, occlusion);
+        colour *= min(1.0, 40.0 / max(max(colour.r, colour.g), max(colour.b, 1e-5)));
+        colour = toSrgb(neutral(colour));
+    }
+    return vec4(colour, alpha * shown);
+}

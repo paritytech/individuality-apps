@@ -11,9 +11,9 @@
  * stores how the game went once the chain moves past it, draws that with what
  * the app says was seen, and signs up from the chat when Register is pressed.
  */
-import { beforeEach, describe, expect, it, vi } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { GameRegistrationError } from "@parity/product-sdk-individuality"
-import { cardCopy, INTRO } from "./card"
+import { cardCopy, INTRO, MATERIAL_IDS, MESSAGE_INTRO } from "./card"
 import { AccountId } from "polkadot-api"
 import { NETWORK_CONFIG, PLAYER_NAME_KEY, productAccount, turnPassKey } from "@jollity/protocol"
 import { GAME_REGISTRATION_KEY, SENT_TTL_MS, type GameRegistration } from "@individuality/shared-records"
@@ -1994,6 +1994,53 @@ describe("the chain poll works", () => {
     const card = JSON.stringify(send.mock.calls.at(-1)![0])
     expect(card).toContain("We are still waiting for the votes on you.")
     expect(card.split("chat-card/vote-tick.png").length - 1).toBe(5)
+  })
+
+  it("floats the collectibles co-players' votes have earned on the pending card, before the chain has applied the attendance", async () => {
+    // Given
+    const played = nowSeconds() - 300
+    const game = running({ phase: "reporting", registered: true, gamePlayTime: played, playEnds: played + 144, reportingEnds: played + 600 })
+    const chain = await withChain(...Array.from({ length: 8 }, () => chainRead({ running: game })))
+    vi.mocked(chain.readAttendance).mockResolvedValue({ gameIndex: 7, verdict: "pending", final: false, reported: true, personWeightNeeded: 2, votes: { received: 0, most: 0 } })
+    vi.mocked(chain.connectAssetHub).mockResolvedValue({} as never)
+    vi.mocked(chain.readEarned).mockResolvedValue(2)
+    vi.mocked(chain.readCollectables).mockResolvedValue({ items: [OCTOPUS, { ...OCTOPUS, name: "Takahe", rarity: "common", image: "bafk-takahe" }], pending: 0 })
+    const host = welcomedHost()
+    const handler = await renderHandler(host)
+    const { tick } = await import("./index")
+
+    // When
+    await tick(host)
+    await tick(host)
+    const send = vi.fn()
+    handler({ messageId: "m-pending", messageType: "jollity.gamecard", payload: encPayload({ gamePlayTime: played }) }, send, () => () => {})
+    await flush()
+
+    // Then
+    const drawn = JSON.stringify(send.mock.calls.at(-1)![0])
+    expect(drawn).toContain("We are still waiting for the votes on you.")
+    expect(drawn).toContain("bafk-octopus")
+    expect(drawn).toContain("bafk-takahe")
+    expect(chain.readEarned).toHaveBeenCalledWith(expect.anything(), expect.anything(), ADDRESS, 7, true)
+    expect(chain.readCollectables).toHaveBeenCalledTimes(1)
+    expect(chain.readCollectables).toHaveBeenCalledWith(host, expect.anything(), expect.anything(), ADDRESS, 7, true)
+    expect([...host.store.keys()].filter((key) => key.startsWith("jollity.wg.recap:"))).toEqual([])
+  })
+
+  it("reads no collectibles while the game is still being played", async () => {
+    // Given
+    const game = running({ phase: "reporting", registered: true, gamePlayTime: nowSeconds() - 60, playEnds: nowSeconds() + 84 })
+    const chain = await withChain(chainRead({ running: game }))
+    vi.mocked(chain.readAttendance).mockResolvedValue({ gameIndex: 7, verdict: "pending", final: false, reported: false, personWeightNeeded: 2, votes: { received: 0, most: 0 } })
+    vi.mocked(chain.connectAssetHub).mockResolvedValue({} as never)
+    const { tick } = await import("./index")
+
+    // When
+    await tick(fakeHost())
+
+    // Then
+    expect(chain.readEarned).not.toHaveBeenCalled()
+    expect(chain.readCollectables).not.toHaveBeenCalled()
   })
 
   it("counts the collectibles of an early outcome again on every poll while the game reports", async () => {
@@ -4039,6 +4086,177 @@ describe("reminder booking works", () => {
   })
 })
 
+describe("the first draw of a card waits for the host answers", () => {
+  const NEW_MEMBER = { text: "Congratulations, you are a Polkadot Member!", status: "ready" }
+  const answeringLater = () => {
+    vi.doMock("./renderer", async (importOriginal) => {
+      const renderer = await importOriginal<typeof import("./renderer")>()
+      return {
+        ...renderer,
+        admitMaterials: (yes: boolean) => renderer.admitMaterials(yes, () => true),
+        admitTouch: (yes: boolean) => renderer.admitTouch(yes, () => true),
+      }
+    })
+    let answer: (yes: boolean) => void = () => {}
+    const host = fakeHost({
+      drawsMaterials: vi.fn(() => new Promise<boolean>((resolve) => (answer = resolve))),
+      takesTouch: vi.fn().mockResolvedValue(true),
+    })
+    return { host, answer: (yes: boolean) => answer(yes) }
+  }
+
+  afterEach(() => {
+    vi.doUnmock("./renderer")
+  })
+
+  it("draws a new member card once, with its glass well, after the host answers", async () => {
+    // Given
+    const { host, answer } = answeringLater()
+    const handler = await renderHandler(host)
+    const send = vi.fn()
+
+    // When
+    handler({ messageId: "m1", messageType: "jollity.membership", payload: encPayload(NEW_MEMBER) }, send, () => () => {})
+    const beforeAnswer = send.mock.calls.length
+    answer(true)
+    await flush()
+
+    // Then
+    expect(beforeAnswer).toBe(0)
+    expect(send).toHaveBeenCalledTimes(1)
+    expect(JSON.stringify(send.mock.calls[0]![0])).toContain('"tag":"Materials"')
+  })
+
+  it("plays the membership coming back as the join story once, and sends no second tree when the theme changes", async () => {
+    // Given
+    const { host, answer } = answeringLater()
+    let themed: (theme: { light: boolean; name: string }) => void = () => {}
+    host.theme = { subscribe: (listener: typeof themed) => ((themed = listener), () => {}) } as unknown as WorkerHost["theme"]
+    const handler = await renderHandler(host)
+    const send = vi.fn()
+
+    // When
+    handler({ messageId: "m1", messageType: "jollity.membership", payload: encPayload({ text: "Your membership is back.", status: "back" }) }, send, () => () => {})
+    answer(true)
+    await flush()
+    themed({ light: true, name: "light" })
+    await flush()
+
+    // Then
+    expect(send).toHaveBeenCalledTimes(1)
+    expect(JSON.stringify(send.mock.calls[0]![0])).toContain(MATERIAL_IDS.membershipRing)
+  })
+
+  it("draws plain once the host answers no", async () => {
+    // Given
+    const { host, answer } = answeringLater()
+    const handler = await renderHandler(host)
+    const send = vi.fn()
+
+    // When
+    handler({ messageId: "m1", messageType: "jollity.membership", payload: encPayload(NEW_MEMBER) }, send, () => () => {})
+    answer(false)
+    await flush()
+
+    // Then
+    expect(send).toHaveBeenCalledTimes(1)
+    expect(JSON.stringify(send.mock.calls[0]![0])).not.toContain('"tag":"Materials"')
+  })
+
+  it("draws the first intro rule as its picture in its glass well, after the host answers", async () => {
+    // Given
+    const { host, answer } = answeringLater()
+    const handler = await renderHandler(host)
+    const send = vi.fn()
+
+    // When
+    handler({ messageId: "m1", messageType: MESSAGE_INTRO, payload: encPayload({ image: FIRST_PICTURE_RULE.image!.path }) }, send, () => () => {})
+    answer(true)
+    await flush()
+
+    // Then
+    const tree = JSON.stringify(send.mock.calls[0]![0])
+    expect(send).toHaveBeenCalledTimes(1)
+    expect(tree).toContain(FIRST_PICTURE_RULE.image!.path)
+    expect(tree).toContain(MATERIAL_IDS.glassWell)
+    expect(tree).not.toContain('"tag":"Touch"')
+  })
+
+  it("draws nothing for a card the host drops before it answers", async () => {
+    // Given
+    const { host, answer } = answeringLater()
+    const handler = await renderHandler(host)
+    const send = vi.fn()
+    const press = vi.fn(() => () => {})
+
+    // When
+    const teardown = handler({ messageId: "m1", messageType: "jollity.membership", payload: encPayload(NEW_MEMBER) }, send, press)
+    teardown?.()
+    answer(true)
+    await flush()
+
+    // Then
+    expect(send).not.toHaveBeenCalled()
+    expect(press).not.toHaveBeenCalled()
+  })
+})
+
+describe("the prize coin of a won card", () => {
+  afterEach(() => {
+    vi.doUnmock("./renderer")
+    vi.useRealTimers()
+  })
+
+  const coinPlayedOf = (tree: unknown): unknown => {
+    const found = JSON.stringify(tree).match(new RegExp(`"material":"${MATERIAL_IDS.prizeCoin}","args":\\[(.*?)\\]\\}\\]`))
+    const played = found ? (JSON.parse(`[${found[1]}]`)[3] as { tag: string; value: number }) : undefined
+    return played && { tag: played.tag, seconds: new Float32Array(new Uint32Array([played.value]).buffer)[0] }
+  }
+
+  it("keeps the coin where it is when the claim lands, with the seconds it has played", async () => {
+    // Given
+    vi.doMock("./renderer", async (importOriginal) => {
+      const renderer = await importOriginal<typeof import("./renderer")>()
+      return { ...renderer, admitMaterials: (yes: boolean) => renderer.admitMaterials(yes, () => true), admitTouch: (yes: boolean) => renderer.admitTouch(yes, () => true) }
+    })
+    vi.useFakeTimers({ toFake: ["Date"] })
+    const game = running()
+    const last = running({ index: 6, gamePlayTime: game.gamePlayTime - 24 * 3600 })
+    const chain = await withChain(chainRead({ running: game }))
+    const claimable = { amountUsd: 200, ticket: "ab", drawAt: last.gamePlayTime + 3600, phase: "drawn" as const, won: true, claimable: true }
+    vi.mocked(chain.readPrize).mockResolvedValue({ prize: claimable, drawIndex: 0 })
+    vi.mocked(chain.readClaimed).mockResolvedValue(false)
+    let land: () => void = () => {}
+    const landed = new Promise<void>((resolve) => (land = resolve))
+    const engine = await signupEngineWith(async () => ({ ok: true }))
+    const claimPrize = vi.fn(async () => {
+      await landed
+      return { ok: true }
+    })
+    Object.assign(engine, { claimPrize, prizeBalances: vi.fn().mockResolvedValue([]) })
+    const host = welcomedHost({ accounts: signingAccounts(), drawsMaterials: vi.fn().mockResolvedValue(true), takesTouch: vi.fn().mockResolvedValue(true) })
+    host.store.set("jollity.wg.games", [{ index: 6, gamePlayTime: last.gamePlayTime, airdropsScheduled: 1, endsAt: last.reportingEnds, registered: true, memberBefore: false }])
+    host.store.set(`jollity.wg.recap:${last.gamePlayTime}`, { cancelled: false, results: { ...RESULTS, prize: claimable }, gamesToMembership: null, gameIndex: 6 })
+    const handler = await renderHandler(host)
+    const send = vi.fn()
+    handler({ messageId: "m1", messageType: "jollity.gamecard", payload: encPayload({ gamePlayTime: last.gamePlayTime }) }, send, () => () => {})
+    for (let step = 0; step < 16; step++) await flush()
+    const won = send.mock.calls.map(([tree]) => tree)
+
+    // When
+    vi.setSystemTime(Date.now() + 700)
+    land()
+    for (let step = 0; step < 16; step++) await flush()
+
+    // Then
+    const claimed = send.mock.calls.slice(won.length).map(([tree]) => tree)
+    expect(claimPrize).toHaveBeenCalledTimes(1)
+    expect(won.map(coinPlayedOf)).toEqual([{ tag: "Float", seconds: 0 }])
+    expect(claimed).toHaveLength(1)
+    expect(coinPlayedOf(claimed[0])).toEqual({ tag: "Float", seconds: expect.closeTo(0.7, 5) })
+  })
+})
+
 describe("the card works", () => {
   /** A card for `cardTime` whose index the worker cannot resolve, tapped Register on, over a chain whose fresh read is `fresh`. */
   async function tapRegisterOnUnresolvedCard(cardTime: number, fresh: ChainRead) {
@@ -4936,11 +5154,11 @@ describe("the card works", () => {
 
     // When
     const teardown = handler(GAME_CARD_REQUEST, send, () => () => {})
-    await vi.waitFor(() => expect(JSON.stringify(send.mock.calls.at(-1)?.[0])).toContain(cardCopy.NAME_UPGRADED), { timeout: 3_000 })
+    await vi.waitFor(() => expect(JSON.stringify(send.mock.calls.at(-1)?.[0])).toContain(JSON.stringify(cardCopy.NAME_UPGRADED[0])), { timeout: 3_000 })
     teardown?.()
 
     // Then
-    expect(JSON.stringify(send.mock.calls.at(-1)![0])).not.toContain(cardCopy.MEMBER_NAME)
+    expect(JSON.stringify(send.mock.calls.at(-1)![0])).not.toContain(JSON.stringify(cardCopy.MEMBER_NAME[0]))
     expect(query.Resources.Consumers.getValue).toHaveBeenCalledWith(PEOPLE_ROOT, expect.anything())
   })
 
@@ -4952,7 +5170,7 @@ describe("the card works", () => {
     const send = vi.fn()
     const teardown = handler(GAME_CARD_REQUEST, send, () => () => {})
     await vi.waitFor(() => expect(query.Resources.Consumers.getValue).toHaveBeenCalledTimes(1))
-    await vi.waitFor(() => expect(JSON.stringify(send.mock.calls.at(-1)?.[0])).toContain(cardCopy.MEMBER_NAME))
+    await vi.waitFor(() => expect(JSON.stringify(send.mock.calls.at(-1)?.[0])).toContain(JSON.stringify(cardCopy.MEMBER_NAME[0])))
     await flush()
     query.Resources.Consumers.getValue.mockResolvedValue(consumerRecord({ full_username: new TextEncoder().encode("carol"), lite_username: new TextEncoder().encode("carol.01") }))
     const { tick } = await import("./index")
@@ -4964,7 +5182,7 @@ describe("the card works", () => {
       await tick(host)
 
       // Then
-      await vi.waitFor(() => expect(JSON.stringify(send.mock.calls.at(-1)?.[0])).toContain(cardCopy.NAME_UPGRADED), { timeout: 3_000 })
+      await vi.waitFor(() => expect(JSON.stringify(send.mock.calls.at(-1)?.[0])).toContain(JSON.stringify(cardCopy.NAME_UPGRADED[0])), { timeout: 3_000 })
       expect(betweenMemberReads).toBe(1)
       expect(query.Resources.Consumers.getValue).toHaveBeenCalledTimes(2)
     } finally {
@@ -7091,6 +7309,41 @@ describe("the worker's telemetry is sent", () => {
     expect(engine.register).toHaveBeenCalledTimes(2)
     expect(JSON.stringify(send.mock.calls.at(-1)![0])).toContain("See you soon - the next game is at")
     expect(events.filter((record) => record.tags["failure.kind"] === "signup-failed")).toEqual([])
+  })
+
+  it("sends a card no tree when the claim of another game changes, since each tree plays the card again", async () => {
+    // Given
+    const game = running()
+    const last = running({ index: 6, gamePlayTime: game.gamePlayTime - 24 * 3600 })
+    const chain = await withChain(chainRead({ running: game }))
+    const claimable = { amountUsd: 200, ticket: "ab", drawAt: last.gamePlayTime + 3600, phase: "drawn" as const, won: true, claimable: true }
+    vi.mocked(chain.readPrize).mockResolvedValue({ prize: claimable, drawIndex: 0 })
+    vi.mocked(chain.readClaimed).mockResolvedValue(false)
+    let refuse: () => void = () => {}
+    const refused = new Promise<void>((resolve) => (refuse = resolve))
+    const engine = await signupEngineWith(async () => ({ ok: true }))
+    const claimPrize = vi.fn(async () => {
+      await refused
+      return { ok: false, error: "NotEligibleForAirdrop" }
+    })
+    Object.assign(engine, { claimPrize, prizeBalances: vi.fn().mockResolvedValue([]) })
+    const host = welcomedHost({ accounts: signingAccounts() })
+    host.store.set("jollity.wg.games", [{ index: 6, gamePlayTime: last.gamePlayTime, airdropsScheduled: 1, endsAt: last.reportingEnds, registered: true, memberBefore: false }])
+    host.store.set(`jollity.wg.recap:${last.gamePlayTime}`, { cancelled: false, results: { ...RESULTS, prize: { ...claimable, phase: "waiting", won: false, claimable: false } }, gamesToMembership: null, gameIndex: 6 })
+    const handler = await renderHandler(host)
+    const send = vi.fn()
+    handler({ messageId: "m1", messageType: "jollity.gamecard", payload: encPayload({ gamePlayTime: game.gamePlayTime }) }, send, () => () => {})
+    for (let step = 0; step < 16; step++) await flush()
+    const drawn = send.mock.calls.length
+
+    // When
+    refuse()
+    for (let step = 0; step < 16; step++) await flush()
+
+    // Then
+    expect(claimPrize).toHaveBeenCalledTimes(1)
+    expect(drawn).toBeGreaterThan(0)
+    expect(send).toHaveBeenCalledTimes(drawn)
   })
 
   it("sends chat.start once, with the room status, the footer and whether storage works, for the player", async () => {

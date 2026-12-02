@@ -1,0 +1,84 @@
+// @material 1
+// @control {"name":"left","label":"Games still between the player and membership","type":"float","default":1}
+// @control {"name":"counted","label":"Whether the game just played counted, 1 or 0","type":"float","default":1}
+// @control {"name":"clock","label":"Seconds since the card got its tree, or -1 to use the time on screen","type":"float","default":-1}
+// @control {"name":"touch","label":"Last finger position, then where it went down","type":"vec4","default":[0,0,0,0]}
+// @control {"name":"press","label":"Finger down, then seconds since it went down or lifted","type":"vec2","default":[0,-1]}
+// The games still between the player and membership, as circles the size the
+// New member story starts with, in a row across the middle of the stage. The
+// game just played comes into the first: counted, it fills and stays, one
+// fewer to go. Otherwise it starts to fill and drains away. The `games` piece
+// of the chat design, in points of its 64 point stage.
+const float STAGE = 64.0;
+const float END = 2.2;
+const float APART = 30.0;
+const float RADIUS = 10.0;
+// The loop needs a constant bound, and no candidate has more games to go.
+const int MOST = 12;
+// A host clock reads an hour under reduced motion, which shows the end, as the design paints it at 4 s.
+const float STILL_CLOCK = 3600.0;
+const float STILL_AT = 4.0;
+// How long a tap holds the finger down, since a lifted finger tells only when it lifted.
+const float TAP = 0.1;
+
+// The swatches of the stage, 2 points each along its top, in the order of STORY_SWATCHES.
+const float SWATCH = 2.0;
+const int SECONDARY = 1;
+const int WARNING = 3;
+
+float span(float from, float to, float t) {
+    return smoothstep(0.0, 1.0, clamp((t - from) / (to - from), 0.0, 1.0));
+}
+
+vec4 over(vec4 under, vec3 colour, float alpha) {
+    return vec4(colour * alpha + under.rgb * (1.0 - alpha), alpha + under.a * (1.0 - alpha));
+}
+
+vec3 swatch(int k, vec2 size, float pt, vec3 dark) {
+    vec4 drawn = texture(r_input, vec2((float(k) + 0.5) * SWATCH * pt, 0.5 * SWATCH * pt) / size);
+    return drawn.a > 0.5 ? drawn.rgb : dark;
+}
+
+vec4 disc(vec4 under, vec2 px, vec2 at, float r, vec3 colour, float glow) {
+    float d = distance(px, at);
+    if (glow > 0.0) under = over(under, colour, 0.22 * glow * clamp(r * 2.6 - d + 0.5, 0.0, 1.0));
+    return over(under, colour, clamp(r - d + 0.5, 0.0, 1.0));
+}
+
+vec4 ring(vec4 under, vec2 px, vec2 at, float r, float width, vec3 colour, float alpha) {
+    return over(under, colour, alpha * clamp(0.5 * width - abs(distance(px, at) - r) + 0.5, 0.0, 1.0));
+}
+
+vec4 material(vec2 uv) {
+    vec2 size = sl_resolution;
+    float pt = size.y / STAGE;
+    bool hostClock = p_clock >= 0.0;
+    bool still = hostClock ? p_clock == STILL_CLOCK : sl_time == 0.0;
+    float clock = still ? STILL_AT : hostClock ? p_clock : sl_time;
+    vec3 secondary = swatch(SECONDARY, size, pt, vec3(0.549, 0.561, 0.596));
+    vec3 warning = swatch(WARNING, size, pt, vec3(0.961, 0.62, 0.043));
+
+    // A touch once the story has played out plays it again, as the design does on a pointer down.
+    float t = clock;
+    if (!still && p_press.y >= 0.0) {
+        float sinceDown = p_press.y + (p_press.x > 0.5 ? 0.0 : TAP);
+        if (clock - sinceDown >= END) t = sinceDown;
+    }
+
+    bool counted = p_counted > 0.5;
+    float circles = floor(p_left + 0.5) + (counted ? 1.0 : 0.0);
+    float fill = counted ? span(0.5, 1.3, t) : 0.6 * span(0.5, 1.1, t) * (1.0 - span(1.4, END, t));
+    vec2 px = uv * size;
+    vec2 c = 0.5 * size;
+
+    vec4 art = vec4(0.0);
+    for (int g = 0; g < MOST; g++) {
+        if (float(g) >= circles) break;
+        vec2 at = vec2(c.x + (float(g) - 0.5 * (circles - 1.0)) * APART * pt, c.y);
+        // The games still to play breathe while they wait, on the time since the tree, which a replay leaves alone.
+        float waiting = g > 0 || !counted ? sin(clock * 1.6 + float(g)) * 0.08 : 0.0;
+        art = ring(art, px, at, RADIUS * pt, 2.0 * pt, secondary, 0.7 + waiting);
+        if (g == 0 && fill > 0.0) art = disc(art, px, at, RADIUS * fill * pt, warning, counted ? 0.6 * fill : 0.0);
+    }
+    return vec4(art.a > 0.0 ? art.rgb / art.a : art.rgb, art.a);
+}

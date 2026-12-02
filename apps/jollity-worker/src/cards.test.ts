@@ -436,7 +436,7 @@ describe("slotInputFor after the game works", () => {
     expect(notSignedUp.kind).toBe("missed")
   })
 
-  it("draws a backfilled miss as never registered without pausing a membership, and a backfilled play as succeeded with Play again", () => {
+  it("draws a backfilled miss as never registered without pausing a membership, and a backfilled play as finished with Play again", () => {
     // Given
     const memberToday = read({ running: running({ index: 8, gamePlayTime: PLAY + 86_400 }), member: true })
     const skipped = backfillOutcome(7, PLAY, false)
@@ -452,7 +452,7 @@ describe("slotInputFor after the game works", () => {
     expect(miss).toEqual({ kind: "missed", endedAt: PLAY, reason: "never-registered", member: false, membershipPaused: false, missesLeft: null, gamesToMembership: null })
     expect(play).toMatchObject({ kind: "results", results: { endedAt: PLAY } })
     expect(missLines).toEqual([cardCopy.GAME_ENDED, expect.any(String), cardCopy.MISSED])
-    expect(playLines).toEqual(expect.arrayContaining([cardCopy.GAME_SUCCEEDED, cardCopy.PLAY_AGAIN]))
+    expect(playLines).toEqual(expect.arrayContaining([cardCopy.GAME_FINISHED, cardCopy.PLAY_AGAIN]))
     expect(settledCard(skipped, UNSEEN)).toBe(true)
     expect(settledCard(attended, UNSEEN)).toBe(true)
   })
