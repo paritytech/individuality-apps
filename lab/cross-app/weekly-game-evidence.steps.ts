@@ -20,14 +20,16 @@ async function capture(): Promise<Capture> {
   return value;
 }
 
-step("the captured renewal window contains one ticketed sign-up per player and promotion lands first when due", async () => {
+step("the renewal check rejects player B’s successful sign-up for its missing draw ticket", async () => {
   const { played, renewal } = await capture();
   assert.equal(played.game + 1, renewal.scan.game);
   assert.deepEqual(played.players.map(p => p.player).sort(), renewal.players.map(p => p.player).sort());
   for (const result of played.players) {
     assert.ok(result.registeredInHumanity && result.lastAttended === played.game);
   }
-  checkNextGame(renewal.scan, renewal.players);
+  assert.throws(() => checkNextGame(renewal.scan, renewal.players), {
+    name: "AssertionError", message: "B renewal missed its draw ticket",
+  });
 });
 
 step("the captured game contains reciprocal peer video and positive finalized scores for both Humanity players", async () => {

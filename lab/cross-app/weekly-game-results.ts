@@ -33,6 +33,7 @@ function oneSignUp(calls: readonly GameCall[], player: string) {
   const registrations = calls.filter(call => call.method.startsWith("Game.sign_up"));
   assert.equal(registrations.length, 1, player + " must have exactly one sign-up");
   const registration = registrations[0]!;
+  assert.equal(registration.method, "Game.sign_up_with_account", player + " must register the weekly game account");
   assert.ok(registration.events.includes("System.ExtrinsicSuccess") && registration.events.includes("Game.SignedUp"),
     player + " sign-up must succeed");
   return registration;
