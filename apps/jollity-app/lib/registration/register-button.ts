@@ -18,9 +18,12 @@ export interface RegisterButton {
   shown: boolean
   /** a line for the footer, when something went wrong or the reminder is missing */
   notice?: string
+  /** the player refused the notifications, so the notice offers the notification settings of the Polkadot app */
+  settings?: true
 }
 
 export const REGISTER_LABEL = cardCopy.ILL_BE_THERE
+export const SETTINGS_LABEL = cardCopy.SETTINGS
 export const CLOSED_NOTICE = "This game is about to start. See you at the next one."
 export const REFUSED_NOTICE = "We couldn't sign you up for this game."
 const HOST_CHAIN_NOTICE = "The Polkadot app lost its connection to the chain. Close the Polkadot app completely and open Jollity again."
@@ -34,13 +37,20 @@ export function seatOpenLine(buttonOnScreen: boolean): string {
 const recoveryNotice = (message: string, closesAt?: string) =>
   `${message}${closesAt ? ` You can still join until ${closesAt}.` : ""}`
 
-export function registerButton(phase: SignupPhase = "idle", registrationClosesAt?: string): RegisterButton {
+export function registerButton(phase: SignupPhase = "idle", registrationClosesAt?: string, settingsUnopened = false): RegisterButton {
   switch (phase) {
     case "idle":
       return { shown: true }
     case "alarm-required":
-    case "reminders-off":
       return { shown: true, notice: cardCopy.NOTIFICATIONS_REQUIRED }
+    case "reminders-off":
+      return settingsUnopened
+        ? { shown: true, notice: cardCopy.openFailed(cardCopy.NOTIFICATION_SETTINGS) }
+        : { shown: true, notice: cardCopy.NOTIFICATIONS_REQUIRED, settings: true }
+    case "alarms-off":
+      return { shown: true, notice: cardCopy.ALARMS_REQUIRED }
+    case "calendar-off":
+      return { shown: true, notice: cardCopy.CALENDAR_REQUIRED }
     case "reminders":
     case "waiting-seat":
     case "sending":

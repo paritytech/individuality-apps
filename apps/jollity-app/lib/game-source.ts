@@ -124,6 +124,7 @@ import {
   type Funds,
   type RegistrationWindow,
   type ReminderBlock,
+  type ReminderRefusal,
   type SignUpJourney,
   type SignupPhase,
 } from "@individuality/sign-up"
@@ -162,6 +163,9 @@ type PhaseDurations = PalletPhaseDurations
 
 // fallback phase durations, used only when the chain read fails
 const FALLBACK_PHASES: PhaseDurations = { registration: 300, shuffle: 60, post_shuffle_margin: 30 }
+
+/** The block of a sign-up whose reminder the host failed over the prompt the player refused. */
+const REFUSAL_BLOCKS: Record<ReminderRefusal, ReminderBlock> = { alarms: "alarms-off", notifications: "reminders-off", calendar: "calendar-off" }
 
 /** What the root page needs to know, derived from Game.Game + GameSchedules. */
 export type GameStatus =
@@ -1519,7 +1523,7 @@ export function makeSource(
     try {
       const game = await engine.game()
       if (!game) return
-      const outcome = await holdGameReminder(game.game_date, reminderStartMs(game.game_date), reminderAskRecord)
+      const outcome = (await holdGameReminder(game.game_date, reminderStartMs(game.game_date), reminderAskRecord))?.outcome
       if (outcome) {
         devLog("signup", `the host reminder of game ${game.index} answered ${outcome}`, undefined, outcome === "held" || outcome === "asking" || outcome === "unsupported" ? "info" : "warn")
       }
@@ -1541,13 +1545,16 @@ export function makeSource(
    */
   const reminderBlock = async (game: RegistrationWindow | undefined): Promise<ReminderBlock | null> => {
     if (!game) return null
-    const outcome = await reminderForSignup(game.gamePlayTime, reminderStartMs(game.gamePlayTime), reminderAskRecord)
+    const answer = await reminderForSignup(game.gamePlayTime, reminderStartMs(game.gamePlayTime), reminderAskRecord)
+    const outcome = answer?.outcome ?? null
+    const refused = answer?.refused
     // Once the reminder time has passed there is no useful alarm to hold, but
     // registration may still be open. Let the sign-up proceed; late join owns
     // the case where kickoff itself has already passed.
     if (outcome === null || outcome === "held" || outcome === "unsupported" || outcome === "unrecorded" || outcome === "starts-in-past") return null
-    const [block, reason]: [ReminderBlock, string] =
-      outcome === "denied" ? ["reminders-off", "reminders-denied"] : ["alarm-required", `ask-${outcome}`]
+    const [block, reason]: [ReminderBlock, string] = refused
+      ? [REFUSAL_BLOCKS[refused], `refused-${refused}`]
+      : ["alarm-required", outcome === "denied" ? "reminders-denied" : `ask-${outcome}`]
     recordCount("register.blocked", 1, { reason, surface: "app" })
     devLog("signup", `the sign-up waits for the game reminder, which the host answered ${outcome}`, undefined, "warn")
     return block
