@@ -82,17 +82,28 @@ jobs:
           NEXT_PUBLIC_NETWORK_NAME: paseo
           NEXT_PUBLIC_PRODUCT_DOTNS: dim2.paseo
           NEXT_PUBLIC_SIGNUP_ACCOUNT_INDEX: '1'
+          NEXT_PUBLIC_VERSION_URL: ''
           NEXT_TELEMETRY_DISABLED: '1'
+          # The read-only test hook that exports each player's game log; no DSN is set, so nothing is sent.
+          NEXT_PUBLIC_E2E_HARNESS: '1'
+          NEXT_PUBLIC_SENTRY_TAG: weekly-two-game-lab
         run: npm run build --workspace @jollity/app
       - name: Run the candidate on the owned fork
         env:
           LAB_LANE: ${{ inputs.lane }}
-          WEEKLY_ATTENDED_RUN: ${{ inputs.lane == 'two-games' && '1' || '0' }}
         run: |
           export LAB_REPO="$GITHUB_WORKSPACE/candidate" LAB_SUPPORT_REPO="$GITHUB_WORKSPACE/lab-support"
-          export LAB_RUN_DIR="$WEEKLY_LAB_DIR/run"
+          export LAB_RUN_DIR="$WEEKLY_LAB_DIR/run" WEEKLY_EVIDENCE_DIR="$WEEKLY_LAB_DIR/evidence"
           export LAB_JOLLITY_BUILD="$LAB_REPO/apps/jollity-app/out"
           "$LAB_REPO/apps/humanity-app/scripts/lab/qualify-weekly-registration.sh" "$LAB_LANE"
+      - name: Keep the game logs of a failed two-player run
+        if: failure() && inputs.lane == 'two-games'
+        uses: actions/upload-artifact@v4
+        with:
+          name: weekly-two-game-logs
+          path: ${{ env.WEEKLY_LAB_DIR }}/evidence
+          if-no-files-found: ignore
+          retention-days: 7
       - name: Remove the temporary fork and host state
         if: always()
         run: |

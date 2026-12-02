@@ -26,7 +26,9 @@ The JSON carries `version: 1`, `played: { game, players }` and `renewal: { scan,
 
 ## Two games on one fork
 
-The two-game feature provisions two independent named players on one owned People and Asset Hub fork. Both tap Register in Humanity for the first game. Their cards unload after registration and keep their host storage. The players use the game clients for the round. The observer requires one finalized report from each, a vote for the other player, positive scores and the first game’s attendance index. The second game uses the same accounts and the fork’s prize-game setup. Its step reopens each card once, scans through registration close and checks each ticket’s draw ID at the sign-up’s finalized block and extrinsic index.
+The two-game feature provisions two independent named players on one owned People and Asset Hub fork. Each player keeps one host data directory for both of its apps, as one device does, and its apps open one after the other: Humanity for registration, then Jollity for the game, then Humanity again. Jollity can only read the communication key Humanity kept for a sign-up from the same host data directory. With a directory per app, Jollity logs `no kept key matches the communication identifier on chain`, signals to nobody and files a negative report. `qualify-weekly-registration.sh` applies `one-host-state-per-player.patch` to the pinned lab support copy for this.
+
+Both players tap Register in Humanity for the first game. Their Humanity hosts then stop and their game hosts start, with Chromium's test camera. The lab's real-play driver approves each co-player tile Jollity makes votable and confirms together, as the players of Previewnet game 365 did. The step requires one finalized report from each, a vote for the other player, positive scores and the first game's attendance index. The second game uses the same accounts and the fork's prize-game setup. Each player opens Humanity once and nothing is tapped. The step scans through registration close and checks the promotion before the renewal when it is due, exactly one sign-up each and each ticket's draw ID at the sign-up's finalized block and extrinsic index.
 
 With a prepared Engine cache, an installed candidate checkout and its Jollity static build, run from the repository root:
 
@@ -34,9 +36,8 @@ With a prepared Engine cache, an installed candidate checkout and its Jollity st
 LAB_REPO="$PWD" LAB_RUN_DIR=/absolute/new/run \
 LAB_JOLLITY_BUILD=/absolute/path/to/jollity/out \
 PRODUCT_LAB_CACHE_DIR=/absolute/path/to/prepared/cache \
-WEEKLY_ATTENDED_RUN=1 apps/humanity-app/scripts/lab/qualify-weekly-registration.sh two-games
+WEEKLY_EVIDENCE_DIR=/absolute/path/for/game-logs \
+apps/humanity-app/scripts/lab/qualify-weekly-registration.sh two-games
 ```
 
-The attended setting opens the game windows with physical media devices. The players provide their own game verdicts. Without this setting the same command can diagnose registration and media using the lab’s headless browsers. A completed receipt for each game is required for a pass.
-
-The two-game workflow is selected at 02:17 UTC nightly and on manual dispatch. Set the repository variable `HUMANITY_ATTENDED_LAB_RUNNER` to a runner label with an interactive desktop, cameras and two available players. GitHub marks the job skipped when the variable is unset. The first-game workflow uses its own runner and path filter.
+Build Jollity with `NEXT_PUBLIC_E2E_HARNESS=1` and a `NEXT_PUBLIC_SENTRY_TAG` and no DSN to keep each player's game log in `WEEKLY_EVIDENCE_DIR`. The two-game workflow runs at 02:17 UTC nightly and on manual dispatch, on `HUMANITY_LAB_RUNNER` or `ubuntu-24.04`, and keeps the game logs of a failed run. The first-game workflow uses the same runner and its own path filter.

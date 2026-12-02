@@ -51,8 +51,8 @@ jobs:
       runner: ${{ vars.HUMANITY_LAB_RUNNER || 'ubuntu-24.04' }}
   two-games:
     name: Two players attend and renew with a draw
-    if: (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && vars.HUMANITY_ATTENDED_LAB_RUNNER != ''
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     uses: ./.github/workflows/humanity-registration-fork-run.yml
     with:
       lane: two-games
-      runner: ${{ vars.HUMANITY_ATTENDED_LAB_RUNNER }}
+      runner: ${{ vars.HUMANITY_LAB_RUNNER || 'ubuntu-24.04' }}

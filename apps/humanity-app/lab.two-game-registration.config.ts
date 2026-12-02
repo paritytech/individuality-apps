@@ -4,7 +4,7 @@
 import { defineLab } from '@parity/product-lab';
 import { freshPaseoCopy } from '../../lab/shared/fresh-copy.ts';
 import { keepBundle } from '../../lab/shared/bundle.ts';
-import { weeklyGameSessions } from './lab/scenarios/two-game-session.ts';
+import { crossAppSessions } from '../../lab/shared/session.ts';
 
 keepBundle();
 export default defineLab({
@@ -14,5 +14,5 @@ export default defineLab({
   apps: { peopl: { label: 'Humanity source', requires: { chains: ['people', 'asset-hub', 'bulletin'], services: ['identity-backend'] } } },
   features: ['lab/scenarios/two-games.feature'],
   steps: ['lab/scenarios/two-games.steps.ts'],
-  sessions: weeklyGameSessions,
+  sessions: crossAppSessions,
 });
