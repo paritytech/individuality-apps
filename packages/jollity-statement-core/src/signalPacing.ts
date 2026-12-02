@@ -42,6 +42,12 @@ export const REANNOUNCE_MIN_MS = HEARTBEAT_MS
  *  for the peer's hello to bring it again: a player who never came, or left,
  *  costs nothing more. Long enough for a late subscriber to find it. */
 export const UNHEARD_KEEP_MS = 60_000
+/** Nothing from any co-player for this long while we have co-players: the
+ *  subscription may have stopped delivering with the connection still open,
+ *  so it is opened again. 2.5 hellos. */
+export const SILENT_SUBSCRIPTION_MS = Math.round(REFRESH_MS * 2.5)
+/** The longest the silence check waits between two reopenings. */
+export const SILENT_SUBSCRIPTION_MAX_MS = SILENT_SUBSCRIPTION_MS * 4
 /** Timeouts in a row past which the beat stops slowing: 8, 16, 32 s. */
 const MAX_BACKOFF_STEPS = 2
 /** The spread a backed-off beat is drawn from, so phones that timed out at
@@ -95,4 +101,9 @@ export function beatDelay(timeoutsInARow: number, random: number): number {
   const steps = Math.min(Math.max(0, timeoutsInARow), MAX_BACKOFF_STEPS)
   if (steps === 0) return HEARTBEAT_MS
   return Math.round(HEARTBEAT_MS * 2 ** steps * (1 - JITTER + 2 * JITTER * random))
+}
+
+/** The silence check's next window after a reopening that heard nothing. */
+export function nextSilentWindow(windowMs: number): number {
+  return Math.min(windowMs * 2, SILENT_SUBSCRIPTION_MAX_MS)
 }

@@ -448,7 +448,9 @@ frames).
    `from:<peer>` for every co-player of every round still to play, plus its
    own `inbox:<me>`, and drops a statement from anyone else. On one shared
    room topic every phone would receive every bundle of the game; in a
-   300-player load test the RPC lost 95% of them that way.
+   300-player load test the RPC lost 95% of them that way. A subscription
+   that hears no co-player for 40 s is opened again (rule 10), the wait
+   doubling while it stays silent.
    **The game's session**: a phone links during the pre-game countdown to every co-player of
    every round still to play. The round's group sends video both ways; a later
    round's co-players are linked on STANDBY, their video slot negotiated but

@@ -2,13 +2,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 /**
- * #244: what the transport sends, and when (rules 7b and 9). The pacing
+ * #244: what the transport sends, and when (rules 7b, 9 and 10). The pacing
  * functions have their own properties (signalPacing.test.ts); these drive the
  * real transport over a fake store.
  */
 import { createHash } from "node:crypto"
 import { afterEach, describe, expect, it, vi } from "vitest"
-import { UNHEARD_KEEP_MS } from "./signalPacing"
+import { HEARTBEAT_MS, SILENT_SUBSCRIPTION_MS, UNHEARD_KEEP_MS } from "./signalPacing"
 import { sha256 } from "./statementCommon"
 import { JOLLITY_WIRE, statementTransport, type StatementTransportOptions } from "./statementTransport"
 import { fromHex, toHex, type StatementStoreLike, type WireStatement } from "./store"
@@ -318,6 +318,49 @@ describe("nothing twice that the store holds (rule 9)", () => {
     const order = fake.frames().map((f) => f.to).filter((to) => to === "p1" || to === "p4")
     expect(order.slice(-2)).toEqual(["p4", "p1"]) // the new offer went first
     for (const go of gates) go()
+    transport.close()
+  })
+})
+
+describe("a subscription that falls silent is opened again (rule 10)", () => {
+  it("subscribes again when no co-player is heard for the window, the wait doubling while it stays silent", async () => {
+    fakeClock()
+    const fake = fakeStore()
+    const { transport } = await open(fake, { bundle: "per-peer", peers: ["p1"] })
+    expect(fake.subs).toHaveLength(1)
+    await run(SILENT_SUBSCRIPTION_MS + HEARTBEAT_MS)
+    expect(fake.subs).toHaveLength(2)
+    expect(fake.subs.filter((s) => s.live)).toHaveLength(1) // the old one is let go
+    await run(SILENT_SUBSCRIPTION_MS * 2 + HEARTBEAT_MS)
+    expect(fake.subs).toHaveLength(3)
+    expect(transport.stats!().silentResubscribes).toBe(2)
+    // a co-player is heard on the new one: the window starts over
+    fake.push(hello("p1"))
+    await run(SILENT_SUBSCRIPTION_MS + HEARTBEAT_MS)
+    expect(fake.subs).toHaveLength(4)
+    transport.close()
+  })
+
+  it("never subscribes again while the co-players' hellos keep coming", async () => {
+    fakeClock()
+    const fake = fakeStore()
+    const { transport } = await open(fake, { bundle: "per-peer", peers: ["p1"] })
+    for (let i = 0; i < 12; i++) {
+      fake.push(hello("p1"))
+      await run(16_000)
+    }
+    expect(fake.subs).toHaveLength(1)
+    expect(transport.stats!().silentResubscribes).toBe(0)
+    transport.close()
+  })
+
+  it("has nobody to listen for in an empty roster, so it never subscribes again", async () => {
+    fakeClock()
+    const fake = fakeStore()
+    const { transport } = await open(fake, { bundle: "per-peer", peers: [] })
+    await run(SILENT_SUBSCRIPTION_MS * 3)
+    expect(fake.subs).toHaveLength(1) // its inbox, once
+    expect(transport.stats!().silentResubscribes).toBe(0)
     transport.close()
   })
 })

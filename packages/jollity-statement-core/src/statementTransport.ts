@@ -25,9 +25,11 @@ import {
   beatDelay,
   type LiveCopy,
   newsToStore,
+  nextSilentWindow,
   REANNOUNCE_MIN_MS,
   REFRESH_AGE_MS,
   REFRESH_MS,
+  SILENT_SUBSCRIPTION_MS,
   wantedInStore,
 } from "./signalPacing"
 
@@ -161,6 +163,13 @@ import {
  *      hello comes. While submits time out the heartbeat slows (8, 16, 32 s,
  *      jittered), and one accepted submit brings it back; a NEW desc still
  *      goes at once.
+ *  10. A SUBSCRIPTION THAT FALLS SILENT IS OPENED AGAIN (#244). A node can
+ *      stop serving a subscription with the connection still open, and the
+ *      host then reports nothing. So when no co-player's statement has come
+ *      for SILENT_SUBSCRIPTION_MS (2.5 hellos) while there are co-players to
+ *      hear, the subscription is opened again, the wait doubling up to
+ *      SILENT_SUBSCRIPTION_MAX_MS while it stays silent; the store hands a
+ *      new subscription the live statements, so nothing is lost.
  *
  * END-TO-END ENCRYPTION (`keys`). Each directed desc/cand payload is deflated
  * and sealed with AES-256-GCM under a pairwise key: P-256 ECDH of this
@@ -559,6 +568,7 @@ export function statementTransport(
         })
       : undefined
     if (SIGNER_OF) stats.signerDropped = 0
+    stats.silentResubscribes = 0
     // a statement whose signer is not its `from`: said once per `from`
     const firstForeignSigner = onceByKey()
     // The store is ASYNCHRONOUS: hosted resolution answers `null` when the
@@ -1611,8 +1621,11 @@ export function statementTransport(
     // bundle). Otherwise: the inbox (directed) and the room topic (presence).
     let sub: { unsubscribe?: () => void } | null = null
     let subscriptions = 0 // of two subscribes racing, the newer wins
+    // when the current subscription was asked for: a silence counts from here (rule 10)
+    let listeningSince = now()
     async function subscribe(live: StatementStoreLike): Promise<void> {
       const mine = ++subscriptions
+      listeningSince = now()
       const labels = [
         ...(ROSTER && BUNDLE ? [] : [label(`inbox:${id}`)]),
         ...(ROSTER ? [...roster].sort().map((pid) => label(`from:${pid}`)) : [label("")]),
@@ -1663,6 +1676,7 @@ export function statementTransport(
     })()
 
     async function heartbeat(): Promise<void> {
+      let silentWindow = SILENT_SUBSCRIPTION_MS
       while (!closed) {
         const beatAt = now()
         // The hello, refreshed every REFRESH_MS: what a reload or a late
@@ -1692,6 +1706,17 @@ export function statementTransport(
             forgetPeer(pid, "ttl")
             handlers.onPeerLeft(pid)
           }
+        }
+        // A SUBSCRIPTION THAT FALLS SILENT IS OPENED AGAIN (rule 10).
+        if (stats.lastInboundAt >= listeningSince) silentWindow = SILENT_SUBSCRIPTION_MS
+        const someoneToHear = !ROSTER || roster.size > 0
+        const silentFor = at - Math.max(stats.lastInboundAt, listeningSince)
+        if (someoneToHear && silentFor >= silentWindow) {
+          log(`[statement-core] nothing heard for ${Math.round(silentFor / 1000)} s: subscribing again`)
+          stats.silentResubscribes!++
+          silentWindow = nextSilentWindow(silentWindow)
+          listeningSince = at
+          void storeReady.then((live) => (live && !closed ? subscribe(live) : undefined))
         }
         // slower while the store's replies time out (rule 9)
         await sleep(beatDelay(timeoutsInARow, random()))

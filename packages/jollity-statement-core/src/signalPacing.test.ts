@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 /**
- * The pacing rules (signalPacing.ts, statementTransport rule 9, #244),
+ * The pacing rules (signalPacing.ts, statementTransport rule 9 and 10, #244),
  * as properties: a schedule of submits driven only by these functions must
  * keep a wanted frame live in the store, never send it again unchanged
  * sooner than the pace allows, stop spending on a peer nobody hears, and slow
@@ -15,9 +15,12 @@ import {
   beatDelay,
   HEARTBEAT_MS,
   newsToStore,
+  nextSilentWindow,
   REANNOUNCE_MIN_MS,
   REFRESH_AGE_MS,
   REFRESH_MS,
+  SILENT_SUBSCRIPTION_MAX_MS,
+  SILENT_SUBSCRIPTION_MS,
   UNHEARD_KEEP_MS,
   wantedInStore,
   type LiveCopy,
@@ -184,5 +187,37 @@ describe("beatDelay: slower while replies time out, never faster", () => {
 
   it("keeps a backed-off peer's hello under the transport's 45 s peer TTL", () => {
     expect(beatDelay(99, 1 - 1e-9)).toBeLessThan(45_000)
+  })
+})
+
+describe("the silence check's window (rule 10)", () => {
+  it("is 2.5 hellos, and doubles up to its cap", () => {
+    expect(SILENT_SUBSCRIPTION_MS).toBe(REFRESH_MS * 2.5)
+    expect(nextSilentWindow(SILENT_SUBSCRIPTION_MS)).toBe(SILENT_SUBSCRIPTION_MS * 2)
+    expect(nextSilentWindow(SILENT_SUBSCRIPTION_MAX_MS)).toBe(SILENT_SUBSCRIPTION_MAX_MS)
+  })
+
+  it("over any silence, the reopenings come no sooner than the window, further apart each time, up to the cap", () => {
+    fc.assert(
+      fc.property(fc.integer({ min: 0, max: 3_600_000 }), fc.integer({ min: 1_000, max: HEARTBEAT_MS * 4 }), (silence, beat) => {
+        // the heartbeat that runs the check, at any pace the backoff gives it
+        let window = SILENT_SUBSCRIPTION_MS
+        let since = 0
+        const reopenings: number[] = []
+        for (let at = 0; at <= silence; at += beat) {
+          if (at - since >= window) {
+            reopenings.push(at)
+            since = at
+            window = nextSilentWindow(window)
+          }
+        }
+        const gaps = reopenings.map((at, i) => at - (i === 0 ? 0 : reopenings[i - 1]!))
+        if (gaps.length > 0) expect(gaps[0]).toBeGreaterThanOrEqual(SILENT_SUBSCRIPTION_MS)
+        for (let i = 1; i < gaps.length; i++) {
+          expect(gaps[i]).toBeGreaterThanOrEqual(Math.min(gaps[i - 1]!, SILENT_SUBSCRIPTION_MAX_MS))
+          expect(gaps[i]).toBeLessThan(SILENT_SUBSCRIPTION_MAX_MS + beat)
+        }
+      }),
+    )
   })
 })
