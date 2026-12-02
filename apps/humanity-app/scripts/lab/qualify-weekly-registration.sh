@@ -9,6 +9,15 @@ umask 077
 : "${LAB_RUN_DIR:?new private directory for this qualification}"
 [[ "$LAB_REPO" = /* && "$LAB_RUN_DIR" = /* && "$PRODUCT_LAB_CACHE_DIR" = /* ]]
 [[ "$(node -p 'process.versions.node.split(".")[0]')" = 24 ]]
+lane=${1:-first-game}
+case "$lane" in
+  first-game) config=lab.weekly-registration.config.ts; setup=fast ;;
+  two-games)
+    : "${LAB_JOLLITY_BUILD:?absolute path to the candidate Jollity static build}"
+    [[ "$LAB_JOLLITY_BUILD" = /* && -f "$LAB_JOLLITY_BUILD/index.html" ]]
+    config=lab.two-game-registration.config.ts; setup=full ;;
+  *) echo "Unknown qualification: $lane" >&2; exit 2 ;;
+esac
 mkdir "$LAB_RUN_DIR"
 cd "$LAB_RUN_DIR"
 support=b2cb02ed9fdf9af14997a35e8d8ccbd6ca2dd157
@@ -49,7 +58,13 @@ before = "args: ['run', 'dev'"
 assert source.count(before) == 1
 app.write_text(source.replace(before, "args: ['--prefix', " + json.dumps(str(repo)) + ", 'run', 'dev'"))
 PY
-cp "$LAB_REPO/apps/humanity-app/lab.weekly-registration.config.ts" apps/humanity-app/
-cp "$LAB_REPO"/apps/humanity-app/lab/scenarios/first-game-tabs.* apps/humanity-app/lab/scenarios/
-PRODUCT_LAB_FORK_BUNDLE=keep HUMANITY_SCENARIOS_SETUP=fast node_modules/.bin/product-lab test \
-  --own-lab --config apps/humanity-app/lab.weekly-registration.config.ts --report-dir "$LAB_RUN_DIR/results"
+cp "$LAB_REPO/apps/humanity-app/$config" apps/humanity-app/
+if [[ "$lane" = two-games ]]; then
+  mkdir -p apps/jollity-app
+  ln -s "$LAB_JOLLITY_BUILD" apps/jollity-app/out
+  cp "$LAB_REPO"/apps/humanity-app/lab/scenarios/two-game* apps/humanity-app/lab/scenarios/
+else
+  cp "$LAB_REPO"/apps/humanity-app/lab/scenarios/first-game-tabs.* apps/humanity-app/lab/scenarios/
+fi
+PRODUCT_LAB_FORK_BUNDLE=keep HUMANITY_SCENARIOS_SETUP="$setup" node_modules/.bin/product-lab test \
+  --own-lab --config "apps/humanity-app/$config" --report-dir "$LAB_RUN_DIR/results"

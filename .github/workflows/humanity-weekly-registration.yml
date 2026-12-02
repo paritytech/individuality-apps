@@ -4,6 +4,8 @@
 name: Humanity weekly registration on a local fork
 on:
   workflow_dispatch:
+  schedule:
+    - cron: '17 2 * * *'
   pull_request:
     paths:
       - 'packages/humanity-shared/**'
@@ -11,7 +13,9 @@ on:
       - 'apps/humanity-app/src/app/router/layouts.tsx'
       - 'apps/humanity-app/src/features/card/chain/*registration*'
       - 'apps/humanity-app/src/features/card/chain/*sign-up*'
-      - 'apps/humanity-app/src/features/card/chain/*proof*'
+      - 'apps/humanity-app/src/features/card/chain/register-person-proof.ts'
+      - 'apps/humanity-app/src/features/card/chain/weekly-ticket-proof.ts'
+      - 'apps/humanity-app/src/features/card/chain/current-game-data.ts'
       - 'apps/humanity-app/src/features/card/chain/communication-key.ts'
       - 'apps/humanity-app/src/features/card/chain/game-account-submission.ts'
       - 'apps/humanity-app/src/features/card/chain/promotion-nonce.ts'
@@ -21,6 +25,8 @@ on:
       - 'apps/humanity-app/src/features/card/hooks/*registration*'
       - 'apps/humanity-app/src/features/card/hooks/*weekly*'
       - 'apps/humanity-app/src/features/card/hooks/use-humanity-card.ts'
+      - 'apps/humanity-app/src/features/card/hooks/use-current-game.ts'
+      - 'apps/humanity-app/src/features/card/hooks/use-game-account.ts'
       - 'apps/humanity-app/src/features/card/domain/current-game.ts'
       - 'apps/humanity-app/src/features/card/domain/game-schedule.ts'
       - 'apps/humanity-app/src/features/card/domain/personhood-registration.ts'
@@ -39,73 +45,14 @@ jobs:
   first-game:
     name: First-game registration across tabs
     if: github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository
-    runs-on: ${{ vars.HUMANITY_LAB_RUNNER || 'ubuntu-24.04' }}
-    timeout-minutes: 45
-    env:
-      PRODUCT_LAB_FORK_PORT_BASE: '10000'
-      HUMANITY_SCENARIOS_IMPORTED_GAME_WAIT_MS: '180000'
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          path: candidate
-          persist-credentials: false
-      - name: Check out the fork and host adapters
-        uses: actions/checkout@v7
-        with:
-          path: lab-support
-          ref: b2cb02ed9fdf9af14997a35e8d8ccbd6ca2dd157
-          persist-credentials: false
-      - uses: actions/setup-node@v7
-        with:
-          node-version-file: candidate/.nvmrc
-          cache: npm
-          cache-dependency-path: |
-            candidate/package-lock.json
-            lab-support/package-lock.json
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
-        with:
-          bun-version: '1.4.2'
-      - name: Install both checkouts
-        run: |
-          npm ci --prefix candidate
-          npm ci --prefix lab-support
-      - name: Prepare the locked Engine, host and browser
-        working-directory: lab-support
-        env:
-          GH_TOKEN: ${{ github.token }}
-          PRODUCT_LAB_FORK_BUNDLE: fresh
-        run: |
-          private_dir=$(mktemp -d "$RUNNER_TEMP/weekly-registration.XXXXXX")
-          echo "WEEKLY_LAB_DIR=$private_dir" >> "$GITHUB_ENV"
-          export PRODUCT_LAB_CACHE_DIR="$private_dir/cache"
-          echo "PRODUCT_LAB_CACHE_DIR=$PRODUCT_LAB_CACHE_DIR" >> "$GITHUB_ENV"
-          npm run humanity:lab:prepare -- --engine locked
-      - name: Identify the published Paseo copy
-        id: lookup
-        working-directory: lab-support
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: node_modules/.bin/tsx apps/humanity-app/scripts/lab/scenarios-ci.mts bundle-lookup
-      - name: Pin the Paseo copy
-        id: pin
-        working-directory: lab-support
-        env:
-          ASSET_KEY: ${{ steps.lookup.outputs.asset-key }}
-          GH_TOKEN: ${{ github.token }}
-        run: node_modules/.bin/tsx apps/humanity-app/scripts/lab/scenarios-ci.mts bundle-pin "$WEEKLY_LAB_DIR/bundle" "$WEEKLY_LAB_DIR/pin"
-      - name: Verify and install the pinned copy
-        working-directory: lab-support
-        env:
-          BUNDLE_SHA256: ${{ steps.pin.outputs.manifest-sha256 }}
-        run: node_modules/.bin/tsx apps/humanity-app/scripts/lab/scenarios-ci.mts bundle-install "$WEEKLY_LAB_DIR/bundle"
-      - name: Run the candidate on the owned fork
-        run: |
-          export LAB_REPO="$GITHUB_WORKSPACE/candidate" LAB_SUPPORT_REPO="$GITHUB_WORKSPACE/lab-support"
-          export LAB_RUN_DIR="$WEEKLY_LAB_DIR/run"
-          "$LAB_REPO/apps/humanity-app/scripts/lab/qualify-weekly-registration.sh"
-      - name: Remove the temporary fork and host state
-        if: always()
-        run: |
-          case "$WEEKLY_LAB_DIR" in
-            "$RUNNER_TEMP"/weekly-registration.*) rm -rf -- "$WEEKLY_LAB_DIR" ;;
-          esac
+    uses: ./.github/workflows/humanity-registration-fork-run.yml
+    with:
+      lane: first-game
+      runner: ${{ vars.HUMANITY_LAB_RUNNER || 'ubuntu-24.04' }}
+  two-games:
+    name: Two players attend and renew with a draw
+    if: (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && vars.HUMANITY_ATTENDED_LAB_RUNNER != ''
+    uses: ./.github/workflows/humanity-registration-fork-run.yml
+    with:
+      lane: two-games
+      runner: ${{ vars.HUMANITY_ATTENDED_LAB_RUNNER }}

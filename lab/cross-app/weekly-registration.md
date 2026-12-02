@@ -23,3 +23,20 @@ WEEKLY_GAME_CAPTURE="$PWD/lab/cross-app/fixtures/game-365-366.json" \
 ```
 
 The JSON carries `version: 1`, `played: { game, players }` and `renewal: { scan, players }`. The player and scan types are in `weekly-game-results.ts`. Use one pseudonym per player throughout. The capture must identify the other player's video for each direction, the Humanity origin of each registration, finalized scores and attendance, the full registration window, signer requests from all observed tabs, and events scoped to each individual extrinsic. Game 365 passes the peer-and-score check. Game 366 passes only when the ticket check rejects player B’s successful renewal for its missing draw entry. A replay result describes the build that produced its recording.
+
+## Two games on one fork
+
+The two-game feature provisions two independent named players on one owned People and Asset Hub fork. Both tap Register in Humanity for the first game. Their cards unload after registration and keep their host storage. The players use the game clients for the round. The observer requires one finalized report from each, a vote for the other player, positive scores and the first game’s attendance index. The second game uses the same accounts and the fork’s prize-game setup. Its step reopens each card once, scans through registration close and checks each ticket’s draw ID at the sign-up’s finalized block and extrinsic index.
+
+With a prepared Engine cache, an installed candidate checkout and its Jollity static build, run from the repository root:
+
+```sh
+LAB_REPO="$PWD" LAB_RUN_DIR=/absolute/new/run \
+LAB_JOLLITY_BUILD=/absolute/path/to/jollity/out \
+PRODUCT_LAB_CACHE_DIR=/absolute/path/to/prepared/cache \
+WEEKLY_ATTENDED_RUN=1 apps/humanity-app/scripts/lab/qualify-weekly-registration.sh two-games
+```
+
+The attended setting opens the game windows with physical media devices. The players provide their own game verdicts. Without this setting the same command can diagnose registration and media using the lab’s headless browsers. A completed receipt for each game is required for a pass.
+
+The two-game workflow is selected at 02:17 UTC nightly and on manual dispatch. Set the repository variable `HUMANITY_ATTENDED_LAB_RUNNER` to a runner label with an interactive desktop, cameras and two available players. GitHub marks the job skipped when the variable is unset. The first-game workflow uses its own runner and path filter.
