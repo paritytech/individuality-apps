@@ -16,7 +16,7 @@
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {
-    "@parity/product-sdk": "0.48.0-dev.537.1",
+    "@parity/product-sdk": "0.48.0-dev.537.2",
     "@parity/product-sdk-descriptors": "0.14.0",
     "@parity/product-sdk-host": "0.36.0",
     "@parity/product-sdk-tx": "0.5.12",

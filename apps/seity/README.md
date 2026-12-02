@@ -5,7 +5,7 @@ A minimal product that shows, publishes and removes a person's **avatar** with
 Humanity.
 
 > **Standalone, on a dev SDK.** The profile module is only in
-> `@parity/product-sdk@0.48.0-dev.537.1`. Seity has its own `package.json` and
+> `@parity/product-sdk@0.48.0-dev.537.2`. Seity has its own `package.json` and
 > lockfile and is not a workspace of this repository, so neither product moves
 > to a dev SDK. Fold it in once the module ships in a stable release.
 
@@ -59,7 +59,7 @@ other account and no transfer are involved.
 4. dry-run the write (`prepareSetProfile`, which also refuses an account that
    does not own the name)
 5. upload the image to Bulletin (`submitAvatar`)
-6. read the record again, and stop if someone else changed it
+6. read the record again, and stop unless it is still the text from step 1
 7. submit and wait for inclusion (`submitAndWatch`; pass `waitFor: "finalized"` to wait
    out a reorg)
 8. confirm the chain holds what was sent (`verifyPublishedProfile`)
@@ -69,7 +69,8 @@ Removing the avatar is the same, with `{ avatar: null }` and no upload.
 **Reading.** `getProfile` answers `Found`, `NoProfile` (clear what you show) or
 an error (keep what you show). `loadAvatar` fetches the image through the host
 and checks it against its CID; no gateway is involved. Only its `Loaded` answer
-carries bytes; anything else shows the placeholder.
+carries bytes; anything else (including `Rejected`, bytes not in the declared
+format) shows the placeholder.
 
 ## Files
 
@@ -79,7 +80,7 @@ carries bytes; anything else shows the placeholder.
 | `src/profile/funding.ts` | the PGAS allowance, and the wait for it to land |
 | `src/profile/publish.ts` | the publish and remove steps above |
 | `src/profile/read.ts` | the current avatar |
-| `src/profile/image.ts` | the image format, from the file's bytes (the SDK trusts the declared format; `profileAvatar` enforces the 2 MiB limit) |
+| `src/profile/image.ts` | the picker's check: `profileAvatar` reads the format from the header and enforces 2 MiB; Seity adds the 4096-pixel side limit hosts apply |
 | `src/chain.ts` | Asset Hub, the contract runtime, and PGAS balances |
 | `src/host.ts` | the only import of `@parity/product-sdk/host` |
 | `src/App.tsx` | the screen, which lists each publish step as it runs |
