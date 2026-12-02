@@ -1,0 +1,55 @@
+#!/usr/bin/env bash
+# Copyright 2026 Parity Technologies (UK) Ltd.
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Run the owned-fork feature while the repository's Product Lab support is on a separate branch.
+set -euo pipefail
+umask 077
+: "${LAB_REPO:?absolute path to the test branch, with npm ci already run}"
+: "${PRODUCT_LAB_CACHE_DIR:?absolute path to a prepared Engine cache with a verified Paseo bundle}"
+: "${LAB_RUN_DIR:?new private directory for this qualification}"
+[[ "$LAB_REPO" = /* && "$LAB_RUN_DIR" = /* && "$PRODUCT_LAB_CACHE_DIR" = /* ]]
+[[ "$(node -p 'process.versions.node.split(".")[0]')" = 24 ]]
+mkdir "$LAB_RUN_DIR"
+cd "$LAB_RUN_DIR"
+support=b2cb02ed9fdf9af14997a35e8d8ccbd6ca2dd157
+support_repo=${LAB_SUPPORT_REPO:-$LAB_REPO}
+if ! git -C "$support_repo" cat-file -e "$support^{commit}" 2>/dev/null; then
+  git -C "$support_repo" fetch --no-tags origin "$support"
+fi
+git -C "$support_repo" archive "$support" lab apps/humanity-app/lab apps/humanity-app/scripts/lab | tar -xf -
+echo '{"private":true,"type":"module","dependencies":{"@parity/product-lab":"0.7.0"}}' > package.json
+npm install --no-audit --no-fund --ignore-scripts
+python3 - <<'PY'
+from pathlib import Path
+import json, os
+root = Path.cwd()
+repo = Path(os.environ['LAB_REPO'])
+for name in ('packages', 'scripts'):
+    (root / name).symlink_to(repo / name)
+for name in ('src', 'assets', 'index.html', 'vite.config.ts', 'package.json', 'tsconfig.json'):
+    (root / 'apps/humanity-app' / name).symlink_to(repo / 'apps/humanity-app' / name)
+# Resolve the support tree's imports from the checkout's locked packages.
+(root / 'lab/node_modules').symlink_to(repo / 'node_modules')
+for entry in (repo / 'node_modules').iterdir():
+    if entry.name.startswith('@') or entry.name == '.bin':
+        target = root / 'node_modules' / entry.name
+        target.mkdir(exist_ok=True)
+        pairs = [(dep, target / dep.name) for dep in entry.iterdir()]
+    elif entry.name.startswith('.'):
+        continue
+    else:
+        pairs = [(entry, root / 'node_modules' / entry.name)]
+    for dep, dest in pairs:
+        if not dest.exists() and not dest.is_symlink():
+            dest.symlink_to(dep)
+# Serve the actual branch with its own React and Vite dependency tree.
+app = root / 'lab/shared/scenario-app.ts'
+source = app.read_text()
+before = "args: ['run', 'dev'"
+assert source.count(before) == 1
+app.write_text(source.replace(before, "args: ['--prefix', " + json.dumps(str(repo)) + ", 'run', 'dev'"))
+PY
+cp "$LAB_REPO/apps/humanity-app/lab.weekly-registration.config.ts" apps/humanity-app/
+cp "$LAB_REPO"/apps/humanity-app/lab/scenarios/first-game-tabs.* apps/humanity-app/lab/scenarios/
+PRODUCT_LAB_FORK_BUNDLE=keep HUMANITY_SCENARIOS_SETUP=fast node_modules/.bin/product-lab test \
+  --own-lab --config apps/humanity-app/lab.weekly-registration.config.ts --report-dir "$LAB_RUN_DIR/results"

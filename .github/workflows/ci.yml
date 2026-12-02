@@ -90,4 +90,13 @@ jobs:
       - run: npm run humanity:lint
       - run: npm run humanity:typecheck
       - run: npm run humanity:test
+      - name: Exchange test-camera video between two local players
+        run: |
+          if command -v google-chrome >/dev/null; then
+            CHROME_PATH=$(command -v google-chrome)
+            export CHROME_PATH
+          else
+            npx playwright install --with-deps chromium
+          fi
+          node lab/cross-app/scripts/weekly-peer-video.mjs
       - run: npm run humanity:build
