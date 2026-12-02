@@ -26,6 +26,13 @@ if ! git -C "$support_repo" cat-file -e "$support^{commit}" 2>/dev/null; then
   git -C "$support_repo" fetch --no-tags origin "$support"
 fi
 git -C "$support_repo" archive "$support" lab apps/humanity-app/lab apps/humanity-app/scripts/lab | tar -xf -
+if [[ "$lane" = two-games ]]; then
+  # One host data directory per player, its apps opened in turn: Jollity reads the key Humanity kept.
+  git apply "$LAB_REPO/apps/humanity-app/scripts/lab/one-host-state-per-player.patch"
+  export LAB_ONE_HOST_STATE_PER_PLAYER=1
+  # Humanity's deployed grant to Jollity (HUMANITY_TRUSTED_PRODUCTS); the forked snapshot predates it.
+  export LAB_PRODUCT_CONFIGS="$LAB_REPO/apps/humanity-app/scripts/lab/peopl.paseo.product-config.json"
+fi
 echo '{"private":true,"type":"module","dependencies":{"@parity/product-lab":"0.7.0"}}' > package.json
 npm install --no-audit --no-fund --ignore-scripts
 python3 - <<'PY'

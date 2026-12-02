@@ -2,17 +2,45 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import assert from 'node:assert/strict';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { step } from '@parity/product-lab/steps';
 import { crossAppSessions, scenario } from '../../../../lab/shared/session.ts';
 import { fundNameLink } from '../../../../lab/shared/name-funding.ts';
 import { thresholdPlan } from '../../../../lab/shared/chain-plan.ts';
 import { gameAirdropEventIds } from '@parity/product-sdk-individuality';
 import { scanWeeklyCalls } from './two-game-blocks.ts';
-import { assertDim2ReportProof, isShutOut, readDim2Report } from '../../../../lab/shared/upstream/lab/steps/dim2/live-game.ts';
+import { assertDim2ReportProof, isShutOut, playDim2InApp, readDim2Report, readReportDeadline } from '../../../../lab/shared/upstream/lab/steps/dim2/live-game.ts';
+import { ConfirmTogether } from '../../../../lab/shared/upstream/lab/steps/dim2/confirm-together.ts';
 import { assertDim2Votes, readDim2Votes } from '../../../../lab/shared/upstream/lab/steps/dim2/finalized-votes.ts';
 
 type Player = ReturnType<typeof scenario>;
 const players: Player[] = [];
+
+/** Each player's apps share one host data directory and open in turn (LAB_ONE_HOST_STATE_PER_PLAYER, applied by
+ * qualify-weekly-registration.sh). Jollity then reads the communication key Humanity kept for the sign-up. */
+function useApp(p: Player, app: 'peopl' | 'dim2') {
+  const switchTo = p.actor().useApp;
+  assert.ok(switchTo, 'the two-game run needs one host data directory per player (LAB_ONE_HOST_STATE_PER_PLAYER=1)');
+  return switchTo(app);
+}
+
+/** WEEKLY_EVIDENCE_DIR: where each player's Jollity debug log is kept after a game, for the run's report. */
+async function keepJollityLog(p: Player, name: string) {
+  const directory = process.env.WEEKLY_EVIDENCE_DIR;
+  if (!directory) return;
+  try {
+    const page = p.network.localPage(p.apps.jollity!);
+    const log = await page.evaluate(async () => {
+      const hook = (window as unknown as { __jollityHarness?: { exportLogs(): Promise<string> } }).__jollityHarness;
+      return hook ? hook.exportLogs() : null;
+    });
+    mkdirSync(directory, { recursive: true, mode: 0o700 });
+    writeFileSync(join(directory, name), log ?? '{"exported":false,"reason":"no harness hook in this Jollity build"}', { mode: 0o600 });
+  } catch (error) {
+    console.log('Weekly Jollity log not kept', name, String(error).slice(0, 300));
+  }
+}
 
 step('two independently hosted Humanity players on the same owned fork', async () => {
   const first = scenario();
@@ -44,12 +72,14 @@ async function scheduleWithDraw(state: Player) {
   const index = await state.chain.games.schedule({ ownedBatch: state.chain.target, withPrize: true, startsInSeconds: 570 });
   const { value } = await state.chain.read('Game', 'Game');
   const game = value as { index: number; airdrops_scheduled: number; game_date: number };
+  const playsAt = Number(game.game_date) * 1000;
+  assert.ok(Number.isSafeInteger(playsAt) && playsAt > Date.now(), 'the scheduled game must play in the future');
   assert.equal(game.index, index);
   assert.equal(game.airdrops_scheduled, 1);
   const base = await state.people.access.constant('Game', 'airdrop_event_id_base');
   assert.equal(typeof base, 'string', 'the game draw prefix must be a hex string');
   const [draw] = gameAirdropEventIds({ base: base as string, gameIndex: index, airdropsScheduled: 1 });
-  return { index, from: before.number + 1, draw: draw! };
+  return { index, from: before.number + 1, draw: draw!, playsAt };
 }
 
 step('both players register in Humanity and attend the first game together', async ({ lab }) => {
@@ -67,10 +97,8 @@ step('both players register in Humanity and attend the first game together', asy
       const { value } = await p.chain.read('Game', 'Players', [{ type: 'Account', value: account }]);
       return (value as { registered?: boolean } | undefined)?.registered ? true : undefined;
     }, 180_000);
-    await card.goto('about:blank');
-    const jollity = p.network.localPage(p.apps.jollity!);
-    const allow = jollity.getByRole('button', { name: 'Allow access', exact: true });
-    if (await allow.isVisible()) await allow.click();
+    // As in game 365: the player's Humanity host stops before its game host starts on the same data directory.
+    await useApp(p, 'dim2');
   }));
   const head = await first.people.access.finalizedHead();
   const calls = await scanWeeklyCalls(first, players.map(p => p.actor().game.address), game.from, head.number);
@@ -81,41 +109,59 @@ step('both players register in Humanity and attend the first game together', asy
     assert.ok(registrations[0]!.events.includes('Game.SignedUp'));
   }
   await lab.attach({ game, registrations: calls });
-  console.log('Weekly first game', game.index, 'draw', game.draw);
-  let lastView = '';
-  let confirmedPair = false;
+  console.log('Weekly first game', game.index, 'draw', game.draw, 'plays at', new Date(game.playsAt).toISOString());
+  const firstGame = { index: game.index, fromBlock: game.from };
+  // The finalized group is read while the game is reporting, beside the play.
+  let group: Array<{ type: string; value: string } | undefined> | undefined;
+  const playing = new AbortController();
+  const groupRead = (async () => {
+    while (!group && !playing.signal.aborted) {
+      const snapshot = await first.chain.read('Game', 'Game');
+      const active = snapshot.value as { index: number; state: { type: string } } | undefined;
+      if (active?.index === game.index && active.state.type === 'Reporting') {
+        group = await Promise.all([0, 1, 2].map(slot => first.people.access.historicalStorage(
+          'Game', 'IndexToPlayer', [[0, slot]], snapshot.at.hash,
+        ) as Promise<{ type: string; value: string } | undefined>));
+        await lab.attach({ firstGame: game.index, groupBlock: snapshot.at, players: group.slice(0, 2) });
+      } else await new Promise(resolve => setTimeout(resolve, 1000));
+    }
+  })();
+  // The lab's real-play driver, as game 365's players: each approves every co-player tile Jollity makes votable,
+  // then both confirm together. No Game.report is sent by the lab.
+  const together = new ConfirmTogether();
+  const plays = await Promise.allSettled(players.map(async (p, n) => {
+    const page = p.network.localPage(p.apps.jollity!);
+    let allowAt = 0;
+    try {
+      return await playDim2InApp(page, undefined, first.people.signal, game.playsAt, undefined, view => {
+        // A new game host asks for the camera once. The test camera answers; the screen still waits for the tap.
+        if (view.startsWith('/permissions,') && view.includes('"Allow access"') && Date.now() - allowAt > 3000) {
+          allowAt = Date.now();
+          void page.getByRole('button', { name: 'Allow access', exact: true }).click({ timeout: 2000 }).catch(() => undefined);
+        }
+      }, together.join('player ' + (n + 1)), () => readReportDeadline(first.people, firstGame));
+    } finally {
+      await keepJollityLog(p, `jollity-player-${n + 1}-game-${game.index}.json`);
+    }
+  }));
+  for (const [n, play] of plays.entries()) {
+    if (play.status === 'rejected') { playing.abort(); throw play.reason; }
+    console.log('Weekly play', n + 1, JSON.stringify({ taps: play.value.taps, roundTaps: play.value.votes.roundTaps,
+      confirmTaps: play.value.votes.confirmTaps, confirmations: play.value.confirmations, confirm: play.value.confirm }));
+  }
   await first.chain.until('both registered players to attend game ' + game.index, async () => {
-    const views = await Promise.all(players.map(async p => {
-      const page = p.network.localPage(p.apps.jollity!);
-      const observation = await page.evaluate(() => ({
-        path: location.pathname,
-        decodedVideos: [...document.querySelectorAll('video')].filter(v => v.videoWidth > 0 && v.readyState >= 2).length,
-        votableTiles: document.querySelectorAll('[data-tile-votable="true"]').length,
-        confirmOffered: [...document.querySelectorAll('button')].some(b => b.textContent?.trim() === 'Confirm votes'),
-      }));
-      return observation;
-    }));
-    const view = JSON.stringify(views);
-    if (view !== lastView) { console.log('Weekly Jollity screens', view); lastView = view; }
     const scores = await Promise.all(players.map(p => first.chain.read('Score', 'Participants', [{ type: 'Account', value: p.actor().game.address }])));
     if (scores.every(s => (s.value as { last_attended_game?: number })?.last_attended_game === game.index)) return true;
-    const snapshot = await first.chain.read('Game', 'Game');
-    const active = snapshot.value as { index: number; state: { type: string } } | undefined;
+    const active = (await first.chain.read('Game', 'Game')).value as { index: number } | undefined;
     assert.equal(active?.index, game.index, 'game ended without finalized attendance for both registered accounts');
-    if (!confirmedPair && active?.state.type === 'Reporting') {
-      const group = await Promise.all([0, 1, 2].map(slot => first.people.access.historicalStorage(
-        'Game', 'IndexToPlayer', [[0, slot]], snapshot.at.hash,
-      ) as Promise<{ type: string; value: string } | undefined>));
-      assert.ok(group.slice(0, 2).every(row => row?.type === 'Account'));
-      assert.deepEqual(group.slice(0, 2).map(row => row!.value).sort(), players.map(p => p.actor().game.address).sort());
-      assert.ok(group[2] == null, 'no third player in the game group');
-      confirmedPair = true;
-      await lab.attach({ firstGame: game.index, groupBlock: snapshot.at, players: group.slice(0, 2) });
-    }
     return undefined;
-  }, 1_200_000);
-  assert.ok(confirmedPair, 'the finalized group must contain the two registered players');
-  const firstGame = { index: game.index, fromBlock: game.from };
+  }, 600_000);
+  playing.abort();
+  await groupRead;
+  assert.ok(group, 'the finalized group must be read while the game reports');
+  assert.ok(group.slice(0, 2).every(row => row?.type === 'Account'));
+  assert.deepEqual(group.slice(0, 2).map(row => row!.value).sort(), players.map(p => p.actor().game.address).sort());
+  assert.ok(group[2] == null, 'no third player in the game group');
   for (const p of players) {
     const account = p.actor().game.address;
     const report = await readDim2Report(first.people, firstGame, account);
@@ -142,7 +188,8 @@ step('opening each card once enters that player in the next game and its draw', 
   assert.ok(due.some(Boolean), 'at least one returning player must qualify for promotion');
   const game = await scheduleWithDraw(first);
   assert.equal(game.index, attendedGame + 1);
-  await Promise.all(players.map(p => p.actor().view.reload()));
+  // Each player opens Humanity once, as a fresh start of its host. Nothing is tapped in this game.
+  await Promise.all(players.map(p => useApp(p, 'peopl')));
   const end = await first.chain.until('second registration window to close', async () => {
     const { value, at } = await first.chain.read('Game', 'Game');
     const current = value as { index: number; state: { type: string } } | undefined;
