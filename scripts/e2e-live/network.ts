@@ -241,22 +241,17 @@ export function roundChannelOpenPeers(lines: readonly DevLogLine[], round: numbe
   return roundLinkPeers(lines, "channel-open", round, expectedPeers)
 }
 
-/** The first inbound video timestamp for every distinct peer in a round. */
-export function roundFirstVideoPeers(lines: readonly DevLogLine[], round: number, expectedPeers?: readonly string[]): Map<string, number> {
-  return roundLinkPeers(lines, "first-video", round, expectedPeers)
-}
-
 function rtcFields(message: string): Record<string, string> {
   return Object.fromEntries([...message.matchAll(/(?:^|\s)([a-zA-Z][\w-]*)=([^\s]+)/g)].map((match) => [match[1], match[2]]))
 }
 
-function roundLinkPeers(lines: readonly DevLogLine[], stage: string, round: number, expectedPeers?: readonly string[]): Map<string, number> {
+function roundLinkPeers(lines: readonly DevLogLine[], stage: string, round: number | undefined, expectedPeers?: readonly string[]): Map<string, number> {
   const allowed = expectedPeers ? new Set(expectedPeers) : null
   const peers = new Map<string, number>()
   for (const line of lines) {
     if (line.tag !== "rtc" || !line.message.includes("[jollity-rtc] round-link")) continue
     const fields = rtcFields(line.message)
-    if (fields.stage !== stage || fields.round !== String(round) || !fields.peer || (allowed && !allowed.has(fields.peer))) continue
+    if (fields.stage !== stage || (round !== undefined && fields.round !== String(round)) || !fields.peer || (allowed && !allowed.has(fields.peer))) continue
     peers.set(fields.peer, Math.min(line.ts, peers.get(fields.peer) ?? Number.POSITIVE_INFINITY))
   }
   return new Map([...peers].sort((a, b) => a[1] - b[1] || a[0].localeCompare(b[0])))
@@ -337,6 +332,9 @@ export async function waitForRoundChannelGate(options: {
   }
 }
 
+// One-way-video is the only persona that sends no video and can share a game with the lossy-video profile.
+const LANES_WITHOUT_VIDEO = 1
+
 /** Acceptance evidence for the recalibrated game259 path: all expected
  * channels opened before the burst, every lane that carried video
  * renegotiated under it, and the explicit finally path restored the named
@@ -355,7 +353,7 @@ export function postOpenBurstChecks(
   const restored = swaps.find((run) => run.startMs >= burst!.endMs)
   const orderName = `player ${slot} burst followed ${expected.count}/${expected.count} round-${expected.round} channel opens`
   const restoreName = `player ${slot} burst restored ${expected.baseProfile} after ${expected.burstS} s`
-  const proofName = `player ${slot} forced lane renegotiation reached fresh video on ${expected.count}/${expected.count} peers`
+  const proofName = `player ${slot} forced lane renegotiation reached fresh video on every lane that carried video`
   const order = gateAtMs === null
     ? { name: orderName, status: "fail" as const, detail: `only ${peers.size}/${expected.count} distinct channels opened` }
     : !burst
@@ -372,11 +370,12 @@ export function postOpenBurstChecks(
   ]
   const elapsedMs = restored.startMs - burst.endMs
   const expectedMs = expected.burstS * 1000
-  if (!expected.requestId) return [order, {
+  const restore: Check = {
     name: restoreName,
     status: before.ok && !before.inconclusive && burst.ok && !burst.inconclusive && restored.ok && !restored.inconclusive && elapsedMs >= expectedMs && elapsedMs <= expectedMs + 1_000 ? "pass" : "fail",
     detail: `${expected.baseProfile} was in force before the burst and restored after ${Math.round(elapsedMs / 10) / 100} s`,
-  }]
+  }
+  if (!expected.requestId) return [order, restore]
   const requestId = expected.requestId
   const proofLines = lines.filter((line) => line.tag === "rtc" && line.message.includes("[jollity-rtc] e2e-renegotiation") && line.message.includes(`request=${requestId}`))
   const proofByPeer = new Map<string, Map<string, number[]>>()
@@ -384,62 +383,66 @@ export function postOpenBurstChecks(
     const fields = rtcFields(line.message)
     if (!fields.peer || !fields.stage || fields.round !== String(expected.round)) continue
     const stages = proofByPeer.get(fields.peer) ?? new Map<string, number[]>()
-    const family = fields.stage === "requested" ? "requested" : fields.stage.startsWith("offer-") ? "offer" : fields.stage.startsWith("answer-") ? "answer" : fields.stage
+    const family = fields.stage.startsWith("offer-") ? "offer" : fields.stage.startsWith("answer-") ? "answer" : fields.stage
     stages.set(family, [...(stages.get(family) ?? []), line.ts])
     proofByPeer.set(fields.peer, stages)
   }
   const expectedPeers = [...peers.keys()].slice(0, expected.count)
-  // A sender with no video at all (the one-way-video persona removed its video sender) can never send fresh video, so it
-  // is no proof of recovery: run 46183699152's bot 10 failed bot 7's 5/5. It is told apart only by its absence of video
-  // anywhere in the log (not just before the burst: a peer still decoding under loss is not excused) while the other peers had it: some peer reached first-video, this one never did (a log with no
-  // first-video line at all leaves every peer required, so a missing log still fails closed).
-  const firstVideoSeen = new Set<string>()
-  for (const line of lines) {
-    if (line.tag !== "rtc" || !line.message.includes("[jollity-rtc] round-link")) continue
-    const fields = rtcFields(line.message)
-    if (fields.stage === "first-video" && fields.peer) firstVideoSeen.add(fields.peer)
-  }
-  const noVideoPeers = new Set(firstVideoSeen.size > 0 && expectedPeers.some((peerId) => firstVideoSeen.has(peerId)) ? expectedPeers.filter((peerId) => !firstVideoSeen.has(peerId)) : [])
-  const videoPeers = roundFirstVideoPeers(lines, expected.round, expectedPeers)
-  const carriedVideo = (peerId: string) => videoPeers.has(peerId) || proofByPeer.get(peerId)?.has("fresh-video") === true
+  // A co-player with no first-video anywhere in the log while others had it has no video to recover, so it is held to
+  // request, offer and answer, or to its one request when the stall watchdog of the app rebuilt it. A log with no
+  // first-video at all excuses nobody, so a missing log still fails closed.
+  const firstVideoSeen = roundLinkPeers(lines, "first-video", undefined)
+  const noVideoPeers = new Set(expectedPeers.some((peerId) => firstVideoSeen.has(peerId)) ? expectedPeers.filter((peerId) => !firstVideoSeen.has(peerId)) : [])
+  const videoPeers = roundLinkPeers(lines, "first-video", expected.round, expectedPeers)
   const rebuilt = new Set(lines.flatMap((line) => {
     if (line.tag !== "rtc" || !line.message.includes("[jollity-rtc] media-stall: no-video-rebuild")) return []
     const fields = rtcFields(line.message)
     return fields.round === String(expected.round) && fields.peer ? [fields.peer] : []
   }))
-  const videoLanes = expectedPeers.filter(carriedVideo)
-  const silent = expectedPeers.filter((peerId) => !carriedVideo(peerId) && rebuilt.has(peerId))
-  const senderless = expectedPeers.filter((peerId) => !carriedVideo(peerId) && !rebuilt.has(peerId) && noVideoPeers.has(peerId))
-  const unexplained = expectedPeers.filter((peerId) => !carriedVideo(peerId) && !rebuilt.has(peerId) && !noVideoPeers.has(peerId))
+  const groups = new Map(expectedPeers.map((peerId) => [peerId,
+    videoPeers.has(peerId) || proofByPeer.get(peerId)?.has("fresh-video") === true ? "video"
+      : !noVideoPeers.has(peerId) ? "unexplained"
+        : rebuilt.has(peerId) ? "silent"
+          : "senderless"] as const))
+  const lanesIn = (...wanted: ("video" | "silent" | "senderless" | "unexplained")[]) => expectedPeers.filter((peerId) => wanted.includes(groups.get(peerId)!))
+  const videoLanes = lanesIn("video")
+  const silent = lanesIn("silent")
+  const senderless = lanesIn("senderless")
+  const unexplained = lanesIn("unexplained")
+  const withoutVideo = lanesIn("silent", "senderless")
   const recoveryDeadline = restored.endMs + 20_000
   const offerDeadline = restored.endMs + 5_000
-  const bad = [...videoLanes, ...senderless].flatMap((peerId) => {
+  const bad = [...videoLanes, ...senderless, ...silent].flatMap((peerId) => {
     const stages = proofByPeer.get(peerId)
     const requested = stages?.get("requested") ?? []
     const offer = stages?.get("offer") ?? []
     const answer = stages?.get("answer") ?? []
     const fresh = stages?.get("fresh-video") ?? []
     const dropped = stages?.get("request-dropped") ?? []
-    const noVideo = !carriedVideo(peerId)
-    const exact = [requested, offer, answer, ...(noVideo ? [] : [fresh])].every((values) => values.length === 1) && dropped.length === 0
-    const ordered = exact && requested[0] >= burst.endMs && offer[0] >= requested[0] && offer[0] <= offerDeadline && answer[0] >= offer[0] && (noVideo || (fresh[0] > answer[0] && fresh[0] <= recoveryDeadline))
+    const oneRequest = requested.length === 1 && requested[0] >= burst.endMs && dropped.length === 0
+    if (groups.get(peerId) === "silent") return oneRequest ? [] : [peerId]
+    const noVideo = groups.get(peerId) === "senderless"
+    const exact = oneRequest && [offer, answer, ...(noVideo ? [] : [fresh])].every((values) => values.length === 1)
+    const ordered = exact && offer[0] >= requested[0] && offer[0] <= offerDeadline && answer[0] >= offer[0] && (noVideo || (fresh[0] > answer[0] && fresh[0] <= recoveryDeadline))
     return exact && ordered ? [] : [peerId]
   })
   const outside = [...proofByPeer.keys()].filter((peerId) => !expectedPeers.includes(peerId))
   const unproven = [...bad, ...unexplained, ...outside]
-  const leftOut = `${senderless.length > 0 ? `; request, offer and answer only for ${senderless.join(", ")}, which sent no video at any point in the log` : ""}${silent.length > 0 ? `. ${silent.join(", ")} sent no video in round ${expected.round}, so the stall watchdog of the app owns that lane` : ""}`
+  const leftOut = senderless.length > 0
+    ? `; request, offer and answer only for ${senderless.join(", ")}, from which no video reached this bot at any point in the log`
+    : silent.length > 0
+      ? `. No video from ${silent.join(", ")} reached this bot at any point in the log, and the stall watchdog of the app rebuilt that lane in round ${expected.round}, so it is left to the app`
+      : ""
   const proof: Check = gateAtMs === null
     ? { name: proofName, status: "fail", detail: `NOT PROVEN: only ${peers.size}/${expected.count} distinct channels opened` }
     : videoLanes.length === 0
       ? { name: proofName, status: "fail", detail: `NOT PROVEN: no final-group lane carried video in round ${expected.round}` }
-      : unproven.length > 0
-        ? { name: proofName, status: "fail", detail: `NOT PROVEN: missing, duplicate, or late forced renegotiation evidence for ${unproven.join(", ")}` }
-        : { name: proofName, status: "pass", detail: `exactly one request, offer, answer, and post-answer fresh-video proof for peers ${videoLanes.join(", ")}${leftOut}` }
-  return [order, {
-    name: restoreName,
-    status: before.ok && !before.inconclusive && burst.ok && !burst.inconclusive && restored.ok && !restored.inconclusive && elapsedMs >= expectedMs && elapsedMs <= expectedMs + 1_000 ? "pass" : "fail",
-    detail: `${expected.baseProfile} was in force before the burst and restored after ${Math.round(elapsedMs / 10) / 100} s`,
-  }, proof]
+      : withoutVideo.length > LANES_WITHOUT_VIDEO
+        ? { name: proofName, status: "fail", detail: `NOT PROVEN: no video reached this bot from ${withoutVideo.join(", ")}, and one lane at most may have none` }
+        : unproven.length > 0
+          ? { name: proofName, status: "fail", detail: `NOT PROVEN: missing, duplicate, or late forced renegotiation evidence for ${unproven.join(", ")}` }
+          : { name: proofName, status: "pass", detail: `proven on ${videoLanes.length} of ${expected.count} lanes: exactly one request, offer, answer, and post-answer fresh-video proof for peers ${videoLanes.join(", ")}${leftOut}` }
+  return [order, restore, proof]
 }
 
 export async function waitForSurvivalWindow(options: {

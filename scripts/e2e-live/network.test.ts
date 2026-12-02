@@ -253,9 +253,9 @@ const burstRuns = [
 ]
 const burstOpens = burstGroup.map((peer, index) => ({ tag: "rtc", message: `[jollity-rtc] round-link stage=channel-open round=2 peer=${peer}`, ts: 1_000 + index }))
 const firstVideo = (peer: string) => ({ tag: "rtc", message: `[jollity-rtc] round-link stage=first-video round=2 peer=${peer}`, ts: 1_200 })
-const noVideoRebuild = (peer: string) => ({
+const noVideoRebuild = (peer: string, round = 2) => ({
   tag: "rtc",
-  message: `[jollity-rtc] media-stall: no-video-rebuild peer=${peer} fault=none signalingState=stable round=2 connected channel open but no inbound video`,
+  message: `[jollity-rtc] media-stall: no-video-rebuild peer=${peer} fault=none signalingState=stable round=${round} connected channel open but no inbound video`,
   ts: 1_150,
 })
 const renegotiationLine = (peer: string, stage: string, ts: number) => ({
@@ -761,8 +761,7 @@ describe("NetworkController", () => {
     })
   })
 
-  // Run 46183699152: bot 10 (one-way-video) sent no video, so bot 7's forced renegotiation could never reach fresh video on it
-  // and the 5/5 failed. A peer with no video anywhere in the log, while the others had it, needs request/offer/answer only.
+  // A one-way-video co-player removes its video sender, so a forced renegotiation can never reach fresh video on it.
   it("leaves a sender with no video out of the fresh-video count, and still requires its request, offer and answer", () => {
     const peers = ["A", "B", "C", "D", "E"]
     const lines: Array<{ tag: string; message: string; ts: number }> = []
@@ -781,7 +780,10 @@ describe("NetworkController", () => {
     for (const [i, peer] of peers.entries())
       lines.push(...proof(peer, peer === "E" ? ["requested", "offer-sent", "answer-received"] : ["requested", "offer-sent", "answer-received", "fresh-video"], 1_700 + i * 10))
     const opts = { round: 1, count: 5, baseProfile: "game259-lossy", burstS: 15, requestId: "game259-round-1-burst" }
-    expect(postOpenBurstChecks(7, lines, runs, opts)[2]).toMatchObject({ status: "pass", detail: expect.stringContaining("only for E") })
+    expect(postOpenBurstChecks(7, lines, runs, opts)[2]).toMatchObject({
+      status: "pass",
+      detail: "proven on 4 of 5 lanes: exactly one request, offer, answer, and post-answer fresh-video proof for peers A, B, C, D; request, offer and answer only for E, from which no video reached this bot at any point in the log",
+    })
     // a video peer that never reached fresh video still fails
     const missing = lines.filter((l) => !(l.message.includes("stage=fresh-video") && l.message.includes("peer=B")))
     expect(postOpenBurstChecks(7, missing, runs, opts)[2]).toMatchObject({ status: "fail" })
@@ -790,8 +792,7 @@ describe("NetworkController", () => {
     expect(postOpenBurstChecks(7, noAnswer, runs, opts)[2]).toMatchObject({ status: "fail" })
     // a peer whose first video only arrives after the burst (still decoding under loss) is not excused
     const late = [...lines, { tag: "rtc", message: "[jollity-rtc] round-link stage=first-video round=1 peer=E", ts: 1_900 }]
-    const lateNoFresh = late
-    expect(postOpenBurstChecks(7, lateNoFresh, runs, opts)[2]).toMatchObject({ status: "fail" })
+    expect(postOpenBurstChecks(7, late, runs, opts)[2]).toMatchObject({ status: "fail" })
     // no first-video line at all: nobody is excused
     const noFirst = lines.filter((l) => !l.message.includes("stage=first-video"))
     expect(postOpenBurstChecks(7, noFirst, runs, opts)[2]).toMatchObject({ status: "fail" })
@@ -811,8 +812,8 @@ describe("NetworkController", () => {
     ])
   })
 
-  it("proves the 31 October round-2 burst on the lanes that carried video and names the one-way-video peer it left out", () => {
-    const fixture = JSON.parse(readFileSync(join(__dirname, "fixtures/run41163463674-bot7-round2-renegotiation.json"), "utf8")) as {
+  it("proves a lossy-video round-2 burst on the lanes that carried video and names the one-way-video peer it left out", () => {
+    const fixture = JSON.parse(readFileSync(join(__dirname, "fixtures/bot7-lossy-video-round2-renegotiation.json"), "utf8")) as {
       lines: { tag: string; message: string; ts: number }[]
       runs: { step: number; call: NetemCall; startMs: number; endMs: number; ok: boolean; inconclusive: boolean }[]
     }
@@ -821,7 +822,10 @@ describe("NetworkController", () => {
     expect(postOpenBurstChecks(7, fixture.lines, fixture.runs, { round: 2, count: 5, peerIds, baseProfile: "game259-lossy", burstS: 15, requestId: "game259-round-2-burst" })).toEqual([
       expect.objectContaining({ status: "pass", detail: "burst started 634 ms after the 5th distinct channel opened" }),
       expect.objectContaining({ status: "pass", detail: "game259-lossy was in force before the burst and restored after 15 s" }),
-      expect.objectContaining({ status: "pass", detail: expect.stringContaining("5F2HruQJB6YZTH9CtyJMiZSdGYf79LvZrcXzooT4f3wYeXAj sent no video in round 2") }),
+      expect.objectContaining({
+        status: "pass",
+        detail: expect.stringMatching(/^proven on 4 of 5 lanes: .*\. No video from 5DcDPjV7FAVzGYmQchnQRkmtrJuq45cbmpgYsVPCAsjUdVG4 reached this bot at any point in the log, and the stall watchdog of the app rebuilt that lane in round 2, so it is left to the app$/),
+      }),
     ])
   })
 
@@ -847,7 +851,7 @@ describe("NetworkController", () => {
     })
   })
 
-  it("fails a lane that carried video when its request came before the burst ended", () => {
+  it("fails a lane that carried video when its request came before the burst was applied", () => {
     expect(burstProofCheck(laneEProvenAt([1_029, 1_101, 1_102, 1_103]))).toMatchObject({
       status: "fail", detail: "NOT PROVEN: missing, duplicate, or late forced renegotiation evidence for E",
     })
@@ -863,7 +867,7 @@ describe("NetworkController", () => {
     const lines = [...burstOpens, ...["A", "B", "C", "D"].map(firstVideo), ...burstGroup.flatMap((peer) => renegotiationProof(peer, fullProof))]
     expect(burstProofCheck(lines)).toMatchObject({
       status: "pass",
-      detail: "exactly one request, offer, answer, and post-answer fresh-video proof for peers A, B, C, D, E",
+      detail: "proven on 5 of 5 lanes: exactly one request, offer, answer, and post-answer fresh-video proof for peers A, B, C, D, E",
     })
   })
 
@@ -871,8 +875,71 @@ describe("NetworkController", () => {
     const lines = [...burstOpens, ...["A", "B", "C", "D"].map(firstVideo), ...fourLanesProven, ...renegotiationProof("E", ["requested"]), noVideoRebuild("E")]
     expect(burstProofCheck(lines)).toMatchObject({
       status: "pass",
-      detail: "exactly one request, offer, answer, and post-answer fresh-video proof for peers A, B, C, D. E sent no video in round 2, so the stall watchdog of the app owns that lane",
+      detail: "proven on 4 of 5 lanes: exactly one request, offer, answer, and post-answer fresh-video proof for peers A, B, C, D. No video from E reached this bot at any point in the log, and the stall watchdog of the app rebuilt that lane in round 2, so it is left to the app",
     })
+  })
+
+  it("fails a lane that sent no video when the stall watchdog of the app rebuilt it only in an earlier round", () => {
+    const lines = [...burstOpens, ...["A", "B", "C", "D"].map(firstVideo), ...fourLanesProven, ...renegotiationProof("E", ["requested"]), { ...noVideoRebuild("E", 1), ts: 500 }]
+    expect(burstProofCheck(lines)).toMatchObject({ status: "fail", detail: "NOT PROVEN: missing, duplicate, or late forced renegotiation evidence for E" })
+  })
+
+  it("fails a lane the stall watchdog of the app rebuilt when its request was dropped", () => {
+    const lines = [
+      ...burstOpens,
+      ...["A", "B", "C", "D"].map(firstVideo),
+      ...fourLanesProven,
+      ...renegotiationProof("E", ["requested", "request-dropped"]),
+      noVideoRebuild("E"),
+    ]
+    expect(burstProofCheck(lines)).toMatchObject({ status: "fail", detail: "NOT PROVEN: missing, duplicate, or late forced renegotiation evidence for E" })
+  })
+
+  it("fails a lane the stall watchdog of the app rebuilt when it was requested twice", () => {
+    const lines = [...burstOpens, ...["A", "B", "C", "D"].map(firstVideo), ...fourLanesProven, ...renegotiationProof("E", ["requested", "requested"]), noVideoRebuild("E")]
+    expect(burstProofCheck(lines)).toMatchObject({ status: "fail", detail: "NOT PROVEN: missing, duplicate, or late forced renegotiation evidence for E" })
+  })
+
+  it("fails a lane the stall watchdog of the app rebuilt when its request came before the burst was applied", () => {
+    const lines = [...burstOpens, ...["A", "B", "C", "D"].map(firstVideo), ...fourLanesProven, renegotiationLine("E", "requested", 1_029), noVideoRebuild("E")]
+    expect(burstProofCheck(lines)).toMatchObject({ status: "fail", detail: "NOT PROVEN: missing, duplicate, or late forced renegotiation evidence for E" })
+  })
+
+  it("fails when two lanes sent no video", () => {
+    const lines = [
+      ...burstOpens,
+      ...["A", "B", "C"].map(firstVideo),
+      ...["A", "B", "C"].flatMap((peer) => renegotiationProof(peer, fullProof)),
+      ...renegotiationProof("D", ["requested"]),
+      noVideoRebuild("D"),
+      ...renegotiationProof("E", ["requested"]),
+      noVideoRebuild("E"),
+    ]
+    expect(burstProofCheck(lines)).toMatchObject({ status: "fail", detail: "NOT PROVEN: no video reached this bot from D, E, and one lane at most may have none" })
+  })
+
+  it("fails a lane that carried video in an earlier round when the stall watchdog of the app rebuilt it in the burst round", () => {
+    const lines = [
+      { tag: "rtc", message: "[jollity-rtc] round-link stage=first-video round=1 peer=E", ts: 500 },
+      ...burstOpens,
+      ...["A", "B", "C", "D"].map(firstVideo),
+      ...fourLanesProven,
+      ...renegotiationProof("E", ["requested"]),
+      noVideoRebuild("E"),
+    ]
+    expect(burstProofCheck(lines)).toMatchObject({ status: "fail", detail: "NOT PROVEN: missing, duplicate, or late forced renegotiation evidence for E" })
+  })
+
+  it("fails when one lane never sent video and the stall watchdog of the app rebuilt another", () => {
+    const lines = [
+      ...burstOpens,
+      ...["A", "B", "C"].map(firstVideo),
+      ...["A", "B", "C"].flatMap((peer) => renegotiationProof(peer, fullProof)),
+      ...renegotiationProof("D", ["requested", "offer-sent", "answer-received"]),
+      ...renegotiationProof("E", ["requested"]),
+      noVideoRebuild("E"),
+    ]
+    expect(burstProofCheck(lines)).toMatchObject({ status: "fail", detail: "NOT PROVEN: no video reached this bot from D, E, and one lane at most may have none" })
   })
 
   it("fails a lane that sent no video when the stall watchdog of the app never rebuilt it", () => {
@@ -903,6 +970,17 @@ describe("NetworkController", () => {
       ...["B", "C", "D", "E", "X"].flatMap((peer) => renegotiationProof(peer, fullProof)),
     ]
     expect(burstProofCheck(lines)).toMatchObject({ status: "fail", detail: "NOT PROVEN: missing, duplicate, or late forced renegotiation evidence for A, X" })
+  })
+
+  it("returns only the order and restore checks for a bot that does not request the renegotiation", () => {
+    const restoredAt = (startMs: number) => [burstRuns[0], burstRuns[1], { ...burstRuns[2], startMs, endMs: startMs + 10 }]
+    const opts = { round: 2, count: 5, peerIds: burstGroup, baseProfile: "game259-lossy", burstS: 15 }
+    expect(postOpenBurstChecks(7, burstOpens, burstRuns, opts)).toEqual([
+      expect.objectContaining({ status: "pass", detail: "burst started 16 ms after the 5th distinct channel opened" }),
+      expect.objectContaining({ status: "pass", detail: "game259-lossy was in force before the burst and restored after 15 s" }),
+    ])
+    expect(postOpenBurstChecks(7, burstOpens, restoredAt(17_030), opts)[1]).toMatchObject({ status: "pass" })
+    expect(postOpenBurstChecks(7, burstOpens, restoredAt(17_031), opts)[1]).toMatchObject({ status: "fail" })
   })
 
   it("fails closed for missing per-link proof and an inconclusive burst", () => {
