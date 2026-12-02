@@ -7627,7 +7627,7 @@ describe("the worker's telemetry is sent", () => {
   describe("while the camera is asked", () => {
     const BUSY_REGISTER = "See you soon - the next game is at"
 
-    async function registerCard() {
+    async function registerCard(register: Parameters<typeof signupEngineWith>[0] = async () => ({ ok: true })) {
       let answer: (granted: boolean | undefined) => void = () => {}
       const requestDevice = vi.fn((kind: string) =>
         kind === "Camera"
@@ -7638,7 +7638,7 @@ describe("the worker's telemetry is sent", () => {
       )
       const game = running({ registered: false })
       await withChain(chainRead({ running: game }))
-      await signupEngineWith(async () => ({ ok: true }))
+      await signupEngineWith(register)
       const host = welcomedHost({
         accounts: signingAccounts(),
         entropy: vi.fn().mockResolvedValue(new Uint8Array(32).fill(3)),
@@ -7659,6 +7659,7 @@ describe("the worker's telemetry is sent", () => {
         answer: (granted: boolean | undefined) => answer(granted),
         cameraAsks: () => requestDevice.mock.calls.filter(([kind]) => kind === "Camera").length,
         card: () => JSON.stringify(send.mock.calls.at(-1)![0]),
+        faces: () => send.mock.calls.map(([node]) => JSON.stringify(node)),
       }
     }
 
@@ -7707,6 +7708,41 @@ describe("the worker's telemetry is sent", () => {
       // Then
       expect(before).not.toContain(BUSY_REGISTER)
       expect(card()).toContain(BUSY_REGISTER)
+    })
+
+    it("Register shows busy on every face from the tap to the sign-up", async () => {
+      // Given
+      const { host, press, answer, faces } = await registerCard()
+      const drawnBefore = faces().length
+
+      // When
+      press("jollity.register", undefined)
+      await flush()
+      answer(true)
+      await vi.waitFor(() => expect(host.game.remindNextGame).toHaveBeenCalled())
+
+      // Then
+      const drawnAfter = faces().slice(drawnBefore)
+      expect(drawnAfter.length).toBeGreaterThan(0)
+      expect(drawnAfter.filter((face) => !face.includes(BUSY_REGISTER))).toEqual([])
+    })
+
+    it("an ask of Turn on after a failed sign-up stops showing busy when it ends with no answer", async () => {
+      // Given
+      const { press, answer, card } = await registerCard(async () => ({ ok: false, error: "Boom" }) as never)
+      press("jollity.register", undefined)
+      await flush()
+      answer(true)
+      await vi.waitFor(() => expect(card()).toContain("I'll be there"))
+
+      // When
+      press("jollity.turn-on-camera", undefined)
+      await flush()
+      answer(undefined)
+      await flush()
+
+      // Then
+      expect(card()).not.toContain(BUSY_REGISTER)
     })
 
     it("Register stops showing busy when the ask ends with no answer", async () => {
