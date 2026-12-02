@@ -88,7 +88,7 @@ Q6 reads the game at the finalized block, plus the account's
 `Game.Players` row at the best block: DIM2 confirms a sign-up at best, so a
 registration there counts before finality catches up. An answer that would
 offer Register ("not registered") is only shown once Q6 has been read in the
-current foreground session (`offersRegister` in `use-airdrop-prize-page.ts`):
+current foreground session (`offersRegister` in `use-weekly-game-data.ts`):
 until then the next-game block waits, hidden, since the person may have
 registered in DIM2 since and a held-over answer would flip to registered.
 Register signs the game account up from here, on the flow DIM2 itself runs
@@ -96,6 +96,56 @@ Register signs the game account up from here, on the flow DIM2 itself runs
 bind and the name link in the background, then the sign-up with its draw
 entries. A host that cannot sign the game account up, or a name this product
 cannot link (no PGAS on the game account), hands the sign-up to `dim2.<tld>`.
+
+Signing up in Humanity opts the player into renewal for the following game.
+On a foreground visit, Humanity waits for a fresh identity, card, game and
+registration record. Renewal requires attendance in the immediately preceding
+game, a previous Humanity sign-up, a returning seat and a fresh name-link read for the game account. The
+manual flow can also prepare a free or deposit seat.
+
+One Web Lock per game account serializes membership promotion, manual and
+automatic weekly sign-up, seat binding and each transaction that links the seat
+name. Membership releases the lock when its transaction is included in a best
+block. A failed dispatch there also keeps the sent receipt. Only a finalized
+dispatch failure permits the shorter retry backoff. The membership receipt
+carries the signed account nonce. A returning player whose signer still sees
+that nonce or an older one gets Register before any approval request or weekly reservation.
+Weekly sign-up can wait up to two minutes for the lock, then has two minutes
+of its own. Both waits end at game closure, including an earlier close learned
+from the chain. The app checks the clock at the host prompt and before releasing
+signed bytes even if the timeout callback has been delayed. Other account transactions
+share one two-minute deadline for the wait and submission. The signer obtains the nonce
+from the chain. Weekly sign-up checks the game index, phase, deadline, seat and
+both products’ pending records, including at the real signer. A host record
+can stop a signature. The chain seat determines what the card shows.
+
+Both registration paths ask the host for the full prize-draw proof immediately.
+If the host returns `NotMember`, its finalized ring may still be catching up
+with a promotion. The card then shows “Getting your ticket ready…”. Humanity
+looks up the declared People key and, on each finalized block, checks whether
+the ring has a root and its included-key count exceeds the player’s slot index.
+It retries the host proof once coverage arrives, the read fails, or the wait
+expires. The SDK can submit the seat without a ticket if the host cannot prove it.
+
+The initial proof and the wait share a cutoff for starting the retry. It is at
+most 45 seconds from preparation and at least 30 seconds before the submission
+deadline or registration close. Manual registration counts time spent queuing
+for the lock against that budget. A proof requested inside the signing margin
+gets the usual single attempt.
+
+Humanity keeps three flags in its own host storage, scoped by genesis, account
+and game. One records an approval request from either entry point. A second is
+written before a real weekly signature can leave the signer. A third records a Humanity broadcast or successful submission for next-game eligibility. These writes
+are monotonic so a slow host write cannot clear a newer decision. An explicit
+tap can retry a declined approval. After a signature may have been released,
+Register checks the seat and cannot issue a second sign-up for that game.
+A seat observed on return updates the card. Only a successful local submission credits Humanity with a landing and triggers its ticket check.
+The attempt that reserves release saves the full communication key in the slot Jollity reads.
+A separate Web Lock on that slot lasts until the host acknowledges the write, even if the
+account submission times out. A later game waits for that write before reserving its own
+signature. Humanity checks the game again before releasing the signed transaction.
+Other tabs and reloads use the same flags. An unanswered host call, timeout
+or disconnection returns the open game to Register. If host setup misses its deadline, a queued tap hands off once. A recovered host can take a fresh tap that visit, and automatic renewal can run on a later visit. Hiding or closing Humanity ends the visit. A foreground return can retry a pre-prompt failure. The next game has its own eligibility check and flags.
 
 Q2 is the game's account, `dim2.<tld>` at index 1 by default
 (`GAME_ACCOUNT_INDEX`, overridable with `VITE_GAME_ACCOUNT_INDEX`), the one the

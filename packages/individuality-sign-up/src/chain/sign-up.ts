@@ -150,6 +150,7 @@ export function signUpFlowChain(client: PeopleClient, options: { tld: string }):
       const result = await registerForGame(chain, signUpCapabilities, {
         tld,
         identifierKey,
+        seat: registerOptions?.seat,
         // the sign-up counts as landed at finality, as Jollity's always has
         waitFor: "finalized",
         signal: registerOptions?.signal,

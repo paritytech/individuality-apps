@@ -68,6 +68,12 @@ export type BindResult =
 export type RegisterResult = { ok: true } | { ok: false; error: string; code?: string; landingUnknown?: true }
 
 export interface RegisterOptions {
+  /** The game the player tapped, retained through seat preparation. */
+  gameIndex?: number
+  /** The route prepared for this tap, including the flow’s bind decision. */
+  preparedRoute?: GameSeat["path"]
+  /** A fresh seat checked by the caller for this submission. */
+  seat?: GameSeat
   /** Given up on: the sign-up stops before the broadcast, and nothing more is signed. */
   signal?: AbortSignal
   /** the sign-up is on the wire */

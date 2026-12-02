@@ -18,9 +18,9 @@ export interface SignUpWords {
 
 const SLOW = "This is taking longer than usual. We're still trying.";
 const HOST_CHAIN =
-  "The Polkadot app lost its connection to the chain. Close the Polkadot app completely and open it again.";
+  "The Polkadot app lost its connection. Close it and open it again.";
 const NAME_UNOWNED = "Your username isn't registered.";
-const NETWORK = "We can't reach the network. Check your connection.";
+const NETWORK = "We couldn't connect. Check your internet connection.";
 const CLOSED = "Registration has closed for this game.";
 const REFUSED = "We couldn't register you for this game.";
 
