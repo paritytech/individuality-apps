@@ -84,13 +84,14 @@ export function newsToStore(
 }
 
 /** Do our frames to a peer still need the store? Not to a linked peer that
- *  answered our offer, or once our desc is past `freshMs` (rule 6), nor to a
+ *  holds our desc (it answered our offer, or the link came up after the
+ *  store took it), or once our desc is past `freshMs` (rule 6), nor to a
  *  peer unheard once our desc is older than UNHEARD_KEEP_MS. */
 export function wantedInStore(
-  peer: { linked: boolean; heard: boolean; answered: boolean; descAgeMs: number },
+  peer: { linked: boolean; heard: boolean; holdsDesc: boolean; descAgeMs: number },
   freshMs: number,
 ): boolean {
-  if (peer.linked && (peer.answered || peer.descAgeMs > freshMs)) return false
+  if (peer.linked && (peer.holdsDesc || peer.descAgeMs > freshMs)) return false
   return peer.heard || peer.descAgeMs <= UNHEARD_KEEP_MS
 }
 

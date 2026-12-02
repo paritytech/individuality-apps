@@ -23,12 +23,14 @@ afterEach(() => {
 const IDS = Array.from({ length: 11 }, (_, i) => `p${String(i).padStart(2, "0")}`)
 const FOUR_MINUTES = 240_000
 
-/** A room on `wire`, run for 4 minutes: set-up times, and per phone the KB and submits. */
+/** A room on `wire`, run for 4 minutes: set-up times, and per phone the KB and
+ *  submits, and the submits after the first minute. */
 async function measure(wire: RoomOptions["wire"], submitMs: number, extra: Partial<RoomOptions> = {}) {
   roomClock()
   const room = openRoom({ ids: IDS, wire, profile: { ...CHROME, submitMs, hopMs: 600 }, ...extra })
   await room.run(60_000)
   const up = room.pairUpTimes()
+  const firstMinute = new Map([...room.phones].map(([id, p]) => [id, p.submits]))
   await room.run(FOUR_MINUTES - 60_000, 250)
   const phones = [...room.phones.values()]
   const mean = (xs: number[]) => xs.reduce((a, b) => a + b, 0) / xs.length
@@ -38,6 +40,7 @@ async function measure(wire: RoomOptions["wire"], submitMs: number, extra: Parti
     max: Math.max(...up),
     kb: mean(phones.map((p) => p.bytesIn / 1024)),
     submits: mean(phones.map((p) => p.submits)),
+    laterSubmits: mean(phones.map((p) => p.submits - (firstMinute.get(p.id) ?? 0))),
   }
   room.close()
   vi.useRealTimers()
@@ -52,9 +55,10 @@ describe("what the wire costs a room of 11 (#244)", { timeout: 120_000 }, () => 
   it("one statement per co-player: under a tenth of the room bundle's bytes, every link up as fast", async () => {
     const shared = await measure(ROOM_BUNDLE, 300)
     const perPeer = await measure(PER_PEER, 300)
-    // measured: ~595 KB a phone on the paced room bundle, ~40 KB per peer
+    // measured: ~595 KB a phone on the paced room bundle, ~25 KB per peer
+    // (40 KB while an answer was refreshed after its link came up)
     expect(perPeer.kb).toBeLessThan(shared.kb / 10)
-    expect(perPeer.kb).toBeLessThan(80)
+    expect(perPeer.kb).toBeLessThan(35)
     // set-up on a store that answers in 300 ms: measured 3.8 s p50, 5.2 s max (room bundle: 4.1 s, 4.6 s)
     expect(perPeer.max).toBeLessThan(Infinity)
     expect(perPeer.p50).toBeLessThanOrEqual(shared.p50 + 500)
@@ -80,9 +84,10 @@ describe("what the wire costs a room of 11 (#244)", { timeout: 120_000 }, () => 
     const full = await measure(PER_PEER, 300)
     const twoMissing = await measure(PER_PEER, 300, { absent: new Set(["p03", "p07"]) })
     // nine phones link with each other; the two who never came get our offer
-    // for UNHEARD_KEEP_MS and then nothing
+    // for UNHEARD_KEEP_MS and then nothing: past the first minute a phone
+    // submits no more than in the full room
     expect(twoMissing.max).toBeLessThan(Infinity)
-    expect(twoMissing.submits).toBeLessThanOrEqual(full.submits)
+    expect(twoMissing.laterSubmits).toBeLessThanOrEqual(full.laterSubmits)
     expect(twoMissing.kb).toBeLessThanOrEqual(full.kb)
   })
 

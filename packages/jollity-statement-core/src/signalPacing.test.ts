@@ -119,14 +119,14 @@ describe("wantedInStore: who still needs our frames (rules 6 and 9)", () => {
   const peer = fc.record({
     linked: fc.boolean(),
     heard: fc.boolean(),
-    answered: fc.boolean(),
+    holdsDesc: fc.boolean(),
     descAgeMs: fc.integer({ min: 0, max: 600_000 }),
   })
 
-  it("a linked peer that answered our offer, or whose desc is past FRESH, needs nothing", () => {
+  it("a linked peer that holds our desc, or whose desc is past FRESH, needs nothing", () => {
     fc.assert(
       fc.property(peer, (p) => {
-        if (p.linked && (p.answered || p.descAgeMs > FRESH_MS)) expect(wantedInStore(p, FRESH_MS)).toBe(false)
+        if (p.linked && (p.holdsDesc || p.descAgeMs > FRESH_MS)) expect(wantedInStore(p, FRESH_MS)).toBe(false)
       }),
     )
   })

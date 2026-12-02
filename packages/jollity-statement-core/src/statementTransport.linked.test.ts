@@ -6,7 +6,9 @@
  *
  * The mesh says which of its links are up (`setLinked`). A linked peer gets no
  * re-announce of our desc and candidates, except for FRESH_DESC_MS after a
- * desc that went by the store; a linked peer is never forgotten for hello
+ * desc that went by the store while the link was up (an ICE restart; a desc
+ * the link came up on is not refreshed, statementTransport.pacing.test.ts);
+ * a linked peer is never forgotten for hello
  * silence, and its session stays live while the link is up. Since #244 (rule
  * 9) the hello goes every REFRESH_MS whatever the links, and a peer that is
  * not linked gets our desc again when its hello comes and ours went

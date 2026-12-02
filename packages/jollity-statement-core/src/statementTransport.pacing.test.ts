@@ -322,6 +322,80 @@ describe("nothing twice that the store holds (rule 9)", () => {
   })
 })
 
+describe("a link that came up on our desc needs it from the store no more (rule 6)", () => {
+  const descsTo = (fake: ReturnType<typeof fakeStore>, to: string) =>
+    fake.frames().filter((f) => f.to === to && (f.f as AnyFrame)[`d:${to}`]).length
+  /** the peer's hello every 8 s for `ms`, as a live co-player's */
+  const heard = async (fake: ReturnType<typeof fakeStore>, ms: number) => {
+    for (let t = 0; t < ms; t += 8_000) {
+      fake.push(hello("p1"))
+      await run(8_000)
+    }
+  }
+  /** p1 offers to us */
+  async function offered(fake: ReturnType<typeof fakeStore>) {
+    const opened = await open(fake, { bundle: "per-peer", peers: ["p1"] })
+    fake.push(pairBundle("p1", "me", SID_A, `${SID_A}.1`, "o1"))
+    await run(100)
+    return opened
+  }
+  const answer = (transport: SignalTransport) => {
+    transport.send("p1", { rtc: { desc: { type: "answer", sdp: "a1" } } })
+    transport.send("p1", { rtc: { cand: { candidate: "c1" } } })
+  }
+
+  it("does not refresh our answer once the link comes up on it, and sends it again if the link drops", async () => {
+    fakeClock()
+    const fake = fakeStore()
+    const { transport } = await offered(fake)
+    answer(transport)
+    await run(500)
+    expect(descsTo(fake, "p1")).toBe(1)
+    transport.setLinked?.("p1", true)
+    await heard(fake, 64_000)
+    expect(descsTo(fake, "p1")).toBe(1) // it went out three times: refreshed at 16 and 32 s
+    transport.setLinked?.("p1", false)
+    await heard(fake, 16_000)
+    expect(descsTo(fake, "p1")).toBeGreaterThan(1)
+    transport.close()
+  })
+
+  it("still sends our answer when the link reads up before the store has taken it", async () => {
+    fakeClock()
+    const fake = fakeStore()
+    const { transport } = await offered(fake)
+    let release!: () => void
+    const gate = new Promise<void>((r) => (release = r))
+    fake.holdWith(() => gate)
+    answer(transport)
+    await run(500)
+    transport.setLinked?.("p1", true)
+    expect(descsTo(fake, "p1")).toBe(0) // still on its way
+    fake.holdWith(null)
+    release()
+    await heard(fake, 64_000)
+    expect(descsTo(fake, "p1")).toBe(1)
+    transport.close()
+  })
+
+  it("still refreshes a desc sent while the link was already up: an ICE restart over the store", async () => {
+    fakeClock()
+    const fake = fakeStore()
+    const { transport } = await open(fake, { bundle: "per-peer", peers: ["p1"] })
+    fake.push(hello("p1"))
+    await run(100)
+    transport.setLinked?.("p1", true)
+    transport.send("p1", { rtc: { desc: { type: "offer", sdp: "restart" } } })
+    await heard(fake, 24_000)
+    expect(descsTo(fake, "p1")).toBe(2) // sent, then refreshed before its TTL
+    await heard(fake, 16_000) // its FRESH_DESC_MS runs out
+    const after = descsTo(fake, "p1")
+    await heard(fake, 40_000)
+    expect(descsTo(fake, "p1")).toBe(after) // then quiet
+    transport.close()
+  })
+})
+
 describe("a subscription that falls silent is opened again (rule 10)", () => {
   it("subscribes again when no co-player is heard for the window, the wait doubling while it stays silent", async () => {
     fakeClock()

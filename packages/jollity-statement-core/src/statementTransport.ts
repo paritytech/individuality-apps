@@ -94,8 +94,11 @@ import {
  *      of its links are up (`setLinked`). A linked peer holds both
  *      descriptions (a link connects on nothing less) and renegotiates over
  *      the link, so the heartbeat stops re-announcing our desc and
- *      candidates to it, except for FRESH_DESC_MS after a desc that did go by
- *      the store (an ICE restart on a link that still reads connected). The
+ *      candidates to it, except for FRESH_DESC_MS after a desc sent while
+ *      the link already read connected (an ICE restart over the store). A
+ *      desc sent before the link was up is not refreshed once the link comes
+ *      up and the store has taken it: the link is the proof the peer read it
+ *      (#244: every answer went out three times). The
  *      hello goes every REFRESH_MS (rule 9): it is still what a reload or a
  *      late joiner finds us by. A linked peer is
  *      never forgotten for hello silence, and its session stays live while
@@ -337,8 +340,9 @@ const MAX_BUNDLE_INFLATED_BYTES = 256 * 1024
 /** A roster as the wire keeps it: the other members, once each. */
 const rosterOf = (peers: readonly string[], self: string): Set<string> =>
   new Set(peers.filter((pid) => pid && pid !== self))
-/** a desc we sent over the store is re-announced this long even to a linked
- *  peer: an ICE restart that went by the store on a link still connected */
+/** a desc we sent over the store while the link read connected is
+ *  re-announced this long: an ICE restart that went by the store on a link
+ *  still connected (rule 6) */
 const FRESH_DESC_MS = 30_000
 const PEER_TTL_MS = 45_000
 /** a peer whose key came back missing is looked up again after this long */
@@ -842,11 +846,18 @@ export function statementTransport(
       timer: ReturnType<typeof setTimeout> | null
       /** the gen of our offer the peer answered: it holds that desc (rule 9) */
       answered?: string
+      /** the link already read connected when descSent went: an ICE restart
+       *  over the store, re-announced for FRESH_DESC_MS (rule 6) */
+      sentLinked?: boolean
+      /** when the data of the last submit the store accepted for this peer
+       *  was built (now()); -Infinity before any. At or after descAt, the
+       *  store holds descSent (rule 6) */
+      storedAt: number
     }
     const out = new Map<string, OutPeer>()
     const outPeer = (to: string): OutPeer => {
       let o = out.get(to)
-      if (!o) out.set(to, (o = { gen: "", descAt: -Infinity, cands: [], timer: null }))
+      if (!o) out.set(to, (o = { gen: "", descAt: -Infinity, storedAt: -Infinity, cands: [], timer: null }))
       return o
     }
     // per-peer INBOUND generation + dedup
@@ -1027,7 +1038,8 @@ export function statementTransport(
     // channels with a submit running (from its turn at the semaphore to its
     // last retry); a frame queued for a busy channel is started by that
     // submit when it finishes, so one channel never has two in flight.
-    type Job = { topicLabels: string[]; data: string; frame: SubmitFrameKind; to: string | undefined }
+    /** `builtAt`: when the data was queued (now()), so a desc made after it is not in it */
+    type Job = { topicLabels: string[]; data: string; frame: SubmitFrameKind; to: string | undefined; builtAt: number }
     const queued = new Map<string, Job>()
     const busy = new Set<string>()
     // channel label → what the store holds there of ours: the data of the
@@ -1134,6 +1146,9 @@ export function statementTransport(
             stats.lastSubmitOkAt = now()
             storeClock.accepted(stamp)
             liveCopies.set(channelLabel, { data: job.data, at: stampedAt })
+            // a desc, or a per-peer bundle (which carries one), is in the store
+            const o = job.to !== undefined && (job.frame === "desc" || job.frame === "bundle") ? out.get(job.to) : undefined
+            if (o) o.storedAt = Math.max(o.storedAt, job.builtAt)
             timeoutsInARow = 0
             return
           } catch (e) {
@@ -1205,9 +1220,13 @@ export function statementTransport(
 
     /** Does our desc to `to` still need the store (rules 6 and 9)? */
     const wantedFor = (to: string, o: OutPeer, at: number) =>
-      wantedInStore({ linked: linked.has(to), heard: lastBeat.has(to), answered: answered(o), descAgeMs: at - o.descAt }, FRESH_DESC_MS)
+      wantedInStore({ linked: linked.has(to), heard: lastBeat.has(to), holdsDesc: holdsDesc(o), descAgeMs: at - o.descAt }, FRESH_DESC_MS)
     /** the peer answered our current offer: it holds our desc */
     const answered = (o: OutPeer) => !!o.gen && o.answered === o.gen
+    /** A linked peer holds our desc if it answered it, or if the desc went
+     *  before the link was up and the store has taken it: the link came up
+     *  on it (rule 6). Read only together with `linked`. */
+    const holdsDesc = (o: OutPeer) => answered(o) || (!o.sentLinked && o.storedAt >= o.descAt)
     /** a slot the store still needs: never the desc the peer answered */
     const slotWanted = (slot: string, o: OutPeer) => !(slot.startsWith("d:") && answered(o))
     /** The stricter of two paces: the younger age wins. */
@@ -1337,7 +1356,7 @@ export function statementTransport(
       }
       if (stats.firstSendAt === 0) stats.firstSendAt = now()
       const waiting = queued.get(channelLabel)
-      queued.set(channelLabel, { topicLabels, data, frame: frameKind(frame), to })
+      queued.set(channelLabel, { topicLabels, data, frame: frameKind(frame), to, builtAt: now() })
       // coalesced: the waiting entry now carries this frame (the hello -> bye
       // swap at close is not an in-game replacement, so it is not told)
       if (waiting && waiting.data !== data && !closed) tell({ kind: "replaced", frame: waiting.frame, to: waiting.to })
@@ -1757,6 +1776,7 @@ export function statementTransport(
           }
           o.descSent = payload.desc
           o.descAt = now()
+          o.sentLinked = linked.has(to)
           o.cands = []
           if (o.timer) {
             clearTimeout(o.timer)
