@@ -86,10 +86,11 @@ export type SignupState =
   /** `needs` names what the player has to allow or set up before a tap can sign up. */
   | { kind: "failed"; gameIndex: number; notice: string; needs?: SignupNeed }
 
-/** What a gate of the sign-up can wait on the player for: the reminders, a
- *  username the People chain knows (set up in Humanity), or a host new
- *  enough to remind. */
-export type SignupNeed = "notifications" | "username" | "update"
+/** What a gate of the sign-up can wait on the player for: the reminders, the
+ *  notifications, the alarms or the calendar the host named as refused, a
+ *  username the People chain knows (set up in Humanity), or a host new enough
+ *  to remind. */
+export type SignupNeed = "notifications" | "notifications-refused" | "alarms" | "calendar" | "username" | "update"
 
 /** The calls of the engine a sign-up makes: the shared sign-up's chain side. */
 export type SignupEngine = Pick<GameEngine, "seat" | "holdsLiteKey" | "bind" | "register">

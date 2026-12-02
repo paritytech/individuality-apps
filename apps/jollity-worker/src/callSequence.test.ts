@@ -5627,9 +5627,143 @@ describe("the card works", () => {
       expect(draws(card, NOTICE)).toBe(true)
       expect(JSON.stringify(card)).toContain("chat-card/bell-off.png")
       expect(draws(card, "Enable")).toBe(false)
+      expect(draws(card, "Settings")).toBe(false)
       expect(buttonsUnder(card)).toEqual([expect.objectContaining({ clickAction: "jollity.register", enabled: true })])
       expect(engine.register).not.toHaveBeenCalled()
       expect(postedRules(host)).toEqual([])
+    })
+
+    async function blockedCard(refusal: string, opens = true) {
+      const game = running({ registered: false })
+      await withChain(...Array.from({ length: 8 }, () => chainRead({ running: game })))
+      await signupEngineWith(async () => ({ ok: true }))
+      const host = welcomedHost({
+        accounts: signingAccounts(),
+        entropy: vi.fn().mockResolvedValue(new Uint8Array(32).fill(3)),
+        permissions: { requestDevice: vi.fn(async (kind: string) => kind === "Camera") },
+      })
+      vi.mocked(host.navigate).mockResolvedValue(opens)
+      vi.mocked(host.game.remindNextGame).mockImplementation(async (_startsAt, onError) => {
+        onError?.(refusal)
+        return "failed"
+      })
+      const handler = await renderHandler(host)
+      const send = vi.fn()
+      let press: ActionListener | undefined
+      handler({ messageId: "m-refused", messageType: "jollity.gamecard", payload: encPayload({ gamePlayTime: game.gamePlayTime }) }, send, (listener) => {
+        press = listener
+        return () => {}
+      })
+      await flush()
+      press!("jollity.register", undefined)
+      for (let step = 0; step < 6; step++) await flush()
+      return { game, host, press: press!, last: () => send.mock.calls.at(-1)![0] as DrawnNode }
+    }
+
+    it.each([
+      ["alarms are turned off", "Enable alarms to join game."],
+      ["calendar access is turned off", "Enable calendar to join game."],
+    ])("names the prompt the host says the player refused, %s, with no Settings beside it", async (reason, line) => {
+      // Given
+      const { last } = await blockedCard(`HostFailure: ${reason}`)
+
+      // When
+      const card = last()
+
+      // Then
+      expect(draws(card, line)).toBe(true)
+      expect(draws(card, NOTICE)).toBe(false)
+      expect(JSON.stringify(card)).toContain("chat-card/bell-off.png")
+      expect(buttonsUnder(card)).toEqual([expect.objectContaining({ clickAction: "jollity.register", enabled: true })])
+    })
+
+    it("opens the notification settings of the Polkadot app from Settings beside a refusal of the notifications", async () => {
+      // Given
+      const { host, press, last } = await blockedCard("HostFailure: notifications are not allowed")
+      expect(draws(last(), NOTICE)).toBe(true)
+
+      // When
+      press("jollity.notification-settings", undefined)
+      for (let step = 0; step < 3; step++) await flush()
+
+      // Then
+      expect(host.navigate).toHaveBeenCalledWith("polkadotapp://settings/notifications")
+      expect(draws(last(), NOTICE)).toBe(true)
+    })
+
+    it("says the Polkadot app could not open its notification settings when the host does not open the link", async () => {
+      // Given
+      const { press, last } = await blockedCard("HostFailure: notifications are not allowed", false)
+
+      // When
+      press("jollity.notification-settings", undefined)
+      for (let step = 0; step < 3; step++) await flush()
+
+      // Then
+      const card = last()
+      expect(draws(card, "The Polkadot app couldn't open its notification settings. Update it to the latest version.")).toBe(true)
+      expect(draws(card, "Settings")).toBe(false)
+      expect(JSON.stringify(card)).not.toContain("chat-card/bell-off.png")
+      expect(buttonsUnder(card)).toEqual([expect.objectContaining({ clickAction: "jollity.register", enabled: true })])
+    })
+
+    it("drops the line that the settings did not open once the card leaves the notice without a sign-up change", async () => {
+      vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] })
+      try {
+        // Given
+        const { game, host, press, last } = await blockedCard("HostFailure: notifications are not allowed", false)
+        press("jollity.notification-settings", undefined)
+        for (let step = 0; step < 3; step++) await flush()
+        const humanity = { gameIndex: game.index, phase: "registered", surface: "humanity", at: Date.now(), attempt: 1 } as GameRegistration
+        vi.mocked(host.storage.readProductJSON).mockResolvedValue(humanity as never)
+
+        // When
+        await vi.advanceTimersByTimeAsync(3_000)
+        await flush()
+
+        // Then
+        const card = last()
+        expect(draws(card, NOTICE)).toBe(false)
+        expect(draws(card, "The Polkadot app couldn't open its notification settings. Update it to the latest version.")).toBe(false)
+      } finally {
+        vi.useRealTimers()
+      }
+    })
+
+    it("brings the notifications line and Settings back on the next Register tap after the settings did not open", async () => {
+      // Given
+      const { press, last } = await blockedCard("HostFailure: notifications are not allowed", false)
+      press("jollity.notification-settings", undefined)
+      for (let step = 0; step < 3; step++) await flush()
+
+      // When
+      press("jollity.register", undefined)
+      for (let step = 0; step < 6; step++) await flush()
+
+      // Then
+      const card = last()
+      expect(draws(card, NOTICE)).toBe(true)
+      expect(draws(card, "Settings")).toBe(true)
+    })
+
+    it("drops a late answer of Settings that comes after a Register tap", async () => {
+      // Given
+      const { host, press, last } = await blockedCard("HostFailure: notifications are not allowed")
+      let answer: (opened: boolean) => void = () => {}
+      vi.mocked(host.navigate).mockReturnValueOnce(new Promise<boolean>((resolve) => (answer = resolve)))
+      press("jollity.notification-settings", undefined)
+      await flush()
+      press("jollity.register", undefined)
+      for (let step = 0; step < 6; step++) await flush()
+
+      // When
+      answer(false)
+      for (let step = 0; step < 3; step++) await flush()
+
+      // Then
+      const card = last()
+      expect(draws(card, NOTICE)).toBe(true)
+      expect(draws(card, "Settings")).toBe(true)
     })
 
     it("signs up on a second Register tap once the phone grants the notifications and the host holds the reminder", async () => {
@@ -5765,6 +5899,49 @@ describe("the reminder gate of Register works", () => {
     expect(held).toBeNull()
     expect(host.game.remindNextGame).toHaveBeenCalledTimes(3)
     expect(host.notifications.push).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ["alarms are turned off", "Enable alarms to join game.", "alarms", "alarms"],
+    ["notifications are not allowed", "Enable notifications to join game.", "notifications", "notifications-refused"],
+    ["calendar access is turned off", "Enable calendar to join game.", "calendar", "calendar"],
+  ] as const)("names the prompt the player refused when the host fails the reminder with %s", async (hostReason, notice, refused, needs) => {
+    // Given
+    const { remindersInPlace } = await import("./index")
+    const host = fakeHost()
+    vi.mocked(host.game.remindNextGame).mockImplementation(async (_startsAt, onError) => {
+      onError?.(`HostFailure: ${hostReason}`)
+      return "failed"
+    })
+    const reportBlocked = vi.fn()
+
+    // When
+    const answered = await remindersInPlace(host, unregistered(), true, reportBlocked)
+
+    // Then
+    expect(answered).toBe(notice)
+    expect(reportBlocked).toHaveBeenCalledWith(`refused-${refused}`, needs)
+    expect(host.store.get("jollity.wg.host-reminder")).toMatchObject({ outcome: "failed", refused })
+  })
+
+  it("tells the player to turn the notifications on when the record names a prompt this build does not know", async () => {
+    // Given
+    const { remindersInPlace } = await import("./index")
+    const host = fakeHost()
+    vi.mocked(host.game.remindNextGame).mockResolvedValue("failed")
+    const readJSON = host.storage.readJSON
+    host.storage.readJSON = vi.fn(async (key: string) => {
+      const value = await readJSON(key)
+      return key === "jollity.wg.host-reminder" && value ? { ...(value as object), refused: "exact-alarms" } : value
+    }) as WorkerHost["storage"]["readJSON"]
+    const reportBlocked = vi.fn()
+
+    // When
+    const answered = await remindersInPlace(host, unregistered(), true, reportBlocked)
+
+    // Then
+    expect(answered).toBe("Enable notifications to join game.")
+    expect(reportBlocked).toHaveBeenCalledWith("ask-failed", "notifications")
   })
 
   it("asks once more when the host fails, and lets the player register on the second answer", async () => {
@@ -7627,7 +7804,7 @@ describe("the worker's telemetry is sent", () => {
   describe("while the camera is asked", () => {
     const BUSY_REGISTER = "See you soon - the next game is at"
 
-    async function registerCard() {
+    async function registerCard(register: Parameters<typeof signupEngineWith>[0] = async () => ({ ok: true })) {
       let answer: (granted: boolean | undefined) => void = () => {}
       const requestDevice = vi.fn((kind: string) =>
         kind === "Camera"
@@ -7638,7 +7815,7 @@ describe("the worker's telemetry is sent", () => {
       )
       const game = running({ registered: false })
       await withChain(chainRead({ running: game }))
-      await signupEngineWith(async () => ({ ok: true }))
+      await signupEngineWith(register)
       const host = welcomedHost({
         accounts: signingAccounts(),
         entropy: vi.fn().mockResolvedValue(new Uint8Array(32).fill(3)),
@@ -7659,6 +7836,7 @@ describe("the worker's telemetry is sent", () => {
         answer: (granted: boolean | undefined) => answer(granted),
         cameraAsks: () => requestDevice.mock.calls.filter(([kind]) => kind === "Camera").length,
         card: () => JSON.stringify(send.mock.calls.at(-1)![0]),
+        faces: () => send.mock.calls.map(([node]) => JSON.stringify(node)),
       }
     }
 
@@ -7707,6 +7885,41 @@ describe("the worker's telemetry is sent", () => {
       // Then
       expect(before).not.toContain(BUSY_REGISTER)
       expect(card()).toContain(BUSY_REGISTER)
+    })
+
+    it("Register shows busy on every face from the tap to the sign-up", async () => {
+      // Given
+      const { host, press, answer, faces } = await registerCard()
+      const drawnBefore = faces().length
+
+      // When
+      press("jollity.register", undefined)
+      await flush()
+      answer(true)
+      await vi.waitFor(() => expect(host.game.remindNextGame).toHaveBeenCalled())
+
+      // Then
+      const drawnAfter = faces().slice(drawnBefore)
+      expect(drawnAfter.length).toBeGreaterThan(0)
+      expect(drawnAfter.filter((face) => !face.includes(BUSY_REGISTER))).toEqual([])
+    })
+
+    it("an ask of Turn on after a failed sign-up stops showing busy when it ends with no answer", async () => {
+      // Given
+      const { press, answer, card } = await registerCard(async () => ({ ok: false, error: "Boom" }) as never)
+      press("jollity.register", undefined)
+      await flush()
+      answer(true)
+      await vi.waitFor(() => expect(card()).toContain("I'll be there"))
+
+      // When
+      press("jollity.turn-on-camera", undefined)
+      await flush()
+      answer(undefined)
+      await flush()
+
+      // Then
+      expect(card()).not.toContain(BUSY_REGISTER)
     })
 
     it("Register stops showing busy when the ask ends with no answer", async () => {
