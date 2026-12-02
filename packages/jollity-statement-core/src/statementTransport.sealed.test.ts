@@ -349,7 +349,8 @@ describe("statementTransport with keys — end to end to the on-chain identifier
   // (statementTransport submitWire): a re-seal under a fresh IV changed them
   // on every heartbeat, though nothing in the frame had
   it.each([false, true, "per-peer" as const])("re-announces an unchanged offer as the same bytes (bundle %s), so a wait for its channel is not told as replaced", async (bundle) => {
-    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
+    // the clock too: the re-announce is the refresh before the TTL (rule 9), due by the store copy's age
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] })
     const fake = fakeStore()
     const peer = await remotePeer()
     const transport = statementTransport({
@@ -367,9 +368,10 @@ describe("statementTransport with keys — end to end to the on-chain identifier
         .map((w) => ({ data: w.data, f: JSON.parse(dec.decode(fromHex(w.data))) as AnyFrame }))
         .map(({ data, f }) => ({ data, d: f.t === "b" ? (f.f as Record<string, AnyFrame>)["d:peer"] : f.t === "d" ? f : undefined }))
         .filter((x) => x.d)
-    // the seal resolves off the event loop, and the bundle's debounce on the fake clock
+    // the seal resolves off the event loop, and the bundle's debounce on the fake clock;
+    // the refresh is due a beat or two after the copy's stamp, which a slow seal moves on
     const advanceUntil = async (cond: () => boolean, what: string) => {
-      for (let i = 0; i < 400 && !cond(); i++) await vi.advanceTimersByTimeAsync(50)
+      for (let i = 0; i < 800 && !cond(); i++) await vi.advanceTimersByTimeAsync(50)
       if (!cond()) throw new Error(`timed out waiting for ${what}`)
     }
     await advanceUntil(() => carrying().length >= 1, "the offer")

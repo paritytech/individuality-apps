@@ -456,14 +456,20 @@ frames).
    closed at the round change. A network change repairs each link in place
    (ICE restart, or a fresh connection that offers), never the room.
 2. **Frames** (JSON, field `t`; every one carries `from` and `sid`):
-   - **hello**: presence, `{name, view?}`, resent every 8 s as the
-     heartbeat. A peer silent for 45 s is forgotten.
+   - **hello**: presence, `{name, view?}`, resent every 16 s. A peer silent
+     for 45 s is forgotten.
    - **bye**: sent on a clean close, alone.
-   - **d**: one description per negotiation generation, `{name, gen, desc}`,
-     re-announced on every heartbeat until the generation moves on. It already
-     carries the candidates gathered before it went out.
+   - **d**: one description per negotiation generation, `{name, gen, desc}`.
+     It already carries the candidates gathered before it went out.
    - **c**: the trickle stragglers, `{gen, cands[]}`, the cumulative list for
      the generation, riding the co-player's bundle with its desc.
+   Nothing the store holds is sent again unchanged (rule 9, #244): a frame
+   goes again when it changed, when its last submit failed, when the store's
+   copy is 16 s old (its TTL is 30 s), or, for a co-player heard but not
+   linked, when that co-player's hello comes and ours went 8 s ago. A desc
+   the co-player answered, or one to a linked co-player, leaves the store; a
+   co-player never heard keeps our desc for a minute, then gets it again when
+   its hello comes.
    In the app `d` and `c` carry only a sealed blob (`s`): deflate, then
    AES-GCM under the pair key, the P-256 ECDH of the player's registered
    secret and the peer's identifier on chain (`Game.CommunicationIdentifiers`),
@@ -471,8 +477,10 @@ frames).
    the header `t|from|to|gen|sid|z` (`z` the compression flag, 0 when absent)
    as additional data. An unchanged re-announce re-sends the same blob. Nothing directed
    goes or is taken in the clear; a peer with no identifier gets no frames.
-   Presence stays in the clear. There is no ACK: loss is healed by the heartbeat
-   re-announce, and submits are capped in flight, one per channel.
+   Presence stays in the clear. There is no ACK: loss is healed by the
+   refresh and by the re-announce a co-player's hello brings, and submits are
+   capped in flight (two, a frame the store does not hold yet first), one per
+   channel.
 3. **Generation (`gen`)**: an offer mints `<sid>.<n>`; the answer and the
    candidates carry the gen of the offer they answer (the mesh echoes it, so a
    slow answer to an old offer cannot be taken for the new one), and a

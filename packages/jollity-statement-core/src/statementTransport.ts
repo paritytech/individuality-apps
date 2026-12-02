@@ -21,6 +21,15 @@ import {
 import { sha256 as digestOf } from "@noble/hashes/sha2.js"
 import { encryptionKeyBytes, sharedSecret } from "./crypto"
 import { createStoreClock, type StoreClock, type StoreStamp } from "./storeClock"
+import {
+  HEARTBEAT_MS,
+  type LiveCopy,
+  newsToStore,
+  REANNOUNCE_MIN_MS,
+  REFRESH_AGE_MS,
+  REFRESH_MS,
+  wantedInStore,
+} from "./signalPacing"
 
 /**
  * WebRTC signalling over the People-chain statement store, modelled on the
@@ -84,14 +93,13 @@ import { createStoreClock, type StoreClock, type StoreStamp } from "./storeClock
  *      descriptions (a link connects on nothing less) and renegotiates over
  *      the link, so the heartbeat stops re-announcing our desc and
  *      candidates to it, except for FRESH_DESC_MS after a desc that did go by
- *      the store (an ICE restart on a link that still reads connected). Once
- *      EVERY link of ours is up, the hello slows to STABLE_HELLO_MS: it is
- *      still what a reload or a late joiner finds us by. A linked peer is
+ *      the store (an ICE restart on a link that still reads connected). The
+ *      hello goes every REFRESH_MS (rule 9): it is still what a reload or a
+ *      late joiner finds us by. A linked peer is
  *      never forgotten for hello silence, and its session stays live while
  *      the link is up, since its hellos may be that slow. The first send of
  *      every desc and candidate is untouched, so forming and healing a link
- *      is as fast as before: a 6-player room that is all up sends 1
- *      statement per phone per 16 s, where every phone sent up to 11 per 8 s.
+ *      is as fast as before.
  *   7. ONE STATEMENT PER PHONE (`bundle: true`). A game-wide room links each
  *      phone to every co-player of every round, up to 10, which would be up to
  *      21 live statements a phone queued 2 at a time. Instead every frame this
@@ -140,6 +148,17 @@ import { createStoreClock, type StoreClock, type StoreStamp } from "./storeClock
  *      with no round left is the mesh's to ignore, and a roster that blinks
  *      empty for a render must not deafen the wire. Without `peers`,
  *      presence stays on the room topic as before.
+ *   9. NOTHING TWICE THAT THE STORE HOLDS (signalPacing.ts, #244). The
+ *      heartbeat used to submit everything live again every 8 s, changed or
+ *      not, and more of it the longer a link stayed down. Now a frame goes
+ *      again only when it changed, its last submit failed, the store's copy
+ *      is REFRESH_MS old (before its 30 s TTL), or, for a peer heard but not
+ *      linked, when the peer's hello comes and ours went REANNOUNCE_MIN_MS
+ *      ago (the peer may have dropped it, and is there to take it again). The
+ *      hello goes every REFRESH_MS, its view on the next refresh. A peer
+ *      never heard (a player who never came) or silent past PEER_TTL_MS keeps
+ *      our desc in the store for UNHEARD_KEEP_MS, then gets it again when its
+ *      hello comes.
  *
  * END-TO-END ENCRYPTION (`keys`). Each directed desc/cand payload is deflated
  * and sealed with AES-256-GCM under a pairwise key: P-256 ECDH of this
@@ -304,11 +323,6 @@ const MAX_BUNDLE_INFLATED_BYTES = 256 * 1024
 /** A roster as the wire keeps it: the other members, once each. */
 const rosterOf = (peers: readonly string[], self: string): Set<string> =>
   new Set(peers.filter((pid) => pid && pid !== self))
-const HEARTBEAT_MS = 8_000
-/** with every link of ours connected the hello goes out this often, not every
- *  HEARTBEAT_MS (header, rule 6). Under the hello's 30 s TTL in the store, so
- *  a reload or a late joiner still finds a live one. */
-const STABLE_HELLO_MS = 16_000
 /** a desc we sent over the store is re-announced this long even to a linked
  *  peer: an ICE restart that went by the store on a link still connected */
 const FRESH_DESC_MS = 30_000
@@ -369,12 +383,12 @@ const mintSid = (ms: number): string => {
 }
 /** A peer's current session that has not been heard for this long (its bye
  *  ends it at once) gives way to any other session that is heard: 2.5
- *  heartbeats, so a live boot's beat is never missed, and a session that
- *  keeps beating is never held out for longer than this past the old one's
- *  last frame, whatever the clocks say. A peer whose links are all up beats
- *  only every STABLE_HELLO_MS, so while our link to it is connected its
- *  session is live whatever this says (admitSession). */
-const SESSION_SILENT_MS = 20_000
+ *  hellos (REFRESH_MS, rule 9), so a live boot's hello is never missed, and a
+ *  session that keeps saying hello is never held out for longer than this
+ *  past the old one's last frame, whatever the clocks say. While our link to
+ *  a peer is connected its session is live whatever this says
+ *  (admitSession). */
+const SESSION_SILENT_MS = Math.round(REFRESH_MS * 2.5)
 /** superseded sessions kept per peer: a boot never comes back */
 const RETIRED_KEPT = 8
 /** The frame's sid when it is one we can order; anything else is a frame without a sid. */
@@ -576,19 +590,25 @@ export function statementTransport(
     // queuing behind it. Without this the heartbeat's 1 + 2·peers re-submits
     // every 8 s outran a slow or hung signer and the queue grew without
     // bound; a heartbeat re-announce of an unchanged frame is now a no-op.
+    //
+    // NEWS FIRST (#244): a frame the store does not hold yet (a first desc,
+    // an answer, a changed bundle, a submit that failed) takes a free slot
+    // before a frame that only refreshes what the store holds, so on a slow
+    // store the re-sends never hold up a link that has not formed yet.
     const MAX_INFLIGHT = 2
     let inflight = 0
-    const waiters: Array<() => void> = []
-    async function acquireSlot() {
+    const waiters: Array<{ news: boolean; go: () => void }> = []
+    async function acquireSlot(news: boolean) {
       while (inflight >= MAX_INFLIGHT)
-        await new Promise<void>((r) => waiters.push(r))
+        await new Promise<void>((go) => waiters.push({ news, go }))
       inflight++
       stats.inflight = inflight
     }
     function releaseSlot() {
       inflight = Math.max(0, inflight - 1)
       stats.inflight = inflight
-      waiters.shift()?.()
+      const next = waiters.findIndex((w) => w.news)
+      waiters.splice(next === -1 ? 0 : next, 1)[0]?.go()
     }
 
     // ── end-to-end encryption to the peers' on-chain keys (header) ─────────
@@ -715,11 +735,12 @@ export function statementTransport(
       const key = await peerKey(to)
       if (!key) return null
       // a re-announce of an unchanged frame sends the same blob again, not a
-      // fresh IV's: its statement's bytes stay the same, so the wait for its
-      // channel is not told as `replaced`. Reused only for the exact same
-      // plaintext under the same key and header, so no IV meets two
-      // plaintexts. The seal is kept while it runs, so a re-announce that
-      // starts while the first send is still sealing shares its blob
+      // fresh IV's: its statement's bytes stay the same, so the store is not
+      // handed it again (rule 9) and the wait for its channel is not told as
+      // `replaced`. Reused only for the exact same plaintext under the same
+      // key and header, so no IV meets two plaintexts. The seal is kept while
+      // it runs, so a re-announce that a peer's hello starts while the first
+      // send is still sealing shares its blob (#244)
       const plain = enc.encode(JSON.stringify(payload))
       const digest = toHex(digestOf(plain))
       const slot = `${t}:${to}`
@@ -803,6 +824,8 @@ export function statementTransport(
       descAt: number
       cands: RTCIceCandidateInit[]
       timer: ReturnType<typeof setTimeout> | null
+      /** the gen of our offer the peer answered: it holds that desc (rule 9) */
+      answered?: string
     }
     const out = new Map<string, OutPeer>()
     const outPeer = (to: string): OutPeer => {
@@ -813,8 +836,8 @@ export function statementTransport(
     // per-peer INBOUND generation + dedup
     const genOf = new Map<string, string>() // current generation for a peer (offerer minted / answerer adopted)
     const seenDesc = new Map<string, string>() // from → last delivered `${gen}|${sdp}` (dedup)
-    // from → the generations of their offers already delivered. The heartbeat
-    // re-announces an offer every HEARTBEAT_MS, and our own offer clears
+    // from → the generations of their offers already delivered. A peer
+    // re-announces an offer (rule 9), and our own offer clears
     // seenDesc for that peer: without this the old offer reached the mesh
     // again, took the generation back, and the mesh's answer to it went out
     // under the old gen, overwriting our offer in the store, while the peer's
@@ -828,11 +851,9 @@ export function statementTransport(
     const seenCands = new Map<string, Set<string>>()
     const pendingCand = new Map<string, CandFrame>() // from → a cand frame that arrived before its desc (store reorders)
     const lastBeat = new Map<string, number>()
-    // the peers our mesh says it is connected to (setLinked), and when our
-    // last hello went out: a room whose links are all up needs far less of
-    // the store (header, rule 6)
+    // the peers our mesh says it is connected to (setLinked): a link that is
+    // up needs far less of the store (header, rule 6)
     const linked = new Set<string>()
-    let lastHelloAt = -Infinity
     // from → the newest session heard from that peer, and the counter of the
     // last offer adopted from it (header, rule 5). Neither is cleared by a
     // bye or a TTL forget: the old boot's frames outlive its bye in the store,
@@ -859,8 +880,9 @@ export function statementTransport(
     //     also labels our ANSWER (send()), so deleting it sent an answer to
     //     a live offer under a stale gen, and
     //     seenDesc/seenCands keep a re-announced desc the PC already applied
-    //     from reaching it again (rule 2 in the header). The cost is a desc
-    //     re-announce per heartbeat to a silent peer until the round ends.
+    //     from reaching it again (rule 2 in the header). The cost: our desc
+    //     stays live for a silent peer for UNHEARD_KEEP_MS, then goes again
+    //     when its hello comes (rule 9).
     function forgetPeer(pid: string, how: "bye" | "ttl") {
       if (how === "bye") {
         resetNegotiation(pid)
@@ -879,6 +901,7 @@ export function statementTransport(
       const timer = peerTimers.get(pid)
       if (timer) clearTimeout(timer)
       peerTimers.delete(pid)
+      peerPace.delete(pid)
       genOf.delete(pid)
       seenDesc.delete(pid)
       offeredGens.delete(pid)
@@ -906,9 +929,9 @@ export function statementTransport(
     // the live one. So d, c and bye are taken only from the current session,
     // and the current session's liveness is the time of its last hello (a bye
     // ends it). The cost: a new boot's desc that lands before its first hello
-    // is dropped, and waits for the heartbeat's re-announce (8 s at most). A
-    // per-peer bundle (rule 7b) carries its hello ahead of its desc, so there
-    // it cannot happen.
+    // is dropped, and waits for its sender to re-announce it on our next
+    // hello (rule 9). A per-peer bundle (rule 7b) carries its hello ahead of
+    // its desc, so there it cannot happen.
     //
     // A per-peer bundle lives on a channel per PAIR, so an old boot's one
     // outlives the boot until the new boot writes that pair's channel (or its
@@ -991,6 +1014,9 @@ export function statementTransport(
     type Job = { topicLabels: string[]; data: string; frame: SubmitFrameKind; to: string | undefined }
     const queued = new Map<string, Job>()
     const busy = new Set<string>()
+    // channel label → what the store holds there of ours: the data of the
+    // last accepted submit and when its expiry was stamped (rule 9)
+    const liveCopies = new Map<string, LiveCopy>()
     const tell = (event: SubmitEvent) => {
       try {
         options.onSubmit?.(event)
@@ -1048,11 +1074,14 @@ export function statementTransport(
         return
       }
       const waitStart = now()
-      await acquireSlot() // backpressure: cap concurrent submits
+      const asked = queued.get(channelLabel)
+      // backpressure: cap concurrent submits, news first
+      await acquireSlot(!asked || liveCopies.get(channelLabel)?.data !== asked.data)
       try {
         const job = queued.get(channelLabel)
         queued.delete(channelLabel)
         if (!job) return
+        goingOut.set(channelLabel, job.data)
         const waitedMs = now() - waitStart
         if (waitedMs >= SLOT_WAIT_REPORT_MS) tell({ kind: "slot_wait", frame: job.frame, to: job.to, waitedMs })
         const channel = toHex(await sha256(channelLabel))
@@ -1060,6 +1089,7 @@ export function statementTransport(
           job.topicLabels.map(async (t) => toHex(await sha256(t))),
         )
         let stamp: StoreStamp = storeClock.stamp()
+        let stampedAt = now()
         let wire = { expiry: nextSlotExpiry(stamp.ms), channel, topics, data: job.data }
         let fastRetries = 0
         let lifted = false
@@ -1082,6 +1112,7 @@ export function statementTransport(
             stats.submitsOk++
             stats.lastSubmitOkAt = now()
             storeClock.accepted(stamp)
+            liveCopies.set(channelLabel, { data: job.data, at: stampedAt })
             return
           } catch (e) {
             const msg = errMessage(e)
@@ -1089,6 +1120,7 @@ export function statementTransport(
             if (late && !stamp.retry && !closed) {
               if (replacedBeforeRetry(channelLabel)) return
               stamp = storeClock.retryStamp(stamp)
+              stampedAt = now()
               wire = { ...wire, expiry: nextSlotExpiry(stamp.ms) }
               tell({ kind: "retry", frame: job.frame, to: job.to, attempt: tries, delayMs: 0, reason: msg })
               continue
@@ -1122,6 +1154,7 @@ export function statementTransport(
           }
         }
       } finally {
+        goingOut.delete(channelLabel)
         releaseSlot()
       }
     }
@@ -1133,12 +1166,30 @@ export function statementTransport(
     // Once closed only the bye goes out: a frame issued after close() (a
     // late send(), or a seal that finished after it) is refused here, and
     // close() drops the frames already waiting.
-    const submit = (channelLabel: string, topicLabels: string[], frame: Frame, to?: string) => {
+    // How old the store's copy of a frame must be before the same frame goes
+    // again (rule 9). A changed frame goes at once, except the hello's view,
+    // which rides the next refresh (`evenIfChanged`).
+    type Pace = { minAgeMs: number; evenIfChanged?: boolean }
+    const REFRESH: Pace = { minAgeMs: REFRESH_AGE_MS }
+    const REANNOUNCE: Pace = { minAgeMs: REANNOUNCE_MIN_MS }
+    const HELLO_PACE: Pace = { minAgeMs: REFRESH_AGE_MS, evenIfChanged: true }
+
+    const submit = (channelLabel: string, topicLabels: string[], frame: Frame, to?: string, pace: Pace = REFRESH) => {
       if (closed && frame.t !== "bye") return
-      if (BUNDLE) return holdInBundle(frame, to)
-      if (PER_PEER && to !== undefined && (frame.t === "d" || frame.t === "c")) return holdForPeer(frame, to)
-      submitWire(channelLabel, topicLabels, frame, to)
+      if (BUNDLE) return holdInBundle(frame, to, pace)
+      if (PER_PEER && to !== undefined && (frame.t === "d" || frame.t === "c")) return holdForPeer(frame, to, pace)
+      submitWire(channelLabel, topicLabels, frame, to, undefined, pace)
     }
+
+    /** Does our desc to `to` still need the store (rules 6 and 9)? */
+    const wantedFor = (to: string, o: OutPeer, at: number) =>
+      wantedInStore({ linked: linked.has(to), heard: lastBeat.has(to), answered: answered(o), descAgeMs: at - o.descAt }, FRESH_DESC_MS)
+    /** the peer answered our current offer: it holds our desc */
+    const answered = (o: OutPeer) => !!o.gen && o.answered === o.gen
+    /** a slot the store still needs: never the desc the peer answered */
+    const slotWanted = (slot: string, o: OutPeer) => !(slot.startsWith("d:") && answered(o))
+    /** The stricter of two paces: the younger age wins. */
+    const sooner = (a: Pace | undefined, b: Pace): Pace => (a && a.minAgeMs <= b.minAgeMs ? a : b)
 
     // ── one statement per phone (rule 7) ─────────────────────────────────────
     // slot → the frame this side wants live: "p" its presence, "d:<to>" and
@@ -1146,8 +1197,9 @@ export function statementTransport(
     // these on every flush, so a frame replaced here is replaced on the wire.
     const slots = new Map<string, Frame>()
     let bundleTimer: ReturnType<typeof setTimeout> | null = null
+    let bundlePace: Pace | undefined
     const bundleChannel = () => label(`bundle:${id}`)
-    function holdInBundle(frame: Frame, to?: string) {
+    function holdInBundle(frame: Frame, to?: string, pace: Pace = REFRESH) {
       const slot = frame.t === "d" ? `d:${to}` : frame.t === "c" ? `c:${to}` : "p"
       slots.set(slot, frame)
       if (frame.t === "bye") {
@@ -1157,10 +1209,15 @@ export function statementTransport(
         submitWire(bundleChannel(), [presenceTopic], { t: "b", from: id, sid, f: { p: frame } })
         return
       }
+      // one bundle carries every frame, so a changed one always goes: the
+      // hello's view does not wait here
+      bundlePace = sooner(bundlePace, { minAgeMs: pace.minAgeMs })
       if (!bundleTimer) bundleTimer = setTimeout(flushBundle, BUNDLE_DEBOUNCE_MS)
     }
     function flushBundle() {
       bundleTimer = null
+      const pace = bundlePace ?? REFRESH
+      bundlePace = undefined
       if (closed) return
       const at = now()
       const f: Record<string, Frame> = {
@@ -1171,38 +1228,41 @@ export function statementTransport(
         if (slot === "p") continue
         const to = slot.slice(2)
         const o = out.get(to)
-        // a peer we no longer negotiate with, or a linked one past a fresh
-        // desc, needs nothing more from the store (rule 6)
-        if (!o || (linked.has(to) && at - o.descAt > FRESH_DESC_MS)) continue
+        // a peer we no longer negotiate with, a linked one past a fresh desc
+        // (rule 6), or one unheard for long (rule 9) needs nothing more from
+        // the store
+        if (!o || !wantedFor(to, o, at) || !slotWanted(slot, o)) continue
         f[slot] = frame
       }
-      sendBundle({ t: "b", from: id, sid, f }, bundleChannel(), [presenceTopic])
+      sendBundle({ t: "b", from: id, sid, f }, bundleChannel(), [presenceTopic], pace)
     }
 
     // ── one statement per co-player (rule 7b) ───────────────────────────────
     // The same slots, flushed per peer: each peer's bundle holds our hello
     // and its own desc and candidates, on the pair's channel under its inbox.
     const peerTimers = new Map<string, ReturnType<typeof setTimeout>>()
+    const peerPace = new Map<string, Pace>()
     const pairChannel = (to: string) => label(`${id}->${to}:b`)
-    function holdForPeer(frame: DescFrame | CandFrame, to: string) {
+    function holdForPeer(frame: DescFrame | CandFrame, to: string, pace: Pace) {
       slots.set(`${frame.t}:${to}`, frame)
+      peerPace.set(to, sooner(peerPace.get(to), pace))
       if (!peerTimers.has(to)) peerTimers.set(to, setTimeout(() => flushPeer(to), BUNDLE_DEBOUNCE_MS))
     }
     function flushPeer(to: string) {
       peerTimers.delete(to)
+      const pace = peerPace.get(to) ?? REFRESH
+      peerPace.delete(to)
       const o = out.get(to)
-      // a peer we no longer negotiate with, or a linked one past a fresh
-      // desc, needs nothing more from the store (rule 6)
-      if (closed || !o || (linked.has(to) && now() - o.descAt > FRESH_DESC_MS)) return
+      if (closed || !o || !wantedFor(to, o, now())) return
       // the hello first, without the view (it moves every few seconds and
       // rides the presence hello): the receiver takes it before the desc
       const f: Record<string, Frame> = { p: { t: "hello", from: id, sid, name } }
       for (const slot of [`d:${to}`, `c:${to}`]) {
         const frame = slots.get(slot)
-        if (frame) f[slot] = frame
+        if (frame && slotWanted(slot, o)) f[slot] = frame
       }
       if (Object.keys(f).length === 1) return
-      sendBundle({ t: "b", from: id, sid, to, f }, pairChannel(to), [label(`inbox:${to}`)], to)
+      sendBundle({ t: "b", from: id, sid, to, f }, pairChannel(to), [label(`inbox:${to}`)], pace, to)
     }
 
     // A DEFLATED BUNDLE (`deflateBundles`) takes a moment to compress, and an
@@ -1211,8 +1271,8 @@ export function statementTransport(
     // bye skips it (holdInBundle): it goes at once, and once closed nothing
     // the chain still holds goes out (submitWire).
     let bundlesOut: Promise<void> = Promise.resolve()
-    function sendBundle(frame: BundleFrame, channelLabel: string, topicLabels: string[], to?: string) {
-      if (!DEFLATE_BUNDLES) return submitWire(channelLabel, topicLabels, frame, to)
+    function sendBundle(frame: BundleFrame, channelLabel: string, topicLabels: string[], pace: Pace, to?: string) {
+      if (!DEFLATE_BUNDLES) return submitWire(channelLabel, topicLabels, frame, to, undefined, pace)
       const json = enc.encode(JSON.stringify(frame))
       bundlesOut = bundlesOut.then(async () => {
         let data = json
@@ -1226,16 +1286,34 @@ export function statementTransport(
             data = json // a receiver reads plain JSON as well
           }
         }
-        submitWire(channelLabel, topicLabels, frame, to, toHex(data))
+        submitWire(channelLabel, topicLabels, frame, to, toHex(data), pace)
       })
       // one bundle that failed must not stop the ones after it
       bundlesOut = bundlesOut.catch((e) => log(`[statement-core] bundle not sent: ${errMessage(e)}`))
     }
 
-    const submitWire = (channelLabel: string, topicLabels: string[], frame: WireFrame, to?: string, encoded?: string) => {
+    // channel label → the data of the submit running on it
+    const goingOut = new Map<string, string>()
+    const submitWire = (
+      channelLabel: string,
+      topicLabels: string[],
+      frame: WireFrame,
+      to?: string,
+      encoded?: string,
+      pace: Pace = REFRESH,
+    ) => {
       if (closed && frame.t !== "bye" && !(frame.t === "b" && frame.f.p?.t === "bye")) return
-      if (stats.firstSendAt === 0) stats.firstSendAt = now()
       const data = encoded ?? toHex(enc.encode(JSON.stringify(frame)))
+      // NOTHING TWICE THAT THE STORE HOLDS (rule 9): the same frame on its way
+      // already, or held by the store and younger than the pace allows, is not
+      // news. A frame waiting for its channel is replaced as before: the
+      // newest intent wins.
+      if (!closed && !queued.has(channelLabel)) {
+        const going = goingOut.get(channelLabel)
+        if (going !== undefined ? going === data || pace.evenIfChanged : !newsToStore(liveCopies.get(channelLabel), data, now(), pace.minAgeMs, pace.evenIfChanged))
+          return
+      }
+      if (stats.firstSendAt === 0) stats.firstSendAt = now()
       const waiting = queued.get(channelLabel)
       queued.set(channelLabel, { topicLabels, data, frame: frameKind(frame), to })
       // coalesced: the waiting entry now carries this frame (the hello -> bye
@@ -1273,6 +1351,7 @@ export function statementTransport(
       to: string,
       gen: string,
       desc: RTCSessionDescriptionInit,
+      pace: Pace = REFRESH,
     ) {
       const channelLabel = label(`${id}->${to}:d`)
       const ticket = takeTicket(channelLabel)
@@ -1281,9 +1360,9 @@ export function statementTransport(
       const frame: DescFrame = s
         ? { t: "d", from: id, sid, name, gen, s }
         : { t: "d", from: id, sid, name, gen, desc }
-      submit(channelLabel, [label(`inbox:${to}`)], frame, to)
+      submit(channelLabel, [label(`inbox:${to}`)], frame, to, pace)
     }
-    async function flushCands(to: string) {
+    async function flushCands(to: string, pace: Pace = REFRESH) {
       const o = out.get(to)
       if (closed || !o || !o.gen || o.cands.length === 0) return
       // Overwrite the pair's single candidate slot with the cumulative
@@ -1305,7 +1384,14 @@ export function statementTransport(
       const frame: CandFrame = s
         ? { t: "c", from: id, sid, gen, s }
         : { t: "c", from: id, sid, gen, cands }
-      submit(channelLabel, [label(`inbox:${to}`)], frame, to)
+      submit(channelLabel, [label(`inbox:${to}`)], frame, to, pace)
+    }
+    /** Our current desc and candidates to `to` again, at `pace` (rule 9). */
+    function reannounce(to: string, pace: Pace) {
+      const o = out.get(to)
+      if (closed || !o) return
+      if (o.descSent && o.gen && !answered(o)) void submitDesc(to, o.gen, o.descSent, pace)
+      if (o.gen && o.cands.length > 0) void flushCands(to, pace)
     }
 
     async function onStatement(st: { data?: string; signer?: string }): Promise<void> {
@@ -1338,16 +1424,22 @@ export function statementTransport(
       if (pair && (w as BundleFrame).to !== id) return
       stats.framesRecv++
       stats.lastInboundAt = now()
-      if (w.t !== "b") return onFrame(w)
+      if (w.t !== "b") {
+        if (await onFrame(w)) heard(w.from)
+        return
+      }
       // A bundle (rule 7): its presence first, so a new session is switched to
       // before its frames are read; then only what is addressed to us, desc
       // before candidates. Each goes through the gates as a frame of its own.
       // A per-peer bundle's hello switches sessions strictly (admitSession).
       const frames = w.f && typeof w.f === "object" ? w.f : {}
+      let hello = false
       for (const slot of ["p", `d:${id}`, `c:${id}`]) {
         const f = frames[slot]
-        if (f && typeof f === "object" && f.from === w.from) await onFrame(f, pair)
+        if (f && typeof f === "object" && f.from === w.from) hello = (await onFrame(f, pair)) || hello
       }
+      // after the frames it carried: an answer in it says the peer has our desc
+      if (hello) heard(w.from)
     }
 
     /** Is `signer` the account `from` names (hex compared without case)? */
@@ -1357,22 +1449,31 @@ export function statementTransport(
       return !!expected && normalHex(signer) === normalHex(expected)
     }
 
-    async function onFrame(f: Frame, strict = false): Promise<void> {
-      if (!admitSession(f, strict)) return
+    /** A hello from `from` was taken: a peer heard and not linked is there to
+     *  take our desc, so again, if ours went a while ago and it may have
+     *  dropped it (rule 9). */
+    function heard(from: string) {
+      if (!linked.has(from)) reannounce(from, REANNOUNCE)
+    }
+
+    /** Runs a frame through the gates and to its handler; true for a hello taken. */
+    async function onFrame(f: Frame, strict = false): Promise<boolean> {
+      if (!admitSession(f, strict)) return false
 
       if (f.t === "hello") {
         handlers.onPeerJoined(f.from, f.name, true)
         if (typeof f.view === "string") handlers.onView?.(f.from, f.view)
         lastBeat.set(f.from, now())
-        return
+        return true
       }
       if (f.t === "bye") {
         forgetPeer(f.from, "bye")
         handlers.onPeerLeft(f.from)
-        return
+        return false
       }
       lastBeat.set(f.from, now())
       await handleDirected(f)
+      return false
     }
 
     // Resolve a directed d/c frame to PLAINTEXT: with `keys`, open the sealed
@@ -1447,6 +1548,8 @@ export function statementTransport(
         // ANSWER: generation gate — accept only the answer for OUR current
         // outgoing offer.
         if (desc.type === "answer" && f.gen !== out.get(f.from)?.gen) return // stale/superseded → drop
+        // the answer to our current offer: the peer holds that desc (rule 9)
+        if (desc.type === "answer") out.get(f.from)!.answered = f.gen
         // OFFER: one delivery per generation (offeredGens, above)
         const offered = offeredGens.get(f.from) ?? []
         if (desc.type === "offer" && offered.includes(f.gen) && genOf.get(f.from) !== f.gen) return
@@ -1550,35 +1653,26 @@ export function statementTransport(
     async function heartbeat(): Promise<void> {
       while (!closed) {
         const beatAt = now()
-        // EVERY LINK UP: the hello slows to STABLE_HELLO_MS. Every beat while
-        // any link of ours is forming or down, and before we know of anyone.
-        const peers = new Set([...lastBeat.keys(), ...out.keys()])
-        const stable = peers.size > 0 && [...peers].every((pid) => linked.has(pid))
-        if (!stable || beatAt - lastHelloAt >= STABLE_HELLO_MS - HEARTBEAT_MS / 2) {
-          lastHelloAt = beatAt
-          submit(label(`presence:${id}`), [presenceTopic], {
-            t: "hello",
-            from: id,
-            sid,
-            name,
-            view: myView || undefined,
-          })
-        }
-        // Re-announce the current description to each peer: the desc is
-        // submitted ONCE per generation, so a dropped/timed-out submit would
-        // otherwise strand the generation until the mesh rebuilds it (~18s);
-        // and the slot expires at TTL_S=30s. Re-sending keeps it alive +
-        // self-heals within a heartbeat. Idempotent on the receiver (deduped
-        // by `gen|sdp`), so no re-negotiation churn.
-        for (const [to, o] of out) {
-          // A LINKED PEER HAS BOTH DESCRIPTIONS: a link connects on nothing
-          // less, and renegotiates over itself. Re-announcing to it is
-          // statements for nothing, except a desc sent over the store just now
-          // (FRESH_DESC_MS): an ICE restart on a link still connected.
-          if (linked.has(to) && beatAt - o.descAt > FRESH_DESC_MS) continue
-          if (o.descSent && o.gen) void submitDesc(to, o.gen, o.descSent)
-          if (o.gen && o.cands.length > 0) void flushCands(to) // self-heal a lost/TTL-expired cand slot too
-        }
+        // The hello, refreshed every REFRESH_MS: what a reload or a late
+        // joiner finds us by. Its view rides the refresh (rule 9).
+        submit(
+          label(`presence:${id}`),
+          [presenceTopic],
+          { t: "hello", from: id, sid, name, view: myView || undefined },
+          undefined,
+          HELLO_PACE,
+        )
+        // Our current desc and candidates to each peer that still needs them,
+        // when the store's copy is due a refresh or its last submit failed:
+        // a desc is submitted ONCE per generation, so a lost or timed-out
+        // submit would otherwise strand the generation until the mesh
+        // rebuilds it, and the slot expires at its TTL. Idempotent on the
+        // receiver (deduped by `gen|sdp`), so no re-negotiation churn. A
+        // LINKED PEER HAS BOTH DESCRIPTIONS (a link connects on nothing less,
+        // and renegotiates over itself), except a desc sent over the store
+        // just now (FRESH_DESC_MS): an ICE restart on a link still connected.
+        // A peer unheard for long waits for its hello (rule 9).
+        for (const [to, o] of out) if (wantedFor(to, o, beatAt)) reannounce(to, REFRESH)
         const at = now()
         for (const [pid, ts] of lastBeat) {
           if (linked.has(pid)) continue // a connected link is proof enough the peer is here

@@ -2,11 +2,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 /**
- * #244: one statement per co-player (rule 7b), driven on the real transport
- * over a fake store.
+ * #244: what the transport sends, and when (rules 7b and 9). The pacing
+ * functions have their own properties (signalPacing.test.ts); these drive the
+ * real transport over a fake store.
  */
 import { createHash } from "node:crypto"
 import { afterEach, describe, expect, it, vi } from "vitest"
+import { UNHEARD_KEEP_MS } from "./signalPacing"
 import { sha256 } from "./statementCommon"
 import { JOLLITY_WIRE, statementTransport, type StatementTransportOptions } from "./statementTransport"
 import { fromHex, toHex, type StatementStoreLike, type WireStatement } from "./store"
@@ -201,6 +203,93 @@ describe("one statement per co-player (rule 7b)", () => {
     await run(100)
     expect(handlers.onPeerSession.mock.calls).toEqual([["p1", SID_B]])
     expect(handlers.onSignal).not.toHaveBeenCalled()
+    transport.close()
+  })
+})
+
+describe("nothing twice that the store holds (rule 9)", () => {
+  it("keeps a no-show's offer in the store for UNHEARD_KEEP_MS, then sends nothing more until it is heard", async () => {
+    fakeClock()
+    const fake = fakeStore()
+    const { transport } = await open(fake, { bundle: "per-peer", peers: ["p1"] })
+    transport.send("p1", { rtc: { desc: { type: "offer", sdp: "o1" } } })
+    const toP1 = () => fake.frames().filter((f) => f.to === "p1").length
+    await run(UNHEARD_KEEP_MS)
+    // sent, then refreshed every 16 s while it is young
+    expect(toP1()).toBe(4)
+    await run(120_000)
+    expect(toP1()).toBe(4) // a player who never came costs nothing more
+    // it comes after all: its hello brings our offer at once
+    fake.push(hello("p1"))
+    await run(200)
+    expect(toP1()).toBe(5)
+    transport.close()
+  })
+
+  it("does not let a no-show hold the hello at every beat", async () => {
+    fakeClock()
+    const fake = fakeStore()
+    const { transport } = await open(fake, { bundle: "per-peer", peers: ["p1", "p2"] })
+    fake.push(hello("p2"))
+    transport.send("p1", { rtc: { desc: { type: "offer", sdp: "o1" } } }) // p1 never comes
+    transport.setLinked?.("p2", true)
+    await run(60_000)
+    const hellos = () => fake.frames().filter((f) => f.t === "hello").length
+    const before = hellos()
+    await run(64_000)
+    expect(hellos() - before).toBe(4) // every 16 s, not every 8 s
+    transport.close()
+  })
+
+  it("drops the offer a peer answered from the room's one bundle, and does not re-announce it on its hellos", async () => {
+    fakeClock()
+    const fake = fakeStore()
+    const { transport } = await open(fake, { bundle: true, peers: ["p1"] })
+    fake.push(hello("p1"))
+    transport.send("p1", { rtc: { desc: { type: "offer", sdp: "o1" } } })
+    transport.send("p1", { rtc: { cand: { candidate: "c1" } } })
+    await run(1_000)
+    const gen = fake.frames().map((f) => (f.f as Record<string, AnyFrame> | undefined)?.["d:p1"]).find(Boolean)!.gen as string
+    fake.push({ t: "d", from: "p1", sid: SID_A, name: "p1", gen, desc: { type: "answer", sdp: "a1" } })
+    await run(100)
+    const carriesOffer = () => fake.frames().filter((f) => (f.f as AnyFrame | undefined)?.["d:p1"]).length
+    const before = carriesOffer()
+    // the link forms slowly: the peer's hellos keep coming, our candidates are still wanted
+    for (let i = 0; i < 6; i++) {
+      fake.push(hello("p1"))
+      await run(8_000)
+    }
+    expect(carriesOffer()).toBe(before)
+    const last = fake.frames().filter((f) => f.t === "b").at(-1)!
+    expect(Object.keys(last.f as AnyFrame)).toEqual(["p", "c:p1"])
+    transport.close()
+  })
+
+  it("lets a frame the store does not hold take a free submit slot before a refresh", async () => {
+    fakeClock()
+    const fake = fakeStore()
+    const { transport } = await open(fake, { bundle: "per-peer", peers: ["p1", "p2", "p3", "p4"] })
+    for (const p of ["p1", "p2", "p3", "p4"]) fake.push(hello(p))
+    transport.send("p1", { rtc: { desc: { type: "offer", sdp: "o1" } } })
+    await run(9_000) // our offer to p1 is in the store, 8 s old
+    // the store is slow now: two submits hold both slots
+    const gates: Array<() => void> = []
+    fake.holdWith(() => new Promise<void>((r) => gates.push(r)))
+    transport.send("p2", { rtc: { desc: { type: "offer", sdp: "o2" } } })
+    transport.send("p3", { rtc: { desc: { type: "offer", sdp: "o3" } } })
+    await run(200)
+    expect(gates).toHaveLength(2)
+    // p1's hello asks for our offer again (a refresh of what the store holds), then a new offer to p4
+    fake.push(hello("p1"))
+    await run(200)
+    transport.send("p4", { rtc: { desc: { type: "offer", sdp: "o4" } } })
+    await run(200)
+    fake.holdWith(null)
+    gates.shift()!()
+    await run(200)
+    const order = fake.frames().map((f) => f.to).filter((to) => to === "p1" || to === "p4")
+    expect(order.slice(-2)).toEqual(["p4", "p1"]) // the new offer went first
+    for (const go of gates) go()
     transport.close()
   })
 })
