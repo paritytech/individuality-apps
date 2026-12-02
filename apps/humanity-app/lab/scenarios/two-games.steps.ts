@@ -60,7 +60,13 @@ step('both players register in Humanity and attend the first game together', asy
     const card = pageOf(p);
     await card.getByRole('button', { name: 'Register', exact: true }).click({ timeout: 120_000 });
     await card.getByRole('button', registered).waitFor({ timeout: 180_000 });
-    // Unload Humanity without clearing either player's host or browser storage.
+    // The card can show a best-block seat before finality. Keep the card alive
+    // until the fork actually finalizes this player's manual registration.
+    const account = p.actor().game.address;
+    await p.chain.until('finalized first sign-up for ' + account, async () => {
+      const { value } = await p.chain.read('Game', 'Players', [{ type: 'Account', value: account }]);
+      return (value as { registered?: boolean } | undefined)?.registered ? true : undefined;
+    }, 180_000);
     await card.goto('about:blank');
     const jollity = p.network.localPage(p.apps.jollity!);
     const allow = jollity.getByRole('button', { name: 'Allow access', exact: true });
@@ -68,12 +74,12 @@ step('both players register in Humanity and attend the first game together', asy
   }));
   const head = await first.people.access.finalizedHead();
   const calls = await scanWeeklyCalls(first, players.map(p => p.actor().game.address), game.from, head.number);
+  console.log('Weekly first registrations', JSON.stringify(calls));
   for (const p of players) {
     const registrations = calls.filter(c => c.account === p.actor().game.address && c.method.startsWith('Game.sign_up'));
     assert.equal(registrations.length, 1, 'first opt-in must have one finalized sign-up');
     assert.ok(registrations[0]!.events.includes('Game.SignedUp'));
   }
-  console.log('Weekly first registrations', JSON.stringify(calls));
   await lab.attach({ game, registrations: calls });
   console.log('Weekly first game', game.index, 'draw', game.draw);
   let lastView = '';
