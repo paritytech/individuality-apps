@@ -74,12 +74,13 @@ export async function publishAvatar({ owner, image, onStep, onTxStatus, onStage 
   if (!live.ok) return fail("read", live.error.message);
 
   // 2. The new avatar entry, from the bytes alone: their blake2b-256 digest as
-  //    a Bulletin CID. Pure, no host call; the bytes are uploaded in step 5.
-  //    Clearing patches `avatar: null`, which drops every avatar entry.
+  //    a Bulletin CID, and their format read from the header. Pure, no host
+  //    call; the bytes are uploaded in step 5. Clearing patches
+  //    `avatar: null`, which drops every avatar entry.
   onStep?.("rewrite");
   let patch: ProfilePatch;
   if (image) {
-    const avatar = profileAvatar(image.bytes, image.format);
+    const avatar = profileAvatar(image.bytes);
     if (!avatar.ok) return fail("rewrite", avatar.error.message);
     patch = { avatar: avatar.value };
   } else {
@@ -125,13 +126,14 @@ export async function publishAvatar({ owner, image, onStep, onTxStatus, onStage 
     }
   }
 
-  // 6. A last look: the prepared call stores text rewritten from `original`,
-  //    so if another writer changed the record meanwhile, submitting would
-  //    erase their change.
+  // 6. A last look: the prepared call stores text rewritten from the `live`
+  //    text of step 1, so if another writer changed the record meanwhile,
+  //    submitting would erase their change. `setText` has no compare-and-swap,
+  //    so a write landing between this read and inclusion can still be lost.
   onStep?.("recheck");
   const again = await getProfileRecord(owner.label, reads);
   if (!again.ok) return fail("recheck", again.error.message);
-  if (again.value !== prepared.value.original) {
+  if (again.value !== live.value) {
     return fail("recheck", "The profile changed while this was being prepared. Start again from the new record.");
   }
 

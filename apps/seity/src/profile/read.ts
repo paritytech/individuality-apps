@@ -17,7 +17,7 @@ import { getPreimageManager } from "../host.ts";
 export type AvatarRead =
   | { readonly kind: "none" }
   | { readonly kind: "stale"; readonly message: string }
-  /** `image` is null when no checked bytes came back this time (`Missing`, `Mismatch`, `TooLarge`, `Unreadable`, or a lookup that failed): show a placeholder, not an error. */
+  /** `image` is null when no checked bytes came back this time (`Missing`, `Mismatch`, `TooLarge`, `Rejected`, `Unreadable`, or a lookup that failed): show a placeholder, not an error. */
   | { readonly kind: "found"; readonly cid: string; readonly image: LoadedAvatar | null };
 
 export async function readAvatar(label: string, signal?: AbortSignal): Promise<AvatarRead> {

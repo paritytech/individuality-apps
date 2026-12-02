@@ -2,13 +2,20 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 /**
- * The product's half of `profileAvatar`: the SDK takes the declared format on
- * trust ("whether the bytes are an image of that format is the product's
- * check"), and readers never sniff. So the format is decided here, from the
- * bytes. The size bound is the SDK's: `profileAvatar` refuses anything over
- * 2 MiB as `TooLarge`.
+ * Check a picked file before it is published, so the person hears about a bad
+ * image at the picker rather than halfway through a publish.
+ *
+ * The format and the 2 MiB bound are the SDK's: `profileAvatar` reads the
+ * format from the image header, as every host does, and refuses bytes that
+ * are no PNG, JPEG, WebP or GIF image (`InvalidEntry`) or too large
+ * (`TooLarge`). What it leaves to the product is the size in pixels: hosts
+ * read it from the header too and refuse an image over 4096 pixels on a side,
+ * showing a placeholder instead. That is checked here, by decoding the image.
  */
-import type { ProfileAvatarFormat } from "@parity/product-sdk/profile";
+import { profileAvatar, type ProfileAvatarFormat } from "@parity/product-sdk/profile";
+
+/** The largest side, in pixels, that hosts show. Not exported by the SDK. */
+const MAX_SIDE_PX = 4096;
 
 export type ImageCheck =
   | { readonly ok: true; readonly bytes: Uint8Array; readonly format: ProfileAvatarFormat }
@@ -16,16 +23,27 @@ export type ImageCheck =
 
 export async function readImage(file: File): Promise<ImageCheck> {
   const bytes = new Uint8Array(await file.arrayBuffer());
-  const format = sniffFormat(bytes);
-  return format ? { ok: true, bytes, format } : { ok: false, message: "That file is not a PNG, JPEG, WebP or GIF image." };
-}
+  const avatar = profileAvatar(bytes);
+  if (!avatar.ok) {
+    return {
+      ok: false,
+      message: avatar.error.reason === "InvalidEntry" ? "That file is not a PNG, JPEG, WebP or GIF image." : avatar.error.message,
+    };
+  }
 
-function sniffFormat(b: Uint8Array): ProfileAvatarFormat | null {
-  const starts = (...sig: number[]) => sig.every((v, i) => b[i] === v);
-  if (starts(0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a)) return "png";
-  if (starts(0xff, 0xd8, 0xff)) return "jpeg";
-  if (starts(0x47, 0x49, 0x46, 0x38)) return "gif";
-  // "RIFF" <size> "WEBP"
-  if (starts(0x52, 0x49, 0x46, 0x46) && b[8] === 0x57 && b[9] === 0x45 && b[10] === 0x42 && b[11] === 0x50) return "webp";
-  return null;
+  let side: { width: number; height: number };
+  try {
+    const bitmap = await createImageBitmap(new Blob([bytes as BlobPart]));
+    side = { width: bitmap.width, height: bitmap.height };
+    bitmap.close();
+  } catch {
+    return { ok: false, message: "That image could not be decoded." };
+  }
+  if (side.width > MAX_SIDE_PX || side.height > MAX_SIDE_PX) {
+    return {
+      ok: false,
+      message: `That image is ${side.width}×${side.height}; hosts show avatars up to ${MAX_SIDE_PX} pixels on a side.`,
+    };
+  }
+  return { ok: true, bytes, format: avatar.value.format };
 }
