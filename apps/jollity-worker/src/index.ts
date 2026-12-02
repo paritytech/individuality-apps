@@ -34,6 +34,7 @@ import {
   ACTION_TUTORIAL,
   ACTION_USERNAME,
   ACTION_STASH,
+  ACTION_NOTIFICATION_SETTINGS,
   IDLE_UI,
   INTRO,
   MESSAGE_GAME_CARD,
@@ -74,11 +75,14 @@ import {
 import { gameRegistrationStore, type GameRegistration } from "@individuality/shared-records"
 import {
   ASK_UNDER_WAY_MS,
+  NOTIFICATION_SETTINGS_URL,
   askUnderClaim,
   joinAtMs,
   askUnderWay,
+  reminderRefusal,
   type HostReminder,
   type HostReminderStore,
+  type ReminderRefusal,
 } from "@individuality/sign-up"
 import { HOST_PILL_LEAD_S, JOIN_LEAD_S, hostPillUp } from "@individuality/sign-up/reminder"
 import { GAME_REGISTRATION_KEY, liveGameRegistration } from "@individuality/shared-records"
@@ -418,6 +422,7 @@ function renderIntroHandler(host: WorkerHost, req: RenderRequest, send: (node: W
 // no news on these.
 const REGISTERED_SLOTS: ReadonlySet<string> = new Set(["registered", "starting", "pending", "results"])
 const CAMERA_LINE_SLOTS: ReadonlySet<string> = new Set(["register", "registered"])
+const REMINDER_NEEDS: ReadonlySet<SignupNeed> = new Set(["notifications", "notifications-refused", "alarms", "calendar"])
 
 export type HumanitySignup = "registering" | "registered" | null
 
@@ -463,7 +468,8 @@ export function signupUi(state: SignupState, gameIndex: number | undefined, slot
         notice: {
           text: state.notice,
           tone: "fg.error",
-          ...(state.needs === "notifications" && { blocked: true as const }),
+          ...(state.needs !== undefined && REMINDER_NEEDS.has(state.needs) && { blocked: true as const }),
+          ...(state.needs === "notifications-refused" && { settings: true as const }),
           ...((state.needs === "username" || state.needs === "update") && { registerOff: true }),
         },
       }
@@ -515,6 +521,7 @@ function renderGameCardHandler(
   let heldSince: number | null = null
   let shownSlot: string | null = null
   let openFailed: string | null = null
+  let settingsUnopened = false
   let shownIndex: number | undefined
   // The index a tap resolved from a fresh chain read, for a card whose own
   // sources (outcome, games, latest) name none. The card draws the sign-up
@@ -571,7 +578,8 @@ function renderGameCardHandler(
       chatCount("chat.card.shown", { slot: slot.kind, game: index === undefined ? "unknown" : String(index) }, { key: slot.kind })
     }
     const ui = signupUiWithHumanity(state, humanity, index, slot.kind, nameGateFor(host).unowned())
-    const shown = ui.notice || openFailed === null ? ui : { ...ui, notice: { text: openFailed, tone: "fg.error" as const } }
+    const unopened = ui.notice?.settings && settingsUnopened ? cardCopy.openFailed(cardCopy.NOTIFICATION_SETTINGS) : ui.notice ? null : openFailed
+    const shown = unopened === null ? ui : { ...ui, notice: { text: unopened, tone: "fg.error" as const } }
     const node = toWire(
       gameCardNode(slot, { ...shown, busy: shown.busy || cameraAsk !== undefined || registerReread !== undefined || signupAfterAsk, camera }, deviceNowSeconds(), {
         docked: req.messageId === footerMessageId(ROOM_ID),
@@ -747,6 +755,16 @@ function renderGameCardHandler(
       case ACTION_TURN_ON_CAMERA:
         void askForCamera()
         return
+      case ACTION_NOTIFICATION_SETTINGS: {
+        const asked = signup.state()
+        void navigate(host, NOTIFICATION_SETTINGS_URL, "the notification settings", "notification-settings").then((opened) => {
+          if (signup.state() !== asked) return
+          settingsUnopened = !opened
+          lastSent = ""
+          draw()
+        })
+        return
+      }
       case ACTION_OPEN_GAME:
         opening(openGame(host), cardCopy.openFailed("Jollity"))
         return
@@ -763,7 +781,10 @@ function renderGameCardHandler(
     }
   })
 
-  const unsubscribeSignup = signup.subscribe(draw)
+  const unsubscribeSignup = signup.subscribe(() => {
+    settingsUnopened = false
+    draw()
+  })
   const unsubscribeClaims = claims.subscribe(() => {
     lastSent = ""
     draw()
@@ -2447,7 +2468,8 @@ async function keepReminder(host: WorkerHost, read: ChainRead, retryNow = false,
   let askError: string | undefined
   const ask = (startsAt: number) => {
     const asked = host.game.remindNextGame(startsAt, (text) => (askError = text))
-    return within(asked).catch((error) => {
+    const answered = within(asked).then((outcome) => ({ outcome, refused: reminderRefusal(askError) }))
+    return answered.catch((error) => {
       askError = describeError(error)
       // The host may hold the call while it asks the player, and hold the
       // reminder after the deadline. That answer is recorded when it comes.
@@ -2459,7 +2481,7 @@ async function keepReminder(host: WorkerHost, read: ChainRead, retryNow = false,
           () => {},
         )
       }
-      return "failed" as const
+      return { outcome: "failed" as const }
     })
   }
   // A minute ahead of kickoff, so the host brings the player in for the dial.
@@ -2599,6 +2621,13 @@ function humanityRecords(host: WorkerHost) {
   }))
 }
 
+/** The notice of Register and what it waits on when the host failed the reminder over the prompt the player refused. */
+const REFUSALS: Record<ReminderRefusal, { notice: string; needs: SignupNeed }> = {
+  alarms: { notice: cardCopy.ALARMS_REQUIRED, needs: "alarms" },
+  notifications: { notice: cardCopy.NOTIFICATIONS_REQUIRED, needs: "notifications-refused" },
+  calendar: { notice: cardCopy.CALENDAR_REQUIRED, needs: "calendar" },
+}
+
 /**
  * The gate of Register from the chat. Null once the reminders of the game are
  * in place, else the notice that says why they are not.
@@ -2636,6 +2665,7 @@ async function reminderGate(
     return notice
   }
   const needsNotifications = (reason: string) => blocked(reason, cardCopy.NOTIFICATIONS_REQUIRED, "notifications")
+  const needsPrompt = (refused: ReminderRefusal) => blocked(`refused-${refused}`, REFUSALS[refused].notice, REFUSALS[refused].needs)
   let before = read
   let joining = read && asJoining(read)
   let due = joining && registeredStart(joining)
@@ -2670,7 +2700,7 @@ async function reminderGate(
     if (!record || record.outcome === "asking" || record.gamePlayTime !== due.gamePlayTime) return blocked("reminder-unanswered", cardCopy.SIGN_UP_FAILED)
   }
   if (record.outcome === "held" || record.outcome === "starts-in-past") return null
-  if (record.outcome === "failed") return needsNotifications("ask-failed")
+  if (record.outcome === "failed") return record.refused && Object.hasOwn(REFUSALS, record.refused) ? needsPrompt(record.refused) : needsNotifications("ask-failed")
   if (record.outcome !== "unsupported") return needsNotifications(`reminders-${record.outcome}`)
   if (gameProduct) return blocked("reminders-unsupported", cardCopy.REMINDERS_UNSUPPORTED, "update")
   await requestNotificationPermission(host)

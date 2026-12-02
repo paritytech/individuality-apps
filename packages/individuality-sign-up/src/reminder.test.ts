@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { describe, expect, it, vi } from "vitest"
-import { ASK_UNDER_WAY_MS, askUnderClaim, askUnderWay, cancelNextGame, remindNextGame, type HostReminder } from "./reminder"
+import { ASK_UNDER_WAY_MS, askUnderClaim, askUnderWay, cancelNextGame, reminderRefusal, remindNextGame, type HostReminder } from "./reminder"
 
 const ok = () => Promise.resolve({ isOk: () => true })
 const err = (error: unknown) => Promise.resolve({ isOk: () => false, error })
@@ -81,6 +81,32 @@ describe("cancelNextGame", () => {
   })
 })
 
+describe("reminderRefusal", () => {
+  it.each([
+    ["alarms are turned off", "alarms"],
+    ["notifications are not allowed", "notifications"],
+    ["calendar access is turned off", "calendar"],
+    ["alarms and notifications are both turned off", undefined],
+    ["the app is not open to ask for alarms", undefined],
+  ] as const)("reads %s from the host as %s", async (reason, refused) => {
+    // Given
+    let refusal: string | undefined
+    const answering = { game: { remindNextGame: () => err({ tag: "HostFailure", value: { reason } }), cancelNextGame: ok } }
+
+    // When
+    await remindNextGame(answering, 1, (text) => (refusal = text))
+
+    // Then
+    expect(reminderRefusal(refusal)).toBe(refused)
+  })
+
+  it("reads no refusal from an answer that is not a host failure", () => {
+    expect(reminderRefusal("Denied")).toBeUndefined()
+    expect(reminderRefusal("Error: calendar access is turned off")).toBeUndefined()
+    expect(reminderRefusal(undefined)).toBeUndefined()
+  })
+})
+
 describe("askUnderClaim", () => {
   function memoryStore(initial: HostReminder | null = null) {
     let record = initial
@@ -105,7 +131,7 @@ describe("askUnderClaim", () => {
     const seen: (HostReminder | null)[] = []
     const ask = vi.fn(async () => {
       seen.push(memory.record)
-      return "held" as const
+      return { outcome: "held" as const }
     })
 
     const outcome = await askUnderClaim(ask, memory.store, null, 1_700_000_000, 1_700_000_000_000.4)
@@ -116,9 +142,34 @@ describe("askUnderClaim", () => {
     expect(memory.record).toMatchObject({ gamePlayTime: 1_700_000_000, startsAt: 1_700_000_000_000, outcome: "held" })
   })
 
+  it("records the prompt the player refused with the answer", async () => {
+    // Given
+    const memory = memoryStore()
+
+    // When
+    const outcome = await askUnderClaim(async () => ({ outcome: "failed", refused: "calendar" }), memory.store, null, 1_700_000_000, 1)
+
+    // Then
+    expect(outcome).toBe("failed")
+    expect(memory.record).toMatchObject({ gamePlayTime: 1_700_000_000, outcome: "failed", refused: "calendar" })
+  })
+
+  it("drops the refusal of an earlier answer when the next one names none", async () => {
+    // Given
+    const stored: HostReminder = { gamePlayTime: 1_700_000_000, startsAt: 1, outcome: "failed", at: 1, refused: "alarms" }
+    const memory = memoryStore(stored)
+
+    // When
+    await askUnderClaim(async () => ({ outcome: "held" }), memory.store, stored, 1_700_000_000, 1)
+
+    // Then
+    expect(memory.record).toMatchObject({ outcome: "held" })
+    expect(memory.record?.refused).toBeUndefined()
+  })
+
   it("sends the start the record holds for the same game", async () => {
     const stored: HostReminder = { gamePlayTime: 1_700_000_000, startsAt: 1_700_000_000_000, outcome: "failed", at: 1 }
-    const ask = vi.fn(async () => "held" as const)
+    const ask = vi.fn(async () => ({ outcome: "held" as const }))
 
     await askUnderClaim(ask, memoryStore(stored).store, stored, 1_700_000_000, 1_700_000_004_000)
 
@@ -126,7 +177,7 @@ describe("askUnderClaim", () => {
   })
 
   it("asks nothing when the claim cannot be written", async () => {
-    const ask = vi.fn(async () => "held" as const)
+    const ask = vi.fn(async () => ({ outcome: "held" as const }))
     const store = { read: async () => null, write: () => Promise.reject(new Error("full")) }
 
     expect(await askUnderClaim(ask, store, null, 1_700_000_000, 1)).toBe("unrecorded")
@@ -138,7 +189,7 @@ describe("askUnderClaim", () => {
     const newer: HostReminder = { gamePlayTime: 1_700_000_000, outcome: "dropped", at: 2 }
     const ask = vi.fn(async () => {
       memory.set(newer)
-      return "held" as const
+      return { outcome: "held" as const }
     })
 
     await askUnderClaim(ask, memory.store, null, 1_700_000_000, 1)
