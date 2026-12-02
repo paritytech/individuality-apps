@@ -569,7 +569,7 @@ export function statementTransport(
     const flushing = new Set<string>() // peers whose waiting frames are being opened
     // `d:<to>` / `c:<to>` → the last frame sealed on that channel (its plaintext
     // by digest), re-sent as it is for an unchanged re-announce
-    const lastSealed = new Map<string, { key: CryptoKey; gen: string; digest: string; sealed: Sealed }>()
+    const lastSealed = new Map<string, { key: CryptoKey; gen: string; digest: string; sealed: Promise<Sealed | null> }>()
     let inboundLookups = 0
     /** Sets `key` as the newest entry, letting the oldest go past MAX_KNOWN_PEERS:
      *  anyone can post to our inbox under any `from`, so nothing keyed by it grows unbounded. */
@@ -683,30 +683,38 @@ export function statementTransport(
       // a re-announce of an unchanged frame sends the same blob again, not a
       // fresh IV's: its statement's bytes stay the same, so the wait for its
       // channel is not told as `replaced`. Reused only for the exact same
-      // plaintext under the same key and header, so no IV meets two plaintexts
+      // plaintext under the same key and header, so no IV meets two
+      // plaintexts. The seal is kept while it runs, so a re-announce that
+      // starts while the first send is still sealing shares its blob
       const plain = enc.encode(JSON.stringify(payload))
       const digest = toHex(digestOf(plain))
       const slot = `${t}:${to}`
       const last = lastSealed.get(slot)
       if (last && last.key === key && last.gen === gen && last.digest === digest) return last.sealed
-      try {
-        const z: 1 | undefined = CS_OK ? 1 : undefined
-        const body = CS_OK ? await deflate(plain) : plain
-        const iv = crypto.getRandomValues(new Uint8Array(12))
-        const ct = new Uint8Array(
-          await crypto.subtle.encrypt(
-            { name: "AES-GCM", iv, additionalData: header(t, id, to, gen, sid, z) as BufferSource },
-            key,
-            body as BufferSource,
-          ),
-        )
-        const sealed: Sealed = { iv: b64(iv), ct: b64(ct), z }
-        remember(lastSealed, slot, { key, gen, digest, sealed })
-        return sealed
-      } catch (e) {
-        noteCryptoFailure(`seal:${to}`, `seal to ${to} failed, nothing sent: ${errMessage(e)}`)
-        return null
-      }
+      const sealing = (async (): Promise<Sealed | null> => {
+        try {
+          const z: 1 | undefined = CS_OK ? 1 : undefined
+          const body = CS_OK ? await deflate(plain) : plain
+          const iv = crypto.getRandomValues(new Uint8Array(12))
+          const ct = new Uint8Array(
+            await crypto.subtle.encrypt(
+              { name: "AES-GCM", iv, additionalData: header(t, id, to, gen, sid, z) as BufferSource },
+              key,
+              body as BufferSource,
+            ),
+          )
+          return { iv: b64(iv), ct: b64(ct), z }
+        } catch (e) {
+          noteCryptoFailure(`seal:${to}`, `seal to ${to} failed, nothing sent: ${errMessage(e)}`)
+          return null
+        }
+      })()
+      remember(lastSealed, slot, { key, gen, digest, sealed: sealing })
+      // a seal that failed is not kept: the next send tries afresh
+      void sealing.then((sealed) => {
+        if (!sealed && lastSealed.get(slot)?.sealed === sealing) lastSealed.delete(slot)
+      })
+      return sealing
     }
     async function open(f: DescFrame | CandFrame, s: Sealed, key: CryptoKey): Promise<unknown | null> {
       try {
