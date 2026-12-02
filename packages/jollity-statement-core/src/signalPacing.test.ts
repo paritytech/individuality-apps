@@ -5,12 +5,14 @@
  * The pacing rules (signalPacing.ts, statementTransport rule 9, #244),
  * as properties: a schedule of submits driven only by these functions must
  * keep a wanted frame live in the store, never send it again unchanged
- * sooner than the pace allows, and stop spending on a peer nobody hears.
+ * sooner than the pace allows, stop spending on a peer nobody hears, and slow
+ * down, never speed up, while the store's replies time out.
  */
 import fc from "fast-check"
 import { describe, expect, it } from "vitest"
 import { TTL_S } from "./statementCommon"
 import {
+  beatDelay,
   HEARTBEAT_MS,
   newsToStore,
   REANNOUNCE_MIN_MS,
@@ -145,5 +147,42 @@ describe("wantedInStore: who still needs our frames (rules 6 and 9)", () => {
 
   it("keeps an unheard peer's desc live long enough for a late subscriber, and past one TTL", () => {
     expect(UNHEARD_KEEP_MS).toBeGreaterThan(TTL_MS)
+  })
+})
+
+describe("beatDelay: slower while replies time out, never faster", () => {
+  it("is the plain heartbeat while the store answers", () => {
+    fc.assert(fc.property(fc.double({ min: 0, max: 1, maxExcluded: true, noNaN: true }), (r) => {
+      expect(beatDelay(0, r)).toBe(HEARTBEAT_MS)
+    }))
+  })
+
+  it("never speeds up as timeouts in a row grow, whatever the draws", () => {
+    fc.assert(
+      fc.property(fc.nat(10), fc.double({ min: 0, max: 1, maxExcluded: true, noNaN: true }), (k, r) => {
+        // the slowest draw of a step is no slower than the fastest of the next step up, until the cap
+        if (k < 2) expect(beatDelay(k, 1 - 1e-9)).toBeLessThanOrEqual(beatDelay(k + 1, 0))
+        // and no backed-off beat is ever faster than the plain heartbeat
+        expect(beatDelay(k, r)).toBeGreaterThanOrEqual(HEARTBEAT_MS)
+      }),
+    )
+  })
+
+  it("goes 8, 16, 32 s, each within ±20%, and stops at 32 s", () => {
+    fc.assert(
+      fc.property(fc.nat(50), fc.double({ min: 0, max: 1, maxExcluded: true, noNaN: true }), (k, r) => {
+        const base = HEARTBEAT_MS * 2 ** Math.min(k, 2)
+        const d = beatDelay(k, r)
+        if (k === 0) expect(d).toBe(base)
+        else {
+          expect(d).toBeGreaterThanOrEqual(Math.floor(base * 0.8))
+          expect(d).toBeLessThanOrEqual(Math.ceil(base * 1.2))
+        }
+      }),
+    )
+  })
+
+  it("keeps a backed-off peer's hello under the transport's 45 s peer TTL", () => {
+    expect(beatDelay(99, 1 - 1e-9)).toBeLessThan(45_000)
   })
 })

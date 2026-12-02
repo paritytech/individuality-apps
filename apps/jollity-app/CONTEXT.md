@@ -469,7 +469,7 @@ frames).
    linked, when that co-player's hello comes and ours went 8 s ago. A desc
    the co-player answered, or one to a linked co-player, leaves the store; a
    co-player never heard keeps our desc for a minute, then gets it again when
-   its hello comes.
+   its hello comes. While submits time out the heartbeat slows (8, 16, 32 s).
    In the app `d` and `c` carry only a sealed blob (`s`): deflate, then
    AES-GCM under the pair key, the P-256 ECDH of the player's registered
    secret and the peer's identifier on chain (`Game.CommunicationIdentifiers`),

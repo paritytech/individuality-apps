@@ -19,6 +19,7 @@
  *     hello came, and ours went at least `REANNOUNCE_MIN_MS` ago, so the peer
  *     may have dropped it (a desc read before its sender's new session, a key
  *     lookup in backoff) and is alive to take it again.
+ * And it goes more slowly while the store's replies time out (`beatDelay`).
  */
 import { TTL_S } from "./statementCommon"
 
@@ -41,6 +42,11 @@ export const REANNOUNCE_MIN_MS = HEARTBEAT_MS
  *  for the peer's hello to bring it again: a player who never came, or left,
  *  costs nothing more. Long enough for a late subscriber to find it. */
 export const UNHEARD_KEEP_MS = 60_000
+/** Timeouts in a row past which the beat stops slowing: 8, 16, 32 s. */
+const MAX_BACKOFF_STEPS = 2
+/** The spread a backed-off beat is drawn from, so phones that timed out at
+ *  the same moment do not come back at the same moment. */
+const JITTER = 0.2
 
 if (REFRESH_MS + HEARTBEAT_MS / 2 >= TTL_S * 1_000) throw new Error("REFRESH_MS must leave a beat before the TTL")
 
@@ -80,4 +86,13 @@ export function wantedInStore(
 ): boolean {
   if (peer.linked && (peer.answered || peer.descAgeMs > freshMs)) return false
   return peer.heard || peer.descAgeMs <= UNHEARD_KEEP_MS
+}
+
+/** The wait before the next beat: HEARTBEAT_MS while the store answers, doubled
+ *  per submit that timed out in a row (8, 16, 32 s), drawn from ±20% once it
+ *  backs off. `random` is in [0, 1). */
+export function beatDelay(timeoutsInARow: number, random: number): number {
+  const steps = Math.min(Math.max(0, timeoutsInARow), MAX_BACKOFF_STEPS)
+  if (steps === 0) return HEARTBEAT_MS
+  return Math.round(HEARTBEAT_MS * 2 ** steps * (1 - JITTER + 2 * JITTER * random))
 }

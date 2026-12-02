@@ -22,7 +22,7 @@ import { sha256 as digestOf } from "@noble/hashes/sha2.js"
 import { encryptionKeyBytes, sharedSecret } from "./crypto"
 import { createStoreClock, type StoreClock, type StoreStamp } from "./storeClock"
 import {
-  HEARTBEAT_MS,
+  beatDelay,
   type LiveCopy,
   newsToStore,
   REANNOUNCE_MIN_MS,
@@ -158,7 +158,9 @@ import {
  *      hello goes every REFRESH_MS, its view on the next refresh. A peer
  *      never heard (a player who never came) or silent past PEER_TTL_MS keeps
  *      our desc in the store for UNHEARD_KEEP_MS, then gets it again when its
- *      hello comes.
+ *      hello comes. While submits time out the heartbeat slows (8, 16, 32 s,
+ *      jittered), and one accepted submit brings it back; a NEW desc still
+ *      goes at once.
  *
  * END-TO-END ENCRYPTION (`keys`). Each directed desc/cand payload is deflated
  * and sealed with AES-256-GCM under a pairwise key: P-256 ECDH of this
@@ -287,6 +289,9 @@ export interface StatementTransportOptions {
    *  DEFLATED byte and the deflate-raw of the JSON. A receiver reads either,
    *  whatever this says. Default false. */
   deflateBundles?: boolean
+  /** In [0, 1): the jitter of a backed-off heartbeat (rule 9). Default
+   *  `Math.random`. */
+  random?: () => number
 }
 
 /**
@@ -519,6 +524,7 @@ export function statementTransport(
   const BUNDLE = options.bundle === true
   const PER_PEER = options.bundle === "per-peer"
   const DEFLATE_BUNDLES = (BUNDLE || PER_PEER) && (options.deflateBundles ?? false) && CS_OK
+  const random = options.random ?? Math.random
   const PREFIX = options.labelPrefix ?? "rtc"
   const log = options.log ?? ((m: string) => console.warn(m))
   const now = options.now ?? (() => Date.now())
@@ -1017,6 +1023,9 @@ export function statementTransport(
     // channel label → what the store holds there of ours: the data of the
     // last accepted submit and when its expiry was stamped (rule 9)
     const liveCopies = new Map<string, LiveCopy>()
+    // submits that timed out since the last accepted one: the heartbeat backs
+    // off on them (rule 9)
+    let timeoutsInARow = 0
     const tell = (event: SubmitEvent) => {
       try {
         options.onSubmit?.(event)
@@ -1028,7 +1037,9 @@ export function statementTransport(
     const failed = ({ frame, to }: Pick<Job, "frame" | "to">, attempts: number, reason: string) => {
       stats.submitsFailed++
       stats.lastError = reason
-      tell({ kind: "failed", frame, to, attempts, reason, timedOut: /timeout/i.test(reason) })
+      const timedOut = /timeout/i.test(reason)
+      if (timedOut) timeoutsInARow++
+      tell({ kind: "failed", frame, to, attempts, reason, timedOut })
     }
 
     // Sign ONCE (fixed expiry = LWW priority), then retry only proof+submit on
@@ -1113,6 +1124,7 @@ export function statementTransport(
             stats.lastSubmitOkAt = now()
             storeClock.accepted(stamp)
             liveCopies.set(channelLabel, { data: job.data, at: stampedAt })
+            timeoutsInARow = 0
             return
           } catch (e) {
             const msg = errMessage(e)
@@ -1681,7 +1693,8 @@ export function statementTransport(
             handlers.onPeerLeft(pid)
           }
         }
-        await sleep(HEARTBEAT_MS)
+        // slower while the store's replies time out (rule 9)
+        await sleep(beatDelay(timeoutsInARow, random()))
       }
     }
 

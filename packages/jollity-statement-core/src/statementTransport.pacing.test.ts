@@ -265,6 +265,34 @@ describe("nothing twice that the store holds (rule 9)", () => {
     transport.close()
   })
 
+  it("slows the heartbeat while submits time out, and comes back after one lands", async () => {
+    fakeClock()
+    const fake = fakeStore()
+    const { transport } = await open(fake, { bundle: "per-peer", peers: ["p1"], random: () => 0.5 })
+    fake.push(hello("p1"))
+    await run(1_000)
+    // the store stops answering: every submit hangs, and times out after 12 s
+    let release: () => void = () => {}
+    const hung = new Promise<void>((r) => (release = r))
+    fake.holdWith(() => hung)
+    const attempts = () => transport.stats!().submitsFailed
+    await run(180_000)
+    // at the plain 8 s beat, 180 s holds ~22 hello attempts; backed off to
+    // 16 then 32 s (the 0.5 draw is the middle of the spread), far fewer
+    expect(attempts()).toBeGreaterThan(3)
+    expect(attempts()).toBeLessThanOrEqual(8)
+    // it answers again: the next submit that lands brings the beat back to 8 s
+    fake.holdWith(null)
+    release()
+    await run(40_000)
+    const ok = transport.stats!().submitsOk
+    fake.push(hello("p1"))
+    transport.setView?.("changed") // a hello with something new each refresh
+    await run(32_000)
+    expect(transport.stats!().submitsOk - ok).toBeGreaterThanOrEqual(2) // refreshes every 16 s again
+    transport.close()
+  })
+
   it("lets a frame the store does not hold take a free submit slot before a refresh", async () => {
     fakeClock()
     const fake = fakeStore()
