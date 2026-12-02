@@ -56,7 +56,7 @@ import {
 import { registrationRetryDelay, type GameRegistrationCapabilities, type Seat } from "@parity/product-sdk-individuality"
 import { claimWithRetry } from "@individuality/prize"
 import type { RegistrationPhase } from "@individuality/shared-records"
-import { statementTransport, type CreateTransport, type ResolveStore } from "@jollity/statement-core"
+import { JOLLITY_WIRE, statementTransport, type CreateTransport, type ResolveStore } from "@jollity/statement-core"
 import { resolveDevEngine, resolveHostEngine, resolveScarcityChain, withExtrinsicLogging } from "./engine"
 import { readCollectablesPinned, type CollectablesItem, type CollectablesView } from "./scarcity"
 import type { DrawPhase, PrizeDrawView } from "./draw/prize-draw"
@@ -2740,18 +2740,18 @@ async function resolveSource(): Promise<GameSource | null> {
           // co-player's topic; without this a forged hello or bye cut that
           // co-player off from the room
           signerOf: signerOfPlayer(AccountId().enc),
-          // ONE STATEMENT PER PHONE in a room for the whole game (statement-core,
-          // rule 7): each phone links to every co-player of every round during
-          // the pre-game countdown. Each phone's statement goes under its own topic, and a phone
-          // listens to its co-players' alone (rule 8, #1959: one topic for the
-          // whole game sent every phone every statement, which a 300-player
-          // game could not carry). A new label, so a v4 build, which posts and
-          // listens on the game's one topic, never meets this one
-          labelPrefix: "jollity:rtc-v5",
-          bundle: true,
-          // a bundle with offers in it goes deflated (~45% smaller for 10
-          // co-players); a hello alone stays plain. v5 builds read both
-          deflateBundles: true,
+          // THE WIRE (statement-core JOLLITY_WIRE, shared with the load-test
+          // bots): ONE STATEMENT PER CO-PLAYER in a room for the whole game
+          // (rule 7b, #244). Each phone links to every co-player of every round
+          // during the pre-game countdown; the frames for one co-player (our
+          // hello, the desc, the candidates) go under that co-player's inbox
+          // alone, so nobody downloads what is not theirs, and the hello goes
+          // under our own topic, which our co-players listen to (rule 8, #1959).
+          // v5 put every co-player's frames in one statement each of them
+          // downloaded: at 1,500 players that was most of what the RPC nodes
+          // sent. A new label, so a v5 build, which never reads its inbox,
+          // never meets this one
+          ...JOLLITY_WIRE,
           // END TO END (statement-core, header): every offer and candidate is
           // sealed to the co-player's identifier on chain with this player's
           // registered secret, and nothing directed goes in the clear (since
