@@ -348,7 +348,7 @@ describe("statementTransport with keys — end to end to the on-chain identifier
   // the submit queue tells `replaced` when a waiting statement's bytes change
   // (statementTransport submitWire): a re-seal under a fresh IV changed them
   // on every heartbeat, though nothing in the frame had
-  it.each([false, true])("re-announces an unchanged offer as the same bytes (bundle %s), so a wait for its channel is not told as replaced", async (bundle) => {
+  it.each([false, true, "per-peer" as const])("re-announces an unchanged offer as the same bytes (bundle %s), so a wait for its channel is not told as replaced", async (bundle) => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
     const fake = fakeStore()
     const peer = await remotePeer()

@@ -426,23 +426,29 @@ comments say "mobile parity", they mean a format kept byte-compatible with
 those clients (the statement codec, the key derivation, the data-channel
 frames).
 
-1. **Addressing**: every label is `<namespace>|jollity:rtc-v5:<room>:<what>`
+1. **Addressing**: every label is `<namespace>|jollity:rtc-v6:<room>:<what>`
    (namespace = the product's DotNS host, room = `g<gameIndex>`: ONE room for
    the whole game), and a statement's topic or channel is the SHA-256 of that
-   label. **One statement per phone** (`bundle: true`, rule 7 of the
-   transport's header): every frame below that a phone wants live rides one
-   bundle `{t: "b", from, sid, f: {p, "d:<peer>", "c:<peer>"}}` on its channel
-   `bundle:<me>` under its own topic `from:<me>`, replaced (debounced) whenever
-   any frame in it changes. A receiver reads the hello (`p`) and only the
-   frames addressed to it, each through the same gates as before. The node
-   keeps one statement per channel, so a newer bundle overwrites the older.
-   A bundle that carries more than a hello goes deflated (`deflateBundles`:
-   a `0x01` byte, then deflate-raw of the JSON; a hello alone stays plain).
+   label. The wire's settings are statement-core's `JOLLITY_WIRE`, which the
+   load-test bots import too. **One statement per co-player** (`bundle:
+   "per-peer"`, rule 7b of the transport's header, #244): the frames a phone
+   wants live for one co-player ride one bundle
+   `{t: "b", from, sid, to, f: {p, "d:<peer>", "c:<peer>"}}` on the pair's
+   channel `<me>-><peer>:b` under that co-player's topic `inbox:<peer>`,
+   replaced (debounced) whenever one of them changes, so only that co-player
+   downloads it. It leads with our hello (`p`, without the view), so a
+   receiver switches to a reload's session before it reads the desc. The
+   hello alone, with the view, goes on the channel `presence:<me>` under our
+   own topic `from:<me>`. A bundle of 1 KB or more goes deflated
+   (`deflateBundles`: a `0x01` byte, then deflate-raw of the JSON). v5 put
+   every co-player's frames into one bundle under `from:<me>`, which each of
+   them downloaded whole: at 1,500 players that bundle was most of what the
+   RPC nodes sent.
    **Each phone listens to its roster alone** (rule 8, #1959): it subscribes to
-   `from:<peer>` for every co-player of every round still to play, and drops a
-   statement from anyone else. On one shared room topic every phone would
-   receive every bundle of the game; in a 300-player load test the RPC lost
-   95% of them that way.
+   `from:<peer>` for every co-player of every round still to play, plus its
+   own `inbox:<me>`, and drops a statement from anyone else. On one shared
+   room topic every phone would receive every bundle of the game; in a
+   300-player load test the RPC lost 95% of them that way.
    **The game's session**: a phone links during the pre-game countdown to every co-player of
    every round still to play. The round's group sends video both ways; a later
    round's co-players are linked on STANDBY, their video slot negotiated but
@@ -452,17 +458,16 @@ frames).
 2. **Frames** (JSON, field `t`; every one carries `from` and `sid`):
    - **hello**: presence, `{name, view?}`, resent every 8 s as the
      heartbeat. A peer silent for 45 s is forgotten.
-   - **bye**: sent on a clean close, alone in a final bundle.
+   - **bye**: sent on a clean close, alone.
    - **d**: one description per negotiation generation, `{name, gen, desc}`,
      re-announced on every heartbeat until the generation moves on. It already
      carries the candidates gathered before it went out.
-   - **c**: the trickle stragglers, `{gen, cands[]}`, coalesced and debounced
-     (700 ms) into the pair's single candidate slot, which each flush
-     overwrites with the cumulative list.
+   - **c**: the trickle stragglers, `{gen, cands[]}`, the cumulative list for
+     the generation, riding the co-player's bundle with its desc.
    In the app `d` and `c` carry only a sealed blob (`s`): deflate, then
    AES-GCM under the pair key, the P-256 ECDH of the player's registered
    secret and the peer's identifier on chain (`Game.CommunicationIdentifiers`),
-   through HKDF with the label scheme `jollity:rtc-v5` as its info, and with
+   through HKDF with the label scheme `jollity:rtc-v6` as its info, and with
    the header `t|from|to|gen|sid|z` (`z` the compression flag, 0 when absent)
    as additional data. An unchanged re-announce re-sends the same blob. Nothing directed
    goes or is taken in the clear; a peer with no identifier gets no frames.

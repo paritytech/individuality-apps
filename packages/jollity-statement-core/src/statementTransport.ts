@@ -109,6 +109,20 @@ import { createStoreClock, type StoreClock, type StoreStamp } from "./storeClock
  *      a hello goes deflated (a DEFLATED byte, then deflate-raw of the JSON):
  *      the payloads inside are deflated already, but the frames repeat the
  *      same ids and carry their blobs as base64. A receiver reads either.
+ *      The cost (#244): every co-player downloads the whole bundle to read
+ *      its own part, and a new one each time any link's frames change, so at
+ *      1,500 players this bundle was most of what the RPC nodes sent.
+ *   7b. ONE STATEMENT PER CO-PLAYER (`bundle: "per-peer"`, #244). The frames
+ *      for one peer (its desc and candidates) ride one bundle on the pair's
+ *      own channel under that peer's inbox, so only that peer downloads them,
+ *      and each change costs one delivery, not one per co-player. The bundle
+ *      leads with our hello (without the view), so a receiver switches to a
+ *      reload's session before it reads the desc in the same statement: a
+ *      desc can never arrive ahead of its session's hello. The hello alone,
+ *      with the view, still goes under the presence topic (rule 8). Up to 1 +
+ *      10 live statements a phone, where `bundle: false` keeps up to 21: a
+ *      desc and its candidates wait for one submit slot together, which keeps
+ *      link set-up close to the one bundle's on a slow store.
  *   8. LISTEN TO THE ROSTER (`peers`, #1959). A room topic that every phone
  *      of a game posts under and subscribes to sends every phone every
  *      bundle: n² deliveries from the RPC, and at 300 players 95% of them
@@ -131,7 +145,7 @@ import { createStoreClock, type StoreClock, type StoreStamp } from "./storeClock
  * and sealed with AES-256-GCM under a pairwise key: P-256 ECDH of this
  * player's registered secret and the peer's ON-CHAIN communication identifier
  * (`Game.CommunicationIdentifiers`), through HKDF as crypto.ts does it, with
- * the label scheme (`labelPrefix`, `jollity:rtc-v5` in the app) as its info,
+ * the label scheme (`labelPrefix`, `jollity:rtc-v6` in the app) as its info,
  * so the pair key is this wire's alone. Both
  * halves are the keys the two players registered for the game, so only those
  * two can open or produce a frame between them: a spoofed `from` cannot. The
@@ -243,9 +257,11 @@ export interface StatementTransportOptions {
    *  rides one bundle on this phone's own channel under its presence topic
    *  (rule 8), replaced whenever any of them changes. A receiver unpacks the hello and
    *  the frames addressed to it, and runs each through the same session gate,
-   *  generation gates and dedup as a frame of its own. Default false: one
+   *  generation gates and dedup as a frame of its own. `"per-peer"` (rule
+   *  7b): one bundle per peer instead, holding our hello and the desc and
+   *  candidates for that peer alone, under its inbox. Default false: one
    *  statement per frame, as before. */
-  bundle?: boolean
+  bundle?: boolean | "per-peer"
   /** DEFLATE THE BUNDLE (rule 7) once it carries more than a hello: its
    *  frames repeat the same ids and carry their sealed blobs as base64, which
    *  deflate wins back (~45% of a bundle for 10 peers). Its data is then the
@@ -254,13 +270,27 @@ export interface StatementTransportOptions {
   deflateBundles?: boolean
 }
 
+/**
+ * The wire Jollity's app signals on (lib/game-source.ts), in one place so the
+ * load-test bots that run this package take it with the package: a game's
+ * phones and its bots must speak the same wire. Each change of shape gets a
+ * new label, so two builds that cannot read each other never meet: v6 is one
+ * statement per co-player (rule 7b, #244), where v5 bundled every co-player's
+ * frames into one statement.
+ */
+export const JOLLITY_WIRE = {
+  labelPrefix: "jollity:rtc-v6",
+  bundle: "per-peer",
+  deflateBundles: true,
+} as const satisfies Pick<StatementTransportOptions, "labelPrefix" | "bundle" | "deflateBundles">
+
 /** How long a bundle waits for the other frames of the same moment (a room
  *  that opens offers to every peer at once) before it goes out. */
 const BUNDLE_DEBOUNCE_MS = 60
 /** the most topics one subscription may match on: the statement store's
  *  `MAX_ANY_TOPICS` (sp-statement-store). A roster wire's filter is its
  *  roster's topics (10 in a game of two 6-player rounds), plus the inbox
- *  when it does not bundle */
+ *  unless one bundle carries every peer's frames (rule 7) */
 const MAX_FILTER_TOPICS = 128
 /** The first byte of a statement's data that is a deflated bundle
  *  (`deflateBundles`); a plain frame is JSON, which starts with `{`. */
@@ -438,8 +468,10 @@ type PresenceFrame =
   | { t: "bye"; from: string; sid?: string }
 type Frame = DescFrame | CandFrame | PresenceFrame
 /** One phone's live frames in one statement (rule 7): `p` its presence, and
- *  `d:<to>` / `c:<to>` the desc and candidates for each peer it negotiates with. */
-type BundleFrame = { t: "b"; from: string; sid?: string; f: Record<string, Frame> }
+ *  `d:<to>` / `c:<to>` the desc and candidates for each peer it negotiates with.
+ *  A per-peer bundle (rule 7b) names its one peer (`to`) and carries that
+ *  peer's frames alone, after the hello. */
+type BundleFrame = { t: "b"; from: string; sid?: string; to?: string; f: Record<string, Frame> }
 type WireFrame = Frame | BundleFrame
 
 function zeroStats(kind: string, lastError = ""): SignalStats {
@@ -469,8 +501,10 @@ export function statementTransport(
 ): CreateTransport {
   const KEYS = options.keys
   const SIGNER_OF = options.signerOf
-  const BUNDLE = options.bundle ?? false
-  const DEFLATE_BUNDLES = BUNDLE && (options.deflateBundles ?? false) && CS_OK
+  // one bundle for every peer (rule 7), or one per peer (rule 7b)
+  const BUNDLE = options.bundle === true
+  const PER_PEER = options.bundle === "per-peer"
+  const DEFLATE_BUNDLES = (BUNDLE || PER_PEER) && (options.deflateBundles ?? false) && CS_OK
   const PREFIX = options.labelPrefix ?? "rtc"
   const log = options.log ?? ((m: string) => console.warn(m))
   const now = options.now ?? (() => Date.now())
@@ -842,6 +876,9 @@ export function statementTransport(
       // its frames leave our bundle with it (rule 7)
       slots.delete(`d:${pid}`)
       slots.delete(`c:${pid}`)
+      const timer = peerTimers.get(pid)
+      if (timer) clearTimeout(timer)
+      peerTimers.delete(pid)
       genOf.delete(pid)
       seenDesc.delete(pid)
       offeredGens.delete(pid)
@@ -869,7 +906,16 @@ export function statementTransport(
     // the live one. So d, c and bye are taken only from the current session,
     // and the current session's liveness is the time of its last hello (a bye
     // ends it). The cost: a new boot's desc that lands before its first hello
-    // is dropped, and waits for the heartbeat's re-announce (8 s at most).
+    // is dropped, and waits for the heartbeat's re-announce (8 s at most). A
+    // per-peer bundle (rule 7b) carries its hello ahead of its desc, so there
+    // it cannot happen.
+    //
+    // A per-peer bundle lives on a channel per PAIR, so an old boot's one
+    // outlives the boot until the new boot writes that pair's channel (or its
+    // TTL runs out): its hello is not the newest hello of the account. So a
+    // hello read from one (`strict`) switches only to a session newer than
+    // the current one that the peer has not left, silent or not; the
+    // presence hello, one slot per account, keeps the fail-open below.
     //
     // A hello from another session: while the current one is LIVE (a hello
     // within SESSION_SILENT_MS, no bye) it switches only if it sorts newer
@@ -889,7 +935,7 @@ export function statementTransport(
     // from a peer is no change: nothing was negotiated with an earlier one.
     // Taken from a d or c, it is not yet heard (silent), so the peer's first
     // hello, from whatever boot, takes over at once.
-    function admitSession(f: Frame): boolean {
+    function admitSession(f: Frame, strict = false): boolean {
       const theirs = sidOfFrame(f)
       if (!theirs) return true // a frame without a sid: as before
       const current = sidOf.get(f.from)
@@ -907,7 +953,7 @@ export function statementTransport(
         // a connected link is the current session beating, however slowly it says hello
         const silent = !linked.has(f.from) && at - (sidHeardAt.get(f.from) ?? -Infinity) > SESSION_SILENT_MS
         const left = retiredSids.get(f.from)?.includes(theirs) ?? false
-        if (!silent && (left || olderSid(theirs, current))) return false
+        if ((!silent || strict) && (left || olderSid(theirs, current))) return false
       }
       sidOf.set(f.from, theirs)
       sidHeardAt.set(f.from, -Infinity)
@@ -1090,6 +1136,7 @@ export function statementTransport(
     const submit = (channelLabel: string, topicLabels: string[], frame: Frame, to?: string) => {
       if (closed && frame.t !== "bye") return
       if (BUNDLE) return holdInBundle(frame, to)
+      if (PER_PEER && to !== undefined && (frame.t === "d" || frame.t === "c")) return holdForPeer(frame, to)
       submitWire(channelLabel, topicLabels, frame, to)
     }
 
@@ -1129,16 +1176,43 @@ export function statementTransport(
         if (!o || (linked.has(to) && at - o.descAt > FRESH_DESC_MS)) continue
         f[slot] = frame
       }
-      sendBundle({ t: "b", from: id, sid, f })
+      sendBundle({ t: "b", from: id, sid, f }, bundleChannel(), [presenceTopic])
     }
+
+    // ── one statement per co-player (rule 7b) ───────────────────────────────
+    // The same slots, flushed per peer: each peer's bundle holds our hello
+    // and its own desc and candidates, on the pair's channel under its inbox.
+    const peerTimers = new Map<string, ReturnType<typeof setTimeout>>()
+    const pairChannel = (to: string) => label(`${id}->${to}:b`)
+    function holdForPeer(frame: DescFrame | CandFrame, to: string) {
+      slots.set(`${frame.t}:${to}`, frame)
+      if (!peerTimers.has(to)) peerTimers.set(to, setTimeout(() => flushPeer(to), BUNDLE_DEBOUNCE_MS))
+    }
+    function flushPeer(to: string) {
+      peerTimers.delete(to)
+      const o = out.get(to)
+      // a peer we no longer negotiate with, or a linked one past a fresh
+      // desc, needs nothing more from the store (rule 6)
+      if (closed || !o || (linked.has(to) && now() - o.descAt > FRESH_DESC_MS)) return
+      // the hello first, without the view (it moves every few seconds and
+      // rides the presence hello): the receiver takes it before the desc
+      const f: Record<string, Frame> = { p: { t: "hello", from: id, sid, name } }
+      for (const slot of [`d:${to}`, `c:${to}`]) {
+        const frame = slots.get(slot)
+        if (frame) f[slot] = frame
+      }
+      if (Object.keys(f).length === 1) return
+      sendBundle({ t: "b", from: id, sid, to, f }, pairChannel(to), [label(`inbox:${to}`)], to)
+    }
+
     // A DEFLATED BUNDLE (`deflateBundles`) takes a moment to compress, and an
     // older bundle must never reach the channel after a newer one, so with it
     // on every bundle goes through one chain, in the order it was built. The
     // bye skips it (holdInBundle): it goes at once, and once closed nothing
     // the chain still holds goes out (submitWire).
     let bundlesOut: Promise<void> = Promise.resolve()
-    function sendBundle(frame: BundleFrame) {
-      if (!DEFLATE_BUNDLES) return submitWire(bundleChannel(), [presenceTopic], frame)
+    function sendBundle(frame: BundleFrame, channelLabel: string, topicLabels: string[], to?: string) {
+      if (!DEFLATE_BUNDLES) return submitWire(channelLabel, topicLabels, frame, to)
       const json = enc.encode(JSON.stringify(frame))
       bundlesOut = bundlesOut.then(async () => {
         let data = json
@@ -1152,7 +1226,7 @@ export function statementTransport(
             data = json // a receiver reads plain JSON as well
           }
         }
-        submitWire(bundleChannel(), [presenceTopic], frame, undefined, toHex(data))
+        submitWire(channelLabel, topicLabels, frame, to, toHex(data))
       })
       // one bundle that failed must not stop the ones after it
       bundlesOut = bundlesOut.catch((e) => log(`[statement-core] bundle not sent: ${errMessage(e)}`))
@@ -1259,16 +1333,20 @@ export function statementTransport(
           log(`[statement-core] dropped a statement for ${String(from)} that its account did not sign (signer ${st.signer ? "other" : "missing"})`)
         return
       }
+      // a per-peer bundle (rule 7b) is for the one peer it names
+      const pair = w.t === "b" && (w as BundleFrame).to !== undefined
+      if (pair && (w as BundleFrame).to !== id) return
       stats.framesRecv++
       stats.lastInboundAt = now()
       if (w.t !== "b") return onFrame(w)
       // A bundle (rule 7): its presence first, so a new session is switched to
       // before its frames are read; then only what is addressed to us, desc
       // before candidates. Each goes through the gates as a frame of its own.
+      // A per-peer bundle's hello switches sessions strictly (admitSession).
       const frames = w.f && typeof w.f === "object" ? w.f : {}
       for (const slot of ["p", `d:${id}`, `c:${id}`]) {
         const f = frames[slot]
-        if (f && typeof f === "object" && f.from === w.from) await onFrame(f)
+        if (f && typeof f === "object" && f.from === w.from) await onFrame(f, pair)
       }
     }
 
@@ -1279,8 +1357,8 @@ export function statementTransport(
       return !!expected && normalHex(signer) === normalHex(expected)
     }
 
-    async function onFrame(f: Frame): Promise<void> {
-      if (!admitSession(f)) return
+    async function onFrame(f: Frame, strict = false): Promise<void> {
+      if (!admitSession(f, strict)) return
 
       if (f.t === "hello") {
         handlers.onPeerJoined(f.from, f.name, true)
@@ -1570,16 +1648,20 @@ export function statementTransport(
           o.cands.push(payload.cand)
           if (o.cands.length > MAX_CANDS)
             o.cands.splice(0, o.cands.length - MAX_CANDS)
+          // per peer (rule 7b) the peer's bundle debounces them already: they
+          // join the desc waiting in it instead of following it
           if (!o.timer)
             o.timer = setTimeout(() => {
               o.timer = null
               void flushCands(to)
-            }, CAND_DEBOUNCE_MS)
+            }, PER_PEER ? 0 : CAND_DEBOUNCE_MS)
         }
       },
       close() {
         closed = true
         for (const o of out.values()) if (o.timer) clearTimeout(o.timer)
+        for (const timer of peerTimers.values()) clearTimeout(timer)
+        peerTimers.clear()
         // Frames still waiting for their channel would go out after the
         // leave: drop them (a submit already in flight cannot be recalled).
         // The presence channel's waiting hello is replaced by the bye below.

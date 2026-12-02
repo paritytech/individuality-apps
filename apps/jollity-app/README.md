@@ -173,7 +173,8 @@ must agree, so set all three from one name:
 | Export | Kind | What it does |
 |---|---|---|
 | `statementTransport(options)` | function | Builds a `CreateTransport`: WebRTC signalling over the statement store — one desc statement per negotiation generation, coalesced+debounced candidate slot, generation gating, 2-slot submit backpressure, heartbeat presence + TTL, opt-in ECDH/deflate sealing |
-| `StatementTransportOptions` | interface | `resolveStore`, `namespace`, `labelPrefix?` (default `"rtc"`; `"jollity:rtc-v2"` interoperates with builds that use the v2 label), `encrypt?`, `log?` |
+| `StatementTransportOptions` | interface | `resolveStore`, `namespace`, `labelPrefix?` (default `"rtc"`), `bundle?` (`true`: one statement per phone; `"per-peer"`: one per co-player), `deflateBundles?`, `keys?`, `signerOf?`, `log?` |
+| `JOLLITY_WIRE` | const | The app's wire (`jollity:rtc-v6`, one statement per co-player, deflated), shared with the load-test bots |
 | `CreateTransport` / `SignalTransport` / `SignalHandlers` / `TransportConfig` | types | The transport seam a WebRTC mesh consumes (`send`, `close`, `stats`; roster + signal callbacks) |
 | `SignalStats` | interface | Health snapshot: submits ok/failed, frames sent/recv, inflight, sign timeouts, last error |
 | `RtcPayload` / `isRtcPayload` | type / guard | The opaque SDP/ICE envelope relayed between peers |
