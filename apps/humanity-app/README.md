@@ -17,7 +17,7 @@ it hands players to.
 | Package | Port | What it is |
 | :-- | :-- | :-- |
 | `apps/humanity-app` | 5183 | The SPA (`@humanity/app`), with Humanity's scripts, deploy manifests, docs and assets. |
-| `apps/humanity-worker` | — | The headless worker (`@humanity/worker`) that draws the Pocket card, the product's second executable. |
+| `apps/humanity-worker` | — | The headless worker (`@humanity/worker`) that draws the Pocket card and tracks the retention of the profile avatar, the product's second executable. |
 | `packages/humanity-shared` | — | Framework-free host, chain and domain code both executables run (`@humanity/shared`), and the `.papi` chain descriptors. |
 
 ## Prerequisites
@@ -201,9 +201,10 @@ reports, per user story, and what it does not yet: [`docs/telemetry.md`](docs/te
 
 Previewnet's genesis rotates on every reset, and `packages/humanity-shared/src/chain/networks.ts`
 carries the hashes of the last one it was checked against. To build for a reset previewnet
-before that table is updated, set `VITE_PEOPLE_GENESIS_HASH` and `VITE_ASSET_HUB_GENESIS_HASH`
-(`0x` and 64 hex characters each). They replace the hosted network's hashes and keep its
-endpoints; a malformed value is reported and ignored, and both are ignored for `local`.
+before that table is updated, set `VITE_PEOPLE_GENESIS_HASH`, `VITE_ASSET_HUB_GENESIS_HASH` and
+`VITE_BULLETIN_GENESIS_HASH` (`0x` and 64 hex characters each). They replace the hosted network's
+hashes and keep its endpoints; a malformed value is reported and ignored, and all three are
+ignored for `local`.
 
 ### Local chains
 
@@ -434,9 +435,10 @@ An earlier `uid.<tld>` identity product is retired, with no fallback and no migr
 
 ## Worker
 
-The product ships **two executables**. The second is a headless worker whose one job is drawing
+The product ships **two executables**. The second is a headless worker with two jobs. It draws
 the Humanity **Pocket card** ([`src/pocket-card.ts`](../humanity-worker/src/pocket-card.ts)): it reads
-the person's card exactly as the app does and hands the host the face to draw.
+the person's card exactly as the app does and hands the host the face to draw. It also tracks how
+long Bulletin retains the person's profile avatar ([Avatar retention](#avatar-retention)).
 
 The Daily Dollar no longer runs here. Its chat lines and background registration live in
 Jollity's chat worker, and so do the Daily Dollar pushes. While it is open the app still
@@ -464,6 +466,71 @@ never registered.
 The draw model and registry core are shared with Jollity through
 `@individuality/daily-dollar`. Humanity's defaults, storage adapter and chain
 orchestration stay in `@humanity/shared`.
+
+### Avatar retention
+
+A person's public profile is the `profile` text record under their dotNS name. Its avatar entry
+names an image on Bulletin by content hash. Bulletin drops a stored blob when its retention period
+ends (`TransactionStorage.RetentionPeriod`, 201,600 blocks on both hosted networks), unless someone
+stores the same bytes again before that.
+
+The tracker ([`src/avatar-tracker.ts`](../humanity-worker/src/avatar-tracker.ts)) finds out when
+that happens to the person's avatar, and stores the avatar again before it does. The code has two
+parts. `@humanity/shared/avatar` finds the blob to keep: the avatar that the profile record names.
+`@humanity/shared/bulletin-retention` keeps a blob on Bulletin by its content hash and contains
+nothing about profiles: `keepRetained` reads the blob's retention and stores the blob again when
+it is due, and its answer has the time of the next read. The tracker joins the two and adds the
+stored record and the schedule:
+
+1. It takes the person's primary username from the host, which needs no chain read
+   (`@humanity/shared/avatar/profile-name.ts`). That is the full name once the person has one
+   (`alice`), and the lite name before that (`alice.01`). Each name has its own record, and the
+   tracker follows only the record under the primary name.
+2. It reads the `profile` record of that name from the dotNS content resolver on Asset Hub
+   (`read-profile-record.ts`). The SDK supplies the registry address, the name hash and the
+   contract client that makes the two calls. It then decodes the avatar entry
+   (`profile-avatar.ts`), which names the image by its 32-byte blake2b-256 digest.
+3. It reads from Bulletin the block that stored the hash, the retention period and the current
+   block (`bulletin-retention/read-retention.ts`).
+4. It stores the result in host key-value storage under `avatar:retention`, with the time of the
+   next chain read.
+
+The tracker looks at the stored record at start and then once an hour. It reads the chains only
+when the stored time has arrived, the primary name differs from the stored one, or the device
+clock is before the time of the last read. Every other pass costs one host call and one storage
+read. A pass that read the chains closes its Asset Hub and Bulletin connections when it ends, so
+the worker does not follow those chains between reads.
+
+Retention is counted in blocks, and the tracker waits on the device clock. The stored time is the
+device clock at the read plus the number of blocks until the avatar is due, multiplied by
+Bulletin's minimum block time of 6 seconds. Blocks do not arrive faster than that, so the avatar
+is not due before the stored time. When blocks are slower, the tracker reads early, finds the
+avatar still retained and stores a later time.
+
+| State | Meaning | Next chain read |
+| :-- | :-- | :-- |
+| `none` | The name has no profile record, or the record has no avatar | After 24 hours |
+| `retained` | Bulletin has the avatar, with more than the renew window of retention left | At the earliest time the avatar is due, and not before 1 hour |
+| `due` | The avatar has the renew window of retention or less left, and a store did not move it | After 6 hours, or 1 hour after a store that Bulletin does not show |
+| `missing` | Bulletin does not have the avatar that the record names | After 24 hours |
+
+The renew window is 5 days of blocks at the minimum block time (72,000 blocks) unless the code that
+creates the tracker names another one: `createAvatarTracker(deps, renewWindowBlocks)`. `keepRetained`
+takes the same argument. The window has to be shorter than the chain's retention period.
+
+A pass that finds the avatar due stores it again
+(`@humanity/shared/bulletin-retention/store-again.ts`). A product cannot renew a blob through the
+host, so the bytes make a round trip:
+
+1. The worker opens a worker operation, so the host keeps it running until the store ends.
+2. The host's preimage lookup delivers the bytes. The worker rejects bytes whose blake2b-256
+   hash is not the avatar's content hash, and bytes over 2 MiB.
+3. The host's preimage submit stores the bytes, signed with the product's Bulletin allowance.
+4. The worker reads Bulletin again and stores the new retention, which makes the state `retained`.
+
+A store that fails leaves the state `due`, and the pass after the next wait tries again. Only a
+new publish restores a `missing` avatar. The tracker writes each result to the worker's log.
+`local` has no Bulletin endpoint, so the tracker does not start there.
 
 ### What the two executables share
 

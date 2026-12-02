@@ -5,17 +5,19 @@
  * Entry point of the Humanity worker - the product's second executable
  * (`dist/index.js`), which the host boots in a hidden WebView.
  *
- * There is no DOM and no user gesture here: the module's only job is to
- * register the Pocket card renderer. The Daily Dollar's chat and background
- * registration live in Jollity's chat worker now, and so do its pushes; the
- * app still registers while it is open. The shared `logging/logger.ts`
- * module is imported first because importing it is what configures LogTape,
- * and a failure during dependency setup must already have somewhere to go.
+ * There is no DOM and no user gesture here: the module registers the Pocket
+ * card renderer and starts the avatar retention tracker. The Daily Dollar's
+ * chat and background registration live in Jollity's chat worker now, and so
+ * do its pushes; the app still registers while it is open. The shared
+ * `logging/logger.ts` module is imported first because importing it is what
+ * configures LogTape, and a failure during dependency setup must already have
+ * somewhere to go.
  */
 import { loggerFor } from "@humanity/shared/logging/logger.ts";
 import { initTelemetry } from "@humanity/shared/telemetry/sentry.ts";
 
-import { createPocketCardDeps } from "./host-deps.ts";
+import { createAvatarTracker } from "./avatar-tracker.ts";
+import { createAvatarTrackerDeps, createPocketCardDeps } from "./host-deps.ts";
 import { createPocketCardRenderer } from "./pocket-card.ts";
 
 const logger = loggerFor("worker", "main");
@@ -29,6 +31,8 @@ try {
   void createPocketCardRenderer(createPocketCardDeps())
     .start()
     .catch((error: unknown) => logger.error("pocket card renderer not registered: {error}", { error }));
+  // Independent of the card: it runs for as long as the host keeps the worker.
+  createAvatarTracker(createAvatarTrackerDeps()).start();
 } catch (error) {
   // Nothing can retry from here: the host owns the WebView's lifetime and
   // boots the worker again on the next wake, so the one useful act is to
