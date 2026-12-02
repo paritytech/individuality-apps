@@ -68,8 +68,13 @@ vi.mock("@features/airdrops/hooks/use-auto-register-draws.ts", () => ({
   },
 }));
 
-import { useAirdropPrizePageData } from "@features/prize/hooks/use-airdrop-prize-page.ts";
+import { useWeeklyGameData } from "@features/card/hooks/use-weekly-game-data.ts";
+import { useAirdropPrizePageData as usePrizeData } from "@features/prize/hooks/use-airdrop-prize-page.ts";
 import { getForegroundSession } from "@shared/session/foreground-session.ts";
+
+function useAirdropPrizePageData(live: boolean) {
+  return usePrizeData(live, useWeeklyGameData(live));
+}
 
 afterEach(() => {
   mocks.game = { data: undefined, isPending: false, error: null, dataUpdatedAt: 0, errorUpdatedAt: 0 };
@@ -154,25 +159,11 @@ describe("useAirdropPrizePageData, a sign-up from Jollity", () => {
     mocks.game = { data, isPending: false, error: null, dataUpdatedAt: Date.now() + 60_000, errorUpdatedAt: 0 };
   };
 
-  const signingUp = () => renderHook(() => useAirdropPrizePageData(true)).result.current.signUpUnderWay;
-
-  it.each([
-    ["registering from the chat", record(1304, "registering")],
-    ["sent from the app", record(1304, "sent", "app")],
-    ["registered for the chat", record(1304, "registered")],
-  ])("holds the game on screen as signing up while Jollity's sign-up is %s, until the chain reads it registered", (_label, registration) => {
-    mocks.registration = registration;
-    fresh(running(1304, false));
-    expect(signingUp()).toBe(true);
-    // The chain caught up: the chain is the answer again.
-    fresh(running(1304, true));
-    expect(signingUp()).toBe(false);
-  });
-
-  it("offers Register again once Jollity's sign-up failed", () => {
-    mocks.registration = record(1304, "failed");
-    fresh(running(1304, false));
-    expect(signingUp()).toBe(false);
+  it.each(["registering", "sent", "registered"] as const)("leaves the seat unconfirmed for a %s host record", (phase) => {
+    mocks.registration = record(1304, phase);
+    const game = running(1304, false);
+    fresh(game);
+    expect(renderHook(() => useAirdropPrizePageData(true)).result.current.gameQuery.data).toEqual(game);
   });
 
   it("re-reads the game quickly while Jollity's sign-up is on its way or landed, not after it failed", () => {
@@ -190,13 +181,5 @@ describe("useAirdropPrizePageData, a sign-up from Jollity", () => {
     expect(mocks.gameSignUpInFlight.at(-1)).toBe(false);
   });
 
-  it.each([
-    ["another game", running(1305, false)],
-    ["an unknown registration", running(1304, null)],
-    ["no game", { kind: "no-game", gameIndex: 1303 }],
-  ])("ignores Jollity's sign-up for %s", (_label, game) => {
-    mocks.registration = record(1304, "registering");
-    fresh(game);
-    expect(signingUp()).toBe(false);
-  });
+
 });

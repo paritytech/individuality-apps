@@ -178,7 +178,7 @@ export function resolveWeeklyGameView(
   const registrationOpen =
     phase.label === "registration" && registrationEndsSeconds > nowSeconds;
 
-  if (registered === null) {
+  if (registered === null && !registrationOpen) {
     if (behind) return upcomingView(behind, nowSeconds);
     return { mode: "unknown", value, chip: countdown };
   }

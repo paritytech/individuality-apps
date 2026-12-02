@@ -30,7 +30,7 @@ export function cautionDeadline(
   unavailable: boolean,
   nowSeconds: number,
 ): CautionDeadline | null {
-  if (game?.kind !== "game") return null;
+  if (game?.kind !== "game" || game.registered === null) return null;
   const view = resolveWeeklyGameView(game, pending, unavailable, nowSeconds, false);
   const action: CautionAction | null =
     view.mode === "registration-open" || view.mode === "confirmed" || view.mode === "play-now"

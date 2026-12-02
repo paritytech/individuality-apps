@@ -345,10 +345,10 @@ async function runUpgrade(
         txHash: result.txHash,
         detail: result.detail,
       });
-    } else {
-      markPendingUsernameUpgradeIncluded(expectedLiteAddress, result.txHash);
+      return { status: "unknown", txHash: result.txHash };
     }
-    return { status: result.status, txHash: result.txHash };
+    markPendingUsernameUpgradeIncluded(expectedLiteAddress, result.txHash);
+    return { status: "included", txHash: result.txHash };
   } catch (err) {
     if (err instanceof UsernameUpgradeError) throw err;
     // The hook that surfaces this logs the classified code only, so the
