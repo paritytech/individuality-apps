@@ -496,6 +496,7 @@ function renderGameCardHandler(
   let seen: Seen = UNSEEN
   let camera: CardUi["camera"]
   let cameraAsk: Promise<void> | undefined
+  let signupAfterAsk = false
   let cameraAnswers = 0
   let cameraRead = false
   let cameraReading = false
@@ -572,7 +573,7 @@ function renderGameCardHandler(
     const ui = signupUiWithHumanity(state, humanity, index, slot.kind, nameGateFor(host).unowned())
     const shown = ui.notice || openFailed === null ? ui : { ...ui, notice: { text: openFailed, tone: "fg.error" as const } }
     const node = toWire(
-      gameCardNode(slot, { ...shown, busy: shown.busy || cameraAsk !== undefined || registerReread !== undefined, camera }, deviceNowSeconds(), {
+      gameCardNode(slot, { ...shown, busy: shown.busy || cameraAsk !== undefined || registerReread !== undefined || signupAfterAsk, camera }, deviceNowSeconds(), {
         docked: req.messageId === footerMessageId(ROOM_ID),
         slide: slideRegister,
         nameSet: latest?.nameSet ?? false,
@@ -694,8 +695,22 @@ function renderGameCardHandler(
     return cameraAsk
   }
 
-  /** The sign-up of one game, after the camera ask, whose refusal still signs up. */
-  const registerWithCamera = (index: number) => askForCamera().finally(() => signup.register(index))
+  /**
+   * The sign-up of one game, after the camera ask, whose refusal still signs up.
+   *
+   * The card stays busy from the ask into the sign-up. An idle face drawn
+   * between them can be the one the iOS app keeps on screen, which leaves
+   * I'll be there under the finger of the player while the sign-up runs.
+   */
+  const registerWithCamera = (index: number) => {
+    signupAfterAsk = true
+    return askForCamera().finally(() => {
+      signupAfterAsk = false
+      const signing = signup.register(index)
+      draw()
+      return signing
+    })
+  }
 
   const unsubscribeActions = onAction((actionId) => {
     const index = indexOf()
