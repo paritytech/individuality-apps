@@ -150,6 +150,18 @@ describe("resolveNetwork", () => {
       genesisHash: "0x413886e711b79dd1bb8d8fdf0b5988670c63ac10fc7a91d52314c89003bed8e0",
     });
   });
+
+  it("has the Bulletin endpoint and hash on hosted networks, and none on local", () => {
+    expect(paseoNextV2.bulletin).toEqual({
+      wsUrl: "wss://paseo-bulletin-next-rpc.polkadot.io",
+      genesisHash: "0x8cfe6717dc4becfda2e13c488a1e2061ff2dfee96e7d031157f72d36716c0a22",
+    });
+    expect(previewnet.bulletin).toEqual({
+      wsUrl: "wss://previewnet.substrate.dev/bulletin",
+      genesisHash: "0x1c0a1c27946ca0e7def02955315633db590bc38b0c537936e423efeb6c554876",
+    });
+    expect(resolveNetwork("local", localEnv).bulletin).toBeUndefined();
+  });
 });
 
 describe("genesis overrides", () => {
@@ -170,8 +182,18 @@ describe("genesis overrides", () => {
     expect(NETWORKS.previewnet.peopleChain.genesisHash).not.toBe(people);
   });
 
+  it("replace the Bulletin genesis hash on its own and keep the other chains", () => {
+    const bulletin = `0x${"ef".repeat(32)}` as const;
+    const overridden = resolveNetwork("previewnet", {}, { people: null, assetHub: null, bulletin });
+    expect(overridden.bulletin).toEqual({ ...previewnet.bulletin, genesisHash: bulletin });
+    expect(overridden.peopleChain).toEqual(previewnet.peopleChain);
+    expect(overridden.assetHub).toEqual(previewnet.assetHub);
+    expect(resolveNetwork("previewnet", {}, { people, assetHub }).bulletin).toEqual(previewnet.bulletin);
+  });
+
   it("leave the registry entry itself when none is set, and never touch local", () => {
     expect(resolveNetwork("previewnet", {}, { people: null, assetHub: null })).toBe(previewnet);
+    expect(resolveNetwork("previewnet", {}, { people: null, assetHub: null, bulletin: null })).toBe(previewnet);
     expect(resolveNetwork("local", localEnv, { people, assetHub })).toEqual(resolveNetwork("local", localEnv));
   });
 
@@ -180,12 +202,15 @@ describe("genesis overrides", () => {
     vi.stubEnv("VITE_NETWORK", "previewnet");
     vi.stubEnv("VITE_PEOPLE_GENESIS_HASH", ` 0x${"AB".repeat(32)} `);
     vi.stubEnv("VITE_ASSET_HUB_GENESIS_HASH", "0x1234");
+    vi.stubEnv("VITE_BULLETIN_GENESIS_HASH", `0x${"EF".repeat(32)}`);
     vi.resetModules();
     const { envConfig } = await import("@humanity/shared/config/env.ts");
     const { resolveNetwork: resolve } = await import("@humanity/shared/chain/networks.ts");
-    expect(envConfig.chain.genesisOverride).toEqual({ people, assetHub: null });
+    const bulletin = `0x${"ef".repeat(32)}`;
+    expect(envConfig.chain.genesisOverride).toEqual({ people, assetHub: null, bulletin });
     expect(resolve(envConfig.chain.network).peopleChain.genesisHash).toBe(people);
     expect(resolve(envConfig.chain.network).assetHub).toEqual(previewnet.assetHub);
+    expect(resolve(envConfig.chain.network).bulletin?.genesisHash).toBe(bulletin);
     expect(warn).toHaveBeenCalledWith(expect.stringContaining("VITE_ASSET_HUB_GENESIS_HASH"));
     warn.mockRestore();
   });

@@ -25,6 +25,8 @@ describe("summarize", () => {
     expect(summarize("x".repeat(120))).toBe(`${"x".repeat(96)}…`);
     expect(summarize(7n)).toBe("7n");
     expect(summarize(new Uint8Array([0x90, 0xe5, 0x5d, 0xb3]))).toBe("0x90e55db3");
+    expect(summarize(new Uint8Array(47).fill(0xab))).toBe(`0x${"ab".repeat(47)}`);
+    expect(summarize(new Uint8Array(4096).fill(0xab))).toBe(`0x${"ab".repeat(47)}…`);
     expect(summarize({ tag: "ProductAccount", value: { derivationIndex: 1 } })).toBe(
       "ProductAccount({derivationIndex: 1})",
     );
