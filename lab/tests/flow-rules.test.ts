@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { describe, expect, it } from 'vitest';
-import { bookWaitSaid, judgeAttendance, judgeDrawWalk, judgeMeeting, judgeMinted, judgePieces, judgeScarcity, lastWhere, newMeeting, noteDebugLog, noteScreen, scarcityNames, type Credit, type DrawPart, type Standing } from '../previewnet-poc/flow-rules.ts';
+import { bookWaitSaid, judgeAttendance, judgeHumanityPage, judgeDrawWalk, judgeMeeting, judgeMinted, judgePieces, judgeScarcity, lastWhere, newMeeting, noteDebugLog, noteScreen, scarcityNames, type Credit, type DrawPart, type Standing } from '../previewnet-poc/flow-rules.ts';
 
 // Facts as Paseo Next V2 held them on 30 November 2026 (ci/paseo-facts.mts), for games the bots played.
 const credit = (awardedAt: string, state: Credit['state'] = 'claimable'): Credit => ({ hash: '0x7d922e35', awardBlock: 3758361, awardedAt, state });
@@ -140,5 +140,32 @@ describe("her book's items in Scarcity", () => {
   it('fails when Scarcity showed no list at all, and passes an empty book against any list', () => {
     expect(judgeScarcity([], [], false)[0]).toContain('no list of pieces');
     expect(judgeScarcity([], scarcityNames(listed), true)).toEqual([]);
+  });
+});
+
+describe("Humanity's page on a phone against the chain", () => {
+  // The probe of 2 Dec 2026, 12:02 UTC: jollityphone.01 on emulator-5590, a Candidate, game 392 in registration at
+  // 13:00 UTC, which a phone in Berlin shows as 2:00 PM.
+  const seen = { cardState: 'candidate', notice: 'On your wayEach game counts toward membership.', nextGame: { mode: 'registration-open', value: 'Wednesday 2:00 PM' } };
+  const chain = { state: 'Candidate', game: { index: 392, state: 'Registration', hours: 14, minutes: 0 }, registered: false };
+  it('passes the probe: a candidate offered Register for the game at the time the chain has', () => {
+    expect(judgeHumanityPage(seen, chain)).toEqual([]);
+    expect(judgeHumanityPage({ ...seen, nextGame: { mode: 'registration-open', value: 'Wednesday 14:00' } }, chain)).toEqual([]);
+  });
+  it('fails a card state that is not the chain\'s, and a missing line under the card', () => {
+    expect(judgeHumanityPage({ ...seen, cardState: 'member' }, chain)[0]).toContain('"member"');
+    expect(judgeHumanityPage({ ...seen, notice: null }, chain)[0]).toContain('no line under the card');
+    expect(judgeHumanityPage(seen, { ...chain, state: 'Member' })[0]).toContain('Member');
+    expect(judgeHumanityPage({ ...seen, cardState: 'membership-ready' }, { ...chain, state: 'Member' })).toEqual([]);
+  });
+  it('wants Register before her sign-up, "Registered" after it, at the chain\'s time', () => {
+    expect(judgeHumanityPage(seen, { ...chain, registered: true })[0]).toContain('say she is registered');
+    expect(judgeHumanityPage({ ...seen, nextGame: { mode: 'confirmed', value: 'Wednesday 2:00 PM' } }, { ...chain, registered: true })).toEqual([]);
+    expect(judgeHumanityPage({ ...seen, nextGame: null }, chain)[0]).toContain('no next game');
+    expect(judgeHumanityPage(seen, { ...chain, game: { ...chain.game, hours: 17 } })[0]).toContain('5:00');
+  });
+  it('does not judge the next game while no game takes sign-ups', () => {
+    expect(judgeHumanityPage({ ...seen, nextGame: { mode: 'results-pending', value: '' } }, { ...chain, game: { ...chain.game, state: 'Reporting' } })).toEqual([]);
+    expect(judgeHumanityPage({ ...seen, nextGame: null }, { ...chain, game: null })).toEqual([]);
   });
 });

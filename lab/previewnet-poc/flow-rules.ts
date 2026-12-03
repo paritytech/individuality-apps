@@ -98,9 +98,52 @@ export function scarcityNames(labels: readonly string[]): string[] {
  * there, so names are compared, not counts; pieces from other games may be listed too.
  */
 export function judgeScarcity(book: readonly string[], shown: readonly string[], listRead: boolean): string[] {
-  if (!listRead) return ['Scarcity showed no list of pieces ("Your pieces") within a minute and a half'];
+  if (!listRead) return ['Scarcity showed no list of pieces ("Your pieces") in the time the lab waited'];
   const missing = [...new Set(book)].filter(item => !shown.includes(item));
   return missing.length ? [`${missing.length} of the ${new Set(book).size} item${new Set(book).size === 1 ? '' : 's'} her book held ${missing.length === 1 ? 'is' : 'are'} not in Scarcity's list of ${shown.length}: ${missing.join(', ')}`] : [];
+}
+
+/**
+ * Humanity's card state for the SDK's personhood state (apps' humanity-shared card/humanity-card-state.ts, asCardState).
+ * The Membership ring can move a member-family state to another member-family one (a key queued, a key included), so
+ * for those any of the four is the chain's; a Candidate, a Lite person and a person not enrolled have one each.
+ */
+const CARD_STATES: Readonly<Record<string, readonly string[]>> = {
+  NotEnrolled: ['not-enrolled'], Lite: ['devicehood'], Candidate: ['candidate'],
+  MembershipReady: ['membership-ready', 'member', 'caution', 'suspended'], Member: ['membership-ready', 'member', 'caution', 'suspended'],
+  Caution: ['membership-ready', 'member', 'caution', 'suspended'], Suspended: ['membership-ready', 'member', 'caution', 'suspended'],
+};
+
+/** What Humanity's page shows on a phone, where its card is hidden (the host draws it in its Pocket). */
+export type HumanityView = { cardState: string | null; notice: string | null; nextGame: { mode: string; value: string } | null };
+
+/** What the chain holds for her at one block: her personhood state (the SDK's), and the game in registration, if one is. */
+export type HumanityChain = { state: string; game: { index: number; state: string; hours: number; minutes: number } | null; registered: boolean };
+
+/** The clock times a page may write for a game at `hours`:`minutes` on the phone's clock: 2:00 PM, 14:00. */
+const clockTimes = (hours: number, minutes: number) => {
+  const mm = String(minutes).padStart(2, '0');
+  return [`${hours % 12 || 12}:${mm}`, `${hours}:${mm}`, `${String(hours).padStart(2, '0')}:${mm}`];
+};
+
+/**
+ * Humanity's page against the chain: the card state is her personhood state, there is a line under the card, and
+ * while a game takes sign-ups the next-game block offers Register, or says she is registered, as the chain has it, for
+ * the game the chain has at the time it names.
+ */
+export function judgeHumanityPage(view: HumanityView, chain: HumanityChain): string[] {
+  const wrong: string[] = [];
+  const states = CARD_STATES[chain.state];
+  if (!states) wrong.push(`the chain's personhood state ${chain.state} is one the lab knows no card state for`);
+  else if (!view.cardState || !states.includes(view.cardState)) wrong.push(`Humanity's page says she is ${view.cardState ? `"${view.cardState}"` : 'nothing'} (data-card-state), the chain says ${chain.state} (${states.join(' or ')})`);
+  if (!view.notice) wrong.push('Humanity shows no line under the card');
+  if (chain.game?.state === 'Registration') {
+    const due = chain.registered ? 'confirmed' : 'registration-open';
+    const shown = view.nextGame ? `${view.nextGame.mode} ("${view.nextGame.value}")` : 'no next game';
+    if (view.nextGame?.mode !== due) wrong.push(`game ${chain.game.index} takes sign-ups and the chain has her ${chain.registered ? '' : 'not '}registered, so Humanity should ${chain.registered ? 'say she is registered' : 'offer Register'}; it shows ${shown}`);
+    else if (!clockTimes(chain.game.hours, chain.game.minutes).some(time => view.nextGame!.value.includes(time))) wrong.push(`Humanity names the next game "${view.nextGame.value}"; the chain's game ${chain.game.index} plays at ${clockTimes(chain.game.hours, chain.game.minutes)[0]} on this phone's clock`);
+  }
+  return wrong;
 }
 
 /**
