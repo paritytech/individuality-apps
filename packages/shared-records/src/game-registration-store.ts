@@ -8,7 +8,7 @@
  * and one over truapi's cross-product read of the other product's storage
  * (read only), and reads both.
  */
-import { GAME_REGISTRATION_KEY, liveGameRegistration, type GameRegistration } from "./game-registration"
+import { GAME_REGISTRATION_KEY, liveGameRegistration, storedGameRegistration, type GameRegistration } from "./game-registration"
 
 /** What a store needs of a storage handle: JSON under a key. `writeJSON` is absent for a reader. */
 export interface JSONStorage {
@@ -22,6 +22,14 @@ export interface GameRegistrationStore {
    * `now`, or no storage to read. Rejects when the storage does.
    */
   read(now?: number): Promise<GameRegistration | null>
+  /**
+   * The live record beside the stored one, from one read of the storage.
+   *
+   * `stored` is the well formed record whatever its age, for a reader that
+   * must tell a sign-up past its lifetime from none. Both are null with no
+   * storage to read. Rejects when the storage does.
+   */
+  readStored(now?: number): Promise<{ live: GameRegistration | null; stored: GameRegistration | null }>
   /**
    * Writes the record, or clears it with null. Writes go one after the other,
    * so a slow write of the tap never lands after the end, and a write that
@@ -38,6 +46,12 @@ export function gameRegistrationStore(open: () => Promise<JSONStorage | null>): 
     async read(now = Date.now()) {
       const storage = await open()
       return storage ? liveGameRegistration(await storage.readJSON(GAME_REGISTRATION_KEY), now) : null
+    },
+    async readStored(now = Date.now()) {
+      const storage = await open()
+      if (!storage) return { live: null, stored: null }
+      const value = await storage.readJSON(GAME_REGISTRATION_KEY)
+      return { live: liveGameRegistration(value, now), stored: storedGameRegistration(value) }
     },
     write(record) {
       const next = writing.then(async () => {
