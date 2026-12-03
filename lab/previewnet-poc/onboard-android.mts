@@ -34,9 +34,10 @@ import { setTimeout as delay } from 'node:timers/promises';
 
 type Node = { text: string; id: string; rawId: string; enabled: boolean; x: number; y: number };
 
-/** Where a network's identity backend lists usernames, by the build that is on it. */
+/** Where a network's identity backend lists usernames, by the build that is on it. Paseo Next V2 moved from
+ *  identity.dotspark.app to identity.parity-prod.parity.io on 2 Dec 2026 (the old host answers 502). */
 const IDENTITY_SEARCH: Readonly<Record<string, string>> = {
-  'io.parity.polkadotapp.nightly': 'https://identity.dotspark.app/api/v1/usernames/search?prefix=',
+  'io.parity.polkadotapp.nightly': 'https://identity.parity-prod.parity.io/api/v1/usernames/search?prefix=',
   'io.parity.polkadotapp.debug': 'https://previewnet.substrate.dev/dub/api/v1/usernames/search?prefix=',
 };
 
