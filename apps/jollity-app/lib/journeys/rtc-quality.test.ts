@@ -806,6 +806,57 @@ describe("the link row (codec map)", () => {
     expect(metric("rtc.link", { round: "2" })[0].attrs).toMatchObject({ "rtc.last_stage": "carried", "rtc.rebuilds": "0", "rtc.outcome": "video" })
   })
 
+  it("a round-2 link that no round ever stamped says none, not carried", () => {
+    // Given
+    openRtcRound(0)
+    for (let n = 0; n <= 2; n++) observeRtc([{ id: "bob", conn: "connecting", quality: { link: 1, at: n * 3000 } }])
+    closeRtcRound()
+    openRtcRound(1)
+    for (let n = 3; n <= 5; n++) observeRtc([{ id: "bob", conn: "connecting", quality: { link: 1, at: n * 3000 } }])
+
+    // When
+    closeRtcRound()
+
+    // Then
+    expect(metric("rtc.link", { round: "2" })[0].attrs).toMatchObject({ "rtc.outcome": "not-connected", "rtc.last_stage": "none" })
+  })
+
+  it("a round-3 link stamped only in round 1 says carried", () => {
+    // Given
+    openRtcRound(0)
+    noteLinkStage("bob", 0, "offer", 400)
+    for (let n = 0; n <= 2; n++) observeRtc([{ id: "bob", conn: "connecting", quality: { link: 1, at: n * 3000 } }])
+    closeRtcRound()
+    openRtcRound(1)
+    for (let n = 3; n <= 5; n++) observeRtc([{ id: "bob", conn: "connecting", quality: { link: 1, at: n * 3000 } }])
+    closeRtcRound()
+    openRtcRound(2)
+    for (let n = 6; n <= 8; n++) observeRtc([{ id: "bob", conn: "connecting", quality: { link: 1, at: n * 3000 } }])
+
+    // When
+    closeRtcRound()
+
+    // Then
+    expect(metric("rtc.link", { round: "3" })[0].attrs).toMatchObject({ "rtc.outcome": "not-connected", "rtc.last_stage": "carried" })
+  })
+
+  it("a round-2 link stamped while on standby in round 1 says carried", () => {
+    // Given
+    openRtcRound(0)
+    setRtcStandby(["bob"])
+    noteLinkStage("bob", 0, "offer", 400)
+    closeRtcRound()
+    setRtcStandby([])
+    openRtcRound(1)
+    for (let n = 3; n <= 5; n++) observeRtc([{ id: "bob", conn: "connecting", quality: { link: 1, at: n * 3000 } }])
+
+    // When
+    closeRtcRound()
+
+    // Then
+    expect(metric("rtc.link", { round: "2" })[0].attrs).toMatchObject({ "rtc.outcome": "not-connected", "rtc.last_stage": "carried" })
+  })
+
   it("a new game forgets the stamps and who was seen", () => {
     openRtcRound(0)
     noteLinkStage("alice", 0, "first_frame", 900)
@@ -814,7 +865,7 @@ describe("the link row (codec map)", () => {
     openRtcRound(0)
     for (let n = 0; n <= 2; n++) observeRtc([{ id: "alice", conn: "connected", quality: playing(n) }])
     closeRtcRound()
-    expect(metric("rtc.link")[0].attrs).toMatchObject({ "rtc.seen": "false", "rtc.last_stage": "carried" })
+    expect(metric("rtc.link")[0].attrs).toMatchObject({ "rtc.seen": "false", "rtc.last_stage": "none" })
   })
 
   it("gives a link that never produced a stats reading its row too, so every link-round has one (#632)", () => {
