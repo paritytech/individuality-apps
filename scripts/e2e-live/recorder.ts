@@ -15,6 +15,7 @@ import { join } from "node:path"
 import type { BrowserContext, Page } from "@playwright/test"
 import { RING_SLOTS } from "../../apps/jollity-app/lib/debug/log-chunks"
 import { FLUSH_INTERVAL_MS } from "../../apps/jollity-app/lib/debug/host-persist"
+import { GAME_LOG_ACTIVE_KEY } from "../../apps/jollity-app/lib/telemetry/game-log-outbox"
 import { RoundTracker, parseExport, parseRotY, parseRotateY, readStage, shotName, voteTrail, type LogLine, type TileRow, type VoteTrail } from "./record"
 import type { DevlogEvidence } from "./guards"
 import type { AdaptiveUploadResult, TelemetryGroundTruth } from "./result"
@@ -89,20 +90,60 @@ export interface RelaunchStorageCapture {
   checkpointError?: string
   pendingTailLines?: number
   newestTailLineAgeMs?: number | null
+  savedTailLines?: number
+  savedTailHoldsNewestLine?: boolean
 }
 
-/** A failed durability proof is fatal only when production's 250 ms debounce
- * plus its 50 ms observation margin has already elapsed. */
-export function staleUndurableTailError(capture: Pick<RelaunchStorageCapture, "checkpointed" | "pendingTailLines" | "newestTailLineAgeMs">): string | undefined {
-  if (capture.checkpointed || !capture.pendingTailLines || capture.newestTailLineAgeMs === null || capture.newestTailLineAgeMs === undefined) return undefined
-  if (capture.newestTailLineAgeMs < GAME_LOG_TAIL_SETTLE_MS) return undefined
-  return `${capture.pendingTailLines} required line(s) remained unsaved ${Math.round(capture.newestTailLineAgeMs)} ms after the newest line`
+type TailReading = Pick<RelaunchStorageCapture, "checkpointed" | "pendingTailLines" | "newestTailLineAgeMs" | "savedTailLines" | "savedTailHoldsNewestLine">
+
+const tailInMemory = (lines: number, newestAgeMs: number | null | undefined) =>
+  `${lines} line(s) in memory${typeof newestAgeMs === "number" ? `, newest ${Math.round(newestAgeMs)} ms old` : ""}`
+
+/** A failed durability proof is fatal only when the 250 ms debounce of
+ * production plus its 50 ms observation margin has already elapsed, and the
+ * saved tail record in the paused snapshot does not hold both the newest line
+ * in memory and at least as many lines as memory. */
+export function staleUndurableTailError(capture: TailReading): string | undefined {
+  if (capture.checkpointed || !capture.pendingTailLines || typeof capture.newestTailLineAgeMs !== "number" || capture.newestTailLineAgeMs < GAME_LOG_TAIL_SETTLE_MS) return undefined
+  const saved = capture.savedTailLines
+  if (capture.savedTailHoldsNewestLine && (saved ?? 0) >= capture.pendingTailLines) return undefined
+  const inMemory = tailInMemory(capture.pendingTailLines, capture.newestTailLineAgeMs)
+  if (saved === undefined) return `${inMemory}, not all saved`
+  if (!saved) return `${inMemory}, and no saved tail record`
+  return `${inMemory}, and the saved tail record of ${saved} line(s) ${capture.savedTailHoldsNewestLine ? "holds the newest but not every line" : "lacks the newest"}`
+}
+
+export function undurableTailDetail(capture: TailReading & Pick<RelaunchStorageCapture, "checkpointError">): string | undefined {
+  if (capture.checkpointed) return undefined
+  if (capture.checkpointError) return capture.checkpointError
+  if (capture.pendingTailLines === undefined || capture.savedTailLines === undefined) return undefined
+  return `${tailInMemory(capture.pendingTailLines, capture.newestTailLineAgeMs)}, ${capture.savedTailLines} saved${capture.savedTailHoldsNewestLine ? ", the newest among them" : ""}`
+}
+
+function savedActiveTail(records: readonly StorageRecord[], newestLine?: { from: number; to: number }): { savedTailLines: number; savedTailHoldsNewestLine?: boolean } {
+  let latest: { lines: number; newestTs: number } | undefined
+  for (const record of records) {
+    if (!record.name.startsWith(GAME_LOG_ACTIVE_KEY)) continue
+    try {
+      const lines = (JSON.parse(record.value) as { lines?: unknown } | null)?.lines
+      if (!Array.isArray(lines)) continue
+      const last = lines.at(-1) as { ts?: unknown } | undefined
+      const newestTs = typeof last?.ts === "number" ? last.ts : Number.NEGATIVE_INFINITY
+      if (newestLine && newestTs >= newestLine.from && newestTs <= newestLine.to) return { savedTailLines: lines.length, savedTailHoldsNewestLine: true }
+      if (!latest || newestTs > latest.newestTs) latest = { lines: lines.length, newestTs }
+    } catch {
+      continue
+    }
+  }
+  return { savedTailLines: latest?.lines ?? 0, ...(newestLine ? { savedTailHoldsNewestLine: false } : {}) }
 }
 
 /** Let production's normal active-tail debounce run, pause the renderer, prove
  * the in-memory tail exactly matches its durable copy while paused, then take
  * the browser snapshot before resuming. A line that races in before the pause
  * makes checkpointed false; no line can race between the proof and snapshot.
+ * The verdict compares the saved tail record in the paused snapshot with the
+ * tail in memory, its newest line matched by timestamp and its line count.
  * Failures in page evaluation or debugger control never suppress storageState. */
 export async function captureRelaunchStorage(
   page: Page,
@@ -117,6 +158,7 @@ export async function captureRelaunchStorage(
   let checkpointError: string | undefined
   let pendingTailLines: number | undefined
   let newestTailLineAgeMs: number | null | undefined
+  let savedTail: ReturnType<typeof savedActiveTail> | undefined
   let baseline: Awaited<ReturnType<BrowserContext["storageState"]>> | undefined
   let pausedStorage: Awaited<ReturnType<BrowserContext["storageState"]>> | undefined
   let cdp: Awaited<ReturnType<BrowserContext["newCDPSession"]>> | undefined
@@ -151,26 +193,41 @@ export async function captureRelaunchStorage(
     {
       const result = await within(cdp.send("Debugger.evaluateOnCallFrame", {
         callFrameId: frame.callFrameId,
-        expression: `(() => ({
-          tail: globalThis.__jollityHarness?.gameLogTailState?.() ?? {
+        expression: `(() => {
+          const clockBefore = Date.now()
+          const tail = globalThis.__jollityHarness?.gameLogTailState?.() ?? {
             durable: globalThis.__jollityHarness?.gameLogTailDurable?.() === true,
             pendingLines: 0,
             newestLineAgeMs: null,
-          },
-          origin: location.origin,
-          localStorage: Object.entries(localStorage).map(([name, value]) => ({ name, value })),
-        }))()`,
+          }
+          return {
+            tail,
+            clockBefore,
+            clockAfter: Date.now(),
+            origin: location.origin,
+            localStorage: Object.entries(localStorage).map(([name, value]) => ({ name, value })),
+          }
+        })()`,
         returnByValue: true,
-      }), "paused storage read", undefined, RELAUNCH_FALLBACK_RESERVE_MS) as { result?: { value?: { tail?: { durable?: unknown; pendingLines?: unknown; newestLineAgeMs?: unknown }; origin?: unknown; localStorage?: unknown } } }
+      }), "paused storage read", undefined, RELAUNCH_FALLBACK_RESERVE_MS) as { result?: { value?: { tail?: { durable?: unknown; pendingLines?: unknown; newestLineAgeMs?: unknown }; clockBefore?: unknown; clockAfter?: unknown; origin?: unknown; localStorage?: unknown } } }
       const value = result.result?.value
       if (typeof value?.origin !== "string" || !Array.isArray(value.localStorage)) throw new Error("paused localStorage snapshot unavailable")
       checkpointed = value.tail?.durable === true
       pendingTailLines = typeof value.tail?.pendingLines === "number" ? value.tail.pendingLines : undefined
       newestTailLineAgeMs = typeof value.tail?.newestLineAgeMs === "number" || value.tail?.newestLineAgeMs === null ? value.tail.newestLineAgeMs : undefined
+      const records = value.localStorage as StorageRecord[]
+      // The harness hook takes no clock argument, so its own clock read, the
+      // one the age is measured from, lies between clockBefore and clockAfter.
+      savedTail = savedActiveTail(
+        records,
+        typeof newestTailLineAgeMs === "number" && typeof value.clockBefore === "number" && typeof value.clockAfter === "number"
+          ? { from: value.clockBefore - newestTailLineAgeMs, to: value.clockAfter - newestTailLineAgeMs }
+          : undefined,
+      )
       const cookies = await within(context.cookies(), "latest cookie snapshot", undefined, RELAUNCH_FALLBACK_RESERVE_MS)
       const origins = [
         ...(baseline.origins ?? []).filter((entry) => entry.origin !== value.origin),
-        { origin: value.origin, localStorage: value.localStorage as Array<{ name: string; value: string }> },
+        { origin: value.origin, localStorage: records },
       ]
       pausedStorage = { cookies, origins }
     }
@@ -205,6 +262,7 @@ export async function captureRelaunchStorage(
     ...(checkpointError ? { checkpointError } : {}),
     ...(pendingTailLines === undefined ? {} : { pendingTailLines }),
     ...(newestTailLineAgeMs === undefined ? {} : { newestTailLineAgeMs }),
+    ...savedTail,
   }
 }
 

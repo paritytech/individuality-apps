@@ -7,10 +7,10 @@ import { join } from "node:path"
 import type { BrowserContext, Page } from "@playwright/test"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { parseRows, verdictTable, type TileRow } from "./record"
-import { BotRecorder, captureRelaunchStorage, captureWithReservedRelaunchBudget, flushGameLog, installGameLogDeliveryFlag, proveNextOpenGameLogDelivery, readPage, recapTilesReady, staleUndurableTailError, TICK_MS } from "./recorder"
+import { BotRecorder, captureRelaunchStorage, captureWithReservedRelaunchBudget, flushGameLog, installGameLogDeliveryFlag, proveNextOpenGameLogDelivery, readPage, recapTilesReady, staleUndurableTailError, TICK_MS, undurableTailDetail } from "./recorder"
 import vm from "node:vm"
 import { clockScript } from "./browser-profile"
-import { GAME_LOG_OUTBOX_KEY, resetGameLogOutboxForTests, settleGameLogOutbox } from "../../apps/jollity-app/lib/telemetry/game-log-outbox"
+import { GAME_LOG_ACTIVE_KEY, GAME_LOG_OUTBOX_KEY, resetGameLogOutboxForTests, settleGameLogOutbox } from "../../apps/jollity-app/lib/telemetry/game-log-outbox"
 
 const roots: string[] = []
 afterEach(() => {
@@ -33,6 +33,10 @@ const pageRow = (text: string) => ({
 
 describe("authoritative recap capture", () => {
   const storage = (value: string) => ({ cookies: [], origins: [{ origin: "http://localhost", localStorage: [{ name: "tail", value }] }] })
+  const savedTailRecord = (session: string, count: number, newestTs: number) => ({
+    name: `${GAME_LOG_ACTIVE_KEY}${session}.begin`,
+    value: JSON.stringify({ gameIndex: 232, sessionId: session, beginId: "begin", seq: 3, lines: Array.from({ length: count }, (_, i) => ({ ts: newestTs - (count - 1 - i) * 10, lineId: `${session}:${i}` })) }),
+  })
 
   const relaunchRig = (options: {
     evaluateError?: Error
@@ -43,6 +47,10 @@ describe("authoritative recap capture", () => {
     readError?: Error
     storageValues?: string[]
     otherOrigin?: boolean
+    settledTail?: { durable: boolean; pendingLines: number; newestLineAgeMs: number | null }
+    pausedTail?: { durable: boolean; pendingLines: number; newestLineAgeMs: number | null }
+    pausedClock?: { before: number; after: number }
+    savedTails?: Array<{ name: string; value: string }>
   } = {}) => {
     const calls: string[] = []
     let paused = false
@@ -61,9 +69,11 @@ describe("authoritative recap capture", () => {
         if (method === "Debugger.evaluateOnCallFrame") {
           if (options.readError) throw options.readError
           return { result: { value: {
-            tail: { durable: options.durable?.() ?? true, pendingLines: 1, newestLineAt: Date.now() - 1_000 },
+            tail: options.pausedTail ?? { durable: options.durable?.() ?? true, pendingLines: 1, newestLineAgeMs: 1_000 },
+            clockBefore: options.pausedClock?.before ?? Date.now(),
+            clockAfter: options.pausedClock?.after ?? Date.now(),
             origin: "http://localhost",
-            localStorage: [{ name: "tail", value: "frozen-snapshot" }],
+            localStorage: [{ name: "tail", value: "frozen-snapshot" }, ...(options.savedTails ?? [])],
           } } }
         }
         if (method === "Debugger.resume") paused = false
@@ -76,7 +86,7 @@ describe("authoritative recap capture", () => {
         calls.push("settle")
         if (options.evaluateError) throw options.evaluateError
         await run(ms)
-        return { durable: options.durable?.() ?? true, pendingLines: 1, newestLineAgeMs: 1_000 }
+        return options.settledTail ?? { durable: options.durable?.() ?? true, pendingLines: 1, newestLineAgeMs: 1_000 }
       },
     } as unknown as Page
     let storageCall = 0
@@ -132,6 +142,112 @@ describe("authoritative recap capture", () => {
     expect(result.storage).toMatchObject({ origins: [{ origin: "http://localhost", localStorage: [{ name: "tail", value: "frozen-snapshot" }] }] })
   })
 
+  describe("an unsaved tail at both reads, 12 lines and 485 ms old at the pause", () => {
+    const now = 1_000_000
+    const unsavedTail = (savedTails: Array<{ name: string; value: string }>, pausedClock = { before: now, after: now }) => relaunchRig({
+      settledTail: { durable: false, pendingLines: 12, newestLineAgeMs: 300 },
+      pausedTail: { durable: false, pendingLines: 12, newestLineAgeMs: 485 },
+      pausedClock,
+      savedTails,
+    })
+
+    it("does not fail when the saved tail record in the paused snapshot holds the newest line", async () => {
+      // Given
+      const rig = unsavedTail([savedTailRecord("old-session", 40, now - 90_000), savedTailRecord("session", 12, now - 485)])
+
+      // When
+      const result = await captureRelaunchStorage(rig.page, rig.context, { settleMs: 0 })
+
+      // Then
+      expect(result.checkpointed).toBe(false)
+      expect(staleUndurableTailError(result)).toBeUndefined()
+      expect(undurableTailDetail(result)).toBe("12 line(s) in memory, newest 485 ms old, 12 saved, the newest among them")
+    })
+
+    it("matches the newest line anywhere between the two clock reads around the harness read", async () => {
+      // Given
+      const rig = unsavedTail([savedTailRecord("session", 12, now + 1 - 485)], { before: now, after: now + 2 })
+
+      // When
+      const result = await captureRelaunchStorage(rig.page, rig.context, { settleMs: 0 })
+
+      // Then
+      expect(staleUndurableTailError(result)).toBeUndefined()
+    })
+
+    it("fails when the saved tail record lacks the newest line", async () => {
+      // Given
+      const rig = unsavedTail([savedTailRecord("old-session", 40, now - 90_000), savedTailRecord("session", 11, now - 535)])
+
+      // When
+      const result = await captureRelaunchStorage(rig.page, rig.context, { settleMs: 0 })
+
+      // Then
+      expect(staleUndurableTailError(result)).toBe("12 line(s) in memory, newest 485 ms old, and the saved tail record of 11 line(s) lacks the newest")
+      expect(undurableTailDetail(result)).toBe("12 line(s) in memory, newest 485 ms old, 11 saved")
+    })
+
+    it("takes the last line of the saved tail record as its newest, whatever the timestamps before it", async () => {
+      // Given
+      const record = savedTailRecord("session", 12, now - 485)
+      const value = JSON.parse(record.value) as { lines: Array<{ ts: number }> }
+      value.lines[0].ts = now + 30_000
+      const rig = unsavedTail([{ name: record.name, value: JSON.stringify(value) }])
+
+      // When
+      const result = await captureRelaunchStorage(rig.page, rig.context, { settleMs: 0 })
+
+      // Then
+      expect(staleUndurableTailError(result)).toBeUndefined()
+    })
+
+    it("fails when the saved tail record holds the newest line but fewer lines than memory", async () => {
+      // Given
+      const rig = unsavedTail([savedTailRecord("session", 11, now - 485)])
+
+      // When
+      const result = await captureRelaunchStorage(rig.page, rig.context, { settleMs: 0 })
+
+      // Then
+      expect(staleUndurableTailError(result)).toBe("12 line(s) in memory, newest 485 ms old, and the saved tail record of 11 line(s) holds the newest but not every line")
+      expect(undurableTailDetail(result)).toBe("12 line(s) in memory, newest 485 ms old, 11 saved, the newest among them")
+    })
+
+    it("skips a malformed saved tail record and reads the good one beside it", async () => {
+      // Given
+      const rig = unsavedTail([{ name: `${GAME_LOG_ACTIVE_KEY}bad.begin`, value: "{not json" }, savedTailRecord("session", 12, now - 485)])
+
+      // When
+      const result = await captureRelaunchStorage(rig.page, rig.context, { settleMs: 0 })
+
+      // Then
+      expect(result.checkpointError).toBeUndefined()
+      expect(staleUndurableTailError(result)).toBeUndefined()
+    })
+
+    it("ignores a record with lines outside the saved tail key", async () => {
+      // Given
+      const rig = unsavedTail([{ name: "other", value: JSON.stringify({ lines: [{ ts: now - 485 }] }) }])
+
+      // When
+      const result = await captureRelaunchStorage(rig.page, rig.context, { settleMs: 0 })
+
+      // Then
+      expect(staleUndurableTailError(result)).toBe("12 line(s) in memory, newest 485 ms old, and no saved tail record")
+    })
+
+    it("fails when the paused snapshot holds no saved tail record", async () => {
+      // Given
+      const rig = unsavedTail([])
+
+      // When
+      const result = await captureRelaunchStorage(rig.page, rig.context, { settleMs: 0 })
+
+      // Then
+      expect(staleUndurableTailError(result)).toBe("12 line(s) in memory, newest 485 ms old, and no saved tail record")
+    })
+  })
+
   it("replaces only the paused origin while preserving other origins and taking latest cookies", async () => {
     const rig = relaunchRig({ otherOrigin: true })
 
@@ -151,7 +267,7 @@ describe("authoritative recap capture", () => {
 
     expect(result.checkpointed).toBe(false)
     expect(result.checkpointError).toMatch(/no call frames/)
-    expect(staleUndurableTailError(result)).toMatch(/required line/)
+    expect(staleUndurableTailError(result)).toBe("1 line(s) in memory, newest 1000 ms old, not all saved")
     expect(result.storage).toEqual(storage("fresh-fallback"))
     expect(rig.calls).toContain("Debugger.resume")
     expect(rig.paused()).toBe(false)
@@ -180,9 +296,24 @@ describe("authoritative recap capture", () => {
   })
 
   it("fails aged unsaved required tails but tolerates a line still inside the production debounce margin", () => {
-    expect(staleUndurableTailError({ checkpointed: false, pendingTailLines: 2, newestTailLineAgeMs: 301 })).toMatch(/2 required line/)
+    expect(staleUndurableTailError({ checkpointed: false, pendingTailLines: 2, newestTailLineAgeMs: 301 })).toMatch(/2 line\(s\) in memory/)
+    expect(staleUndurableTailError({ checkpointed: false, pendingTailLines: 1, newestTailLineAgeMs: 300 })).toBeDefined()
     expect(staleUndurableTailError({ checkpointed: false, pendingTailLines: 2, newestTailLineAgeMs: 299 })).toBeUndefined()
     expect(staleUndurableTailError({ checkpointed: true, pendingTailLines: 2, newestTailLineAgeMs: 1_000 })).toBeUndefined()
+  })
+
+  it("details an unproven tail by its capture error before the counts of the paused read", () => {
+    // Given / When / Then
+    expect(undurableTailDetail({ checkpointed: false, checkpointError: "renderer paused with no call frames", pendingTailLines: 1, newestTailLineAgeMs: 1_000 })).toBe("renderer paused with no call frames")
+    expect(undurableTailDetail({ checkpointed: false, checkpointError: "paused storage read timed out", pendingTailLines: 12, newestTailLineAgeMs: 485, savedTailLines: 12 })).toBe("paused storage read timed out")
+  })
+
+  it("notes the counts in memory and saved of a tail the paused frame found unsaved", () => {
+    // Given / When / Then
+    expect(undurableTailDetail({ checkpointed: false, pendingTailLines: 12, newestTailLineAgeMs: 485.4, savedTailLines: 12, savedTailHoldsNewestLine: true })).toBe("12 line(s) in memory, newest 485 ms old, 12 saved, the newest among them")
+    expect(undurableTailDetail({ checkpointed: false, pendingTailLines: 0, newestTailLineAgeMs: null, savedTailLines: 0 })).toBe("0 line(s) in memory, 0 saved")
+    expect(undurableTailDetail({ checkpointed: true, pendingTailLines: 12, newestTailLineAgeMs: 485, savedTailLines: 12, savedTailHoldsNewestLine: true })).toBeUndefined()
+    expect(undurableTailDetail({ checkpointed: false, pendingTailLines: 12, newestTailLineAgeMs: 485 })).toBeUndefined()
   })
 
   it("requires a replacement page to deliver a record that existed before boot", async () => {
@@ -1143,6 +1274,8 @@ describe("telemetry ground truth fails closed", () => {
     const retireEnd = source.indexOf("async function reopenPage", retireStart)
     const retire = source.slice(retireStart, retireEnd)
     expect(retire).toContain("readSeen(old, true)")
+    expect(retire).toContain("undurableTailDetail(captured.snapshot)")
+    expect(retire).toContain("if (staleTail) roleProblems.push(")
     expect(retire.indexOf("snapshotDevLog")).toBeGreaterThan(-1)
     expect(retire.indexOf("captureRelaunchStorage")).toBeGreaterThan(retire.indexOf("snapshotDevLog"))
     expect(retire.indexOf("await Promise.all(tasks)")).toBeGreaterThan(retire.indexOf("captureRelaunchStorage"))
@@ -1173,6 +1306,8 @@ describe("telemetry ground truth fails closed", () => {
     const t6End = source.indexOf("\nasync function ", t6Start + 10)
     const t6 = source.slice(t6Start, t6End)
     expect(t6).toContain("readSeen(old, true)")
+    expect(t6).toContain("undurableTailDetail(relaunch)")
+    expect(t6).toContain("if (staleTail) throw new Error(")
     expect(t6.indexOf('snapshotDevLog("T6-prepause")')).toBeGreaterThan(-1)
     expect(t6.indexOf("captureRelaunchStorage")).toBeGreaterThan(t6.indexOf('snapshotDevLog("T6-prepause")'))
     expect(t6).toContain("await proveNextOpenGameLogDelivery")
