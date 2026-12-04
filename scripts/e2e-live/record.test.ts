@@ -24,6 +24,10 @@ import {
   stormVerdict,
   tapResult,
   tapLogResult,
+  retryLanded,
+  approvedUnlogged,
+  APPROVED_UNLOGGED,
+  speaksForTile,
   tapBlocker,
   nextPostPassRescan,
   POST_PASS_RESCAN_ATTEMPTS,
@@ -246,6 +250,111 @@ describe("tapResult", () => {
     })
     expect(tapLogResult("ok")).toEqual({ logged: "ok", retry: false })
     expect(tapLogResult("late: ending, turn 5")).toEqual({ logged: "late: ending, turn 5", retry: false })
+  })
+})
+
+describe("retried click confirmation works", () => {
+  const retried = new Set(["11:5FH2XSGH"])
+
+  it("confirms a retried click once a read of the same turn shows the tile approved in gameplay", () => {
+    // Given
+    const stamp = { stage: "gameplay", turn: 11 }
+    // When
+    const landed = retryLanded(retried, stamp, 11, "5FH2XSGH")
+    // Then
+    expect(landed).toBe(true)
+  })
+
+  it("confirms a retried click read approved in the introduction, where the app records a tap", () => {
+    // Given
+    const stamp = { stage: "introduction", turn: 11 }
+    // When
+    const landed = retryLanded(retried, stamp, 11, "5FH2XSGH")
+    // Then
+    expect(landed).toBe(true)
+  })
+})
+
+describe("retried click confirmation fails", () => {
+  const retried = new Set(["11:5FH2XSGH", "null:5FH2XSGH"])
+
+  it("for a tile the bot did not click and retry in that turn", () => {
+    // Given
+    const otherTile = { stage: "gameplay", turn: 11 }
+    const otherTurn = { stage: "gameplay", turn: 12 }
+    // When
+    const landed = [retryLanded(retried, otherTile, 11, "5HGQvL8a"), retryLanded(retried, otherTurn, 12, "5FH2XSGH")]
+    // Then
+    expect(landed).toEqual([false, false])
+  })
+
+  it("once the turn or its votable stages are over", () => {
+    // Given
+    const reads = [
+      { stamp: { stage: "ending", turn: 11 }, turn: 11 },
+      { stamp: { stage: "gameplay", turn: 12 }, turn: 11 },
+      { stamp: { stage: "unknown", turn: 11 }, turn: 11 },
+      { stamp: { stage: "gameplay", turn: null }, turn: null },
+    ]
+    // When
+    const landed = reads.map(({ stamp, turn }) => retryLanded(retried, stamp, turn, "5FH2XSGH"))
+    // Then
+    expect(landed).toEqual([false, false, false, false])
+  })
+})
+
+describe("approved tile with no logged click works", () => {
+  it("flags a tile read approved in gameplay when the log holds no line for it in that turn", () => {
+    // Given
+    const logged = new Set(["10:5FH2XSGH", "11:5Gjy2FFR"])
+    // When
+    const flagged = approvedUnlogged(logged, { stage: "gameplay", turn: 11 }, 11, "5FH2XSGH")
+    // Then
+    expect(flagged).toBe(true)
+  })
+
+  it("counts a click, a retry, a late or failed click and the flag itself as a line for the tile, never a refused click", () => {
+    // Given
+    const lines = ["ok", "skipped: retry: verdict unchanged; retrying", "late: ending, turn 11", "error: x", APPROVED_UNLOGGED, "skipped: page showed ending, turn 11"]
+    // When
+    const speaks = lines.map(speaksForTile)
+    // Then
+    expect(speaks).toEqual([true, true, true, true, true, false])
+  })
+})
+
+describe("approved tile with no logged click fails", () => {
+  const logged = new Set(["11:5FH2XSGH"])
+
+  it("for a tile the log holds an ok or a retry line for in that turn", () => {
+    // Given
+    const stamp = { stage: "gameplay", turn: 11 }
+    // When
+    const flagged = approvedUnlogged(logged, stamp, 11, "5FH2XSGH")
+    // Then
+    expect(flagged).toBe(false)
+  })
+
+  it("outside a votable stage of the turn", () => {
+    // Given
+    const reads = [
+      { stamp: { stage: "ending", turn: 11 }, turn: 11 },
+      { stamp: { stage: "gameplay", turn: 12 }, turn: 11 },
+      { stamp: { stage: "gameplay", turn: null }, turn: null },
+    ]
+    // When
+    const flagged = reads.map(({ stamp, turn }) => approvedUnlogged(logged, stamp, turn, "5HGQvL8a"))
+    // Then
+    expect(flagged).toEqual([false, false, false])
+  })
+
+  it("to count as a tap, since its line is a skipped diagnostic", () => {
+    // Given
+    const line = APPROVED_UNLOGGED
+    // When
+    const kind = line.split(":")[0]
+    // Then
+    expect(kind).toBe("skipped")
   })
 })
 
@@ -536,6 +645,29 @@ describe("stable tile eligibility versus instantaneous tap readiness", () => {
 })
 
 describe("journey tap-result wiring", () => {
+  it("confirms a retried click and flags an approved tile the log holds no line for, once each", () => {
+    // Given
+    const source = readFileSync(join(process.cwd(), "scripts/e2e-live/journey.pw.ts"), "utf8")
+    const count = (text: string) => source.split(text).length - 1
+    // When
+    const confirm = source.indexOf("if (retryLanded(retried, stamp, turn, t.id)) {")
+    const forget = source.indexOf("retried.delete(key)", confirm)
+    const ok = source.indexOf('note(turn, t.id, "ok", stamp.stage)', confirm)
+    const flag = source.indexOf("} else if (approvedUnlogged(logged, stamp, turn, t.id)) {", confirm)
+    const diagnostic = source.indexOf("note(turn, t.id, APPROVED_UNLOGGED, stamp.stage)", flag)
+    // Then
+    expect(count("if (turn !== null) retried.add(key)")).toBe(1)
+    expect(count("retried.delete(key)")).toBe(2)
+    expect(count("if (turn !== null && speaksForTile(result)) logged.add(`${turn}:${id}`)")).toBe(1)
+    expect(count("if (retryLanded(retried, stamp, turn, t.id)) {")).toBe(1)
+    expect(confirm).toBeGreaterThan(-1)
+    expect([forget, ok, flag, diagnostic].every((at) => at > confirm)).toBe(true)
+    expect(forget).toBeLessThan(ok)
+    expect(ok).toBeLessThan(flag)
+    expect(flag).toBeLessThan(diagnostic)
+    expect(diagnostic - flag).toBeLessThan(120)
+  })
+
   it("carries the explicit verdict through storm settling and normalizes every attempt once", () => {
     const source = readFileSync(join(process.cwd(), "scripts/e2e-live/journey.pw.ts"), "utf8")
     expect(source).toContain("const live = { verdict: cur.verdict, rotateY:")
@@ -852,6 +984,14 @@ describe("the window runs from the first tap-ready gameplay read to the earliest
   })
   it("a late refusal more than TAP_REACTION_MS after readiness does not shrink a window the ending did not close", () => {
     expect(verdict([refusalAt(TAP_REACTION_MS + 2_000)], noEnding)).toBe("missed")
+  })
+  it("a tile the bot read approved with no click logged rebuts the ending proof: missed", () => {
+    // Given
+    const flagged = { at: iso(120), turn: 3, id: g280.id, result: APPROVED_UNLOGGED, stage: "gameplay" } as TapRecord
+    // When
+    const result = verdict([flagged])
+    // Then
+    expect(result).toBe("missed")
   })
 })
 

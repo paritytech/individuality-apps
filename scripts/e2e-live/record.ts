@@ -84,7 +84,8 @@ export function landedResult(decided: TapStamp, after: TapStamp | null): string 
 
 /** A line of the bot's own tap log (taps-N.log, written by journey.pw.ts): `at` is when the click returned; `stage` and
  *  `turn` are the page's stamp when the click was decided (absent in logs written before the stamp). A skipped click
- *  carries the stage and turn it found, and a result starting "skipped". */
+ *  carries the stage and turn it found, and a result starting "skipped". An ok line written for a retried click
+ *  (retryLanded) carries the time and the stage of the read that showed the tile approved. */
 export interface TapRecord {
   at: string
   turn: number | null
@@ -412,6 +413,35 @@ export function tapLogResult(result: string): { logged: string; retry: boolean }
     ? { logged: `skipped: ${result}; retrying`, retry: true }
     : { logged: result, retry: false }
 }
+
+const readInVotableTurn = (stamp: TapStamp, turn: number | null): boolean =>
+  turn !== null && stamp.turn === turn && VOTABLE_STAGES.has(stamp.stage)
+
+/** A retried click landed when a later read of the same turn shows its tile approved in a votable stage.
+ *
+ * The read right after a click can come before the tile turns on a page that is still waking up, so the click is
+ * logged as a retry. A tile reads approved only for a vote the app holds for that turn, so the later read is the
+ * evidence the first read missed. `retried` holds `turn:id` of each click logged as a retry. */
+export function retryLanded(retried: ReadonlySet<string>, stamp: TapStamp, turn: number | null, id: string): boolean {
+  return readInVotableTurn(stamp, turn) && retried.has(`${turn}:${id}`)
+}
+
+/** A tile reads approved in a votable stage of the turn while this run logged no click or flag of it in that turn.
+ *
+ * A click aimed at one tile can land on another when the grid moves between the read and the click, and the settle
+ * taps of the tap-storm role write no line of their own. The app then holds a vote the log does not explain, so the
+ * bot writes one diagnostic line, and the next such run tells a misdirected click from a retried one. The vote tally
+ * counts the line as no tap. Like a retry line, it still stands as a line of the tile for the proofs that the bot had
+ * no opportunity to tap, since a tile the page read approved had one. `logged` holds `turn:id` of each tile this run
+ * clicked or already flagged in that turn. */
+export function approvedUnlogged(logged: ReadonlySet<string>, stamp: TapStamp, turn: number | null, id: string): boolean {
+  return readInVotableTurn(stamp, turn) && !logged.has(`${turn}:${id}`)
+}
+
+/** A line that records a click of the tile or flags its vote, as opposed to a click the guard refused before making it. */
+export const speaksForTile = (result: string): boolean => !result.startsWith("skipped: page showed")
+
+export const APPROVED_UNLOGGED = "skipped: approved with no click of this tile logged"
 
 /** A tick of tiles-N.jsonl (or an error line the recorder wrote). */
 export interface TickRow {

@@ -22,7 +22,9 @@
 // the app's devLog): a co-player counts as tapped only by an ok click whose STAMP says the page was in the session's
 // introduction or gameplay stage of that turn when the click was decided (VOTABLE_STAGES, record.ts: the app records a
 // tap in both) (the page's data-stage / data-turn, read again before each
-// click). Anything else votable in that turn is NotPerson, as the app seals it. A log without stamps (a build that
+// click). A click logged as a retry, because the read right after it came before the tile turned, gets its ok line when a
+// later read of the same turn shows the tile approved in one of those stages (retryLanded, record.ts). Anything else
+// votable in that turn is NotPerson, as the app seals it. A log without stamps (a build that
 // predates data-stage) is not guessed at: the tap check is skipped and the check says so.
 import type { FiledReport } from "./chain-checks"
 import { VOTABLE_STAGES, type TapRecord, type TickRow } from "./record"

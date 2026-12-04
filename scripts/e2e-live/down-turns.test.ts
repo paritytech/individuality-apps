@@ -6,7 +6,7 @@ import { join } from "node:path"
 import { describe, expect, it } from "vitest"
 import { checkChainVotes, type FiledReport } from "./chain-checks"
 import { downTurns, downWindows, expectedVerdicts, missedTurns, tapEvidence, votableIn, type DownInfo } from "./down-turns"
-import { VOTABLE_STAGES, landedResult, parseTaps, type TapRecord, type TickRow } from "./record"
+import { APPROVED_UNLOGGED, VOTABLE_STAGES, landedResult, parseTaps, type TapRecord, type TickRow } from "./record"
 import type { RoleAction } from "./role-proof"
 
 interface Fixture {
@@ -216,6 +216,7 @@ describe("what the bot actually tapped (game 57 bot 5, #351 and #399)", () => {
     expect(verdict({ ...base, stage: "introduction" })).toBe("Person")
     expect(verdict({ ...base, turn: 12 })).toBe("NotPerson")
     expect(verdict({ ...base, result: "skipped: page showed ending, turn 11" })).toBe("NotPerson")
+    expect(verdict({ ...base, result: APPROVED_UNLOGGED })).toBe("NotPerson")
     expect(verdict({ ...base, result: "error: click timeout" })).toBe("NotPerson")
   })
   it("tapEvidence: none, unstamped (a build before data-stage) and stamped", () => {

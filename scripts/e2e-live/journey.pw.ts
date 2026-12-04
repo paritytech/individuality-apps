@@ -150,6 +150,10 @@ import {
   VOTABLE_STAGES,
   tapResult,
   tapLogResult,
+  retryLanded,
+  approvedUnlogged,
+  speaksForTile,
+  APPROVED_UNLOGGED,
   tileTapReady,
   tileVotable,
 } from "./record"
@@ -1422,6 +1426,8 @@ async function play(
   const tappedAt = new Map<string, number>()
   const lastBox = new Map<string, Box | null>()
   const approved = new Set<string>()
+  const retried = new Set<string>()
+  const logged = new Set<string>()
   let hostGestureActive = false
   let hostGestureTurn: number | null = null
   let hostGestureDocument: string | null = null
@@ -1461,6 +1467,7 @@ async function play(
   const note = (turn: number | null, id: string, result: string, stage?: string) => {
     const entry: TapRecord = { at: new Date().toISOString(), turn, id, result, ...(stage !== undefined && { stage }) }
     appendFileSync(logFile, JSON.stringify(entry) + "\n")
+    if (turn !== null && speaksForTile(result)) logged.add(`${turn}:${id}`)
     if (result !== "ok" && !result.startsWith("skipped") && !result.startsWith("late")) {
       clickErrors.push(entry)
       console.log(`  player ${n}: click on ${id.slice(0, 8)} (turn ${turn}) failed: ${result}`)
@@ -1598,7 +1605,15 @@ async function play(
             if (tile.role === "unseen" || tile.role === "host" || tile.role === "you" || tile.role === "empty") continue
             if (!tileVotable(tile)) continue
             if (isApproved(tile)) {
-              approved.add(`${turn}:${t.id}`)
+              const key = `${turn}:${t.id}`
+              approved.add(key)
+              const stamp = stampOf(p)
+              if (retryLanded(retried, stamp, turn, t.id)) {
+                retried.delete(key)
+                note(turn, t.id, "ok", stamp.stage)
+              } else if (approvedUnlogged(logged, stamp, turn, t.id)) {
+                note(turn, t.id, APPROVED_UNLOGGED, stamp.stage)
+              }
               continue
             }
             const priority = tapPassPriority(tapBlocker(tile, { stage, ducked: p.ducked }, vp, prev))
@@ -1694,8 +1709,15 @@ async function play(
                 taps++
               }
               const result = tapLogResult(await landed())
-              if (result.logged === "ok") verifiedThisPass++
-              if (result.retry) tappedAt.delete(t.id)
+              const key = `${turn}:${t.id}`
+              if (result.logged === "ok") {
+                verifiedThisPass++
+                retried.delete(key)
+              }
+              if (result.retry) {
+                tappedAt.delete(t.id)
+                if (turn !== null) retried.add(key)
+              }
               note(turn, t.id, result.logged, stamp.stage)
               // the real tap counts toward the debug gesture too: keep the next tile's first tap out of its window
               if (t.id !== stormId && (o.stormFlips ?? 0) > 0) {
