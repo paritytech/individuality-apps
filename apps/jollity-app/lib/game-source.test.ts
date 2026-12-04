@@ -1836,6 +1836,19 @@ describe("statusGate: not read is not empty (#289)", () => {
     expect(statusGate(OVER, NOT_READ, true, NOW)).toBeNull()
     expect(statusGate(OVER, NOW + 600, NOT_READ, NOW)).toEqual({ game: OVER, nextScheduleAt: NOW + 600, registered: false })
   })
+  it("waits on the queue, not on the player, for a game the chain cancels", () => {
+    // Given
+    const cancelling: PalletGame = { ...GAME, state: { type: "Cancelling" }, game_date: NOW - 30 }
+    const nextAt = NOW + 10_800
+
+    // When
+    const withoutQueue = statusGate(cancelling, NOT_READ, true, NOW)
+    const withoutPlayer = statusGate(cancelling, nextAt, NOT_READ, NOW)
+
+    // Then
+    expect(withoutQueue).toBeNull()
+    expect(withoutPlayer).toEqual({ game: cancelling, nextScheduleAt: nextAt, registered: false })
+  })
 })
 
 describe("heldStatus: what stays on screen while the gate waits (#1108)", () => {
@@ -5526,6 +5539,28 @@ describe("the home's first reads retry on a wall-clock timer (#530)", () => {
     stop()
   })
 
+  it("moves on from a game the chain cancels when neither the watch nor a block says more", async () => {
+    // Given
+    const chain = fakeEngine()
+    chain.engine.game = async () => undefined
+    chain.engine.schedules = async () => [{ game_play_time: GAME.game_date, rounds: 2, max_group_size: 6 }]
+    const { statuses, stop } = watching(chain.engine)
+    await flush()
+    chain.game({ ...GAME, index: 397, state: { type: "Cancelling" }, game_date: NOW - 30 })
+    chain.player(undefined)
+    await flush()
+    expect(last(statuses)).toBe("cancelled")
+
+    // When
+    chain.engine.game = async () => ({ ...GAME, index: 398 })
+    await vi.advanceTimersByTimeAsync(3_000)
+    await flush()
+
+    // Then
+    expect(statuses[statuses.length - 1]).toMatchObject({ kind: "registration", gameAt: GAME.game_date })
+    stop()
+  })
+
   it("stops the timer when the watch stops", async () => {
     const chain = fakeEngine()
     chain.engine.game = async () => undefined
@@ -5672,6 +5707,97 @@ describe("the home after the last turn (#1418)", () => {
     await flush()
 
     expect(schedules.mock.calls.length).toBe(calls)
+    stop()
+  })
+})
+
+describe("the home on a game the chain is ending works", () => {
+  const NEXT_AT = NOW + 10_800
+  const QUEUE = [{ game_play_time: NEXT_AT, rounds: 2, max_group_size: 6 }]
+  const CANCELLING: PalletGame = { ...GAME, index: 397, state: { type: "Cancelling" }, game_date: NOW - 30 }
+  const TEARING_DOWN: PalletGame = { ...CANCELLING, state: { type: "PlayerProcess" } }
+  const NEXT: PalletGame = { ...GAME, index: 398 }
+  const last = (statuses: GameStatus[]) => statuses[statuses.length - 1]
+
+  it("names the cancelled game and the next one, never a line without the next one", async () => {
+    // Given
+    const chain = fakeEngine()
+    chain.engine.game = async () => CANCELLING
+    let answerQueue: (queue: typeof QUEUE) => void = () => {}
+    chain.engine.schedules = () => new Promise((resolve) => (answerQueue = resolve))
+    const { statuses, stop } = watching(chain.engine)
+    chain.player(undefined)
+    await flush()
+    expect(statuses.some((status) => status.kind === "cancelled")).toBe(false)
+
+    // When
+    answerQueue(QUEUE)
+    await flush()
+
+    // Then
+    expect(last(statuses)).toEqual({ kind: "cancelled", gameAt: CANCELLING.game_date, nextGameAt: NEXT_AT })
+    stop()
+  })
+
+  it("names only the cancelled game when the queue is empty", async () => {
+    // Given
+    const chain = fakeEngine()
+    chain.engine.game = async () => CANCELLING
+    chain.engine.schedules = async () => []
+
+    // When
+    const { statuses, stop } = watching(chain.engine)
+    chain.player(undefined)
+    await flush()
+
+    // Then
+    expect(last(statuses)).toEqual({ kind: "cancelled", gameAt: CANCELLING.game_date })
+    stop()
+  })
+
+  it("reads the queue again on a chain tick, so a game added while the chain cancels shows", async () => {
+    // Given
+    let queue: typeof QUEUE = []
+    const chain = fakeEngine()
+    chain.engine.game = async () => CANCELLING
+    chain.engine.schedules = async () => queue
+    const { statuses, stop } = watching(chain.engine)
+    chain.player(undefined)
+    await flush()
+    expect(last(statuses)).toEqual({ kind: "cancelled", gameAt: CANCELLING.game_date })
+
+    // When
+    queue = QUEUE
+    chain.now(NOW + 6, 1)
+    await flush()
+
+    // Then
+    expect(last(statuses)).toEqual({ kind: "cancelled", gameAt: CANCELLING.game_date, nextGameAt: NEXT_AT })
+    stop()
+  })
+
+  it.each([
+    ["cancelled", CANCELLING, "cancelled"],
+    ["torn down", TEARING_DOWN, "processing"],
+  ] as const)("moves on from a %s game on the next block when the watch goes quiet", async (_case, ending, shown) => {
+    // Given
+    const chain = fakeEngine()
+    chain.engine.game = async () => undefined
+    chain.engine.schedules = async () => QUEUE
+    const { statuses, stop } = watching(chain.engine)
+    await flush()
+    chain.game(ending)
+    chain.player(undefined)
+    await flush()
+    expect(last(statuses)?.kind).toBe(shown)
+
+    // When
+    chain.engine.game = async () => NEXT
+    chain.now(NOW + 6, 1)
+    await flush()
+
+    // Then
+    expect(last(statuses)).toMatchObject({ kind: "registration", gameAt: NEXT.game_date })
     stop()
   })
 })

@@ -394,11 +394,11 @@ right after the countdown ran out."
   draws one tile per held seat, so a group of one shows the player's own tile
   alone, and an empty chair still hosts its turns with no host (a larger
   group wraps its turns around its players instead). The player has nobody to
-  connect to and no verdict to cast. A cancelled game reads as `processing`
-  on the home (`wrapping-up`), the same as a game past its last turn. Either
-  way the player registered, the countdown ran out, and there was no game for
-  them; the screens do not yet say so in words (§7). Read the real player
-  count from the game/shuffle state, not from your own optimism.
+  connect to and no verdict to cast. A game in `Cancelling` reads as
+  `cancelled` on the home, which shows "Game cancelled", with the time of the
+  next game when the queue holds one, only while the chain holds the game in
+  that state. Read the real
+  player count from the game/shuffle state, not from your own optimism.
 - **After the game** the `Players` record stays with `registered: false` and
   `first_game` set; `Score.Participants` carries `score`, `recognition`
   (`NotRecognized` until the threshold) and `last_attended_game`. Reaching the
@@ -596,10 +596,7 @@ around and where.
 - **Reads the SDK does not offer yet** stay in `@jollity/game-chain` (for
   example the draws' winning tickets, `fetchAirdropDraw`); per the dependency
   order at the top, they move onto the SDK when it gains them.
-- **Too few players has no screen of its own.** A cancelled game reads as
-  "wrapping up" on the home, and a group of one plays its turns with nobody
+- **A group of one has no screen of its own.** It plays its turns with nobody
   to connect to (see "TOO FEW PLAYERS" in §4). The on-chain minimum is not
   enforced on a testnet runtime (the `T::TESTNET` branch), so under-minimum
-  games happen there routinely. A "not enough players — no game this round"
-  path should drive off the real player count and the `Cancelling` state,
-  never off local optimism.
+  games happen there routinely.

@@ -11,9 +11,9 @@
  * and the order is tested without React.
  *
  * `homeSituation` is the other half: what the home's hooks key off (the wake
- * lock, the TURN warm-up, the waiting room's camera and the handover) from the
- * status alone. It is not the screen: a restart card over the waiting room
- * still keeps the phone awake and the camera warm.
+ * lock, the TURN warm-up, the waiting room's camera, the handover and the
+ * chain-health card) from the status alone. It is not the screen: a restart
+ * card over the waiting room still keeps the phone awake and the camera warm.
  */
 import type { RestartCardReason } from "./chain-health"
 import type { GameStatus } from "./game-source"
@@ -22,6 +22,7 @@ import { handoverAt } from "./joined"
 import type { UpdatePlatform } from "./release/update-copy"
 
 type Registration = Extract<GameStatus, { kind: "registration" }>
+type Cancelled = Extract<GameStatus, { kind: "cancelled" }>
 
 /** the player's place relative to the game, from the status alone */
 export interface HomeSituation {
@@ -33,6 +34,13 @@ export interface HomeSituation {
   inWaiting: boolean
   /** LATE JOIN (#699): registered in a running game while turns remain */
   goesIn: boolean
+  /**
+   * The phase the chain-health card judges the status in.
+   *
+   * A cancelled game is before the next one, so a lost chain puts the restart
+   * screen over "Game cancelled" as it does over any sign-up.
+   */
+  healthPhase: "pre-game" | "round" | "post-game"
 }
 
 export function homeSituation(status: GameStatus, now: number): HomeSituation {
@@ -47,6 +55,7 @@ export function homeSituation(status: GameStatus, now: number): HomeSituation {
     registered: (status.kind === "registration" || status.kind === "starting") && status.registered,
     inWaiting: status.kind === "waiting",
     goesIn: status.kind === "live" && status.registered && now < status.playEndsAt,
+    healthPhase: status.kind === "live" ? "round" : status.kind === "processing" ? "post-game" : "pre-game",
   }
 }
 
@@ -76,6 +85,7 @@ export type HomeScreen =
    *  becomes the game, however far out it is */
   | { kind: "queued"; gameAt: number }
   | { kind: "wrapping-up" }
+  | Cancelled
   | { kind: "no-game" }
 
 export interface HomeScreenInput {
@@ -126,6 +136,8 @@ export function homeScreen({ view, restart, reconnecting, passing }: HomeScreenI
       return status.registered ? { kind: "loading" } : { kind: "missed" }
     case "processing":
       return { kind: "wrapping-up" }
+    case "cancelled":
+      return status
   }
 }
 

@@ -227,6 +227,8 @@ export type GameStatus =
     }
   /** results are being processed / the game is being torn down */
   | { kind: "processing" }
+  /** The chain is cancelling the slot game, and the next game is the first of the queue. */
+  | { kind: "cancelled"; gameAt: number; nextGameAt?: number }
 
 /**
  * WHO A PLAYER IS, for the whole app. The chain reshuffles indices every
@@ -478,6 +480,8 @@ export type Read<T> = T | typeof NOT_READ
  * the queue, but it needs the player's registration: every status about it
  * says whether the player is in it, and a "not read" taken for "no" showed a
  * registered player "You missed this one" before the read landed (#1108).
+ * A game being cancelled needs the queue too, since its screen names the next
+ * game.
  */
 export function statusGate(
   game: Read<PalletGame | undefined>,
@@ -486,7 +490,7 @@ export function statusGate(
   now: number,
 ): { game: PalletGame | undefined; nextScheduleAt: number | undefined; registered: boolean } | null {
   if (game === NOT_READ) return null
-  const queue = showsQueue(game, now)
+  const queue = namesQueue(game, now)
   if (queue && nextScheduleAt === NOT_READ) return null
   if (!queue && registered === NOT_READ) return null
   return {
@@ -547,6 +551,16 @@ function playEndsAt(game: PalletGame): number {
 /** the slot has nothing left for the player to join, so the home shows the queue */
 function showsQueue(game: PalletGame | undefined, now: number): boolean {
   return !game || (game.state.type === "Reporting" && now >= playEndsAt(game))
+}
+
+/** The home names the next game in the queue, after the slot game or in its place. */
+function namesQueue(game: PalletGame | undefined, now: number): boolean {
+  return showsQueue(game, now) || game?.state.type === "Cancelling"
+}
+
+/** The chain is ending the slot game, so its next answer is another game or an empty slot. */
+function inTeardown(game: PalletGame | undefined): boolean {
+  return game?.state.type === "PlayerProcess" || game?.state.type === "Cancelling"
 }
 
 function deriveStatus(options: {
@@ -617,6 +631,8 @@ function deriveStatus(options: {
         rounds: game.rounds,
         maxGroupSize: game.max_group_size,
       }
+    case "Cancelling":
+      return { kind: "cancelled", gameAt, ...(nextScheduleAt !== undefined ? { nextGameAt: nextScheduleAt } : {}) }
     default:
       return { kind: "processing" }
   }
@@ -2131,10 +2147,15 @@ export function makeSource(
       // once a value lands. The status can be unknown AGAIN later (the slot
       // empties while the queue was never read), so every path that leaves
       // it pending re-arms it from idle (#583): `rearmFirstReads`. The
-      // player's read is one of them once a game is known (#1108).
+      // player read is one of them once a game is known. So is a
+      // game in teardown: it is about to be replaced, and a silent watch
+      // would otherwise leave the home on it.
       const playerPending = () => slot() !== undefined && registeredNow() === NOT_READ
       const firstReadsPending = () =>
-        game === NOT_READ || (showsQueue(slot(), nowSeconds()) && nextScheduleAt === NOT_READ) || playerPending()
+        game === NOT_READ ||
+        (showsQueue(slot(), nowSeconds()) && nextScheduleAt === NOT_READ) ||
+        playerPending() ||
+        inTeardown(slot())
       let firstReadTimer: ReturnType<typeof setTimeout> | undefined
       let firstReadAttempt = 0
       let scheduleRetrying = false
@@ -2153,10 +2174,11 @@ export function makeSource(
       // one body for the timer and the block tick
       const rereadPending = () => {
         if (pendingRegistration) readFinalizedRegistration()
-        else if (!slot()) readGame()
-        // a game past its last turn holds the slot for its report window, and
-        // an admin can add a game to the queue at any time in it
-        const queueStale = slot() !== undefined && showsQueue(slot(), nowSeconds())
+        else if (!slot() || inTeardown(slot())) readGame()
+        // a game past its last turn holds the slot for its report window and a
+        // cancelled one until it clears. An admin can add a game to the queue
+        // at any time in either.
+        const queueStale = slot() !== undefined && namesQueue(slot(), nowSeconds())
         if ((nextScheduleAt === NOT_READ || queueStale) && !scheduleRetrying) {
           scheduleRetrying = true
           void readSchedules().finally(() => {

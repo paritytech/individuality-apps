@@ -34,6 +34,7 @@
  */
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react"
 import { useRouter } from "next/navigation"
+import { cardCopy } from "@jollity/worker/card"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { CopyAddress } from "@/components/ui/copy-address"
@@ -133,7 +134,7 @@ export default function Home() {
   // JOIN (`goesIn`): a registered player in a running game who is not in the
   // waiting room goes in at any turn while turns remain, whether they never
   // came or are coming back after a reload or a relaunch.
-  const { gameAt, registered, inWaiting, goesIn } = homeSituation(status, now)
+  const { gameAt, registered, inWaiting, goesIn, healthPhase } = homeSituation(status, now)
   useTurnWarmup(
     registered || inWaiting || goesIn,
     gameAt ?? (status.kind === "live" ? status.gameAt : undefined),
@@ -146,8 +147,6 @@ export default function Home() {
     noteHeldSeat(heldSeatAt)
     return () => noteHeldSeat(null)
   }, [heldSeatAt])
-  const healthPhase =
-    status.kind === "live" ? "round" : status.kind === "processing" ? "post-game" : "pre-game"
   const { card: chainCard, consecutiveLost, probe: probeChain } = useChainHealthCard({
     source,
     waiting: inWaiting,
@@ -402,7 +401,7 @@ export default function Home() {
   }
 
   // ── far out / nothing: the passive edge case ──────────────────────────────
-  const passive = (screen: Extract<HomeScreen, { kind: "loading" | "queued" | "wrapping-up" | "no-game" }>) => (
+  const passive = (screen: Extract<HomeScreen, { kind: "loading" | "queued" | "wrapping-up" | "cancelled" | "no-game" }>) => (
     <div {...hooks} className="flex min-h-dvh flex-1 flex-col">
       <main className="flex flex-1 flex-col items-center justify-center gap-4 px-6 text-center">
         {screen.kind === "loading" ? (
@@ -415,6 +414,16 @@ export default function Home() {
             <h1 className="text-[28px] leading-9 font-bold">{`Game at ${formatGameAt(screen.gameAt, now)}`}</h1>
             <p className="max-w-[38ch] text-base leading-6 text-muted-foreground">
               We&apos;ll ping you in the chat when you can join.
+            </p>
+          </>
+        ) : screen.kind === "cancelled" ? (
+          <>
+            <h1 className="text-[28px] leading-9 font-bold">{cardCopy.GAME_CANCELLED}</h1>
+            <p className="max-w-[38ch] text-base leading-6 text-muted-foreground">
+              {`The ${formatGameAt(screen.gameAt, now)} game didn't go ahead. `}
+              {screen.nextGameAt !== undefined
+                ? `The next game is at ${formatGameAt(screen.nextGameAt, now)}, sign up for it in the Polkadot chat.`
+                : `We'll ping you in chat when the next one is up.`}
             </p>
           </>
         ) : screen.kind === "wrapping-up" ? (
@@ -540,6 +549,7 @@ export default function Home() {
     case "loading":
     case "queued":
     case "wrapping-up":
+    case "cancelled":
     case "no-game":
       return passive(screen)
   }
