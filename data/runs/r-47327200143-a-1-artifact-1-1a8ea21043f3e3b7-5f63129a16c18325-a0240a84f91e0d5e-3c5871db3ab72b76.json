@@ -1,0 +1,225 @@
+{
+  "version": 1,
+  "key": "r-47327200143-a-1-artifact-1-1a8ea21043f3e3b7-5f63129a16c18325-a0240a84f91e0d5e-3c5871db3ab72b76",
+  "runId": 47327200143,
+  "attempt": 1,
+  "artifactAttempt": 1,
+  "executionKey": "manual",
+  "suiteId": null,
+  "wave": null,
+  "classification": "manual",
+  "repository": "paritytech/individuality-apps",
+  "ref": "refs/heads/main",
+  "commit": "de9381610e061c366e185462fa512e47a4a06550",
+  "actor": "BigTava",
+  "source": {
+    "workflowPath": ".github/workflows/e2e-live.yml",
+    "event": "workflow_dispatch",
+    "defaultBranch": "main",
+    "artifactId": 15838522758,
+    "jobId": 145026125483
+  },
+  "network": "previewnet",
+  "app": "deployed",
+  "game": 557,
+  "appCid": "bafybeiak3bvuayfk3tl2f4mnlhgrzkw7hhpjm7olhj4pionmofirb4rrwy",
+  "bot": 7,
+  "identity": {
+    "key": "flip-fiona",
+    "username": "jollyvideoflip.90",
+    "displayName": "Flip Fiona",
+    "portraitFile": "flip-fiona.webp",
+    "portraitSha256": "2968dfbe9f3a4bf8f9009d17f94318da4962929c7993d1323e42136afcb2d3e7",
+    "portraitPath": "assets/portraits/by-sha256/2968dfbe9f3a4bf8f9009d17f94318da4962929c7993d1323e42136afcb2d3e7.webp",
+    "tagline": "Makes video vanish on cue and checks its encore.",
+    "backstory": "Fiona joins late, reveals video, removes it, and watches the peers react. Her reversible mask marks each transition.",
+    "speciality": "video that appears, disappears, and returns",
+    "palette": {
+      "primary": "#53132E",
+      "secondary": "#E79755",
+      "ink": "#FFFFFF"
+    }
+  },
+  "scenario": {
+    "profile": "video-role-late-flip",
+    "title": "Video Role Late Flip",
+    "purpose": "Flip Fiona: rejoin after turn 1, enable video at turn 4, then disable it at turn 10. Test setup: Pixel 7 on wifi.",
+    "expected": "Evidence for Video Role Late Flip must show chain report matches the bot's vote trail, page never shows \"Voting has closed\", page never shows \"Restart the Polkadot app\", page never shows \"Your Polkadot app is stuck, restart it\", and page never shows \"We couldn't connect you to anyone.\"; absent evidence remains a failure and pending guards stay visibly pending.",
+    "criteria": [
+      "chain report matches the bot's vote trail",
+      "page never shows \"Voting has closed\"",
+      "page never shows \"Restart the Polkadot app\"",
+      "page never shows \"Your Polkadot app is stuck, restart it\"",
+      "page never shows \"We couldn't connect you to anyone.\""
+    ],
+    "parameters": {
+      "device": "Pixel 7",
+      "cpuThrottle": 1,
+      "cameraResolution": "360p",
+      "cameraDelayMs": 0,
+      "cameraMode": "ok",
+      "clockOffsetS": 0,
+      "networkProfile": "wifi",
+      "relayOnly": false,
+      "role": "video-return",
+      "roleJoinAfterTurn": 1,
+      "roleEnableAtTurn": 4,
+      "roleDisableAtTurn": 10
+    },
+    "phases": {
+      "preparing": "Flip Fiona is preparing Video Role Late Flip on Pixel 7 on wifi.",
+      "verifying": "Flip Fiona finished the actions; the run is checking 5 evidence requirements.",
+      "passed": "Video Role Late Flip recorded every required observation.",
+      "failed": "Video Role Late Flip is missing or contradicted by required evidence."
+    },
+    "actions": {
+      "role.left-app": {
+        "active": "Flip Fiona: left app — leave the app before handover.",
+        "failed": "The run could not prove Flip Fiona's left app action."
+      },
+      "role.rejoined": {
+        "active": "Flip Fiona: rejoined — rejoin after turn 1.",
+        "recovered": "Flip Fiona completed rejoined; recovery evidence is now being checked.",
+        "failed": "The run could not prove Flip Fiona's rejoined action."
+      },
+      "role.video-suppressed": {
+        "active": "Flip Fiona: video suppressed — suppress outbound video before returning.",
+        "failed": "The run could not prove Flip Fiona's video suppressed action."
+      },
+      "role.video-enabled": {
+        "active": "Flip Fiona: video enabled — enable outbound video at turn 4.",
+        "recovered": "Flip Fiona completed video enabled; recovery evidence is now being checked.",
+        "failed": "The run could not prove Flip Fiona's video enabled action."
+      },
+      "role.video-disabled": {
+        "active": "Flip Fiona: video disabled — disable outbound video at turn 10.",
+        "failed": "The run could not prove Flip Fiona's video disabled action."
+      }
+    }
+  },
+  "startedAt": "2026-12-04T11:49:13.000Z",
+  "finishedAt": "2026-12-04T12:03:39.000Z",
+  "result": "passed",
+  "productResult": "passed",
+  "infrastructure": "complete",
+  "supersededBy": null,
+  "expected": [
+    "Evidence for Video Role Late Flip must show chain report matches the bot's vote trail, page never shows \"Voting has closed\", page never shows \"Restart the Polkadot app\", page never shows \"Your Polkadot app is stuck, restart it\", and page never shows \"We couldn't connect you to anyone.\"; absent evidence remains a failure and pending guards stay visibly pending."
+  ],
+  "diagnostics": [
+    {
+      "criterion": "chain report matches the bot's vote trail",
+      "status": "met",
+      "detail": "The recorded evidence satisfied this criterion."
+    },
+    {
+      "criterion": "page never shows \"Voting has closed\"",
+      "status": "met",
+      "detail": "The prohibited text did not appear during page observation."
+    },
+    {
+      "criterion": "page never shows \"Restart the Polkadot app\"",
+      "status": "met",
+      "detail": "The prohibited text did not appear during page observation."
+    },
+    {
+      "criterion": "page never shows \"Your Polkadot app is stuck, restart it\"",
+      "status": "met",
+      "detail": "The prohibited text did not appear during page observation."
+    },
+    {
+      "criterion": "page never shows \"We couldn't connect you to anyone.\"",
+      "status": "met",
+      "detail": "The prohibited text did not appear during page observation."
+    }
+  ],
+  "timeline": [
+    {
+      "at": "2026-12-04T11:51:18.745Z",
+      "state": "preparing",
+      "source": "journey",
+      "action": null,
+      "text": "Flip Fiona is preparing Video Role Late Flip on Pixel 7 on wifi."
+    },
+    {
+      "at": "2026-12-04T11:51:20.520Z",
+      "state": "active",
+      "source": "journey",
+      "action": null,
+      "text": "Flip Fiona: rejoin after turn 1, enable video at turn 4, then disable it at turn 10. Test setup: Pixel 7 on wifi."
+    },
+    {
+      "at": "2026-12-04T11:52:06.661Z",
+      "state": "active",
+      "source": "role",
+      "action": "role.left-app",
+      "text": "Flip Fiona: left app — leave the app before handover."
+    },
+    {
+      "at": "2026-12-04T12:00:12.059Z",
+      "state": "recovered",
+      "source": "role",
+      "action": "role.rejoined",
+      "text": "Flip Fiona completed rejoined; recovery evidence is now being checked."
+    },
+    {
+      "at": "2026-12-04T12:00:19.767Z",
+      "state": "active",
+      "source": "role",
+      "action": "role.video-suppressed",
+      "text": "Flip Fiona: video suppressed — suppress outbound video before returning."
+    },
+    {
+      "at": "2026-12-04T12:00:36.138Z",
+      "state": "recovered",
+      "source": "role",
+      "action": "role.video-enabled",
+      "text": "Flip Fiona completed video enabled; recovery evidence is now being checked."
+    },
+    {
+      "at": "2026-12-04T12:01:55.056Z",
+      "state": "active",
+      "source": "role",
+      "action": "role.video-disabled",
+      "text": "Flip Fiona: video disabled — disable outbound video at turn 10."
+    },
+    {
+      "at": "2026-12-04T12:02:48.295Z",
+      "state": "verifying",
+      "source": "outcome",
+      "action": null,
+      "text": "Flip Fiona finished the actions; the run is checking 5 evidence requirements."
+    },
+    {
+      "at": "2026-12-04T12:03:24.101Z",
+      "state": "passed",
+      "source": "outcome",
+      "action": null,
+      "text": "Video Role Late Flip recorded every required observation."
+    }
+  ],
+  "recovery": [],
+  "failures": [],
+  "links": [
+    {
+      "label": "Workflow run attempt 1",
+      "url": "https://github.com/paritytech/individuality-apps/actions/runs/47327200143/attempts/1",
+      "visibility": "organization"
+    },
+    {
+      "label": "Bot 7 job",
+      "url": "https://github.com/paritytech/individuality-apps/actions/runs/47327200143/job/145026125483",
+      "visibility": "organization"
+    }
+  ],
+  "recording": {
+    "state": "available",
+    "artifactUrl": "https://github.com/paritytech/jollity-tests/releases/download/crew-run-47327200143-a1/run-47327200143-a1-bot07-flip-fiona.mp4",
+    "artifactUrls": [
+      "https://github.com/paritytech/jollity-tests/releases/download/crew-run-47327200143-a1/run-47327200143-a1-bot07-flip-fiona.mp4"
+    ],
+    "visibility": "public",
+    "uploadedAt": "2026-12-04T12:22:46.000Z",
+    "expiresAt": "2026-12-18T12:22:46.000Z"
+  }
+}

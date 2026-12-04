@@ -1,0 +1,229 @@
+{
+  "version": 1,
+  "key": "r-47327200143-a-1-artifact-1-b88757fb33c3530e-cd8382cd5be87421-1bbb95b54c421e94-c3c8f3f55c59c32a",
+  "runId": 47327200143,
+  "attempt": 1,
+  "artifactAttempt": 1,
+  "executionKey": "manual",
+  "suiteId": null,
+  "wave": null,
+  "classification": "manual",
+  "repository": "paritytech/individuality-apps",
+  "ref": "refs/heads/main",
+  "commit": "de9381610e061c366e185462fa512e47a4a06550",
+  "actor": "BigTava",
+  "source": {
+    "workflowPath": ".github/workflows/e2e-live.yml",
+    "event": "workflow_dispatch",
+    "defaultBranch": "main",
+    "artifactId": 15839482928,
+    "jobId": 145026125557
+  },
+  "network": "previewnet",
+  "app": "deployed",
+  "game": 557,
+  "appCid": "bafybeiak3bvuayfk3tl2f4mnlhgrzkw7hhpjm7olhj4pionmofirb4rrwy",
+  "bot": 10,
+  "identity": {
+    "key": "the-rejoiner",
+    "username": "jollitypv.29",
+    "displayName": "The Rejoiner",
+    "portraitFile": "the-rejoiner.webp",
+    "portraitSha256": "b9b1356a47fc0391e6dfeda648e72c7f19a8a05d3363f2fd5af78174cdf9337b",
+    "portraitPath": "assets/portraits/by-sha256/b9b1356a47fc0391e6dfeda648e72c7f19a8a05d3363f2fd5af78174cdf9337b.webp",
+    "tagline": "Always comes back with the same story.",
+    "backstory": "The Rejoiner has survived more abrupt exits than anyone will admit. He returns to find out what state remembered him.",
+    "speciality": "background kills and relaunch recovery",
+    "palette": {
+      "primary": "#134853",
+      "secondary": "#5A55E7",
+      "ink": "#FFFFFF"
+    }
+  },
+  "scenario": {
+    "profile": "kill-background-iphone13",
+    "title": "Kill Background Iphone13",
+    "purpose": "The Rejoiner: kill the app in round 2 and relaunch it, then hide the app 3 seconds after confirmation opens and show it again after 9 seconds hidden (12 seconds after confirmation opens). Test setup: iPhone 13 on wifi.",
+    "expected": "Evidence for Kill Background Iphone13 must show event app-open with {\"previous.exit\":\"crash-or-kill-foreground\"} seen at least once, [pending, not evaluated] event game-log seen at least once, chain report matches the bot's vote trail, page never shows \"Voting has closed\", page never shows \"Restart the Polkadot app\", page never shows \"Your Polkadot app is stuck, restart it\", and page never shows \"We couldn't connect you to anyone.\"; absent evidence remains a failure and pending guards stay visibly pending.",
+    "criteria": [
+      "event app-open with {\"previous.exit\":\"crash-or-kill-foreground\"} seen at least once",
+      "[pending, not evaluated] event game-log seen at least once",
+      "chain report matches the bot's vote trail",
+      "page never shows \"Voting has closed\"",
+      "page never shows \"Restart the Polkadot app\"",
+      "page never shows \"Your Polkadot app is stuck, restart it\"",
+      "page never shows \"We couldn't connect you to anyone.\""
+    ],
+    "parameters": {
+      "device": "iPhone 13",
+      "cpuThrottle": 1,
+      "cameraResolution": "360p",
+      "cameraDelayMs": 0,
+      "cameraMode": "ok",
+      "clockOffsetS": 0,
+      "networkProfile": "wifi",
+      "relayOnly": false,
+      "role": "kill-relaunch",
+      "roleKillInRound": 2,
+      "roleBackgroundFromGameEndS": 3,
+      "roleBackgroundUntilGameEndS": 12
+    },
+    "phases": {
+      "preparing": "The Rejoiner is preparing Kill Background Iphone13 on iPhone 13 on wifi.",
+      "verifying": "The Rejoiner finished the actions; the run is checking 7 evidence requirements.",
+      "passed": "Kill Background Iphone13 recorded every required observation.",
+      "failed": "Kill Background Iphone13 is missing or contradicted by required evidence."
+    },
+    "actions": {
+      "role.killed": {
+        "active": "The Rejoiner: killed — kill the app in round 2.",
+        "failed": "The run could not prove The Rejoiner's killed action."
+      },
+      "role.relaunched": {
+        "active": "The Rejoiner: relaunched — relaunch the app on the same host slot.",
+        "recovered": "The Rejoiner completed relaunched; recovery evidence is now being checked.",
+        "failed": "The run could not prove The Rejoiner's relaunched action."
+      },
+      "role.hidden": {
+        "active": "The Rejoiner: hidden — hide the app 3 seconds after confirmation opens.",
+        "failed": "The run could not prove The Rejoiner's hidden action."
+      },
+      "role.visible": {
+        "active": "The Rejoiner: visible — show the app again after 9 seconds hidden (12 seconds after confirmation opens).",
+        "recovered": "The Rejoiner completed visible; recovery evidence is now being checked.",
+        "failed": "The run could not prove The Rejoiner's visible action."
+      }
+    }
+  },
+  "startedAt": "2026-12-04T11:49:13.000Z",
+  "finishedAt": "2026-12-04T12:03:44.000Z",
+  "result": "inconclusive",
+  "productResult": "inconclusive",
+  "infrastructure": "complete",
+  "supersededBy": null,
+  "expected": [
+    "Evidence for Kill Background Iphone13 must show event app-open with {\"previous.exit\":\"crash-or-kill-foreground\"} seen at least once, [pending, not evaluated] event game-log seen at least once, chain report matches the bot's vote trail, page never shows \"Voting has closed\", page never shows \"Restart the Polkadot app\", page never shows \"Your Polkadot app is stuck, restart it\", and page never shows \"We couldn't connect you to anyone.\"; absent evidence remains a failure and pending guards stay visibly pending."
+  ],
+  "diagnostics": [
+    {
+      "criterion": "event app-open with {\"previous.exit\":\"crash-or-kill-foreground\"} seen at least once",
+      "status": "not-met",
+      "detail": "No event evidence was available, so this criterion was not met."
+    },
+    {
+      "criterion": "[pending, not evaluated] event game-log seen at least once",
+      "status": "pending",
+      "detail": "This criterion is pending and was not evaluated."
+    },
+    {
+      "criterion": "chain report matches the bot's vote trail",
+      "status": "met",
+      "detail": "The recorded evidence satisfied this criterion."
+    },
+    {
+      "criterion": "page never shows \"Voting has closed\"",
+      "status": "met",
+      "detail": "The prohibited text did not appear during page observation."
+    },
+    {
+      "criterion": "page never shows \"Restart the Polkadot app\"",
+      "status": "met",
+      "detail": "The prohibited text did not appear during page observation."
+    },
+    {
+      "criterion": "page never shows \"Your Polkadot app is stuck, restart it\"",
+      "status": "met",
+      "detail": "The prohibited text did not appear during page observation."
+    },
+    {
+      "criterion": "page never shows \"We couldn't connect you to anyone.\"",
+      "status": "met",
+      "detail": "The prohibited text did not appear during page observation."
+    }
+  ],
+  "timeline": [
+    {
+      "at": "2026-12-04T11:50:50.734Z",
+      "state": "preparing",
+      "source": "journey",
+      "action": null,
+      "text": "The Rejoiner is preparing Kill Background Iphone13 on iPhone 13 on wifi."
+    },
+    {
+      "at": "2026-12-04T11:50:52.767Z",
+      "state": "active",
+      "source": "journey",
+      "action": null,
+      "text": "The Rejoiner: kill the app in round 2 and relaunch it, then hide the app 3 seconds after confirmation opens and show it again after 9 seconds hidden (12 seconds after confirmation opens). Test setup: iPhone 13 on wifi."
+    },
+    {
+      "at": "2026-12-04T12:01:31.080Z",
+      "state": "active",
+      "source": "role",
+      "action": "role.killed",
+      "text": "The Rejoiner: killed — kill the app in round 2."
+    },
+    {
+      "at": "2026-12-04T12:01:41.391Z",
+      "state": "recovered",
+      "source": "role",
+      "action": "role.relaunched",
+      "text": "The Rejoiner completed relaunched; recovery evidence is now being checked."
+    },
+    {
+      "at": "2026-12-04T12:02:34.157Z",
+      "state": "active",
+      "source": "role",
+      "action": "role.hidden",
+      "text": "The Rejoiner: hidden — hide the app 3 seconds after confirmation opens."
+    },
+    {
+      "at": "2026-12-04T12:02:45.166Z",
+      "state": "recovered",
+      "source": "role",
+      "action": "role.visible",
+      "text": "The Rejoiner completed visible; recovery evidence is now being checked."
+    },
+    {
+      "at": "2026-12-04T12:02:50.793Z",
+      "state": "verifying",
+      "source": "outcome",
+      "action": null,
+      "text": "The Rejoiner finished the actions; the run is checking 7 evidence requirements."
+    },
+    {
+      "at": "2026-12-04T12:03:28.448Z",
+      "state": "passed",
+      "source": "outcome",
+      "action": null,
+      "text": "Kill Background Iphone13 recorded every required observation."
+    }
+  ],
+  "recovery": [],
+  "failures": [
+    "A required product guard was not fully evaluated."
+  ],
+  "links": [
+    {
+      "label": "Workflow run attempt 1",
+      "url": "https://github.com/paritytech/individuality-apps/actions/runs/47327200143/attempts/1",
+      "visibility": "organization"
+    },
+    {
+      "label": "Bot 10 job",
+      "url": "https://github.com/paritytech/individuality-apps/actions/runs/47327200143/job/145026125557",
+      "visibility": "organization"
+    }
+  ],
+  "recording": {
+    "state": "available",
+    "artifactUrl": "https://github.com/paritytech/jollity-tests/releases/download/crew-run-47327200143-a1/run-47327200143-a1-bot10-the-rejoiner-p1.mp4",
+    "artifactUrls": [
+      "https://github.com/paritytech/jollity-tests/releases/download/crew-run-47327200143-a1/run-47327200143-a1-bot10-the-rejoiner-p1.mp4",
+      "https://github.com/paritytech/jollity-tests/releases/download/crew-run-47327200143-a1/run-47327200143-a1-bot10-the-rejoiner-p2.mp4"
+    ],
+    "visibility": "public",
+    "uploadedAt": "2026-12-04T12:22:46.000Z",
+    "expiresAt": "2026-12-18T12:22:46.000Z"
+  }
+}

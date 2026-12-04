@@ -1,0 +1,195 @@
+{
+  "version": 1,
+  "key": "r-47327200143-a-1-artifact-1-170ea372bfcec481-320ae8d282ffaa33-c060b88e8eb6aac4-b40dc1c40cc00799",
+  "runId": 47327200143,
+  "attempt": 1,
+  "artifactAttempt": 1,
+  "executionKey": "manual",
+  "suiteId": null,
+  "wave": null,
+  "classification": "manual",
+  "repository": "paritytech/individuality-apps",
+  "ref": "refs/heads/main",
+  "commit": "de9381610e061c366e185462fa512e47a4a06550",
+  "actor": "BigTava",
+  "source": {
+    "workflowPath": ".github/workflows/e2e-live.yml",
+    "event": "workflow_dispatch",
+    "defaultBranch": "main",
+    "artifactId": 15839556347,
+    "jobId": 145026125468
+  },
+  "network": "previewnet",
+  "app": "deployed",
+  "game": 557,
+  "appCid": "bafybeiak3bvuayfk3tl2f4mnlhgrzkw7hhpjm7olhj4pionmofirb4rrwy",
+  "bot": 9,
+  "identity": {
+    "key": "lady-latency",
+    "username": "jollitypv.15",
+    "displayName": "Lady Latency",
+    "portraitFile": "lady-latency.webp",
+    "portraitSha256": "a4d040bce5f9d7d2677a7ee6a251351e16c91e1d594c2af0b436916dcabcaa90",
+    "portraitPath": "assets/portraits/by-sha256/a4d040bce5f9d7d2677a7ee6a251351e16c91e1d594c2af0b436916dcabcaa90.webp",
+    "tagline": "Turns every millisecond into a plot twist.",
+    "backstory": "She pilots through syrupy mobile links with theatrical patience. Her stopwatch never applauds early.",
+    "speciality": "slow and lossy mobile links",
+    "palette": {
+      "primary": "#135326",
+      "secondary": "#55D0E7",
+      "ink": "#FFFFFF"
+    }
+  },
+  "scenario": {
+    "profile": "slow-pixel7-lte-poor",
+    "title": "Slow Pixel7 Lte Poor",
+    "purpose": "Lady Latency: hold the link on lte-poor, throttle the CPU by 4x, and delay camera frames by 9000 ms. Test setup: Pixel 7 on lte-poor.",
+    "expected": "Evidence for Slow Pixel7 Lte Poor must show metric camera.first_open_ms is recorded, metric rtc.decode_ms is recorded, metric rtc.encode_ms is recorded, metric rtc.quality_limited is recorded, metric rtc.signal_rtt_ms every point <= 5000, event camera.acquire with {\"camera.warm\":\"true\"} seen at least once, event rtc.peer with {\"rtc.last_stage\":\"offer\"} seen <= 1 times, page never shows \"Voting has closed\", page never shows \"Restart the Polkadot app\", page never shows \"Your Polkadot app is stuck, restart it\", and page never shows \"We couldn't connect you to anyone.\"; absent evidence remains a failure and pending guards stay visibly pending.",
+    "criteria": [
+      "metric camera.first_open_ms is recorded",
+      "metric rtc.decode_ms is recorded",
+      "metric rtc.encode_ms is recorded",
+      "metric rtc.quality_limited is recorded",
+      "metric rtc.signal_rtt_ms every point <= 5000",
+      "event camera.acquire with {\"camera.warm\":\"true\"} seen at least once",
+      "event rtc.peer with {\"rtc.last_stage\":\"offer\"} seen <= 1 times",
+      "page never shows \"Voting has closed\"",
+      "page never shows \"Restart the Polkadot app\"",
+      "page never shows \"Your Polkadot app is stuck, restart it\"",
+      "page never shows \"We couldn't connect you to anyone.\""
+    ],
+    "parameters": {
+      "device": "Pixel 7",
+      "cpuThrottle": 4,
+      "cameraResolution": "360p",
+      "cameraDelayMs": 9000,
+      "cameraMode": "ok",
+      "clockOffsetS": 0,
+      "networkProfile": "lte-poor",
+      "relayOnly": false,
+      "role": "baseline"
+    },
+    "phases": {
+      "preparing": "Lady Latency is preparing Slow Pixel7 Lte Poor on Pixel 7 on lte-poor.",
+      "verifying": "Lady Latency finished the actions; the run is checking 11 evidence requirements.",
+      "passed": "Slow Pixel7 Lte Poor recorded every required observation.",
+      "failed": "Slow Pixel7 Lte Poor is missing or contradicted by required evidence."
+    },
+    "actions": {}
+  },
+  "startedAt": "2026-12-04T11:49:12.000Z",
+  "finishedAt": "2026-12-04T11:58:33.000Z",
+  "result": "failed",
+  "productResult": "failed",
+  "infrastructure": "complete",
+  "supersededBy": null,
+  "expected": [
+    "Evidence for Slow Pixel7 Lte Poor must show metric camera.first_open_ms is recorded, metric rtc.decode_ms is recorded, metric rtc.encode_ms is recorded, metric rtc.quality_limited is recorded, metric rtc.signal_rtt_ms every point <= 5000, event camera.acquire with {\"camera.warm\":\"true\"} seen at least once, event rtc.peer with {\"rtc.last_stage\":\"offer\"} seen <= 1 times, page never shows \"Voting has closed\", page never shows \"Restart the Polkadot app\", page never shows \"Your Polkadot app is stuck, restart it\", and page never shows \"We couldn't connect you to anyone.\"; absent evidence remains a failure and pending guards stay visibly pending."
+  ],
+  "diagnostics": [
+    {
+      "criterion": "metric camera.first_open_ms is recorded",
+      "status": "not-met",
+      "detail": "No criterion-level diagnostic was recorded."
+    },
+    {
+      "criterion": "metric rtc.decode_ms is recorded",
+      "status": "not-met",
+      "detail": "No criterion-level diagnostic was recorded."
+    },
+    {
+      "criterion": "metric rtc.encode_ms is recorded",
+      "status": "not-met",
+      "detail": "No criterion-level diagnostic was recorded."
+    },
+    {
+      "criterion": "metric rtc.quality_limited is recorded",
+      "status": "not-met",
+      "detail": "No criterion-level diagnostic was recorded."
+    },
+    {
+      "criterion": "metric rtc.signal_rtt_ms every point <= 5000",
+      "status": "not-met",
+      "detail": "No criterion-level diagnostic was recorded."
+    },
+    {
+      "criterion": "event camera.acquire with {\"camera.warm\":\"true\"} seen at least once",
+      "status": "not-met",
+      "detail": "No criterion-level diagnostic was recorded."
+    },
+    {
+      "criterion": "event rtc.peer with {\"rtc.last_stage\":\"offer\"} seen <= 1 times",
+      "status": "not-met",
+      "detail": "No criterion-level diagnostic was recorded."
+    },
+    {
+      "criterion": "page never shows \"Voting has closed\"",
+      "status": "not-met",
+      "detail": "No criterion-level diagnostic was recorded."
+    },
+    {
+      "criterion": "page never shows \"Restart the Polkadot app\"",
+      "status": "not-met",
+      "detail": "No criterion-level diagnostic was recorded."
+    },
+    {
+      "criterion": "page never shows \"Your Polkadot app is stuck, restart it\"",
+      "status": "not-met",
+      "detail": "No criterion-level diagnostic was recorded."
+    },
+    {
+      "criterion": "page never shows \"We couldn't connect you to anyone.\"",
+      "status": "not-met",
+      "detail": "No criterion-level diagnostic was recorded."
+    }
+  ],
+  "timeline": [
+    {
+      "at": "2026-12-04T11:50:33.813Z",
+      "state": "preparing",
+      "source": "journey",
+      "action": null,
+      "text": "Lady Latency is preparing Slow Pixel7 Lte Poor on Pixel 7 on lte-poor."
+    },
+    {
+      "at": "2026-12-04T11:50:34.906Z",
+      "state": "active",
+      "source": "journey",
+      "action": null,
+      "text": "Lady Latency: hold the link on lte-poor, throttle the CPU by 4x, and delay camera frames by 9000 ms. Test setup: Pixel 7 on lte-poor."
+    },
+    {
+      "at": "2026-12-04T11:58:25.995Z",
+      "state": "failed",
+      "source": "outcome",
+      "action": null,
+      "text": "Slow Pixel7 Lte Poor is missing or contradicted by required evidence."
+    }
+  ],
+  "recovery": [],
+  "failures": [
+    "A required product stage failed."
+  ],
+  "links": [
+    {
+      "label": "Workflow run attempt 1",
+      "url": "https://github.com/paritytech/individuality-apps/actions/runs/47327200143/attempts/1",
+      "visibility": "organization"
+    },
+    {
+      "label": "Bot 9 job",
+      "url": "https://github.com/paritytech/individuality-apps/actions/runs/47327200143/job/145026125468",
+      "visibility": "organization"
+    }
+  ],
+  "recording": {
+    "state": "available",
+    "artifactUrl": "https://github.com/paritytech/jollity-tests/releases/download/crew-run-47327200143-a1/run-47327200143-a1-bot09-lady-latency.mp4",
+    "artifactUrls": [
+      "https://github.com/paritytech/jollity-tests/releases/download/crew-run-47327200143-a1/run-47327200143-a1-bot09-lady-latency.mp4"
+    ],
+    "visibility": "public",
+    "uploadedAt": "2026-12-04T12:22:46.000Z",
+    "expiresAt": "2026-12-18T12:22:46.000Z"
+  }
+}

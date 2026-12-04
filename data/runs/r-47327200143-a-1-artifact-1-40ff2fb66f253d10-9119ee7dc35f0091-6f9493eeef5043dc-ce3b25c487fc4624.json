@@ -1,0 +1,199 @@
+{
+  "version": 1,
+  "key": "r-47327200143-a-1-artifact-1-40ff2fb66f253d10-9119ee7dc35f0091-6f9493eeef5043dc-ce3b25c487fc4624",
+  "runId": 47327200143,
+  "attempt": 1,
+  "artifactAttempt": 1,
+  "executionKey": "manual",
+  "suiteId": null,
+  "wave": null,
+  "classification": "manual",
+  "repository": "paritytech/individuality-apps",
+  "ref": "refs/heads/main",
+  "commit": "de9381610e061c366e185462fa512e47a4a06550",
+  "actor": "BigTava",
+  "source": {
+    "workflowPath": ".github/workflows/e2e-live.yml",
+    "event": "workflow_dispatch",
+    "defaultBranch": "main",
+    "artifactId": 15839667552,
+    "jobId": 145026125441
+  },
+  "network": "previewnet",
+  "app": "deployed",
+  "game": 557,
+  "appCid": "bafybeiak3bvuayfk3tl2f4mnlhgrzkw7hhpjm7olhj4pionmofirb4rrwy",
+  "bot": 1,
+  "identity": {
+    "key": "longhaul-lou",
+    "username": "jollitypv.47",
+    "displayName": "Longhaul Lou",
+    "portraitFile": "longhaul-lou.webp",
+    "portraitSha256": "f0724414d2f0442eafc16f27687b56bdc52ede969937d2ba4db6b0efa59ee803",
+    "portraitPath": "assets/portraits/by-sha256/f0724414d2f0442eafc16f27687b56bdc52ede969937d2ba4db6b0efa59ee803.webp",
+    "tagline": "Waits out the long outage with a fresh notebook.",
+    "backstory": "Lou extends host downtime beyond the comfortable case.",
+    "speciality": "prolonged host downtime",
+    "palette": {
+      "primary": "#305313",
+      "secondary": "#55E791",
+      "ink": "#FFFFFF"
+    }
+  },
+  "scenario": {
+    "profile": "host-crash-long",
+    "title": "Host Crash Long",
+    "purpose": "Longhaul Lou: stop the signing host in round 2 for 8 seconds, then restart it. Test setup: Pixel 7 on wifi.",
+    "expected": "Evidence for Host Crash Long must show chain report matches the bot's vote trail, [pending, not evaluated] event host-lost seen at least once, page never shows \"Voting has closed\", page never shows \"Restart the Polkadot app\", page never shows \"Your Polkadot app is stuck, restart it\", and page never shows \"We couldn't connect you to anyone.\"; absent evidence remains a failure and pending guards stay visibly pending.",
+    "criteria": [
+      "chain report matches the bot's vote trail",
+      "[pending, not evaluated] event host-lost seen at least once",
+      "page never shows \"Voting has closed\"",
+      "page never shows \"Restart the Polkadot app\"",
+      "page never shows \"Your Polkadot app is stuck, restart it\"",
+      "page never shows \"We couldn't connect you to anyone.\""
+    ],
+    "parameters": {
+      "device": "Pixel 7",
+      "cpuThrottle": 1,
+      "cameraResolution": "360p",
+      "cameraDelayMs": 0,
+      "cameraMode": "ok",
+      "clockOffsetS": 0,
+      "networkProfile": "wifi",
+      "relayOnly": false,
+      "role": "host-crash",
+      "roleCrashInRound": 2,
+      "roleDownS": 8
+    },
+    "phases": {
+      "preparing": "Longhaul Lou is preparing Host Crash Long on Pixel 7 on wifi.",
+      "verifying": "Longhaul Lou finished the actions; the run is checking 6 evidence requirements.",
+      "passed": "Host Crash Long recorded every required observation.",
+      "failed": "Host Crash Long is missing or contradicted by required evidence."
+    },
+    "actions": {
+      "role.host-killed": {
+        "active": "Longhaul Lou: host killed — stop the signing host in round 2.",
+        "failed": "The run could not prove Longhaul Lou's host killed action."
+      },
+      "role.host-restarted": {
+        "active": "Longhaul Lou: host restarted — restart the signing host after 8 seconds.",
+        "recovered": "Longhaul Lou completed host restarted; recovery evidence is now being checked.",
+        "failed": "The run could not prove Longhaul Lou's host restarted action."
+      }
+    }
+  },
+  "startedAt": "2026-12-04T11:49:13.000Z",
+  "finishedAt": "2026-12-04T12:04:01.000Z",
+  "result": "inconclusive",
+  "productResult": "inconclusive",
+  "infrastructure": "complete",
+  "supersededBy": null,
+  "expected": [
+    "Evidence for Host Crash Long must show chain report matches the bot's vote trail, [pending, not evaluated] event host-lost seen at least once, page never shows \"Voting has closed\", page never shows \"Restart the Polkadot app\", page never shows \"Your Polkadot app is stuck, restart it\", and page never shows \"We couldn't connect you to anyone.\"; absent evidence remains a failure and pending guards stay visibly pending."
+  ],
+  "diagnostics": [
+    {
+      "criterion": "chain report matches the bot's vote trail",
+      "status": "met",
+      "detail": "The recorded evidence satisfied this criterion."
+    },
+    {
+      "criterion": "[pending, not evaluated] event host-lost seen at least once",
+      "status": "pending",
+      "detail": "This criterion is pending and was not evaluated."
+    },
+    {
+      "criterion": "page never shows \"Voting has closed\"",
+      "status": "met",
+      "detail": "The prohibited text did not appear during page observation."
+    },
+    {
+      "criterion": "page never shows \"Restart the Polkadot app\"",
+      "status": "met",
+      "detail": "The prohibited text did not appear during page observation."
+    },
+    {
+      "criterion": "page never shows \"Your Polkadot app is stuck, restart it\"",
+      "status": "met",
+      "detail": "The prohibited text did not appear during page observation."
+    },
+    {
+      "criterion": "page never shows \"We couldn't connect you to anyone.\"",
+      "status": "met",
+      "detail": "The prohibited text did not appear during page observation."
+    }
+  ],
+  "timeline": [
+    {
+      "at": "2026-12-04T11:50:49.569Z",
+      "state": "preparing",
+      "source": "journey",
+      "action": null,
+      "text": "Longhaul Lou is preparing Host Crash Long on Pixel 7 on wifi."
+    },
+    {
+      "at": "2026-12-04T11:50:50.120Z",
+      "state": "active",
+      "source": "journey",
+      "action": null,
+      "text": "Longhaul Lou: stop the signing host in round 2 for 8 seconds, then restart it. Test setup: Pixel 7 on wifi."
+    },
+    {
+      "at": "2026-12-04T12:01:32.095Z",
+      "state": "active",
+      "source": "role",
+      "action": "role.host-killed",
+      "text": "Longhaul Lou: host killed — stop the signing host in round 2."
+    },
+    {
+      "at": "2026-12-04T12:01:50.381Z",
+      "state": "recovered",
+      "source": "role",
+      "action": "role.host-restarted",
+      "text": "Longhaul Lou completed host restarted; recovery evidence is now being checked."
+    },
+    {
+      "at": "2026-12-04T12:02:40.777Z",
+      "state": "verifying",
+      "source": "outcome",
+      "action": null,
+      "text": "Longhaul Lou finished the actions; the run is checking 6 evidence requirements."
+    },
+    {
+      "at": "2026-12-04T12:03:27.280Z",
+      "state": "passed",
+      "source": "outcome",
+      "action": null,
+      "text": "Host Crash Long recorded every required observation."
+    }
+  ],
+  "recovery": [],
+  "failures": [
+    "A required product guard was not fully evaluated."
+  ],
+  "links": [
+    {
+      "label": "Workflow run attempt 1",
+      "url": "https://github.com/paritytech/individuality-apps/actions/runs/47327200143/attempts/1",
+      "visibility": "organization"
+    },
+    {
+      "label": "Bot 1 job",
+      "url": "https://github.com/paritytech/individuality-apps/actions/runs/47327200143/job/145026125441",
+      "visibility": "organization"
+    }
+  ],
+  "recording": {
+    "state": "available",
+    "artifactUrl": "https://github.com/paritytech/jollity-tests/releases/download/crew-run-47327200143-a1/run-47327200143-a1-bot01-longhaul-lou-p1.mp4",
+    "artifactUrls": [
+      "https://github.com/paritytech/jollity-tests/releases/download/crew-run-47327200143-a1/run-47327200143-a1-bot01-longhaul-lou-p1.mp4",
+      "https://github.com/paritytech/jollity-tests/releases/download/crew-run-47327200143-a1/run-47327200143-a1-bot01-longhaul-lou-p2.mp4"
+    ],
+    "visibility": "public",
+    "uploadedAt": "2026-12-04T12:22:46.000Z",
+    "expiresAt": "2026-12-18T12:22:46.000Z"
+  }
+}

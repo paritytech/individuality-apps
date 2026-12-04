@@ -1,0 +1,191 @@
+{
+  "version": 1,
+  "key": "r-47327200143-a-1-artifact-1-039cc768e2949a98-70a0e9655663369a-e8e530a29b9f38f9-32ce87983dbe2a43",
+  "runId": 47327200143,
+  "attempt": 1,
+  "artifactAttempt": 1,
+  "executionKey": "manual",
+  "suiteId": null,
+  "wave": null,
+  "classification": "manual",
+  "repository": "paritytech/individuality-apps",
+  "ref": "refs/heads/main",
+  "commit": "de9381610e061c366e185462fa512e47a4a06550",
+  "actor": "BigTava",
+  "source": {
+    "workflowPath": ".github/workflows/e2e-live.yml",
+    "event": "workflow_dispatch",
+    "defaultBranch": "main",
+    "artifactId": 15839482888,
+    "jobId": 145026125411
+  },
+  "network": "previewnet",
+  "app": "deployed",
+  "game": 557,
+  "appCid": "bafybeiak3bvuayfk3tl2f4mnlhgrzkw7hhpjm7olhj4pionmofirb4rrwy",
+  "bot": 8,
+  "identity": {
+    "key": "captain-baseline",
+    "username": "jollitypv.12",
+    "displayName": "Captain Baseline",
+    "portraitFile": "captain-baseline.webp",
+    "portraitSha256": "508f122fde8680bce97f71e2535f61a9eba0299007c9f17bbec211ee4ecc70b8",
+    "portraitPath": "assets/portraits/by-sha256/508f122fde8680bce97f71e2535f61a9eba0299007c9f17bbec211ee4ecc70b8.webp",
+    "tagline": "Keeps the happy path honest.",
+    "backstory": "The captain treats an ordinary run as the standard every stranger test must beat. Calm logs and a tidy checklist are always close at hand.",
+    "speciality": "ordinary healthy play and telemetry controls",
+    "palette": {
+      "primary": "#531313",
+      "secondary": "#E7D355",
+      "ink": "#FFFFFF"
+    }
+  },
+  "scenario": {
+    "profile": "baseline-iphone14-wifi",
+    "title": "Baseline Iphone14 Wifi",
+    "purpose": "Captain Baseline: change one verdict and restore it, then confirm during the countdown. Test setup: iPhone 14 on wifi.",
+    "expected": "Evidence for Baseline Iphone14 Wifi must show [pending, not evaluated] metric signup.taps every point >= 1 and <= 1, metric signup.landed_ms every point <= 30000, chain report matches the bot's vote trail, page never shows \"Voting has closed\", page never shows \"Restart the Polkadot app\", page never shows \"Your Polkadot app is stuck, restart it\", and page never shows \"We couldn't connect you to anyone.\"; absent evidence remains a failure and pending guards stay visibly pending.",
+    "criteria": [
+      "[pending, not evaluated] metric signup.taps every point >= 1 and <= 1",
+      "metric signup.landed_ms every point <= 30000",
+      "chain report matches the bot's vote trail",
+      "page never shows \"Voting has closed\"",
+      "page never shows \"Restart the Polkadot app\"",
+      "page never shows \"Your Polkadot app is stuck, restart it\"",
+      "page never shows \"We couldn't connect you to anyone.\""
+    ],
+    "parameters": {
+      "device": "iPhone 14",
+      "cpuThrottle": 1,
+      "cameraResolution": "720p",
+      "cameraDelayMs": 0,
+      "cameraMode": "ok",
+      "clockOffsetS": 0,
+      "networkProfile": "wifi",
+      "relayOnly": false,
+      "role": "baseline",
+      "roleChangeVerdictThenConfirm": true
+    },
+    "phases": {
+      "preparing": "Captain Baseline is preparing Baseline Iphone14 Wifi on iPhone 14 on wifi.",
+      "verifying": "Captain Baseline finished the actions; the run is checking 7 evidence requirements.",
+      "passed": "Baseline Iphone14 Wifi recorded every required observation.",
+      "failed": "Baseline Iphone14 Wifi is missing or contradicted by required evidence."
+    },
+    "actions": {
+      "role.confirm-tap": {
+        "active": "Captain Baseline: confirm tap — restore the changed verdict and tap Confirm while its countdown is visible.",
+        "failed": "The run could not prove Captain Baseline's confirm tap action."
+      }
+    }
+  },
+  "startedAt": "2026-12-04T11:49:12.000Z",
+  "finishedAt": "2026-12-04T12:03:38.000Z",
+  "result": "inconclusive",
+  "productResult": "inconclusive",
+  "infrastructure": "complete",
+  "supersededBy": null,
+  "expected": [
+    "Evidence for Baseline Iphone14 Wifi must show [pending, not evaluated] metric signup.taps every point >= 1 and <= 1, metric signup.landed_ms every point <= 30000, chain report matches the bot's vote trail, page never shows \"Voting has closed\", page never shows \"Restart the Polkadot app\", page never shows \"Your Polkadot app is stuck, restart it\", and page never shows \"We couldn't connect you to anyone.\"; absent evidence remains a failure and pending guards stay visibly pending."
+  ],
+  "diagnostics": [
+    {
+      "criterion": "[pending, not evaluated] metric signup.taps every point >= 1 and <= 1",
+      "status": "pending",
+      "detail": "This criterion is pending and was not evaluated."
+    },
+    {
+      "criterion": "metric signup.landed_ms every point <= 30000",
+      "status": "not-met",
+      "detail": "No metric evidence was available, so this criterion was not met."
+    },
+    {
+      "criterion": "chain report matches the bot's vote trail",
+      "status": "met",
+      "detail": "The recorded evidence satisfied this criterion."
+    },
+    {
+      "criterion": "page never shows \"Voting has closed\"",
+      "status": "met",
+      "detail": "The prohibited text did not appear during page observation."
+    },
+    {
+      "criterion": "page never shows \"Restart the Polkadot app\"",
+      "status": "met",
+      "detail": "The prohibited text did not appear during page observation."
+    },
+    {
+      "criterion": "page never shows \"Your Polkadot app is stuck, restart it\"",
+      "status": "met",
+      "detail": "The prohibited text did not appear during page observation."
+    },
+    {
+      "criterion": "page never shows \"We couldn't connect you to anyone.\"",
+      "status": "met",
+      "detail": "The prohibited text did not appear during page observation."
+    }
+  ],
+  "timeline": [
+    {
+      "at": "2026-12-04T11:50:20.920Z",
+      "state": "preparing",
+      "source": "journey",
+      "action": null,
+      "text": "Captain Baseline is preparing Baseline Iphone14 Wifi on iPhone 14 on wifi."
+    },
+    {
+      "at": "2026-12-04T11:50:21.161Z",
+      "state": "active",
+      "source": "journey",
+      "action": null,
+      "text": "Captain Baseline: change one verdict and restore it, then confirm during the countdown. Test setup: iPhone 14 on wifi."
+    },
+    {
+      "at": "2026-12-04T12:02:31.803Z",
+      "state": "active",
+      "source": "role",
+      "action": "role.confirm-tap",
+      "text": "Captain Baseline: confirm tap — restore the changed verdict and tap Confirm while its countdown is visible."
+    },
+    {
+      "at": "2026-12-04T12:02:39.244Z",
+      "state": "verifying",
+      "source": "outcome",
+      "action": null,
+      "text": "Captain Baseline finished the actions; the run is checking 7 evidence requirements."
+    },
+    {
+      "at": "2026-12-04T12:03:26.909Z",
+      "state": "passed",
+      "source": "outcome",
+      "action": null,
+      "text": "Baseline Iphone14 Wifi recorded every required observation."
+    }
+  ],
+  "recovery": [],
+  "failures": [
+    "A required product guard was not fully evaluated."
+  ],
+  "links": [
+    {
+      "label": "Workflow run attempt 1",
+      "url": "https://github.com/paritytech/individuality-apps/actions/runs/47327200143/attempts/1",
+      "visibility": "organization"
+    },
+    {
+      "label": "Bot 8 job",
+      "url": "https://github.com/paritytech/individuality-apps/actions/runs/47327200143/job/145026125411",
+      "visibility": "organization"
+    }
+  ],
+  "recording": {
+    "state": "available",
+    "artifactUrl": "https://github.com/paritytech/jollity-tests/releases/download/crew-run-47327200143-a1/run-47327200143-a1-bot08-captain-baseline.mp4",
+    "artifactUrls": [
+      "https://github.com/paritytech/jollity-tests/releases/download/crew-run-47327200143-a1/run-47327200143-a1-bot08-captain-baseline.mp4"
+    ],
+    "visibility": "public",
+    "uploadedAt": "2026-12-04T12:22:46.000Z",
+    "expiresAt": "2026-12-18T12:22:46.000Z"
+  }
+}

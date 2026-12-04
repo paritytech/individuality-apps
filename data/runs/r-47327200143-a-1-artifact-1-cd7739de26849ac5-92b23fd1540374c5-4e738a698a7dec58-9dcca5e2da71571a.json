@@ -1,0 +1,204 @@
+{
+  "version": 1,
+  "key": "r-47327200143-a-1-artifact-1-cd7739de26849ac5-92b23fd1540374c5-4e738a698a7dec58-9dcca5e2da71571a",
+  "runId": 47327200143,
+  "attempt": 1,
+  "artifactAttempt": 1,
+  "executionKey": "manual",
+  "suiteId": null,
+  "wave": null,
+  "classification": "manual",
+  "repository": "paritytech/individuality-apps",
+  "ref": "refs/heads/main",
+  "commit": "de9381610e061c366e185462fa512e47a4a06550",
+  "actor": "BigTava",
+  "source": {
+    "workflowPath": ".github/workflows/e2e-live.yml",
+    "event": "workflow_dispatch",
+    "defaultBranch": "main",
+    "artifactId": 15839352732,
+    "jobId": 145026125402
+  },
+  "network": "previewnet",
+  "app": "deployed",
+  "game": 557,
+  "appCid": "bafybeiak3bvuayfk3tl2f4mnlhgrzkw7hhpjm7olhj4pionmofirb4rrwy",
+  "bot": 11,
+  "identity": {
+    "key": "reload-rex",
+    "username": "jollitypv.66",
+    "displayName": "Reload Rex",
+    "portraitFile": "reload-rex.webp",
+    "portraitSha256": "bdd8a76648726ae2ab6f8cade10b7b862645d457e4dc82c069329ed18ec26df3",
+    "portraitPath": "assets/portraits/by-sha256/bdd8a76648726ae2ab6f8cade10b7b862645d457e4dc82c069329ed18ec26df3.webp",
+    "tagline": "Reloads the deck without losing the mission.",
+    "backstory": "Rex refreshes the page during play and inspects the restored session. A circular arrow badge follows every warm return.",
+    "speciality": "mid-game reload and session restoration",
+    "palette": {
+      "primary": "#401353",
+      "secondary": "#E75593",
+      "ink": "#FFFFFF"
+    }
+  },
+  "scenario": {
+    "profile": "reload-clean-close",
+    "title": "Reload Clean Close",
+    "purpose": "Reload Rex: reload the page at turn 2. Test setup: iPhone 13 on wifi.",
+    "expected": "Evidence for Reload Clean Close must show metric app.previous_end with {\"previous.end\":\"clean-close\"} is recorded, metric failure with {\"failure.kind\":\"unclean-exit\"} every point <= 0, chain report matches the bot's vote trail, page never shows \"Voting has closed\", page never shows \"Restart the Polkadot app\", page never shows \"Your Polkadot app is stuck, restart it\", and page never shows \"We couldn't connect you to anyone.\"; absent evidence remains a failure and pending guards stay visibly pending.",
+    "criteria": [
+      "metric app.previous_end with {\"previous.end\":\"clean-close\"} is recorded",
+      "metric failure with {\"failure.kind\":\"unclean-exit\"} every point <= 0",
+      "chain report matches the bot's vote trail",
+      "page never shows \"Voting has closed\"",
+      "page never shows \"Restart the Polkadot app\"",
+      "page never shows \"Your Polkadot app is stuck, restart it\"",
+      "page never shows \"We couldn't connect you to anyone.\""
+    ],
+    "parameters": {
+      "device": "iPhone 13",
+      "cpuThrottle": 1,
+      "cameraResolution": "720p",
+      "cameraDelayMs": 0,
+      "cameraMode": "ok",
+      "clockOffsetS": 0,
+      "networkProfile": "wifi",
+      "relayOnly": false,
+      "role": "reload",
+      "acceptanceOnly": true,
+      "roleReloadAtTurn": 2
+    },
+    "phases": {
+      "preparing": "Reload Rex is preparing Reload Clean Close on iPhone 13 on wifi.",
+      "verifying": "Reload Rex finished the actions; the run is checking 7 evidence requirements.",
+      "passed": "Reload Clean Close recorded every required observation.",
+      "failed": "Reload Clean Close is missing or contradicted by required evidence."
+    },
+    "actions": {
+      "role.reloading": {
+        "active": "Reload Rex: reloading — start a page reload at turn 2.",
+        "failed": "The run could not prove Reload Rex's reloading action."
+      },
+      "role.reloaded": {
+        "active": "Reload Rex: reloaded — complete the turn-2 reload.",
+        "recovered": "Reload Rex completed reloaded; recovery evidence is now being checked.",
+        "failed": "The run could not prove Reload Rex's reloaded action."
+      }
+    }
+  },
+  "startedAt": "2026-12-04T11:49:13.000Z",
+  "finishedAt": "2026-12-04T12:03:47.000Z",
+  "result": "inconclusive",
+  "productResult": "inconclusive",
+  "infrastructure": "complete",
+  "supersededBy": null,
+  "expected": [
+    "Evidence for Reload Clean Close must show metric app.previous_end with {\"previous.end\":\"clean-close\"} is recorded, metric failure with {\"failure.kind\":\"unclean-exit\"} every point <= 0, chain report matches the bot's vote trail, page never shows \"Voting has closed\", page never shows \"Restart the Polkadot app\", page never shows \"Your Polkadot app is stuck, restart it\", and page never shows \"We couldn't connect you to anyone.\"; absent evidence remains a failure and pending guards stay visibly pending."
+  ],
+  "diagnostics": [
+    {
+      "criterion": "metric app.previous_end with {\"previous.end\":\"clean-close\"} is recorded",
+      "status": "not-met",
+      "detail": "No metric evidence was available, so this criterion was not met."
+    },
+    {
+      "criterion": "metric failure with {\"failure.kind\":\"unclean-exit\"} every point <= 0",
+      "status": "not-met",
+      "detail": "No metric evidence was available, so this criterion was not met."
+    },
+    {
+      "criterion": "chain report matches the bot's vote trail",
+      "status": "met",
+      "detail": "The recorded evidence satisfied this criterion."
+    },
+    {
+      "criterion": "page never shows \"Voting has closed\"",
+      "status": "met",
+      "detail": "The prohibited text did not appear during page observation."
+    },
+    {
+      "criterion": "page never shows \"Restart the Polkadot app\"",
+      "status": "met",
+      "detail": "The prohibited text did not appear during page observation."
+    },
+    {
+      "criterion": "page never shows \"Your Polkadot app is stuck, restart it\"",
+      "status": "met",
+      "detail": "The prohibited text did not appear during page observation."
+    },
+    {
+      "criterion": "page never shows \"We couldn't connect you to anyone.\"",
+      "status": "met",
+      "detail": "The prohibited text did not appear during page observation."
+    }
+  ],
+  "timeline": [
+    {
+      "at": "2026-12-04T11:50:51.878Z",
+      "state": "preparing",
+      "source": "journey",
+      "action": null,
+      "text": "Reload Rex is preparing Reload Clean Close on iPhone 13 on wifi."
+    },
+    {
+      "at": "2026-12-04T11:50:52.847Z",
+      "state": "active",
+      "source": "journey",
+      "action": null,
+      "text": "Reload Rex: reload the page at turn 2. Test setup: iPhone 13 on wifi."
+    },
+    {
+      "at": "2026-12-04T12:00:12.320Z",
+      "state": "active",
+      "source": "role",
+      "action": "role.reloading",
+      "text": "Reload Rex: reloading — start a page reload at turn 2."
+    },
+    {
+      "at": "2026-12-04T12:00:12.514Z",
+      "state": "recovered",
+      "source": "role",
+      "action": "role.reloaded",
+      "text": "Reload Rex completed reloaded; recovery evidence is now being checked."
+    },
+    {
+      "at": "2026-12-04T12:02:54.952Z",
+      "state": "verifying",
+      "source": "outcome",
+      "action": null,
+      "text": "Reload Rex finished the actions; the run is checking 7 evidence requirements."
+    },
+    {
+      "at": "2026-12-04T12:03:27.975Z",
+      "state": "passed",
+      "source": "outcome",
+      "action": null,
+      "text": "Reload Clean Close recorded every required observation."
+    }
+  ],
+  "recovery": [],
+  "failures": [
+    "A required product guard was not fully evaluated."
+  ],
+  "links": [
+    {
+      "label": "Workflow run attempt 1",
+      "url": "https://github.com/paritytech/individuality-apps/actions/runs/47327200143/attempts/1",
+      "visibility": "organization"
+    },
+    {
+      "label": "Bot 11 job",
+      "url": "https://github.com/paritytech/individuality-apps/actions/runs/47327200143/job/145026125402",
+      "visibility": "organization"
+    }
+  ],
+  "recording": {
+    "state": "available",
+    "artifactUrl": "https://github.com/paritytech/jollity-tests/releases/download/crew-run-47327200143-a1/run-47327200143-a1-bot11-reload-rex.mp4",
+    "artifactUrls": [
+      "https://github.com/paritytech/jollity-tests/releases/download/crew-run-47327200143-a1/run-47327200143-a1-bot11-reload-rex.mp4"
+    ],
+    "visibility": "public",
+    "uploadedAt": "2026-12-04T12:22:46.000Z",
+    "expiresAt": "2026-12-18T12:22:46.000Z"
+  }
+}

@@ -1,0 +1,192 @@
+{
+  "version": 1,
+  "key": "r-47327200143-a-1-artifact-1-c55db2571c6c7518-b7b24760ee210e0b-f0f685f829c32241-7fa907989a4997e3",
+  "runId": 47327200143,
+  "attempt": 1,
+  "artifactAttempt": 1,
+  "executionKey": "manual",
+  "suiteId": null,
+  "wave": null,
+  "classification": "manual",
+  "repository": "paritytech/individuality-apps",
+  "ref": "refs/heads/main",
+  "commit": "de9381610e061c366e185462fa512e47a4a06550",
+  "actor": "BigTava",
+  "source": {
+    "workflowPath": ".github/workflows/e2e-live.yml",
+    "event": "workflow_dispatch",
+    "defaultBranch": "main",
+    "artifactId": 15839012919,
+    "jobId": 145026125450
+  },
+  "network": "previewnet",
+  "app": "deployed",
+  "game": 557,
+  "appCid": "bafybeiak3bvuayfk3tl2f4mnlhgrzkw7hhpjm7olhj4pionmofirb4rrwy",
+  "bot": 3,
+  "identity": {
+    "key": "future-fran",
+    "username": "jollitypv.58",
+    "displayName": "Future Fran",
+    "portraitFile": "future-fran.webp",
+    "portraitSha256": "7b7ca93ae5917da128fde78b9bf46bbb81bb89ae8a63ee72fce7140ce388098e",
+    "portraitPath": "assets/portraits/by-sha256/7b7ca93ae5917da128fde78b9bf46bbb81bb89ae8a63ee72fce7140ce388098e.webp",
+    "tagline": "Visits tomorrow and brings the clock back.",
+    "backstory": "Fran starts ahead of chain time before correcting home. She looks for countdowns that remain believable through the trip.",
+    "speciality": "correcting a clock that starts ahead",
+    "palette": {
+      "primary": "#531B13",
+      "secondary": "#E7E655",
+      "ink": "#FFFFFF"
+    }
+  },
+  "scenario": {
+    "profile": "clock-ahead-then-corrected",
+    "title": "Clock Ahead Then Corrected",
+    "purpose": "Future Fran: start the device clock 5 seconds ahead, and move the device clock to +0 seconds at turn 6. Test setup: iPhone 14 on wifi.",
+    "expected": "Evidence for Clock Ahead Then Corrected must show metric rtc.store_calibration_margin_ms every point <= 60000, the statement store never refuses a submit with alreadyExpired, chain report matches the bot's vote trail, page never shows \"Voting has closed\", page never shows \"Restart the Polkadot app\", page never shows \"Your Polkadot app is stuck, restart it\", and page never shows \"We couldn't connect you to anyone.\"; absent evidence remains a failure and pending guards stay visibly pending.",
+    "criteria": [
+      "metric rtc.store_calibration_margin_ms every point <= 60000",
+      "the statement store never refuses a submit with alreadyExpired",
+      "chain report matches the bot's vote trail",
+      "page never shows \"Voting has closed\"",
+      "page never shows \"Restart the Polkadot app\"",
+      "page never shows \"Your Polkadot app is stuck, restart it\"",
+      "page never shows \"We couldn't connect you to anyone.\""
+    ],
+    "parameters": {
+      "device": "iPhone 14",
+      "cpuThrottle": 1,
+      "cameraResolution": "360p",
+      "cameraDelayMs": 0,
+      "cameraMode": "ok",
+      "clockOffsetS": 5,
+      "networkProfile": "wifi",
+      "relayOnly": false,
+      "role": "baseline",
+      "clock1AtTurn": 6,
+      "clock1OffsetS": 0
+    },
+    "phases": {
+      "preparing": "Future Fran is preparing Clock Ahead Then Corrected on iPhone 14 on wifi.",
+      "verifying": "Future Fran finished the actions; the run is checking 7 evidence requirements.",
+      "passed": "Clock Ahead Then Corrected recorded every required observation.",
+      "failed": "Clock Ahead Then Corrected is missing or contradicted by required evidence."
+    },
+    "actions": {
+      "clock.1": {
+        "active": "Future Fran moves the device clock to +0 seconds at turn 6.",
+        "failed": "The run could not prove Future Fran's clock change at turn 6."
+      }
+    }
+  },
+  "startedAt": "2026-12-04T11:49:13.000Z",
+  "finishedAt": "2026-12-04T12:03:39.000Z",
+  "result": "inconclusive",
+  "productResult": "inconclusive",
+  "infrastructure": "complete",
+  "supersededBy": null,
+  "expected": [
+    "Evidence for Clock Ahead Then Corrected must show metric rtc.store_calibration_margin_ms every point <= 60000, the statement store never refuses a submit with alreadyExpired, chain report matches the bot's vote trail, page never shows \"Voting has closed\", page never shows \"Restart the Polkadot app\", page never shows \"Your Polkadot app is stuck, restart it\", and page never shows \"We couldn't connect you to anyone.\"; absent evidence remains a failure and pending guards stay visibly pending."
+  ],
+  "diagnostics": [
+    {
+      "criterion": "metric rtc.store_calibration_margin_ms every point <= 60000",
+      "status": "not-met",
+      "detail": "No metric evidence was available, so this criterion was not met."
+    },
+    {
+      "criterion": "the statement store never refuses a submit with alreadyExpired",
+      "status": "met",
+      "detail": "The recorded evidence satisfied this criterion."
+    },
+    {
+      "criterion": "chain report matches the bot's vote trail",
+      "status": "met",
+      "detail": "The recorded evidence satisfied this criterion."
+    },
+    {
+      "criterion": "page never shows \"Voting has closed\"",
+      "status": "met",
+      "detail": "The prohibited text did not appear during page observation."
+    },
+    {
+      "criterion": "page never shows \"Restart the Polkadot app\"",
+      "status": "met",
+      "detail": "The prohibited text did not appear during page observation."
+    },
+    {
+      "criterion": "page never shows \"Your Polkadot app is stuck, restart it\"",
+      "status": "met",
+      "detail": "The prohibited text did not appear during page observation."
+    },
+    {
+      "criterion": "page never shows \"We couldn't connect you to anyone.\"",
+      "status": "met",
+      "detail": "The prohibited text did not appear during page observation."
+    }
+  ],
+  "timeline": [
+    {
+      "at": "2026-12-04T11:50:54.764Z",
+      "state": "preparing",
+      "source": "journey",
+      "action": null,
+      "text": "Future Fran is preparing Clock Ahead Then Corrected on iPhone 14 on wifi."
+    },
+    {
+      "at": "2026-12-04T11:50:55.526Z",
+      "state": "active",
+      "source": "journey",
+      "action": null,
+      "text": "Future Fran: start the device clock 5 seconds ahead, and move the device clock to +0 seconds at turn 6. Test setup: iPhone 14 on wifi."
+    },
+    {
+      "at": "2026-12-04T12:01:00.258Z",
+      "state": "active",
+      "source": "role",
+      "action": "clock.1",
+      "text": "Future Fran moves the device clock to +0 seconds at turn 6."
+    },
+    {
+      "at": "2026-12-04T12:02:54.775Z",
+      "state": "verifying",
+      "source": "outcome",
+      "action": null,
+      "text": "Future Fran finished the actions; the run is checking 7 evidence requirements."
+    },
+    {
+      "at": "2026-12-04T12:03:23.914Z",
+      "state": "passed",
+      "source": "outcome",
+      "action": null,
+      "text": "Clock Ahead Then Corrected recorded every required observation."
+    }
+  ],
+  "recovery": [],
+  "failures": [
+    "A required product guard was not fully evaluated."
+  ],
+  "links": [
+    {
+      "label": "Workflow run attempt 1",
+      "url": "https://github.com/paritytech/individuality-apps/actions/runs/47327200143/attempts/1",
+      "visibility": "organization"
+    },
+    {
+      "label": "Bot 3 job",
+      "url": "https://github.com/paritytech/individuality-apps/actions/runs/47327200143/job/145026125450",
+      "visibility": "organization"
+    }
+  ],
+  "recording": {
+    "state": "available",
+    "artifactUrl": "https://github.com/paritytech/jollity-tests/releases/download/crew-run-47327200143-a1/run-47327200143-a1-bot03-future-fran.mp4",
+    "artifactUrls": [
+      "https://github.com/paritytech/jollity-tests/releases/download/crew-run-47327200143-a1/run-47327200143-a1-bot03-future-fran.mp4"
+    ],
+    "visibility": "public",
+    "uploadedAt": "2026-12-04T12:22:46.000Z",
+    "expiresAt": "2026-12-18T12:22:46.000Z"
+  }
+}

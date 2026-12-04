@@ -1,0 +1,208 @@
+{
+  "version": 1,
+  "key": "r-47327200143-a-1-artifact-1-52f0eaba4df3a950-f422e87432ca62eb-f6af6cf6832776dc-3a77f94b8e769916",
+  "runId": 47327200143,
+  "attempt": 1,
+  "artifactAttempt": 1,
+  "executionKey": "manual",
+  "suiteId": null,
+  "wave": null,
+  "classification": "manual",
+  "repository": "paritytech/individuality-apps",
+  "ref": "refs/heads/main",
+  "commit": "de9381610e061c366e185462fa512e47a4a06550",
+  "actor": "BigTava",
+  "source": {
+    "workflowPath": ".github/workflows/e2e-live.yml",
+    "event": "workflow_dispatch",
+    "defaultBranch": "main",
+    "artifactId": 15839477892,
+    "jobId": 145026125420
+  },
+  "network": "previewnet",
+  "app": "deployed",
+  "game": 557,
+  "appCid": "bafybeiak3bvuayfk3tl2f4mnlhgrzkw7hhpjm7olhj4pionmofirb4rrwy",
+  "bot": 5,
+  "identity": {
+    "key": "chaincut-chip",
+    "username": "jollitypv.78",
+    "displayName": "Chaincut Chip",
+    "portraitFile": "chaincut-chip.webp",
+    "portraitSha256": "11e3674d5d96cdcebe56126b3a81c52eb5d522ed77a46251ba4f986941d0cf82",
+    "portraitPath": "assets/portraits/by-sha256/11e3674d5d96cdcebe56126b3a81c52eb5d522ed77a46251ba4f986941d0cf82.webp",
+    "tagline": "Separates the host from the chain with surgical care.",
+    "backstory": "Chip isolates the host's chain path while preserving the app-side route. His severed cable motif keeps the boundary visible.",
+    "speciality": "app and host chain isolation",
+    "palette": {
+      "primary": "#533113",
+      "secondary": "#B7E755",
+      "ink": "#FFFFFF"
+    }
+  },
+  "scenario": {
+    "profile": "host-chain-lost",
+    "title": "Host Chain Lost",
+    "purpose": "Chaincut Chip: at sign-up drop the signing host's People RPC sockets and refuse new connections for 45 seconds, then observe reconnection through the rest of the 60-second window, and when confirmation opens drop the signing host's People RPC sockets and refuse new connections for 45 seconds, then observe reconnection through the rest of the 60-second window. Test setup: Pixel 7 on wifi.",
+    "expected": "Evidence for Host Chain Lost must show page never shows \"You missed this one\", metric signup.landed_ms is recorded, [pending, not evaluated] metric signup.window_check_timeout every point <= 0, [pending, not evaluated] metric chain.restart_card_shown is recorded, [pending, not evaluated] devLog [chain] line containing \"restart card shown\" at least once, event report.landed seen at least once, [pending, not evaluated] metric report.retries is recorded, [pending, not evaluated] event join with {\"turn.stage\":\"proof-chain\"} seen at least once, and page never shows \"Voting has closed\"; absent evidence remains a failure and pending guards stay visibly pending.",
+    "criteria": [
+      "page never shows \"You missed this one\"",
+      "metric signup.landed_ms is recorded",
+      "[pending, not evaluated] metric signup.window_check_timeout every point <= 0",
+      "[pending, not evaluated] metric chain.restart_card_shown is recorded",
+      "[pending, not evaluated] devLog [chain] line containing \"restart card shown\" at least once",
+      "event report.landed seen at least once",
+      "[pending, not evaluated] metric report.retries is recorded",
+      "[pending, not evaluated] event join with {\"turn.stage\":\"proof-chain\"} seen at least once",
+      "page never shows \"Voting has closed\""
+    ],
+    "parameters": {
+      "device": "Pixel 7",
+      "cpuThrottle": 1,
+      "cameraResolution": "720p",
+      "cameraDelayMs": 0,
+      "cameraMode": "ok",
+      "clockOffsetS": 0,
+      "networkProfile": "wifi",
+      "relayOnly": false,
+      "role": "baseline",
+      "network1AtSignUp": true,
+      "network1HostChainCutS": 60,
+      "network1HostChainHoldS": 45,
+      "network2AtConfirm": true,
+      "network2HostChainCutS": 60,
+      "network2HostChainHoldS": 45
+    },
+    "phases": {
+      "preparing": "Chaincut Chip is preparing Host Chain Lost on Pixel 7 on wifi.",
+      "verifying": "Chaincut Chip finished the actions; the run is checking 9 evidence requirements.",
+      "passed": "Host Chain Lost recorded every required observation.",
+      "failed": "Host Chain Lost is missing or contradicted by required evidence."
+    },
+    "actions": {
+      "network.1": {
+        "active": "at sign-up, Chaincut Chip will drop the signing host's People RPC sockets and refuse new connections for 45 seconds, then observe reconnection through the rest of the 60-second window.",
+        "recovered": "Chaincut Chip's network phase has ended (drop the signing host's People RPC sockets and refuse new connections for 45 seconds, then observe reconnection through the rest of the 60-second window); recovery evidence is now being checked.",
+        "failed": "The run could not prove Chaincut Chip's network phase: at sign-up, drop the signing host's People RPC sockets and refuse new connections for 45 seconds, then observe reconnection through the rest of the 60-second window."
+      },
+      "network.2": {
+        "active": "when confirmation opens, Chaincut Chip will drop the signing host's People RPC sockets and refuse new connections for 45 seconds, then observe reconnection through the rest of the 60-second window.",
+        "recovered": "Chaincut Chip's network phase has ended (drop the signing host's People RPC sockets and refuse new connections for 45 seconds, then observe reconnection through the rest of the 60-second window); recovery evidence is now being checked.",
+        "failed": "The run could not prove Chaincut Chip's network phase: when confirmation opens, drop the signing host's People RPC sockets and refuse new connections for 45 seconds, then observe reconnection through the rest of the 60-second window."
+      }
+    }
+  },
+  "startedAt": "2026-12-04T11:49:12.000Z",
+  "finishedAt": "2026-12-04T12:03:40.000Z",
+  "result": "inconclusive",
+  "productResult": "inconclusive",
+  "infrastructure": "complete",
+  "supersededBy": null,
+  "expected": [
+    "Evidence for Host Chain Lost must show page never shows \"You missed this one\", metric signup.landed_ms is recorded, [pending, not evaluated] metric signup.window_check_timeout every point <= 0, [pending, not evaluated] metric chain.restart_card_shown is recorded, [pending, not evaluated] devLog [chain] line containing \"restart card shown\" at least once, event report.landed seen at least once, [pending, not evaluated] metric report.retries is recorded, [pending, not evaluated] event join with {\"turn.stage\":\"proof-chain\"} seen at least once, and page never shows \"Voting has closed\"; absent evidence remains a failure and pending guards stay visibly pending."
+  ],
+  "diagnostics": [
+    {
+      "criterion": "page never shows \"You missed this one\"",
+      "status": "met",
+      "detail": "The prohibited text did not appear during page observation."
+    },
+    {
+      "criterion": "metric signup.landed_ms is recorded",
+      "status": "not-met",
+      "detail": "No metric evidence was available, so this criterion was not met."
+    },
+    {
+      "criterion": "[pending, not evaluated] metric signup.window_check_timeout every point <= 0",
+      "status": "pending",
+      "detail": "This criterion is pending and was not evaluated."
+    },
+    {
+      "criterion": "[pending, not evaluated] metric chain.restart_card_shown is recorded",
+      "status": "pending",
+      "detail": "This criterion is pending and was not evaluated."
+    },
+    {
+      "criterion": "[pending, not evaluated] devLog [chain] line containing \"restart card shown\" at least once",
+      "status": "pending",
+      "detail": "This criterion is pending and was not evaluated."
+    },
+    {
+      "criterion": "event report.landed seen at least once",
+      "status": "not-met",
+      "detail": "No event evidence was available, so this criterion was not met."
+    },
+    {
+      "criterion": "[pending, not evaluated] metric report.retries is recorded",
+      "status": "pending",
+      "detail": "This criterion is pending and was not evaluated."
+    },
+    {
+      "criterion": "[pending, not evaluated] event join with {\"turn.stage\":\"proof-chain\"} seen at least once",
+      "status": "pending",
+      "detail": "This criterion is pending and was not evaluated."
+    },
+    {
+      "criterion": "page never shows \"Voting has closed\"",
+      "status": "met",
+      "detail": "The prohibited text did not appear during page observation."
+    }
+  ],
+  "timeline": [
+    {
+      "at": "2026-12-04T11:50:52.424Z",
+      "state": "preparing",
+      "source": "journey",
+      "action": null,
+      "text": "Chaincut Chip is preparing Host Chain Lost on Pixel 7 on wifi."
+    },
+    {
+      "at": "2026-12-04T11:50:53.279Z",
+      "state": "active",
+      "source": "journey",
+      "action": null,
+      "text": "Chaincut Chip: at sign-up drop the signing host's People RPC sockets and refuse new connections for 45 seconds, then observe reconnection through the rest of the 60-second window, and when confirmation opens drop the signing host's People RPC sockets and refuse new connections for 45 seconds, then observe reconnection through the rest of the 60-second window. Test setup: Pixel 7 on wifi."
+    },
+    {
+      "at": "2026-12-04T12:02:51.143Z",
+      "state": "verifying",
+      "source": "outcome",
+      "action": null,
+      "text": "Chaincut Chip finished the actions; the run is checking 9 evidence requirements."
+    },
+    {
+      "at": "2026-12-04T12:03:23.975Z",
+      "state": "passed",
+      "source": "outcome",
+      "action": null,
+      "text": "Host Chain Lost recorded every required observation."
+    }
+  ],
+  "recovery": [],
+  "failures": [
+    "A required product guard was not fully evaluated.",
+    "Product checks were inconclusive."
+  ],
+  "links": [
+    {
+      "label": "Workflow run attempt 1",
+      "url": "https://github.com/paritytech/individuality-apps/actions/runs/47327200143/attempts/1",
+      "visibility": "organization"
+    },
+    {
+      "label": "Bot 5 job",
+      "url": "https://github.com/paritytech/individuality-apps/actions/runs/47327200143/job/145026125420",
+      "visibility": "organization"
+    }
+  ],
+  "recording": {
+    "state": "available",
+    "artifactUrl": "https://github.com/paritytech/jollity-tests/releases/download/crew-run-47327200143-a1/run-47327200143-a1-bot05-chaincut-chip.mp4",
+    "artifactUrls": [
+      "https://github.com/paritytech/jollity-tests/releases/download/crew-run-47327200143-a1/run-47327200143-a1-bot05-chaincut-chip.mp4"
+    ],
+    "visibility": "public",
+    "uploadedAt": "2026-12-04T12:22:46.000Z",
+    "expiresAt": "2026-12-18T12:22:46.000Z"
+  }
+}

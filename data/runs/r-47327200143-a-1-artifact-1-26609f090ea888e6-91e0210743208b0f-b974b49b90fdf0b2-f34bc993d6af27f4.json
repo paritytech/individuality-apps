@@ -1,0 +1,205 @@
+{
+  "version": 1,
+  "key": "r-47327200143-a-1-artifact-1-26609f090ea888e6-91e0210743208b0f-b974b49b90fdf0b2-f34bc993d6af27f4",
+  "runId": 47327200143,
+  "attempt": 1,
+  "artifactAttempt": 1,
+  "executionKey": "manual",
+  "suiteId": null,
+  "wave": null,
+  "classification": "manual",
+  "repository": "paritytech/individuality-apps",
+  "ref": "refs/heads/main",
+  "commit": "de9381610e061c366e185462fa512e47a4a06550",
+  "actor": "BigTava",
+  "source": {
+    "workflowPath": ".github/workflows/e2e-live.yml",
+    "event": "workflow_dispatch",
+    "defaultBranch": "main",
+    "artifactId": 15837873624,
+    "jobId": 145026125364
+  },
+  "network": "previewnet",
+  "app": "deployed",
+  "game": 557,
+  "appCid": "bafybeiak3bvuayfk3tl2f4mnlhgrzkw7hhpjm7olhj4pionmofirb4rrwy",
+  "bot": 2,
+  "identity": {
+    "key": "crash-carter",
+    "username": "jollitypv.40",
+    "displayName": "Crash Carter",
+    "portraitFile": "crash-carter.webp",
+    "portraitSha256": "d3c94a9e6333825182f113d09b147567297b7cb867cdc942f518dde93b7806c5",
+    "portraitPath": "assets/portraits/by-sha256/d3c94a9e6333825182f113d09b147567297b7cb867cdc942f518dde93b7806c5.webp",
+    "tagline": "Pulls the host plug and labels every spark.",
+    "backstory": "Carter stops and restarts the local host during play. He cares most about the reconnect evidence after the noise.",
+    "speciality": "host crashes and restarts",
+    "palette": {
+      "primary": "#531343",
+      "secondary": "#E76755",
+      "ink": "#FFFFFF"
+    }
+  },
+  "scenario": {
+    "profile": "host-crash",
+    "title": "Host Crash",
+    "purpose": "Crash Carter: stop the signing host in round 2 for 1 seconds, then restart it. Test setup: Pixel 7 on wifi.",
+    "expected": "Evidence for Host Crash must show page never shows \"Open Jollity in the Polkadot app\", chain report matches the bot's vote trail, [pending, not evaluated] event host-lost seen at least once, page never shows \"Voting has closed\", page never shows \"Restart the Polkadot app\", page never shows \"Your Polkadot app is stuck, restart it\", and page never shows \"We couldn't connect you to anyone.\"; absent evidence remains a failure and pending guards stay visibly pending.",
+    "criteria": [
+      "page never shows \"Open Jollity in the Polkadot app\"",
+      "chain report matches the bot's vote trail",
+      "[pending, not evaluated] event host-lost seen at least once",
+      "page never shows \"Voting has closed\"",
+      "page never shows \"Restart the Polkadot app\"",
+      "page never shows \"Your Polkadot app is stuck, restart it\"",
+      "page never shows \"We couldn't connect you to anyone.\""
+    ],
+    "parameters": {
+      "device": "Pixel 7",
+      "cpuThrottle": 1,
+      "cameraResolution": "360p",
+      "cameraDelayMs": 0,
+      "cameraMode": "ok",
+      "clockOffsetS": 0,
+      "networkProfile": "wifi",
+      "relayOnly": false,
+      "role": "host-crash",
+      "roleCrashInRound": 2,
+      "roleDownS": 1
+    },
+    "phases": {
+      "preparing": "Crash Carter is preparing Host Crash on Pixel 7 on wifi.",
+      "verifying": "Crash Carter finished the actions; the run is checking 7 evidence requirements.",
+      "passed": "Host Crash recorded every required observation.",
+      "failed": "Host Crash is missing or contradicted by required evidence."
+    },
+    "actions": {
+      "role.host-killed": {
+        "active": "Crash Carter: host killed — stop the signing host in round 2.",
+        "failed": "The run could not prove Crash Carter's host killed action."
+      },
+      "role.host-restarted": {
+        "active": "Crash Carter: host restarted — restart the signing host after 1 seconds.",
+        "recovered": "Crash Carter completed host restarted; recovery evidence is now being checked.",
+        "failed": "The run could not prove Crash Carter's host restarted action."
+      }
+    }
+  },
+  "startedAt": "2026-12-04T11:49:12.000Z",
+  "finishedAt": "2026-12-04T12:03:33.000Z",
+  "result": "inconclusive",
+  "productResult": "inconclusive",
+  "infrastructure": "complete",
+  "supersededBy": null,
+  "expected": [
+    "Evidence for Host Crash must show page never shows \"Open Jollity in the Polkadot app\", chain report matches the bot's vote trail, [pending, not evaluated] event host-lost seen at least once, page never shows \"Voting has closed\", page never shows \"Restart the Polkadot app\", page never shows \"Your Polkadot app is stuck, restart it\", and page never shows \"We couldn't connect you to anyone.\"; absent evidence remains a failure and pending guards stay visibly pending."
+  ],
+  "diagnostics": [
+    {
+      "criterion": "page never shows \"Open Jollity in the Polkadot app\"",
+      "status": "met",
+      "detail": "The prohibited text did not appear during page observation."
+    },
+    {
+      "criterion": "chain report matches the bot's vote trail",
+      "status": "met",
+      "detail": "The recorded evidence satisfied this criterion."
+    },
+    {
+      "criterion": "[pending, not evaluated] event host-lost seen at least once",
+      "status": "pending",
+      "detail": "This criterion is pending and was not evaluated."
+    },
+    {
+      "criterion": "page never shows \"Voting has closed\"",
+      "status": "met",
+      "detail": "The prohibited text did not appear during page observation."
+    },
+    {
+      "criterion": "page never shows \"Restart the Polkadot app\"",
+      "status": "met",
+      "detail": "The prohibited text did not appear during page observation."
+    },
+    {
+      "criterion": "page never shows \"Your Polkadot app is stuck, restart it\"",
+      "status": "met",
+      "detail": "The prohibited text did not appear during page observation."
+    },
+    {
+      "criterion": "page never shows \"We couldn't connect you to anyone.\"",
+      "status": "met",
+      "detail": "The prohibited text did not appear during page observation."
+    }
+  ],
+  "timeline": [
+    {
+      "at": "2026-12-04T11:50:25.789Z",
+      "state": "preparing",
+      "source": "journey",
+      "action": null,
+      "text": "Crash Carter is preparing Host Crash on Pixel 7 on wifi."
+    },
+    {
+      "at": "2026-12-04T11:50:26.036Z",
+      "state": "active",
+      "source": "journey",
+      "action": null,
+      "text": "Crash Carter: stop the signing host in round 2 for 1 seconds, then restart it. Test setup: Pixel 7 on wifi."
+    },
+    {
+      "at": "2026-12-04T12:01:31.940Z",
+      "state": "active",
+      "source": "role",
+      "action": "role.host-killed",
+      "text": "Crash Carter: host killed — stop the signing host in round 2."
+    },
+    {
+      "at": "2026-12-04T12:01:42.711Z",
+      "state": "recovered",
+      "source": "role",
+      "action": "role.host-restarted",
+      "text": "Crash Carter completed host restarted; recovery evidence is now being checked."
+    },
+    {
+      "at": "2026-12-04T12:02:40.071Z",
+      "state": "verifying",
+      "source": "outcome",
+      "action": null,
+      "text": "Crash Carter finished the actions; the run is checking 7 evidence requirements."
+    },
+    {
+      "at": "2026-12-04T12:03:23.026Z",
+      "state": "passed",
+      "source": "outcome",
+      "action": null,
+      "text": "Host Crash recorded every required observation."
+    }
+  ],
+  "recovery": [],
+  "failures": [
+    "A required product guard was not fully evaluated."
+  ],
+  "links": [
+    {
+      "label": "Workflow run attempt 1",
+      "url": "https://github.com/paritytech/individuality-apps/actions/runs/47327200143/attempts/1",
+      "visibility": "organization"
+    },
+    {
+      "label": "Bot 2 job",
+      "url": "https://github.com/paritytech/individuality-apps/actions/runs/47327200143/job/145026125364",
+      "visibility": "organization"
+    }
+  ],
+  "recording": {
+    "state": "available",
+    "artifactUrl": "https://github.com/paritytech/jollity-tests/releases/download/crew-run-47327200143-a1/run-47327200143-a1-bot02-crash-carter-p1.mp4",
+    "artifactUrls": [
+      "https://github.com/paritytech/jollity-tests/releases/download/crew-run-47327200143-a1/run-47327200143-a1-bot02-crash-carter-p1.mp4",
+      "https://github.com/paritytech/jollity-tests/releases/download/crew-run-47327200143-a1/run-47327200143-a1-bot02-crash-carter-p2.mp4"
+    ],
+    "visibility": "public",
+    "uploadedAt": "2026-12-04T12:22:46.000Z",
+    "expiresAt": "2026-12-18T12:22:46.000Z"
+  }
+}

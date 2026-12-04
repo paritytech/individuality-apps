@@ -1,0 +1,160 @@
+{
+  "version": 1,
+  "key": "r-47327200143-a-1-artifact-1-bf0c62eac8cd500d-c75b5a4362cfb4ac-b5b2b741babc3a0d-7dc1ca7a2ec9a334",
+  "runId": 47327200143,
+  "attempt": 1,
+  "artifactAttempt": 1,
+  "executionKey": "manual",
+  "suiteId": null,
+  "wave": null,
+  "classification": "manual",
+  "repository": "paritytech/individuality-apps",
+  "ref": "refs/heads/main",
+  "commit": "de9381610e061c366e185462fa512e47a4a06550",
+  "actor": "BigTava",
+  "source": {
+    "workflowPath": ".github/workflows/e2e-live.yml",
+    "event": "workflow_dispatch",
+    "defaultBranch": "main",
+    "artifactId": 15837583713,
+    "jobId": 145026125534
+  },
+  "network": "previewnet",
+  "app": "deployed",
+  "game": 557,
+  "appCid": "bafybeiak3bvuayfk3tl2f4mnlhgrzkw7hhpjm7olhj4pionmofirb4rrwy",
+  "bot": 6,
+  "identity": {
+    "key": "tokyo-taro",
+    "username": "jollytokyojp.41",
+    "displayName": "Tokyo Taro",
+    "portraitFile": "tokyo-taro.webp",
+    "portraitSha256": "3e8eb65ae41f6040da9fba61e3e7bd979458b2e787923dfd256df1c290051c27",
+    "portraitPath": "assets/portraits/by-sha256/3e8eb65ae41f6040da9fba61e3e7bd979458b2e787923dfd256df1c290051c27.webp",
+    "tagline": "Keeps the Tokyo console precise.",
+    "backstory": "Taro checks the experience through a Japanese locale and Tokyo clock. Tiny formatting surprises rarely escape his visor.",
+    "speciality": "Tokyo Japanese locale behavior",
+    "palette": {
+      "primary": "#161353",
+      "secondary": "#DA55E7",
+      "ink": "#FFFFFF"
+    }
+  },
+  "scenario": {
+    "profile": "locale-tokyo-jajp",
+    "title": "Locale Tokyo Jajp",
+    "purpose": "Tokyo Taro: run with the ja-JP locale in Asia/Tokyo. Test setup: Pixel 7 on wifi.",
+    "expected": "Evidence for Locale Tokyo Jajp must show page never shows \"Voting has closed\", page never shows \"Restart the Polkadot app\", page never shows \"Your Polkadot app is stuck, restart it\", and page never shows \"We couldn't connect you to anyone.\"; absent evidence remains a failure and pending guards stay visibly pending.",
+    "criteria": [
+      "page never shows \"Voting has closed\"",
+      "page never shows \"Restart the Polkadot app\"",
+      "page never shows \"Your Polkadot app is stuck, restart it\"",
+      "page never shows \"We couldn't connect you to anyone.\""
+    ],
+    "parameters": {
+      "device": "Pixel 7",
+      "cpuThrottle": 1,
+      "cameraResolution": "720p",
+      "cameraDelayMs": 0,
+      "cameraMode": "ok",
+      "clockOffsetS": 0,
+      "networkProfile": "wifi",
+      "relayOnly": false,
+      "role": "baseline",
+      "locale": "ja-JP",
+      "timezone": "Asia/Tokyo"
+    },
+    "phases": {
+      "preparing": "Tokyo Taro is preparing Locale Tokyo Jajp on Pixel 7 on wifi.",
+      "verifying": "Tokyo Taro finished the actions; the run is checking 4 evidence requirements.",
+      "passed": "Locale Tokyo Jajp recorded every required observation.",
+      "failed": "Locale Tokyo Jajp is missing or contradicted by required evidence."
+    },
+    "actions": {}
+  },
+  "startedAt": "2026-12-04T11:49:13.000Z",
+  "finishedAt": "2026-12-04T12:03:47.000Z",
+  "result": "passed",
+  "productResult": "passed",
+  "infrastructure": "complete",
+  "supersededBy": null,
+  "expected": [
+    "Evidence for Locale Tokyo Jajp must show page never shows \"Voting has closed\", page never shows \"Restart the Polkadot app\", page never shows \"Your Polkadot app is stuck, restart it\", and page never shows \"We couldn't connect you to anyone.\"; absent evidence remains a failure and pending guards stay visibly pending."
+  ],
+  "diagnostics": [
+    {
+      "criterion": "page never shows \"Voting has closed\"",
+      "status": "met",
+      "detail": "The prohibited text did not appear during page observation."
+    },
+    {
+      "criterion": "page never shows \"Restart the Polkadot app\"",
+      "status": "met",
+      "detail": "The prohibited text did not appear during page observation."
+    },
+    {
+      "criterion": "page never shows \"Your Polkadot app is stuck, restart it\"",
+      "status": "met",
+      "detail": "The prohibited text did not appear during page observation."
+    },
+    {
+      "criterion": "page never shows \"We couldn't connect you to anyone.\"",
+      "status": "met",
+      "detail": "The prohibited text did not appear during page observation."
+    }
+  ],
+  "timeline": [
+    {
+      "at": "2026-12-04T11:50:54.478Z",
+      "state": "preparing",
+      "source": "journey",
+      "action": null,
+      "text": "Tokyo Taro is preparing Locale Tokyo Jajp on Pixel 7 on wifi."
+    },
+    {
+      "at": "2026-12-04T11:50:54.849Z",
+      "state": "active",
+      "source": "journey",
+      "action": null,
+      "text": "Tokyo Taro: run with the ja-JP locale in Asia/Tokyo. Test setup: Pixel 7 on wifi."
+    },
+    {
+      "at": "2026-12-04T12:02:53.780Z",
+      "state": "verifying",
+      "source": "outcome",
+      "action": null,
+      "text": "Tokyo Taro finished the actions; the run is checking 4 evidence requirements."
+    },
+    {
+      "at": "2026-12-04T12:03:30.581Z",
+      "state": "passed",
+      "source": "outcome",
+      "action": null,
+      "text": "Locale Tokyo Jajp recorded every required observation."
+    }
+  ],
+  "recovery": [],
+  "failures": [],
+  "links": [
+    {
+      "label": "Workflow run attempt 1",
+      "url": "https://github.com/paritytech/individuality-apps/actions/runs/47327200143/attempts/1",
+      "visibility": "organization"
+    },
+    {
+      "label": "Bot 6 job",
+      "url": "https://github.com/paritytech/individuality-apps/actions/runs/47327200143/job/145026125534",
+      "visibility": "organization"
+    }
+  ],
+  "recording": {
+    "state": "available",
+    "artifactUrl": "https://github.com/paritytech/jollity-tests/releases/download/crew-run-47327200143-a1/run-47327200143-a1-bot06-tokyo-taro.mp4",
+    "artifactUrls": [
+      "https://github.com/paritytech/jollity-tests/releases/download/crew-run-47327200143-a1/run-47327200143-a1-bot06-tokyo-taro.mp4"
+    ],
+    "visibility": "public",
+    "uploadedAt": "2026-12-04T12:22:46.000Z",
+    "expiresAt": "2026-12-18T12:22:46.000Z"
+  }
+}

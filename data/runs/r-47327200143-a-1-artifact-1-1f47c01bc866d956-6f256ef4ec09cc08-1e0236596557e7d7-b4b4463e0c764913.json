@@ -1,0 +1,205 @@
+{
+  "version": 1,
+  "key": "r-47327200143-a-1-artifact-1-1f47c01bc866d956-6f256ef4ec09cc08-1e0236596557e7d7-b4b4463e0c764913",
+  "runId": 47327200143,
+  "attempt": 1,
+  "artifactAttempt": 1,
+  "executionKey": "manual",
+  "suiteId": null,
+  "wave": null,
+  "classification": "manual",
+  "repository": "paritytech/individuality-apps",
+  "ref": "refs/heads/main",
+  "commit": "de9381610e061c366e185462fa512e47a4a06550",
+  "actor": "BigTava",
+  "source": {
+    "workflowPath": ".github/workflows/e2e-live.yml",
+    "event": "workflow_dispatch",
+    "defaultBranch": "main",
+    "artifactId": 15838173434,
+    "jobId": 145026125355
+  },
+  "network": "previewnet",
+  "app": "deployed",
+  "game": 557,
+  "appCid": "bafybeiak3bvuayfk3tl2f4mnlhgrzkw7hhpjm7olhj4pionmofirb4rrwy",
+  "bot": 4,
+  "identity": {
+    "key": "timewarp-tess",
+    "username": "jollitypv.39",
+    "displayName": "Timewarp Tess",
+    "portraitFile": "timewarp-tess.webp",
+    "portraitSha256": "d4d7b50f58e5754565892946d62913c7b82d4ae543e7a56450f8cc9f185dff3a",
+    "portraitPath": "assets/portraits/by-sha256/d4d7b50f58e5754565892946d62913c7b82d4ae543e7a56450f8cc9f185dff3a.webp",
+    "tagline": "Keeps one boot in every timezone.",
+    "backstory": "Tess moves the device clock while the game is alive. Her broken halo marks each jump without claiming the app handled it.",
+    "speciality": "device-clock jumps",
+    "palette": {
+      "primary": "#135350",
+      "secondary": "#556FE7",
+      "ink": "#FFFFFF"
+    }
+  },
+  "scenario": {
+    "profile": "clock-jumps",
+    "title": "Clock Jumps",
+    "purpose": "Timewarp Tess: move the device clock to +30 seconds at turn 4, and move the device clock to -75 seconds at turn 8. Test setup: Pixel 7 on wifi.",
+    "expected": "Evidence for Clock Jumps must show metric rtc.signal_rtt_ms every point <= 10000, metric rtc.turn_ttl_left_s is recorded, [pending, not evaluated] event clock-stage seen at least once, page never shows \"Voting has closed\", page never shows \"Restart the Polkadot app\", page never shows \"Your Polkadot app is stuck, restart it\", and page never shows \"We couldn't connect you to anyone.\"; absent evidence remains a failure and pending guards stay visibly pending.",
+    "criteria": [
+      "metric rtc.signal_rtt_ms every point <= 10000",
+      "metric rtc.turn_ttl_left_s is recorded",
+      "[pending, not evaluated] event clock-stage seen at least once",
+      "page never shows \"Voting has closed\"",
+      "page never shows \"Restart the Polkadot app\"",
+      "page never shows \"Your Polkadot app is stuck, restart it\"",
+      "page never shows \"We couldn't connect you to anyone.\""
+    ],
+    "parameters": {
+      "device": "Pixel 7",
+      "cpuThrottle": 1,
+      "cameraResolution": "360p",
+      "cameraDelayMs": 0,
+      "cameraMode": "ok",
+      "clockOffsetS": 0,
+      "networkProfile": "wifi",
+      "relayOnly": false,
+      "role": "baseline",
+      "clock1AtTurn": 4,
+      "clock1OffsetS": 30,
+      "clock2AtTurn": 8,
+      "clock2OffsetS": -75
+    },
+    "phases": {
+      "preparing": "Timewarp Tess is preparing Clock Jumps on Pixel 7 on wifi.",
+      "verifying": "Timewarp Tess finished the actions; the run is checking 7 evidence requirements.",
+      "passed": "Clock Jumps recorded every required observation.",
+      "failed": "Clock Jumps is missing or contradicted by required evidence."
+    },
+    "actions": {
+      "clock.1": {
+        "active": "Timewarp Tess moves the device clock to +30 seconds at turn 4.",
+        "failed": "The run could not prove Timewarp Tess's clock change at turn 4."
+      },
+      "clock.2": {
+        "active": "Timewarp Tess moves the device clock to -75 seconds at turn 8.",
+        "failed": "The run could not prove Timewarp Tess's clock change at turn 8."
+      }
+    }
+  },
+  "startedAt": "2026-12-04T11:49:13.000Z",
+  "finishedAt": "2026-12-04T12:03:50.000Z",
+  "result": "inconclusive",
+  "productResult": "inconclusive",
+  "infrastructure": "complete",
+  "supersededBy": null,
+  "expected": [
+    "Evidence for Clock Jumps must show metric rtc.signal_rtt_ms every point <= 10000, metric rtc.turn_ttl_left_s is recorded, [pending, not evaluated] event clock-stage seen at least once, page never shows \"Voting has closed\", page never shows \"Restart the Polkadot app\", page never shows \"Your Polkadot app is stuck, restart it\", and page never shows \"We couldn't connect you to anyone.\"; absent evidence remains a failure and pending guards stay visibly pending."
+  ],
+  "diagnostics": [
+    {
+      "criterion": "metric rtc.signal_rtt_ms every point <= 10000",
+      "status": "not-met",
+      "detail": "No metric evidence was available, so this criterion was not met."
+    },
+    {
+      "criterion": "metric rtc.turn_ttl_left_s is recorded",
+      "status": "not-met",
+      "detail": "No metric evidence was available, so this criterion was not met."
+    },
+    {
+      "criterion": "[pending, not evaluated] event clock-stage seen at least once",
+      "status": "pending",
+      "detail": "This criterion is pending and was not evaluated."
+    },
+    {
+      "criterion": "page never shows \"Voting has closed\"",
+      "status": "met",
+      "detail": "The prohibited text did not appear during page observation."
+    },
+    {
+      "criterion": "page never shows \"Restart the Polkadot app\"",
+      "status": "met",
+      "detail": "The prohibited text did not appear during page observation."
+    },
+    {
+      "criterion": "page never shows \"Your Polkadot app is stuck, restart it\"",
+      "status": "met",
+      "detail": "The prohibited text did not appear during page observation."
+    },
+    {
+      "criterion": "page never shows \"We couldn't connect you to anyone.\"",
+      "status": "met",
+      "detail": "The prohibited text did not appear during page observation."
+    }
+  ],
+  "timeline": [
+    {
+      "at": "2026-12-04T11:51:03.585Z",
+      "state": "preparing",
+      "source": "journey",
+      "action": null,
+      "text": "Timewarp Tess is preparing Clock Jumps on Pixel 7 on wifi."
+    },
+    {
+      "at": "2026-12-04T11:51:03.982Z",
+      "state": "active",
+      "source": "journey",
+      "action": null,
+      "text": "Timewarp Tess: move the device clock to +30 seconds at turn 4, and move the device clock to -75 seconds at turn 8. Test setup: Pixel 7 on wifi."
+    },
+    {
+      "at": "2026-12-04T12:00:36.149Z",
+      "state": "active",
+      "source": "role",
+      "action": "clock.1",
+      "text": "Timewarp Tess moves the device clock to +30 seconds at turn 4."
+    },
+    {
+      "at": "2026-12-04T12:01:31.073Z",
+      "state": "active",
+      "source": "role",
+      "action": "clock.2",
+      "text": "Timewarp Tess moves the device clock to -75 seconds at turn 8."
+    },
+    {
+      "at": "2026-12-04T12:02:56.060Z",
+      "state": "verifying",
+      "source": "outcome",
+      "action": null,
+      "text": "Timewarp Tess finished the actions; the run is checking 7 evidence requirements."
+    },
+    {
+      "at": "2026-12-04T12:03:31.733Z",
+      "state": "passed",
+      "source": "outcome",
+      "action": null,
+      "text": "Clock Jumps recorded every required observation."
+    }
+  ],
+  "recovery": [],
+  "failures": [
+    "A required product guard was not fully evaluated."
+  ],
+  "links": [
+    {
+      "label": "Workflow run attempt 1",
+      "url": "https://github.com/paritytech/individuality-apps/actions/runs/47327200143/attempts/1",
+      "visibility": "organization"
+    },
+    {
+      "label": "Bot 4 job",
+      "url": "https://github.com/paritytech/individuality-apps/actions/runs/47327200143/job/145026125355",
+      "visibility": "organization"
+    }
+  ],
+  "recording": {
+    "state": "available",
+    "artifactUrl": "https://github.com/paritytech/jollity-tests/releases/download/crew-run-47327200143-a1/run-47327200143-a1-bot04-timewarp-tess.mp4",
+    "artifactUrls": [
+      "https://github.com/paritytech/jollity-tests/releases/download/crew-run-47327200143-a1/run-47327200143-a1-bot04-timewarp-tess.mp4"
+    ],
+    "visibility": "public",
+    "uploadedAt": "2026-12-04T12:22:46.000Z",
+    "expiresAt": "2026-12-18T12:22:46.000Z"
+  }
+}
