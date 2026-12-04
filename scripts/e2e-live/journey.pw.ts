@@ -630,7 +630,7 @@ interface Home {
   onGame?: boolean
   expectedOutcome?: { kind: "camera-unavailable"; reason: "denied" | "no-camera"; helpShown: boolean; handedOver: boolean }
 }
-const HOME_WORDS = /Update available|No game scheduled|Next game|Registration soon|You're in|Game at|Game starts at|Game starting|Wrapping up|You missed this one|Waiting room|Top up to play|Joining your group|round (finished|started) without you/
+const HOME_WORDS = /Update available|No game scheduled|Next game|Registration soon|You're in|Game at|Game starts at|Game starting|Game cancelled|Wrapping up|You missed this one|Waiting room|Top up to play|Joining your group|round (finished|started) without you/
 async function readHome(page: Page): Promise<Home> {
   // ONE in-page read: the root, its attributes and the words in the same tick, never a locator count and then a getAttribute
   // per attribute. Those auto-wait: a home that router.replace()d to /game between the count and the reads left each of

@@ -24,6 +24,7 @@ const status = fc.oneof(
   fc.integer().map(waiting),
   fc.tuple(fc.integer(), fc.boolean(), fc.integer()).map(([gameAt, registered, playEndsAt]) => live(gameAt, registered, playEndsAt)),
   fc.constant<GameStatus>({ kind: "processing" }),
+  fc.integer().map((gameAt): GameStatus => ({ kind: "cancelled", gameAt })),
   fc.constant<GameStatus>({ kind: "none" }),
 )
 const answer: fc.Arbitrary<BuildAnswer> = fc.record(
