@@ -101,6 +101,11 @@ export class GatherTracker {
     this.ms = null
   }
 
+  /** when this gathering started (monoNow ms); null = not started */
+  get startedAtMs(): number | null {
+    return this.startedAt === 0 ? null : this.startedAt
+  }
+
   startIfIdle(now: number): void {
     if (this.startedAt === 0) this.startedAt = now
   }

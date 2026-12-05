@@ -31,6 +31,10 @@ describe("masking-safe literals", () => {
     expect(isMaskSafe(kind)).toBe(true)
   })
 
+  it.each(["rtc.local_gather_stall", "rtc.gather_stall.peers", "rtc.gather_stall.gathering_s", "rtc.gather_stall.ice_servers", "rtc.gather_stall.turn_servers", "rtc.gather_stall.turn_present"].map((key) => [key]))("gather stall key %s", (key) => {
+    expect(isMaskSafe(key)).toBe(true)
+  })
+
   it.each(TAG_KEYS.map((key) => [key]))("tag key %s", (key) => {
     expect(isMaskSafe(key)).toBe(true)
   })
