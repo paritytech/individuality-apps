@@ -71,6 +71,11 @@ username=$(tail -1 "$out/onboard.log")
 package=$(adb -s "$serial" shell pm list packages | tr -d '\r' | sed -n 's/^package:\(io\.parity\.polkadotapp.*\)$/\1/p' | head -1)
 
 # The app's first opening of a product after a cold start can outlast the lab's wait: open it once before the lab does.
+# The device log from Jollity's first opening to the game lab: Jollity asks the app for her username when it opens, and
+# on the Android nightlies since 1 Dec 2026 the answer is none (Jollity's debug sheet, game 401: "no username to link:
+# the host gave none"), so a failed sign-up keeps this part's host-call and page lines too.
+early_log="${RUNNER_TEMP:-$(mktemp -d)}/device-early.log"
+adb -s "$serial" logcat -v threadtime > "$early_log" 2>/dev/null & early_logcat_pid=$!
 say "opening Jollity once as $username"
 adb -s "$serial" shell am start -W -a android.intent.action.VIEW -d 'polkadotapp://dim2.paseo' -p "$package" > /dev/null 2>&1 || true
 sleep 20
@@ -155,6 +160,12 @@ signup_evidence() {
     grep -E "^[0-9-]+ +[0-9:.]+ +${pid:-NOPID} |INFO:CONSOLE|chromium|${package//./\\.}" "$device_log" 2>/dev/null \
       | grep -vE '([0-9]{1,3}\.){3}[0-9]{1,3}' | grep -vE 'rendererId=|content=|MessageSaved' | cut -c1-400 | tail -4000 || true
   } > "$out/signup-device-log.txt"
+  # Before the game lab: Jollity's first opening and the rehearsal, where it asked the app for her username. The host
+  # calls and the pages' console lines only (the app's socket log is thousands of lines of chain traffic).
+  { echo "from Jollity's first opening to the game lab: the app's host calls and page console lines"
+    grep -E 'truapi|ProductWebChromeClient|[Ii]dentity|[Ll]ogin|[Uu]ser[Ii]d|[Uu]sername|[Cc]onsent|[Pp]ersonhood|[Rr]ing[Vv][Rr][Ff]|RingVrf|[Pp]roof|[Ll]ite[Pp]erson|peopl\.|[Aa]lias|[Jj]wt|[Ii]ntegrity' "${early_log:-/dev/null}" 2>/dev/null \
+      | grep -v WsConnectionLogger | grep -vE '([0-9]{1,3}\.){3}[0-9]{1,3}' | grep -vE 'rendererId=|content=|MessageSaved' | cut -c1-400 | tail -3000 || true
+  } > "$out/signup-device-log-early.txt"
   mkdir -p "$film_dir"
   for file in $(ask_device shell 'ls /sdcard/signup-*.mp4' 2>/dev/null | tr -d '\r'); do
     ask_device pull "$file" "$film_dir/" > /dev/null 2>&1 || true
@@ -176,6 +187,7 @@ if [[ "$mode" == game ]]; then
       # 26 November 2026: quiet right after the game) leaves no word in the lab's reports of whether the app died,
       # was killed or hung; device_state below takes the lines that say so, and nothing else, into the artifact.
       device_log="${RUNNER_TEMP:-$(mktemp -d)}/device.log"
+      kill "$early_logcat_pid" 2>/dev/null || true
       adb -s "$serial" logcat -c 2>/dev/null || true
       app_pid="$(adb -s "$serial" shell pidof "$package" 2>/dev/null | tr -d '\r' || true)"
       adb -s "$serial" logcat -v threadtime > "$device_log" 2>/dev/null & logcat_pid=$!
@@ -228,5 +240,6 @@ if compgen -G "$film_dir/*.mp4" > /dev/null; then
   mkdir -p "$out/signup-film"; cp "$film_dir"/*.mp4 "$out/signup-film/"
   say "the failed sign-up's film is uploaded too: $(ls "$out/signup-film" | tr '\n' ' ')"
 fi
+kill "${early_logcat_pid:-}" 2>/dev/null || true
 say "finished with status $status as $username"
 exit "$status"

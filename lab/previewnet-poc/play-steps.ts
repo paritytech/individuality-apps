@@ -300,6 +300,30 @@ step("{actor}'s report of the game is finalized", async ({ lab }, name) => {
   fail('not-on-chain', `No finalized Game.ReportSubmitted from ${who.name} for game ${game.index} within ${REPORT_WAIT_MS / 60_000} minutes`);
 }, { timeoutMs: REPORT_WAIT_MS + 120_000 });
 
+/**
+ * The ring Jollity's TURN proof was made in, against the chain: the debug sheet's "[turnproof] proved in the <ring>
+ * ring { ringIndex, ringRevision }" next to Members.Root of that collection at that index on the finalized head (the
+ * revision the issuer verifies against). Game 401, 5 Dec 2026: the Android nightly's proof (ring 118, revision 46) was
+ * refused with 403 while the chain was at 46, and the 30 Nov build's proof from revision 46 was taken 35 s later when
+ * the chain was at 47; whether a just-onboarded person's key is in the revision it proves with is the open question.
+ */
+async function turnRingAgainstChain(log: readonly string[]) {
+  const found = log.map(line => /\[turnproof\] proved in the (people-lite|people) ring \{ "ringIndex": (\d+), "ringRevision": (\d+)/.exec(line)).filter(Boolean).at(-1);
+  const refused = log.filter(line => /TURN: issuer \d+ failed|TURN: issuer refused/.test(line)).slice(-2);
+  if (!found) return { proof: null, refused };
+  const [, name, index, revision] = found as RegExpExecArray;
+  try {
+    const { ringCollectionId } = await import('@parity/product-sdk-individuality');
+    const collection = `0x${Buffer.from(ringCollectionId(name as 'people' | 'people-lite')).toString('hex')}`;
+    const head = await world().people.finalizedHead();
+    const root = plainValue(await world().people.historicalStorage('Members', 'Root', [collection, Number(index)], head.hash)) as { revision?: number } | null;
+    return { proof: { ring: name, ringIndex: Number(index), ringRevision: Number(revision) }, chain: { block: head.number, revision: root?.revision ?? null }, refused };
+  } catch (error) {
+    return { proof: { ring: name, ringIndex: Number(index), ringRevision: Number(revision) }, chain: `unreadable: ${String(error).slice(0, 200)}`, refused };
+  }
+}
+const plainValue = (value: unknown) => JSON.parse(JSON.stringify(value ?? null, (_key, inner: unknown) => typeof inner === 'bigint' ? Number(inner) : inner)) as unknown;
+
 // A rehearsal for a host that has not played yet (a phone): everything the play loop asks of a page except a game.
 // It reads the screen as this file and the shared loop read it (a script on the page, and one on a locator), opens
 // Jollity's debug sheet and closes it, and counts a button by its role. A page that cannot do one of these would fail
@@ -318,12 +342,13 @@ step("{actor}'s Jollity can be read as a game is read", async ({ lab }, name) =>
   // The tile tap's own way to a tile: the loop's selector with its nth chain, through the page the loop is given.
   const indexed = await cssOnly(page).locator('body >> nth=0').count().catch(error => `unreadable: ${String(error).slice(0, 200)}`);
   const log = await debugLog(page);
+  const ring = await turnRingAgainstChain(log);
   const afterSheet = await page.locator('body').evaluate((body) => body.querySelector('[role="dialog"][aria-label="Debug logs"]') !== null).catch(error => `unreadable: ${String(error).slice(0, 200)}`);
   const picture = await who.screenshot();
   // What the page has said so far goes to the run's console file, as it does every few seconds of a game.
   await collect({ name: who.name, page });
   await lab.attach(jsonEvidence({ connections: connections(who.name) }));
-  await lab.attach(jsonEvidence({ rehearsal: { screen: seen, asTheLoop, confirmButtons: confirm, indexedLocator: indexed, debugLog: { entries: log.length, last: log.slice(-12) }, sheetLeftOpen: afterSheet, account: await who.account().catch(error => `unreadable: ${String(error).slice(0, 120)}`), picture: picture ? `${picture.length} bytes` : null } }));
+  await lab.attach(jsonEvidence({ rehearsal: { screen: seen, asTheLoop, confirmButtons: confirm, indexedLocator: indexed, debugLog: { entries: log.length, last: log.slice(-12), all: log }, turnRing: ring, sheetLeftOpen: afterSheet, account: await who.account().catch(error => `unreadable: ${String(error).slice(0, 120)}`), picture: picture ? `${picture.length} bytes` : null } }));
   const failed = ['unreadable' in seen ? `the screen: ${seen.unreadable}` : '', 'unreadable' in asTheLoop ? `the loop's read: ${asTheLoop.unreadable}` : '',
     typeof confirm === 'string' ? `the Confirm button: ${confirm}` : '', indexed !== 1 ? `the indexed locator: ${String(indexed)}` : '', log.length === 1 && /unreadable|did not open/.test(log[0] ?? '') ? `the debug sheet: ${log[0]}` : '',
     afterSheet === true ? 'the debug sheet stayed open' : typeof afterSheet === 'string' ? `the sheet check: ${afterSheet}` : ''].filter(Boolean);
