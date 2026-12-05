@@ -6,6 +6,7 @@
 import { NOTIFICATION_SETTINGS_URL } from "@individuality/sign-up"
 import { devLog } from "../debug/log-store"
 import { describeError } from "./error-detail"
+import { reportNavigateFallback } from "../telemetry"
 
 /**
  * LEAVING — the one place that asks the host to open something else.
@@ -29,6 +30,7 @@ export async function openLink(url: string): Promise<void> {
     }
   } catch (error) {
     devLog("navigate", `host navigateTo ${url} failed`, { detail: describeError(error) }, "warn")
+    reportNavigateFallback(url, error)
   }
   if (typeof window !== "undefined") window.location.href = url
 }
