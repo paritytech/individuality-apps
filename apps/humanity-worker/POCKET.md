@@ -134,6 +134,77 @@ fake here, and has been raised with the host:
   (`@humanity/shared/pocket/pocket-face-state.ts`), the function the app uses too, so the name and
   the state agree with the app's card. See "Keeping the face current" below.
 
+## Materials
+
+Where the host draws [materials](https://github.com/paritytech/trinity-user-agents/blob/main/docs/rfcs/materials.md)
+(the Android app with them switched on), the card is a physical object rather than flat greys: frosted
+white plastic for Devicehood, smoky plastic for a candidate, emerald glass with an inner glow for a member,
+each lit by the phone's tilt. Caution and suspended stay plain, and so does every host that does not
+draw materials, iOS included.
+
+- The worker asks `system.featureSupported(Materials)` once when it starts (`src/host-deps.ts`); no answer
+  in two seconds is a no. A host that cannot read a `Materials` node refuses the whole tree, so the node is
+  never sent to one.
+- `@humanity/shared/pocket/card-designs.ts` picks the standing's design and builds one `Materials` node over
+  the plain `humanityFace`, which is what a host draws if a layer fails.
+- `src/card-art.ts` draws what the card shows (name, status, mark, wordmark, QR glyph, a candidate's stripe)
+  with a canvas, in the system sans-serif with the brand mark, as inline PNG masks under the host's 64 KiB limit.
+- The materials are `packages/humanity-shared/src/pocket/materials/*.glsl`, named by their BLAKE2b-256,
+  which the tests check. The host fetches them from the network's Bulletin by that ID, so **each network
+  needs them published, and renewed before Bulletin's retention (about 14 days) runs out**; a missing one
+  falls back to the plain card. An edited file is a new material with a new ID.
+- A candidate's stripe is drawn at its standing, not eased: easing would redraw the art every frame.
+
+### When a card shows materials
+
+All of these must hold, or the card is today's plain one:
+
+| | |
+| :-- | :-- |
+| Host | The Android app, with materials on: builds follow the `materials_enabled` remote flag, and a debug-menu switch for it is in review ([trinity-user-agents#2391](https://github.com/paritytech/trinity-user-agents/pull/2391)). iOS answers no today, and is drawn plain. |
+| Standing | Devicehood and not enrolled: frosted plastic. Candidate: smoky plastic with the progress stripe. Membership ready and member: emerald glass. Caution and suspended: plain. Later tenures get designs of their own in `cardDesignOf`. |
+| Materials | All three published on the network's Bulletin and not yet expired. |
+| Art | The worker could draw the masks (a canvas, and each PNG under 64 KiB). |
+
+A host that drops materials mid-way (a slow GPU frame, a lost material) draws the plain face under the
+stack, so a failure never shows an empty card.
+
+### Publishing and renewing the materials
+
+`scripts/publish-materials.mjs` submits the three files with a throwaway CLI account, never a personal
+mnemonic, and prints the ID each was stored under:
+
+```sh
+truapi-host signing-host --network previewnet --session cardmaterials \
+  --base-path ~/.cache/humanity-materials-host --auto-accept --product-id localhost:5179 \
+  --script apps/humanity-worker/scripts/publish-materials.mjs
+```
+
+Run it from the repository root, for `previewnet` and `paseo-next-v2`:
+
+- before a release reaches a network, and after a previewnet reset;
+- after editing a `.glsl` file: the edit is a new material, so update `CARD_MATERIAL_IDS` (the test names
+  the new hash) and publish;
+- every 10 days or so, until hosts renew Bulletin data themselves
+  ([RFC #1833](https://github.com/paritytech/trinity-user-agents/pull/1833)). A submit of the same bytes
+  stores them again under the same ID.
+
+To check a network without a phone, write any card face from `materialsFace` to a file and run
+`truapi-host materials resolve --network <network> <file>`: it prints `ready, 6 layers`, or the layer that
+falls back and why (`NotFound` is an unpublished or expired material). `--metal` builds the shaders the
+way iOS would.
+
+### Trying it on a phone
+
+In an Android debug build with materials on (the remote flag, or **Debug menu → Materials (shaders)** once
+[#2391](https://github.com/paritytech/trinity-user-agents/pull/2391) is in), add a PR's preview card
+with `polkadotapp://pocket/add?product=<label>-pr<N>-preview.testnet&card=humanity`. The card shows the
+account's own standing, so trying the other designs takes an account in that standing.
+
+Colours, the stripe and the tilt response (`TILT`) are arguments in `card-designs.ts`: changing them needs
+no publish. The tilt is eased (strong near the resting pose, gentle at the extremes) and never stops: a
+card that freezes at full tilt reads as broken.
+
 ## Keeping the face current
 
 Two sources feed the face while the host has its render open, and the later read wins:

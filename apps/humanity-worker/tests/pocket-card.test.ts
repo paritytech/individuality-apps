@@ -250,3 +250,79 @@ describe("pocket card follows the app's newer read", () => {
     expect(sent).toHaveLength(1);
   });
 });
+
+describe("pocket card materials", () => {
+  const ART = { art: "0x01", qr: "0x02" };
+  const member: PocketFace = { name: "frank.01", state: { kind: "member", weeks: 3 } };
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    host.draw = null;
+    host.lastFill = null;
+    host.hint = null;
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  async function drawn(face: PocketFace, supported: boolean | Error, art: typeof ART | null = ART): Promise<unknown[]> {
+    await createPocketCardRenderer({
+      resolveFace: () => Promise.resolve({ face, floor: false }),
+      materials: {
+        supported: () => (supported instanceof Error ? Promise.reject(supported) : Promise.resolve(supported)),
+        art: () => Promise.resolve(art),
+      },
+    }).start();
+    const sent: unknown[] = [];
+    const draw = host.draw;
+    if (draw == null) throw new Error("the card was never registered");
+    await draw((next) => sent.push(next));
+    await vi.advanceTimersByTimeAsync(1_000);
+    return sent;
+  }
+
+  const tagOf = (node: unknown) => (node as { tag?: string }).tag;
+
+  it("draws the design's stack over the plain face where the host draws materials", async () => {
+    const sent = await drawn(member, true);
+    expect(sent).toHaveLength(1);
+    expect(tagOf(sent[0])).toBe("Materials");
+    expect((sent[0] as { value: { children: unknown[] } }).value.children).toEqual([member]);
+  });
+
+  it("draws the plain face where the host does not, or cannot say", async () => {
+    expect(await drawn(member, false)).toEqual([member]);
+    expect(await drawn(member, new Error("unknown request"))).toEqual([member]);
+  });
+
+  it("draws plain, and still draws, when the host never answers the question", async () => {
+    const started = createPocketCardRenderer({
+      resolveFace: () => Promise.resolve({ face: member, floor: false }),
+      materials: { supported: () => new Promise<boolean>(() => undefined), art: () => Promise.resolve(ART) },
+    }).start();
+    await vi.advanceTimersByTimeAsync(2_000);
+    await started;
+    const sent: unknown[] = [];
+    const draw = host.draw;
+    if (draw == null) throw new Error("the card was never registered");
+    await draw((next) => sent.push(next));
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(sent).toEqual([member]);
+  });
+
+  it("draws plain when the art could not be drawn", async () => {
+    expect(await drawn(member, true, null)).toEqual([member]);
+  });
+
+  it("keeps a cautioned card plain", async () => {
+    const caution: PocketFace = { name: "frank.01", state: { kind: "caution", misses: 1, allowedMisses: 3 } };
+    expect(await drawn(caution, true)).toEqual([caution]);
+  });
+
+  it("draws a candidate's stripe at its standing at once, without easing frames", async () => {
+    const sent = await drawn(candidate(6), true);
+    expect(sent).toHaveLength(1);
+    expect(tagOf(sent[0])).toBe("Materials");
+    expect(host.lastFill).toBe(0.6);
+  });
+});
