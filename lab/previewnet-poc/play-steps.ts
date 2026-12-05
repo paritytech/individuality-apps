@@ -18,6 +18,7 @@ import { jsonEvidence } from '../shared/observations.ts';
 import { ConfirmTogether } from '../shared/upstream/lab/steps/dim2/confirm-together.ts';
 import { eventBelongsToAccount, playDim2InApp, type Dim2VoteDiagnostics } from '../shared/upstream/lab/steps/dim2/live-game.ts';
 import { goOnAfterGame } from './after-game.ts';
+import { debugLog } from './debug-sheet.ts';
 import { judgeMeeting, newMeeting, noteDebugLog, noteScreen, type Meeting } from './flow-rules.ts';
 import { afterGames, gamesPlayed } from './flow-state.ts';
 import { camera, playerOf, world, type Player } from './people.ts';
@@ -124,35 +125,6 @@ async function gameLog(page: Pick<BrowserPage, 'evaluate'>) {
     try { lines = JSON.parse(sessionStorage.getItem(key) ?? '[]') as string[]; } catch { lines = []; }
     return lines.filter(line => /rtc|\bice\b|turn|camera|peer|mesh|report|vote|verdict|waiting|joined|front-door|handover|build|error|fail|uncaught|unhandled|chunk|suspend/i.test(line)).slice(-160);
   }, CONSOLE_KEY).catch(error => [`unreadable: ${String(error).slice(0, 200)}`]);
-}
-
-/**
- * Jollity's own debug log, read from its debug sheet as a person can open it (Ctrl+D, or five taps at the top on a
- * phone): why the app did or did not go into a game is said there and nowhere on screen. The sheet holds the last
- * 250 entries. It is closed again: the play loop refuses to tap under it.
- */
-async function debugLog(page: Pick<BrowserPage, 'evaluate'>) {
-  try {
-    await page.evaluate(() => { window.dispatchEvent(new KeyboardEvent('keydown', { key: 'd', ctrlKey: true, bubbles: true })); }, undefined);
-    await delay(1_500);
-    // One line per entry: its time, tag and message, and the start of its data. The sheet draws each entry as a row
-    // of three spans over an optional <pre>.
-    const lines = await page.evaluate(() => {
-      const sheet = document.querySelector<HTMLElement>('[role="dialog"][aria-label="Debug logs"]');
-      if (!sheet) return null;
-      const out: string[] = [];
-      for (const row of Array.from(sheet.querySelectorAll('div'))) {
-        const spans = row.querySelectorAll(':scope > div > span');
-        if (spans.length < 3) continue;
-        const data = row.querySelector(':scope > pre')?.textContent?.replace(/\s+/g, ' ').slice(0, 280) ?? '';
-        out.push(`${spans[0]!.textContent} ${spans[1]!.textContent} ${spans[2]!.textContent} ${data}`.trim());
-      }
-      return out;
-    }, undefined);
-    await page.evaluate(() => { window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); }, undefined);
-    if (!lines) return ['the debug sheet did not open'];
-    return lines.slice(-250);
-  } catch (error) { return [`unreadable: ${String(error).slice(0, 200)}`]; }
 }
 
 /** What changed while the people waited and played: the game on the best block and each person's screen, read every

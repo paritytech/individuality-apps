@@ -34,7 +34,8 @@ run-name: >-
 # then takes that game and no other.
 #
 # Never a required check: every run claims usernames on the live network, and on Paseo Next V2 a game run puts a bot
-# into a game real people play. No picture is taken and no video recorded; the artifacts are text.
+# into a game real people play. No picture is taken and no video recorded of a game; the artifacts are text, except
+# the Android sign-up's film, kept only when the sign-up fails and taken only before the game (android-phone-bot.sh).
 on:
   workflow_call:
     inputs:

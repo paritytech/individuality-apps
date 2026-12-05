@@ -20,6 +20,7 @@ import { assertOpening, observeOpening } from '../../apps/humanity-app/lab/openi
 import { standingLabel, type Participant } from './rules.ts';
 import { reachHome } from '../../apps/jollity-app/lab/opening/gate.ts';
 import { camera, playerOf, world } from './people.ts';
+import { debugLog } from './debug-sheet.ts';
 import { CONSOLE_KEY } from './session.ts';
 
 type Account = { data?: { free?: bigint; reserved?: bigint } } | undefined;
@@ -83,6 +84,9 @@ step('{actor} registers for the game in DIM2', async ({ lab }, name) => {
   if (row?.registered) throw Error(`${who.name} is already registered for this game: the scenario needs a game she has not signed up for`);
   const before = { people: held(await read(state.people, 'System', 'Account', [account], head.hash) as Account) };
   const signUp = { from: head.number, clicks: 0, before }; signUps.set(who.id, signUp);
+  // Her name next to her account, so that the job's redaction keeps this account and replaces only other players'
+  // (ci/redact-rules.ts): a sign-up that never reaches the chain is then followed by her account's nonce (5 Dec 2026).
+  await lab.attach(jsonEvidence({ signUp: { name: who.name, account, fromBlock: head.number } }));
   try {
     await registerWhenReady(page, { actor: who.name, signal: state.signal, timeoutMs: 540_000,
       check: () => {}, beforeClick: async () => {}, input: sent => { if (sentRegistrationClick(sent)) signUp.clicks++; },
@@ -96,7 +100,9 @@ step('{actor} registers for the game in DIM2', async ({ lab }, name) => {
     // What the lab's own network guard kept Jollity's page from reaching: a "Failed to fetch" in the console is the
     // lab's doing when its address is in this list, and the network's when it is not.
     const blocked = await who.own?.inJollity?.session.network?.blocked().catch(error => [{ unreadable: String(error).slice(0, 200) }]);
-    await lab.attach(jsonEvidence({ jollityLog: await signUpLog(page), blockedByTheLab: blocked ?? "nothing: this host runs without the lab's network guard" }));
+    // A phone's page keeps no console for the lab (jollityLog is empty there): Jollity's debug sheet is its only word
+    // on what became of the tap (Android nightlies since 1 Dec 2026: the tap lands, no registration reaches the chain).
+    await lab.attach(jsonEvidence({ jollityLog: await signUpLog(page), debugLog: await debugLog(page), blockedByTheLab: blocked ?? "nothing: this host runs without the lab's network guard" }));
   }
   if (signUp.clicks !== 1) throw Error(`The sign-up took ${signUp.clicks} Register clicks, not one`);
   const home = await awaitRegisteredHome(() => observeHome(page), account, { signal: state.signal });

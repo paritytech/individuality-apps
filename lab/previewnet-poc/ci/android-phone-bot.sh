@@ -14,10 +14,15 @@
 # A game run starts its lab 25 minutes before game time: the sign-up needs ten minutes of an open registration, and
 # the play step waits at most 22 minutes for the game to begin.
 #
-# No picture is taken and no video recorded: a game's screen shows the faces of the real people in her group, and
-# this runs on a machine that is not ours. The lab's steps and product-lab's own recording are both told so below.
-# What it keeps is text only, under $OUT (default artifacts/phone-bot); as a second guard, any picture found at the
-# end is deleted and the reports are gone through for embedded ones.
+# No picture is taken and no video recorded of the game: a game's screen shows the faces of the real people in her
+# group, and this runs on a machine that is not ours. The lab's steps and product-lab's own recording are both told so
+# below. What it keeps is text only, under $OUT (default artifacts/phone-bot); as a second guard, any picture found at
+# the end is deleted and the reports are gone through for embedded ones.
+# One exception, the sign-up: the screen is filmed from the game lab's start until 14 minutes before the game, when
+# nobody else is on her screen yet, and the film is kept only when the sign-up failed (SIGNUP_VIDEO=off: no film).
+# Then the native screen (uiautomator, text) and the app's own device-log lines are kept too: on the Android nightlies
+# since 1 December 2026 the tap on "I'll be there" lands and no registration reaches the chain, and the lab sees only
+# the page (games 392, 393, 397-399).
 set -euo pipefail
 export PREVIEWNET_POC_PICTURES=off PRODUCT_LAB_RECORDINGS=off
 # A pinned game opens when the game before it is done with, which can be twenty minutes after the lab starts:
@@ -115,6 +120,49 @@ device_state() {
   say "device state after the failed game: $(sed -n 2,3p "$out/device-state.txt" | tr '\n' ';' | cut -c1-260)"
 }
 
+# The sign-up on film, in segments of at most three minutes (screenrecord's limit), from the game lab's start until 14
+# minutes before the game: the sign-up has nine minutes and is over by then, and no other person is on her screen
+# before the game begins. The film stays on the device until the sign-up's outcome is known.
+film_dir="${RUNNER_TEMP:-$(mktemp -d)}/signup-film"; recorder_pid=""
+start_signup_film() {
+  [[ "${SIGNUP_VIDEO:-on}" == on ]] || return 0
+  local film_until=$(( play_time - 840 ))
+  ( n=0
+    while :; do
+      rest=$(( film_until - $(date -u +%s) )); (( rest > 5 )) || break
+      n=$(( n + 1 )); limit=$(( rest < 180 ? rest : 180 ))
+      adb -s "$serial" shell screenrecord --time-limit "$limit" --size 540x1110 --bit-rate 1000000 "/sdcard/signup-$n.mp4" > /dev/null 2>&1 || break
+    done ) & recorder_pid=$!
+  say "filming the sign-up until $(at "$film_until") UTC (kept only if it fails)"
+}
+stop_signup_film() {
+  [[ -n "$recorder_pid" ]] || return 0
+  kill "$recorder_pid" 2>/dev/null || true
+  # SIGINT lets screenrecord finish the file it is writing.
+  ask_device shell pkill -INT screenrecord > /dev/null 2>&1 || true
+  sleep 3; recorder_pid=""
+}
+drop_signup_film() { ask_device shell 'rm -f /sdcard/signup-*.mp4' > /dev/null 2>&1 || true; }
+# After a failed sign-up, before anything else changes the screen: what the phone shows outside the page, the app's
+# own device-log lines and the page console's (no network address, no chat line), and the film.
+signup_evidence() {
+  say "the sign-up failed: keeping the native screen, the app's device-log lines and the sign-up film"
+  ask_device shell uiautomator dump /sdcard/signup-screen.xml > /dev/null 2>&1 || true
+  ask_device exec-out cat /sdcard/signup-screen.xml > "$out/signup-screen.xml" 2>/dev/null || true
+  [[ -s "$out/signup-screen.xml" ]] || echo "uiautomator gave no dump of the screen" > "$out/signup-screen.xml"
+  local pid="${app_pid:-}"; [[ -n "$pid" ]] || pid="$(ask_device shell pidof "$package" 2>/dev/null | tr -d '\r' || true)"
+  { echo "the app's process at the game lab's start: ${app_pid:-none}; now: $(ask_device shell pidof "$package" 2>/dev/null | tr -d '\r' || true)"
+    grep -E "^[0-9-]+ +[0-9:.]+ +${pid:-NOPID} |INFO:CONSOLE|chromium|${package//./\\.}" "$device_log" 2>/dev/null \
+      | grep -vE '([0-9]{1,3}\.){3}[0-9]{1,3}' | grep -vE 'rendererId=|content=|MessageSaved' | cut -c1-400 | tail -4000 || true
+  } > "$out/signup-device-log.txt"
+  mkdir -p "$film_dir"
+  for file in $(ask_device shell 'ls /sdcard/signup-*.mp4' 2>/dev/null | tr -d '\r'); do
+    ask_device pull "$file" "$film_dir/" > /dev/null 2>&1 || true
+  done
+  drop_signup_film
+  say "sign-up film: $(find "$film_dir" -name '*.mp4' | wc -l | tr -d ' ') segment(s), $(du -sh "$film_dir" 2>/dev/null | cut -f1)"
+}
+
 status=0
 if [[ "$mode" == game ]]; then
   # The page is read once before the wait, so that a phone that cannot be read fails now and not at game time.
@@ -131,7 +179,10 @@ if [[ "$mode" == game ]]; then
       adb -s "$serial" logcat -c 2>/dev/null || true
       app_pid="$(adb -s "$serial" shell pidof "$package" 2>/dev/null | tr -d '\r' || true)"
       adb -s "$serial" logcat -v threadtime > "$device_log" 2>/dev/null & logcat_pid=$!
+      start_signup_film
       run_lab game "${features[@]}" || status=$?
+      stop_signup_film
+      if grep -qE '✗ .*registers for the game' "$out/lab-game.log" 2>/dev/null; then signup_evidence; else drop_signup_film; fi
       (( status == 0 )) || device_state
       kill "$logcat_pid" 2>/dev/null || true
       # The second half of the whole flow: the same person on the same phone opens Scarcity, which lists the
@@ -172,5 +223,10 @@ done
 mkdir -p "$out/console"; cp .product-lab/previewnet-poc/run-*/console/*.log "$out/console/" 2>/dev/null || true
 left=$(find "$out" -type f \( -name '*.png' -o -name '*.jpg' -o -name '*.jpeg' -o -name '*.mp4' -o -name '*.webm' \) 2>/dev/null | wc -l | tr -d ' ')
 say "pictures or videos in what is uploaded: $left"
+# The one film that may leave the runner, after the guard above: the failed sign-up's minutes before the game.
+if compgen -G "$film_dir/*.mp4" > /dev/null; then
+  mkdir -p "$out/signup-film"; cp "$film_dir"/*.mp4 "$out/signup-film/"
+  say "the failed sign-up's film is uploaded too: $(ls "$out/signup-film" | tr '\n' ' ')"
+fi
 say "finished with status $status as $username"
 exit "$status"
