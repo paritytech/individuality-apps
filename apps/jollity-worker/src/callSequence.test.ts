@@ -6574,6 +6574,16 @@ describe("the host reminder works", () => {
     return host
   }
 
+  function refusingHost(reason = "alarms are turned off") {
+    const host = fakeHost()
+    vi.mocked(host.game.cancelNextGame).mockResolvedValue("dropped")
+    vi.mocked(host.game.remindNextGame).mockImplementation(async (_startsAt, onError) => {
+      onError?.(`HostFailure: ${reason}`)
+      return "failed"
+    })
+    return host
+  }
+
   it("asks the host to remind a registered player once, a minute ahead of the start on the device clock, whatever the chain clock reads", async () => {
     // Given
     const { keepHostReminder } = await import("./index")
@@ -6656,24 +6666,224 @@ describe("the host reminder works", () => {
     expect(host.game.remindNextGame).toHaveBeenCalledTimes(1)
   })
 
-  it.each(["failed", "denied"] as const)("asks again ten minutes after the host answered %s", async (answer) => {
+  it.each([
+    ["no reason", undefined],
+    ["the reason of an older host", "HostFailure: alarms and notifications are both turned off"],
+  ] as const)(
+    "asks again ten minutes after the host failed with %s, which names no prompt",
+    async (_name, hostError) => {
+      // Given
+      vi.useFakeTimers({ now: Date.now(), toFake: ["Date"] })
+      const { keepHostReminder } = await import("./index")
+      const host = fakeHost()
+      vi.mocked(host.game.remindNextGame)
+        .mockImplementationOnce(async (_startsAt, onError) => {
+          if (hostError) onError?.(hostError)
+          return "failed"
+        })
+        .mockResolvedValue("held")
+      const read = chainRead({ running: running({ registered: true }) })
+      await keepHostReminder(host, read)
+
+      // When
+      const soon = await keepHostReminder(host, read)
+      vi.setSystemTime(Date.now() + 11 * 60_000)
+      const later = await keepHostReminder(host, read)
+      vi.useRealTimers()
+
+      // Then
+      expect([soon, later]).toEqual([false, true])
+      expect(host.game.remindNextGame).toHaveBeenCalledTimes(2)
+    },
+  )
+
+  it("never asks again on the poll for a game the host denied", async () => {
     // Given
     vi.useFakeTimers({ now: Date.now(), toFake: ["Date"] })
     const { keepHostReminder } = await import("./index")
     const host = fakeHost()
-    vi.mocked(host.game.remindNextGame).mockResolvedValueOnce(answer).mockResolvedValue("held")
+    vi.mocked(host.game.remindNextGame).mockResolvedValueOnce("denied").mockResolvedValue("held")
     const read = chainRead({ running: running({ registered: true }) })
-    await keepHostReminder(host, read)
 
     // When
-    const soon = await keepHostReminder(host, read)
+    const first = await keepHostReminder(host, read)
     vi.setSystemTime(Date.now() + 11 * 60_000)
-    const later = await keepHostReminder(host, read)
+    const afterTheWait = await keepHostReminder(host, read)
+    vi.setSystemTime(Date.now() + 49 * 60_000)
+    const anHourOn = await keepHostReminder(host, read)
     vi.useRealTimers()
 
     // Then
-    expect([soon, later]).toEqual([false, true])
+    expect([first, afterTheWait, anHourOn]).toEqual([false, false, false])
+    expect(host.game.remindNextGame).toHaveBeenCalledTimes(1)
+  })
+
+  it.each([
+    ["alarms are turned off", "alarms"],
+    ["notifications are not allowed", "notifications"],
+    ["calendar access is turned off", "calendar"],
+  ] as const)("never asks again on the poll for a game the host failed over %s", async (hostReason, refused) => {
+    // Given
+    vi.useFakeTimers({ now: Date.now(), toFake: ["Date"] })
+    const { keepHostReminder } = await import("./index")
+    const host = refusingHost(hostReason)
+    const read = chainRead({ running: running({ registered: true }) })
+
+    // When
+    await keepHostReminder(host, read)
+    vi.setSystemTime(Date.now() + 11 * 60_000)
+    await keepHostReminder(host, read)
+    vi.setSystemTime(Date.now() + 49 * 60_000)
+    await keepHostReminder(host, read)
+    vi.useRealTimers()
+
+    // Then
+    expect(host.game.remindNextGame).toHaveBeenCalledTimes(1)
+    expect(host.store.get("jollity.wg.host-reminder")).toMatchObject({ outcome: "failed", refused })
+  })
+
+  it("asks again after ten minutes when the answer could not be saved", async () => {
+    // Given
+    vi.useFakeTimers({ now: Date.now(), toFake: ["Date"] })
+    const { keepHostReminder } = await import("./index")
+    const host = refusingHost()
+    const write = host.storage.writeJSON
+    let writes = 0
+    host.storage.writeJSON = vi.fn(async (key: string, value: unknown) => {
+      if (key === "jollity.wg.host-reminder" && ++writes === 2) throw new Error("storage full")
+      await write(key, value)
+    })
+    const read = chainRead({ running: running({ registered: true }) })
+
+    // When
+    await keepHostReminder(host, read)
+    await keepHostReminder(host, read)
+    vi.setSystemTime(Date.now() + 11 * 60_000)
+    await keepHostReminder(host, read)
+    vi.useRealTimers()
+
+    // Then
     expect(host.game.remindNextGame).toHaveBeenCalledTimes(2)
+  })
+
+  it("asks once for the new time when a refused game moves", async () => {
+    // Given
+    vi.useFakeTimers({ now: Date.now(), toFake: ["Date"] })
+    const { keepHostReminder } = await import("./index")
+    const host = refusingHost()
+    const game = running({ registered: true })
+    const moved = chainRead({ running: { ...game, gamePlayTime: game.gamePlayTime + 3600 } })
+
+    // When
+    await keepHostReminder(host, chainRead({ running: game }))
+    await keepHostReminder(host, moved)
+    vi.setSystemTime(Date.now() + 11 * 60_000)
+    await keepHostReminder(host, moved)
+    vi.useRealTimers()
+
+    // Then
+    expect(vi.mocked(host.game.remindNextGame).mock.calls.map(([at]) => at)).toEqual([
+      game.gamePlayTime * 1000 - 60_000,
+      (game.gamePlayTime + 3600) * 1000 - 60_000,
+    ])
+  })
+
+  it("leaves a refusal the app recorded alone on the poll", async () => {
+    // Given
+    vi.useFakeTimers({ now: Date.now(), toFake: ["Date"] })
+    const { keepHostReminder } = await import("./index")
+    const host = remindingHost()
+    const game = running({ registered: true })
+    host.store.set("jollity.wg.host-reminder", {
+      gamePlayTime: game.gamePlayTime,
+      startsAt: game.gamePlayTime * 1000 - 60_000,
+      outcome: "failed",
+      at: Date.now(),
+      refused: "calendar",
+    })
+
+    // When
+    vi.setSystemTime(Date.now() + 11 * 60_000)
+    const holds = await keepHostReminder(host, chainRead({ running: game }))
+    vi.useRealTimers()
+
+    // Then
+    expect(holds).toBe(false)
+    expect(host.game.remindNextGame).not.toHaveBeenCalled()
+  })
+
+  it("asks on a tap as before after the poll took a refusal, and the poll stays quiet after", async () => {
+    // Given
+    vi.useFakeTimers({ now: Date.now(), toFake: ["Date"] })
+    const { keepHostReminder, remindersInPlace } = await import("./index")
+    const host = refusingHost()
+    const read = chainRead({ running: running({ registered: true }) })
+    await keepHostReminder(host, read)
+    const asksOfThePoll = vi.mocked(host.game.remindNextGame).mock.calls.length
+
+    // When
+    const notice = await remindersInPlace(host, read, true)
+    const asksAfterTheTap = vi.mocked(host.game.remindNextGame).mock.calls.length
+    vi.setSystemTime(Date.now() + 11 * 60_000)
+    await keepHostReminder(host, read)
+    vi.useRealTimers()
+
+    // Then
+    expect(asksOfThePoll).toBe(1)
+    expect(notice).toBe("Enable alarms to join game.")
+    expect(asksAfterTheTap).toBe(3)
+    expect(host.game.remindNextGame).toHaveBeenCalledTimes(3)
+  })
+
+  it("keeps the refusal when the reminder of a player read out twice is dropped", async () => {
+    // Given
+    vi.useFakeTimers({ now: Date.now(), toFake: ["Date"] })
+    const { keepHostReminder, remindersInPlace } = await import("./index")
+    const host = refusingHost()
+    const game = running({ registered: false })
+    const out = chainRead({ running: game })
+    await remindersInPlace(host, out, true)
+    const asksOfTheTap = vi.mocked(host.game.remindNextGame).mock.calls.length
+
+    // When
+    await keepHostReminder(host, out)
+    await keepHostReminder(host, out)
+    const record = host.store.get("jollity.wg.host-reminder")
+    vi.setSystemTime(Date.now() + 11 * 60_000)
+    await keepHostReminder(host, chainRead({ running: { ...game, registered: true } }))
+    vi.useRealTimers()
+
+    // Then
+    expect(host.game.cancelNextGame).toHaveBeenCalledTimes(1)
+    expect(record).toMatchObject({ gamePlayTime: game.gamePlayTime, outcome: "dropped", refused: "alarms" })
+    expect(host.game.remindNextGame).toHaveBeenCalledTimes(asksOfTheTap)
+  })
+
+  it("keeps the refusal when the cancel fails first and drops ten minutes later", async () => {
+    // Given
+    vi.useFakeTimers({ now: Date.now(), toFake: ["Date"] })
+    const { keepHostReminder, remindersInPlace } = await import("./index")
+    const host = refusingHost()
+    vi.mocked(host.game.cancelNextGame).mockResolvedValueOnce("failed")
+    const game = running({ registered: false })
+    const out = chainRead({ running: game })
+    await remindersInPlace(host, out, true)
+    const asksOfTheTap = vi.mocked(host.game.remindNextGame).mock.calls.length
+
+    // When
+    await keepHostReminder(host, out)
+    await keepHostReminder(host, out)
+    await keepHostReminder(host, out)
+    vi.setSystemTime(Date.now() + 11 * 60_000)
+    await keepHostReminder(host, out)
+    const record = host.store.get("jollity.wg.host-reminder")
+    await keepHostReminder(host, chainRead({ running: { ...game, registered: true } }))
+    vi.useRealTimers()
+
+    // Then
+    expect(host.game.cancelNextGame).toHaveBeenCalledTimes(2)
+    expect(record).toMatchObject({ gamePlayTime: game.gamePlayTime, outcome: "dropped", refused: "alarms" })
+    expect(host.game.remindNextGame).toHaveBeenCalledTimes(asksOfTheTap)
   })
 
   it("tries a failed cancel again ten minutes later, not on every poll", async () => {
