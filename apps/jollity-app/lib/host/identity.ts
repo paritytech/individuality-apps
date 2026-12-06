@@ -31,6 +31,23 @@ type NameConsent = "granted" | "rejected" | "unasked"
 let cached: string | null | undefined
 let inflight: Promise<string | null> | undefined
 
+/**
+ * How the last ask for the name ended, in the host's own answer: which step
+ * stopped it and what the host said. The name link repeats "the host gave
+ * none" every few seconds and the first ask is long gone from the debug sheet
+ * by then (5 Dec 2026, the Android nightlies since 1 Dec), so the link line
+ * carries this with it.
+ */
+let lastOutcome = "not asked yet"
+export const nameOutcome = (): string => lastOutcome
+const outcome = (text: string, data?: Record<string, unknown>, level: "info" | "warn" = "info") => {
+  lastOutcome = text
+  devLog("identity", text, data, level)
+}
+/** The name field of a getUserId answer as words: a username, or absent, null or empty. */
+const nameField = (value: unknown) =>
+  value === undefined ? "absent" : value === null ? "null" : typeof value === "string" && value.trim() === "" ? "empty" : typeof value === "string" ? value : `not text (${typeof value})`
+
 async function storage(): Promise<{
   get: (k: string) => Promise<string | null>
   set: (k: string, v: string) => Promise<void>
@@ -87,9 +104,15 @@ export function requestDisplayName(reason: string): Promise<string | null> {
 async function fetchDisplayName(reason: string): Promise<string | null> {
   try {
     const sdk = await import("@parity/product-sdk-host")
-    if (!sdk.isInsideContainerSync()) return (cached = null)
+    if (!sdk.isInsideContainerSync()) {
+      outcome("no name: not inside a host")
+      return (cached = null)
+    }
     const accounts = await retrySafeHostRead(sdk, () => sdk.getAccountsProvider())
-    if (!accounts) return (cached = null)
+    if (!accounts) {
+      outcome("no name: the host gave no accounts provider", undefined, "warn")
+      return (cached = null)
+    }
 
     // 1. the permission. "AlreadyConnected" is a yes given earlier.
     const login = await accounts.requestLogin(reason).match(
@@ -97,11 +120,16 @@ async function fetchDisplayName(reason: string): Promise<string | null> {
       (error) => {
         // a failed call also ends as Rejected: only the host's words tell them apart
         devLog("identity", "requestLogin did not succeed", { detail: describeError(error) }, "warn")
+        lastOutcome = `no name: requestLogin failed: ${describeError(error)}`
         return "Rejected" as const
       },
     )
+    devLog("identity", "requestLogin answered", { answer: String(login), reasonShown: reason !== "" })
     const store = await storage()
     if (login === "Rejected") {
+      // a refusal is remembered: until the stored answer is cleared, no later open asks the host again
+      if (!lastOutcome.startsWith("no name: requestLogin failed")) lastOutcome = "no name: requestLogin answered Rejected"
+      outcome(`${lastOutcome} (kept as ${CONSENT_KEY}=rejected)`, undefined, "warn")
       await store?.set(CONSENT_KEY, "rejected")
       return (cached = null)
     }
@@ -114,9 +142,13 @@ async function fetchDisplayName(reason: string): Promise<string | null> {
       operation: "identity.user-id",
     })
     const name = userId.match(
-      (value) => value.primaryUsername,
+      (value) => {
+        // the answer's shape, so a host that moved or renamed the field shows up as such
+        outcome(`getUserId answered: primaryUsername ${nameField(value.primaryUsername)}`, { fields: Object.keys((value ?? {}) as object) })
+        return value.primaryUsername
+      },
       (error) => {
-        devLog("identity", "getUserId failed", { detail: describeError(error) }, "warn")
+        outcome(`no name: getUserId failed: ${describeError(error)}`, undefined, "warn")
         return null
       },
     )
@@ -124,7 +156,7 @@ async function fetchDisplayName(reason: string): Promise<string | null> {
     if (trimmed) await shareWithWorker(trimmed)
     return (cached = trimmed)
   } catch (error) {
-    devLog("identity", "display name unavailable", { detail: describeError(error) }, "warn")
+    outcome(`no name: display name unavailable: ${describeError(error)}`, undefined, "warn")
     return (cached = null)
   }
 }
@@ -142,6 +174,10 @@ async function fetchDisplayName(reason: string): Promise<string | null> {
  */
 export async function knownDisplayName({ ask = false }: { ask?: boolean } = {}): Promise<string | null> {
   const consent = await nameConsent()
-  if (consent === "rejected" || (consent === "unasked" && !ask)) return null
+  if (consent === "rejected") {
+    if (!lastOutcome.startsWith("no name")) lastOutcome = `no name: a refusal kept as ${CONSENT_KEY}=rejected, the host is not asked again`
+    return null
+  }
+  if (consent === "unasked" && !ask) return null
   return requestDisplayName(ask ? "so your results carry your name" : "")
 }

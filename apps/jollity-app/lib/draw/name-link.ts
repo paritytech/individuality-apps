@@ -31,7 +31,7 @@ import { linkName, type NameLinkResult, type NameLinkTrigger } from "@individual
 import { chainGenesis, localNetwork, network, productAccount, signupAccountIndex } from "@jollity/protocol"
 import { devLog } from "../debug/log-store"
 import { assetHubClient, peopleChainClient } from "../engine"
-import { knownDisplayName } from "../host/identity"
+import { knownDisplayName, nameOutcome } from "../host/identity"
 import { traceNameLink, type NameLinkSkip, type NameLinkTrace } from "../journeys/name-link-trace"
 import { chainEndpoints } from "./chain-endpoints"
 
@@ -133,7 +133,8 @@ async function linkTraced(account: ProductAccount, trace: NameLinkTrace, signal?
   if (!accounts) return skipped("no-host")
   const username = await knownDisplayName({ ask: true })
   if (!username) {
-    note("no username to link: the host gave none")
+    // why, in the host's words: the first ask has left the debug sheet by the time a sign-up waits on this
+    note(`no username to link: the host gave none (${nameOutcome()})`)
     return skipped("no-username")
   }
 

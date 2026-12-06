@@ -41,7 +41,7 @@
 
 import type { IceOutcome } from "@jollity/statement-core"
 import { devLog } from "../debug/log-store"
-import { turnProofBody, type TurnProofBody, type TurnProofCode, type TurnProofResult } from "../host/turn-proof"
+import { hashTag, turnProofBody, type TurnProofBody, type TurnProofCode, type TurnProofResult } from "../host/turn-proof"
 import { describeError } from "../host/error-detail"
 import { readStoredJSON, writeStoredJSON } from "../host/storage"
 import { withTimeout } from "../with-timeout"
@@ -322,9 +322,54 @@ function failed(stage: "proof" | "issue", err: unknown): TurnError {
 }
 
 /** The error for an issuer answer that was not credentials; a 400 is read first, to tell the stamp's from any other. */
-async function refused(res: Response): Promise<TurnError> {
+/** Response headers a refusal may name its gate or its request by, as far as the page may read them. */
+const REFUSAL_HEADERS = ["date", "content-type", "server", "via", "x-request-id", "x-amzn-requestid", "cf-ray", "www-authenticate", "x-error-code", "retry-after"]
+
+const bytesOfHex = (text: string) => Uint8Array.from((text.replace(/^0x/, "").match(/../g) ?? []).map((pair) => parseInt(pair, 16)))
+
+/**
+ * An issuer's refusal on the debug sheet, in its own words: the reason its body
+ * gives, the headers the page can read, its clock against the stamp the proof
+ * carries, and what was sent (the ring, the revision, the collection, the
+ * proof's length and hash tag, never the proof). The status alone said nothing
+ * of why (5 Dec 2026: a 403 on the Android nightlies since 1 Dec).
+ */
+function logRefusal(res: Response, base: string, body: TurnProofBody, reason: Promise<string | undefined>): void {
+  const serverMs = serverMsOf(res)
+  let headers: Record<string, string> = {}
+  let readable: string[] = []
+  try {
+    headers = Object.fromEntries(REFUSAL_HEADERS.flatMap((name) => {
+      const value = res.headers?.get?.(name)
+      return value ? [[name, value.slice(0, 160)]] : []
+    }))
+    readable = Array.from(res.headers?.keys?.() ?? []).slice(0, 30)
+  } catch {
+    // a host's fetch answer may carry no Headers object
+  }
+  void reason.then((text) => {
+    devLog("rtc", `[jollity-rtc] TURN: issuer refused ${res.status}: ${text ?? NO_REASON}`, {
+      issuer: `${base}${TURN_ISSUE_PATH}`,
+      status: res.status,
+      reason: text ?? NO_REASON,
+      headers,
+      readableHeaders: readable,
+      issuerClockMinusStampS: serverMs === undefined ? null : Math.round(serverMs / 1000) - body.timestamp,
+      stamp: body.timestamp,
+      ringIndex: body.ringIndex,
+      ringRevision: body.ringRevision,
+      collection: body.collection,
+      productId: body.productId,
+      proofBytes: bytesOfHex(body.proof).length,
+      proof: hashTag(bytesOfHex(body.proof)),
+    }, "warn")
+  }, () => undefined)
+}
+
+async function refused(res: Response, base?: string, body?: TurnProofBody): Promise<TurnError> {
   const { status } = res
   const reason = refusalReason(res)
+  if (base !== undefined && body !== undefined) logRefusal(res, base, body, reason)
   const cause = turnIssueCause(status, status === 400 ? await reason : undefined)
   const retryable = cause === "no-ring-roots" || cause === "server-error"
   return new TurnError("issue", `turn/issue-with-proof ${status}`, cause, retryable, status, reason)
@@ -724,7 +769,7 @@ async function post(base: string, body: TurnProofBody): Promise<TurnCredentials>
     const serverMs = serverMsOf(res)
     if (serverMs !== undefined) serverSkewMs = serverMs - skewBaseMs()
     // the body is read off this path (a 400's briefly, to tell the stamp's): the mesh must not wait on telemetry
-    if (res.status !== 201 && res.status !== 200) throw await refused(res)
+    if (res.status !== 201 && res.status !== 200) throw await refused(res, base, body)
     const data: unknown = await bounded(res.json(), "turn/issue-with-proof")
     if (!isTurnCredentials(data)) throw new Error("turn/issue-with-proof: unexpected response shape")
     issued = true

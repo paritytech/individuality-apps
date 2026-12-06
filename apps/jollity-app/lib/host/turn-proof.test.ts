@@ -55,7 +55,7 @@ describe("turn proof failure naming works", () => {
     proof?: "ok" | "refused" | "not-allowlisted" | "throws"
   }) {
     vi.resetModules()
-    const accounts = {}
+    const accounts = { host: "the host's accounts" }
     vi.doMock("@parity/product-sdk-host", () => ({
       isInsideContainerSync: () => host.inside ?? true,
       getHostChainInfo: async () => {
@@ -70,7 +70,8 @@ describe("turn proof failure naming works", () => {
       hostPersonhoodProver: (given: unknown) => ({
         holds: async (ring: { ring: { chainId: string } }) => {
           if (host.expectedGenesis) expect(ring.ring.chainId).toBe(host.expectedGenesis)
-          expect(given).toBe(accounts)
+          // the host's accounts, through the observer that logs the two proof calls
+          expect((given as { host?: string }).host).toBe(accounts.host)
           if (host.keys === "fails") throw new Error("the host could not list the keys of peopl.paseo: NotAllowlisted")
           return host.keys !== "none"
         },
