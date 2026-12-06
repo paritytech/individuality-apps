@@ -12,6 +12,7 @@ import { paseo_individuality } from '@parity/product-sdk-descriptors/paseo-indiv
 import { gameAirdropEventId, readClaimEligibility, readPersonhoodState } from '@parity/product-sdk-individuality';
 import { getClaims } from '@parity/product-sdk-nfts';
 import type { Credit, DrawPart, Standing } from './flow-rules.ts';
+import { plainChainValue } from './chain-value.ts';
 
 export const PASEO_PEOPLE_WS = 'wss://paseo-people-next-system-rpc.polkadot.io';
 export const PASEO_ASSET_HUB_WS = 'wss://paseo-asset-hub-next-rpc.polkadot.io';
@@ -24,7 +25,8 @@ export function paseoChains(people?: PolkadotClient): PaseoChains {
   return { people: people ?? own!, assetHub, close() { own?.destroy(); assetHub.destroy(); } };
 }
 
-const plain = (value: unknown) => JSON.parse(JSON.stringify(value, (_, v) => typeof v === 'bigint' ? v.toString() : v && typeof v === 'object' && 'asHex' in v ? (v as { asHex(): string }).asHex() : v));
+// A missing storage value is null here, not a throw (game 402, 5 Dec 2026: no draw on chain).
+const plain = plainChainValue;
 
 /** Her standing as the game pallet's score keeps it for her game account. */
 export async function readStanding(chains: PaseoChains, account: string): Promise<Standing> {
