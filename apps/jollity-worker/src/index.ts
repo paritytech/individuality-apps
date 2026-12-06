@@ -2459,6 +2459,7 @@ async function keepReminder(host: WorkerHost, read: ChainRead, retryNow = false,
       return true
     }
     if (stored.outcome === "starts-in-past" || (stored.outcome === "unsupported" && !retryNow)) return false
+    if (!retryNow && (stored.outcome === "denied" || stored.refused !== undefined)) return false
     if (!retryNow && stored.outcome !== "dropped" && Date.now() < (stored.at ?? 0) + BOOKING_RETRY_MS) return false
   }
   const store: HostReminderStore = {
@@ -2794,6 +2795,7 @@ async function cancelHostReminder(
     ...(stored?.gamePlayTime === gamePlayTime && stored.startsAt !== undefined ? { startsAt: stored.startsAt } : {}),
     outcome: dropped ? "dropped" : "held",
     at: Date.now(),
+    ...(stored?.gamePlayTime === gamePlayTime && stored.refused !== undefined ? { refused: stored.refused } : {}),
     ...(dropped ? {} : { retryAt: Date.now() + BOOKING_RETRY_MS }),
   } satisfies HostReminder)
   void workerLog.append(
