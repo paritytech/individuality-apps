@@ -66,11 +66,11 @@
     "humanity:pocket:publish": "npm run pocket:publish --workspace @humanity/app --"
   },
   "dependencies": {
-    "@parity/product-sdk": "0.42.0",
-    "@parity/product-sdk-host": "0.35.0",
-    "@parity/product-sdk-individuality": "0.11.4",
-    "@parity/product-sdk-nfts": "0.4.1",
-    "@parity/product-sdk-tx": "0.5.7"
+    "@parity/product-sdk": "0.48.0-dev.537.2",
+    "@parity/product-sdk-host": "0.36.0",
+    "@parity/product-sdk-individuality": "0.11.9",
+    "@parity/product-sdk-nfts": "0.5.0",
+    "@parity/product-sdk-tx": "0.5.12"
   },
   "devDependencies": {
     "@parity/product-sdk-descriptors": "0.14.0",
@@ -97,7 +97,7 @@
     "@parity/product-sdk-individuality": "$@parity/product-sdk-individuality",
     "@parity/product-sdk-host": "$@parity/product-sdk-host",
     "@parity/product-sdk-tx": "$@parity/product-sdk-tx",
-    "@parity/truapi": "0.32.0",
+    "@parity/truapi": "0.33.0",
     "deepmerge-ts": "8.0.1",
     "@ts-morph/common": {
       "minimatch": "^11.0.1"
