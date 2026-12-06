@@ -258,8 +258,9 @@ type RoleOf = (peer: string) => Record<string, string>
 let roleOf: RoleOf = () => ({})
 /** the funnel stamps of each link, by `<0-based round>|<peer>`: the round
  *  being played when the stage was reached, or else the round the mesh opened
- *  for. The game keeps one room, so a later round can carry a link an earlier
- *  round stamped */
+ *  for. A mesh stamps a stage once per co-player and a game keeps one mesh
+ *  across rounds unless the page reopens it, so a later round can carry a link
+ *  an earlier round stamped */
 let stamps = new Map<string, Partial<Record<FunnelStage, number>>>()
 /** the co-players on standby now: a LATER round's group, linked early and held
  *  back on purpose (#1069), so no part of this round's blame */

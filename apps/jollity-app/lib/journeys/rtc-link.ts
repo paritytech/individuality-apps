@@ -20,8 +20,11 @@
  *                   link held back on purpose: not a loss)
  *   rtc.last_stage  the furthest funnel stage stamped in this round
  *                   (lib/webrtc/funnel.ts), else `carried` when an earlier
- *                   round of the game stamped the link (the game keeps one
- *                   room, so the link is the same one), else `none`
+ *                   round of the game stamped the link, else `none`. A
+ *                   mesh stamps a stage once per co-player and a game
+ *                   keeps one mesh across rounds unless the page reopens
+ *                   it, so a later round holds only the stages first
+ *                   reached in it
  *   rtc.seen        the session counted the co-player as seen: video
  *                   decoded in a shared open turn
  *   rtc.rtx, rtc.red, rtc.ulpfec, rtc.flexfec   negotiated, off the SDP
