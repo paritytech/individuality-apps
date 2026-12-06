@@ -349,7 +349,7 @@ export function MemberHomeScreen({
         )}
 
         {!staged && <>
-        {profileEntry != null && <ProfileEntry set={profileEntry.set} onOpen={profileEntry.onOpen} />}
+        {profileEntry?.set === true && <ProfileEntry set onOpen={profileEntry.onOpen} />}
 
         <UnderCard title={homeTitle(state)} sub={homeSub(state, cautionWhen, suspendedRecovery)} />
 
@@ -360,6 +360,8 @@ export function MemberHomeScreen({
             {membershipNote}
           </p>
         )}
+
+        {profileEntry?.set === false && <ProfileEntry set={false} onOpen={profileEntry.onOpen} />}
 
         {kind !== "not-enrolled" && (
           <WeeklyGameBlock

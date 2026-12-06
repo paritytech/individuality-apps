@@ -122,12 +122,21 @@ describe("the home's photo and name", () => {
     expect(view.getByTestId("card-username").textContent).toBe("marlow.42");
   });
 
-  it("sits directly under the card, above the line that says where the person stands", () => {
+  it("asks among the things to do, under the title, then sits directly under the card once set", () => {
     const view = render(<Home state={{ kind: "caution", activeWeeks: 4, lastAttendedGame: 40, attendanceHistory: 0x0f, window: 8, misses: 1, allowedMisses: 2 }} />);
-    const entry = view.getByTestId("profile-entry");
-    const notice = view.getByTestId("home-notice");
-    expect(entry.compareDocumentPosition(notice) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(entry.previousElementSibling?.className).toContain("card-wrap");
+    const after = (a: Element, b: Element) => Boolean(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_PRECEDING);
+
+    const setup = view.getByTestId("profile-entry");
+    expect(after(setup, view.getByTestId("home-notice"))).toBe(true);
+    expect(setup.previousElementSibling).toBe(view.getByTestId("home-notice"));
+
+    fireEvent.click(setup);
+    fireEvent.change(view.getByLabelText("Display name"), { target: { value: "Ada" } });
+    fireEvent.click(view.getByRole("button", { name: "Save" }));
+
+    const line = view.getByTestId("profile-entry");
+    expect(after(view.getByTestId("home-notice"), line)).toBe(true);
+    expect(line.previousElementSibling?.className).toContain("card-wrap");
   });
 
   it("offers nothing before the silver card", () => {
