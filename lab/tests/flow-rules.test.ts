@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { describe, expect, it } from 'vitest';
-import { bookWaitSaid, judgeAttendance, judgeDrawWalk, judgeMeeting, judgeMinted, judgePieces, judgeScarcity, lastWhere, newMeeting, noteDebugLog, noteScreen, scarcityNames, type Credit, type DrawPart, type Standing } from '../previewnet-poc/flow-rules.ts';
+import { bookWaitSaid, judgeAttendance, judgeDrawWalk, judgeMeeting, judgeMinted, judgePieces, judgeScarcity, lastWhere, newMeeting, rowStands, noteDebugLog, noteScreen, scarcityNames, type Credit, type DrawPart, type Standing } from '../previewnet-poc/flow-rules.ts';
 
 // Facts as Paseo Next V2 held them on 30 November 2026 (ci/paseo-facts.mts), for games the bots played.
 const credit = (awardedAt: string, state: Credit['state'] = 'claimable'): Credit => ({ hash: '0x7d922e35', awardBlock: 3758361, awardedAt, state });
@@ -91,6 +91,33 @@ describe("the last block of a game", () => {
   it('is the head while the game still runs, and the first block when the game ended right after it', async () => {
     expect(await lastWhere(10, 20, async () => true)).toBe(20);
     expect(await lastWhere(10, 20, async at => at === 10)).toBe(10);
+  });
+});
+
+describe('the last block with her row in her game', () => {
+  // Paseo game 404, 6 December 2026, as the People chain held it: her row up to 4053357, the rows cleared in 4053358
+  // while Game.Game still named game 404 until 4053359, no game in 4053360, game 405 by 4053519 (the step's head).
+  const row = { sent_report: true, yes_person: 2, no_not_person: 4, early_attendance_enactment: { attendance: false } };
+  const chain = (at: number) => ({ game: at <= 4053359 ? { index: 404 } : at === 4053360 ? null : { index: 405 }, row: at <= 4053357 ? row : null });
+  const fromBlock = 4052679, head = 4053519;
+
+  it('is the last block that held her row, not the last that named her game', async () => {
+    const last = await lastWhere(fromBlock, head, async at => rowStands(chain(at), 404));
+    expect(last).toBe(4053357);
+    expect(chain(last).row).toEqual(row);
+  });
+
+  it('negative control: the last block that named her game holds no row for her (the red record step of game 404)', async () => {
+    const last = await lastWhere(fromBlock, head, async at => chain(at).game?.index === 404);
+    expect(last).toBe(4053359);
+    expect(chain(last).row).toBeNull();
+  });
+
+  it('stands only in her game with her row there', () => {
+    expect(rowStands({ game: { index: 404 }, row }, 404)).toBe(true);
+    expect(rowStands({ game: { index: 404 }, row: null }, 404)).toBe(false);
+    expect(rowStands({ game: { index: 405 }, row }, 404)).toBe(false);
+    expect(rowStands({ game: null, row }, 404)).toBe(false);
   });
 });
 

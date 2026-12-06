@@ -166,3 +166,13 @@ export async function lastWhere(from: number, to: number, holds: (at: number) =>
   }
   return low;
 }
+
+/**
+ * Whether a block still holds her row in her game. Her row goes before her game does: the chain processes the
+ * players, and drops their rows, while the game is still the running one (Paseo game 404, 6 December 2026: her report
+ * in block 4053354, no row in 4053359, which still named game 404). So her row's last block is the last one where
+ * both hold, from a block where they did.
+ */
+export function rowStands(seen: { game: { index?: number } | null; row: object | null }, index: number): boolean {
+  return seen.game?.index === index && seen.row !== null;
+}

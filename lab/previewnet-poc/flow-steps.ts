@@ -9,7 +9,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { fail } from '@parity/product-lab';
 import { step } from '@parity/product-lab/steps';
 import { jsonEvidence } from '../shared/observations.ts';
-import { bookWaitSaid, judgeAttendance, judgeDrawWalk, judgePieces, lastWhere } from './flow-rules.ts';
+import { bookWaitSaid, judgeAttendance, judgeDrawWalk, judgePieces, lastWhere, rowStands } from './flow-rules.ts';
 import { afterGames, gamesPlayed } from './flow-state.ts';
 import { paseoChains, readCredits, readDrawPart, readStanding } from './paseo-facts.ts';
 import { playerOf, world } from './people.ts';
@@ -38,20 +38,20 @@ async function rowOf(state: ReturnType<typeof world>, account: string, at?: { nu
 
 /**
  * Her row as her game left it. A game is over within minutes once everybody has reported (Paseo game 386: the next
- * game's sign-up was open three and a half minutes after play), and its rows go with it: then the row is read in the
- * game's last block, where the votes for her and what the chain made of them still stand.
+ * game's sign-up was open three and a half minutes after play), and its rows go before it does (rowStands): then the
+ * row is read in the last block that held it, where the votes for her and what the chain made of them still stand.
+ * `fromBlock` held it: the play step checked her row there.
  */
 async function lastRowOf(state: ReturnType<typeof world>, account: string, game: { index: number; fromBlock: number }) {
   const now = await rowOf(state, account);
-  if (now.game?.index === game.index) return { ...now, lastBlockOfGame: false };
-  const running = async (number: number) => {
-    const block = await state.people.blockAt(number); if (!block) return false;
-    const seen = plain(await state.people.historicalStorage('Game', 'Game', [], block.hash)) as Game | null;
-    return seen?.index === game.index;
+  if (rowStands(now, game.index)) return { ...now, lastBlockWithRow: false };
+  const stands = async (number: number) => {
+    const block = await state.people.blockAt(number);
+    return block ? rowStands(await rowOf(state, account, { number, hash: block.hash }), game.index) : false;
   };
-  const number = await lastWhere(game.fromBlock, now.head.number, running), block = await state.people.blockAt(number);
-  if (!block) throw Error(`Block ${number}, the last of game ${game.index}, cannot be read`);
-  return { ...await rowOf(state, account, { number, hash: block.hash }), lastBlockOfGame: true, chainNow: now.game };
+  const number = await lastWhere(game.fromBlock, now.head.number, stands), block = await state.people.blockAt(number);
+  if (!block) throw Error(`Block ${number}, the last with her row in game ${game.index}, cannot be read`);
+  return { ...await rowOf(state, account, { number, hash: block.hash }), lastBlockWithRow: true, chainNow: now.game };
 }
 
 // What the chain made of her game, kept with the run and judged by nobody: for a bot among real players, who vote on
@@ -61,7 +61,7 @@ step("the chain's record of {actor} in the game is kept", async ({ lab }, name) 
   try {
     const [seat, standing] = await Promise.all([lastRowOf(state, account, game), readStanding(chains, account)]);
     if (!seat.row) fail('not-on-chain', `Game ${game.index} holds no row for ${who.name} in block ${seat.head.number}`);
-    await lab.attach(jsonEvidence({ chainRecord: { name: who.name, account, game: game.index, at: seat.head, lastBlockOfGame: seat.lastBlockOfGame, chainGame: seat.game, row: seat.row, standing, present: judgeAttendance(standing, game.index) } }));
+    await lab.attach(jsonEvidence({ chainRecord: { name: who.name, account, game: game.index, at: seat.head, lastBlockWithRow: seat.lastBlockWithRow, chainGame: seat.game, row: seat.row, standing, present: judgeAttendance(standing, game.index) } }));
   } finally { chains.close(); }
 }, { timeoutMs: 300_000 });
 
@@ -79,8 +79,9 @@ step('the chain counts {actor} present in the game', async ({ lab }, name) => {
         if (seat.row.early_attendance_enactment.attendance === true) return;
         fail('not-on-chain', `The chain does not count ${who.name} present in game ${game.index}: the others voted ${seat.row.yes_person ?? '?'} yes and ${seat.row.no_not_person ?? '?'} no for her (her own report sent: ${String(seat.row.sent_report)})`);
       }
-      if (seat.game?.index !== game.index) {
-        // The game is over: her row in its last block says what the votes made of her, her score what came of it.
+      if (!rowStands(seat, game.index)) {
+        // Her row is gone, with her game or before it: her row's last block says what the votes made of her, her
+        // score what came of it.
         const last = await lastRowOf(state, account, game), standing = await readStanding(chains, account), wrong = judgeAttendance(standing, game.index);
         await lab.attach(jsonEvidence({ attendance: { at: last.head, row: last.row, chainNow: seat.game, standing } }));
         if (last.row?.early_attendance_enactment?.attendance === true) return;
