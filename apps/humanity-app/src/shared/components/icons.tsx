@@ -37,6 +37,7 @@ const ICONS: Record<string, string> = {
   // ISC-licensed, Copyright (c) Lucide Contributors; see
   // https://lucide.dev/license.
   dollar: `<circle cx="12" cy="12" r="8.6"/><path d="M12 7.2v9.6"/><path d="M15.2 8.8H10.4a1.6 1.6 0 100 3.2h3.2a1.6 1.6 0 110 3.2H8.8"/>`,
+  copy: `<rect x="8.5" y="8.5" width="12" height="12" rx="2"/><path d="M15.5 8.5V5a1.5 1.5 0 00-1.5-1.5H5A1.5 1.5 0 003.5 5v9A1.5 1.5 0 005 15.5h3.5"/>`,
   qr: `<rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><path d="M14 14h3v3h-3zM19 19h2v2h-2z"/>`,
 };
 

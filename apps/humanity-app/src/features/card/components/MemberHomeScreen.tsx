@@ -28,6 +28,8 @@ import { AttendanceRow } from "./AttendanceRow.tsx";
 import { WeeklyGameBlock } from "./WeeklyGameBlock.tsx";
 import { OnboardingHint } from "./OnboardingHint.tsx";
 import { CautionSheet } from "./CautionSheet.tsx";
+import { ProfileEntry } from "./ProfileEntry.tsx";
+import { QrFab, QrStage } from "./QrStage.tsx";
 import { openGame } from "@features/card/domain/game-link.ts";
 import {
   answerCautionSheet,
@@ -65,6 +67,13 @@ export interface MemberHomeScreenProps {
   /** The connected user's primary DotNS username for the card's identity
    *  label. Omitted in fixture mode, where the card shows the short address. */
   displayName?: string;
+  /** The username, printed under a display name the person set. */
+  handle?: string;
+  /** The person's photo for the card's avatar. */
+  photoUrl?: string | null;
+  /** The photo and name entry under the card, when this card may set them:
+   *  a setup block until something is set, a quiet line after. */
+  profileEntry?: { set: boolean; onOpen: () => void };
   /** The username's finalized owner, for the card's `data-account` hook;
    *  null or omitted when the name has none. */
   ownerAccount?: string | null;
@@ -80,7 +89,8 @@ export interface MemberHomeScreenProps {
   dailyPrizeAvailable: boolean;
   /** The name upgrade, when it is on offer to this card. */
   usernameClaim?: UsernameClaimOffer;
-  /** What the code on the card's back says; null draws the back without one. */
+  /** What the code on the card's back says, and what the code button at the
+   *  bottom right opens; null draws the back without one and no button. */
   qrPayload?: string | null;
   /** Called once per completed turn of the card. */
   onFlip?: () => void;
@@ -116,6 +126,9 @@ export function MemberHomeScreen({
   state,
   accountAddress,
   displayName,
+  handle,
+  photoUrl,
+  profileEntry,
   ownerAccount,
   game,
   gamePending,
@@ -292,6 +305,9 @@ export function MemberHomeScreen({
   // The home's light sits on the one verb: the next-game block glows in the
   // card's colour instead of a wash pinned to the top of the screen.
   const glow = { "--ambient-c": homeAmbient(state) } as CSSProperties;
+  // The code under the card: the blocks give way to it and come back on Close.
+  const [qrOpen, setQrOpen] = useState(false);
+  const staged = qrOpen && qrPayload != null;
 
   return (
     <Screen>
@@ -301,6 +317,7 @@ export function MemberHomeScreen({
         style={glow}
         data-testid="humanity-home"
         data-card-state={state.kind}
+        data-qr-stage={staged ? "" : undefined}
       >
         {!cardHidden && (
           <div className="card-wrap" ref={cardWrapRef}>
@@ -308,6 +325,8 @@ export function MemberHomeScreen({
               state={state}
               accountAddress={accountAddress}
               displayName={displayName}
+              handle={handle}
+              photoUrl={photoUrl}
               ownerAccount={ownerAccount}
               interactive
               qrPayload={qrPayload}
@@ -321,7 +340,18 @@ export function MemberHomeScreen({
           </div>
         )}
 
+        {staged && (
+          <QrStage
+            name={displayName ?? `${accountAddress.slice(0, 6)}…${accountAddress.slice(-4)}`}
+            payload={qrPayload}
+            onClose={() => setQrOpen(false)}
+          />
+        )}
+
+        {!staged && <>
         <UnderCard title={homeTitle(state)} sub={homeSub(state, cautionWhen, suspendedRecovery)} />
+
+        {profileEntry != null && <ProfileEntry set={profileEntry.set} onOpen={profileEntry.onOpen} />}
 
         {/* Above the next game: finishing the membership is what this home
             is doing for the person right now. */}
@@ -363,8 +393,9 @@ export function MemberHomeScreen({
             onOpen={usernameClaim.onOpen}
           />
         )}
+        </>}
 
-        {hint.active != null && settled && !cardFlipped && sheet == null && (
+        {hint.active != null && settled && !cardFlipped && sheet == null && !staged && (
           <OnboardingHint
             // A new tip is a new element, so it fades in like the first.
             key={hint.active}
@@ -378,6 +409,9 @@ export function MemberHomeScreen({
           />
         )}
       </div>
+      {/* The host's card in Pocket cannot be turned over, so the code is one
+          tap away from anywhere on the home. */}
+      {qrPayload != null && !staged && sheet == null && <QrFab onOpen={() => setQrOpen(true)} />}
       {sheet != null && (
         <CautionSheet
           key={sheet.gameIndex}

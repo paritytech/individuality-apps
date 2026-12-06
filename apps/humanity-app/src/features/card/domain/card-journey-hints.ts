@@ -24,6 +24,12 @@ export function mayClaimDaily(state: HumanityCardState): boolean {
   );
 }
 
+/** Whose home offers the photo and display name: the silver card's holders,
+ *  the same people the daily dollar is for. */
+export function mayEditProfile(state: HumanityCardState): boolean {
+  return mayClaimDaily(state);
+}
+
 /** The card's accessible name. Rank is material only, so nothing prints on
  *  the face; a screen reader still hears where the card stands, in the
  *  ladder's own words. Membership Ready reads as member: the person earned

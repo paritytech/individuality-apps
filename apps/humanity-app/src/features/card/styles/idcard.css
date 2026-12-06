@@ -131,9 +131,21 @@
   flex: none;
 }
 
+.idcard-avatar.has-photo { overflow: hidden; }
+.idcard-avatar.has-photo .idcard-avatar-photo { border-radius: 50%; }
+.idcard-avatar-photo { width: 100%; height: 100%; object-fit: cover; display: block; }
+
 .idcard-idcol {
   display: flex;
   flex-direction: column;
+  align-items: flex-start;
+  text-align: left;
+}
+/* The username under a display name: same ink, quieter weight. */
+.idcard-handle {
+  font: 500 13px/1.2 var(--font-body);
+  color: var(--c-ink2);
+  margin-top: 1px;
 }
 
 .idcard-name {
