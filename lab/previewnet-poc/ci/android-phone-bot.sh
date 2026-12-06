@@ -20,9 +20,10 @@
 # the end is deleted and the reports are gone through for embedded ones.
 # One exception, the sign-up: the screen is filmed from the game lab's start until 14 minutes before the game, when
 # nobody else is on her screen yet, and the film is kept only when the sign-up failed (SIGNUP_VIDEO=off: no film).
-# Then the native screen (uiautomator, text) and the app's own device-log lines are kept too: on the Android nightlies
-# since 1 December 2026 the tap on "I'll be there" lands and no registration reaches the chain, and the lab sees only
-# the page (games 392, 393, 397-399).
+# Then the native screen (uiautomator, text) is kept too: on the Android nightlies since 1 December 2026 the tap on
+# "I'll be there" lands and no registration reaches the chain, and the lab sees only the page (games 392, 393, 397-399).
+# The app's own device-log lines (host calls, console, crashes; never its socket log, a network address or a chat line)
+# are kept on every run, pass or fail, rehearsal or game: device-log-early.txt and device-log-game.txt.
 set -euo pipefail
 export PREVIEWNET_POC_PICTURES=off PRODUCT_LAB_RECORDINGS=off
 # A pinned game opens when the game before it is done with, which can be twenty minutes after the lab starts:
@@ -148,24 +149,44 @@ stop_signup_film() {
   sleep 3; recorder_pid=""
 }
 drop_signup_film() { ask_device shell 'rm -f /sdcard/signup-*.mp4' > /dev/null 2>&1 || true; }
-# After a failed sign-up, before anything else changes the screen: what the phone shows outside the page, the app's
-# own device-log lines and the page console's (no network address, no chat line), and the film.
+# The app's own device-log lines, kept on EVERY run, pass or fail (6 Dec 2026: a rehearsal that showed the username
+# failure in Jollity's log kept none of the app's lines, because they were kept only after a failed sign-up). Its
+# lines of host calls (truapi.*: auth, core, tracing), the pages' and the worker's console (ProductWebChromeClient,
+# chromium), chain health, crashes, and its other lines by its process; never its raw socket log (WsConnectionLogger:
+# chain and statement traffic, other players' keys in hex, which the account redaction does not catch), never a line
+# with a network address (IPv4 or IPv6) or an ICE candidate, never a chat line.
+app_lines() { # <device log> <the app's process id, or empty>
+  local pid="${2:-}"
+  grep -E "truapi|ProductWebChromeClient|INFO:CONSOLE|chromium|ChainHealth|AndroidRuntime|FATAL|ANR in|[Ii]dentity|[Ll]ogin|[Uu]ser[Ii]d|[Uu]sername|[Cc]onsent|[Pp]ersonhood|RingVrf|[Pp]roof|peopl\.|[Jj]wt|[Ii]ntegrity${pid:+|^[0-9-]+ +[0-9:.]+ +${pid} }" "$1" 2>/dev/null \
+    | grep -v WsConnectionLogger | grep -vE '([0-9]{1,3}\.){3}[0-9]{1,3}' \
+    | grep -viE '([0-9a-f]{1,4}:){3,7}[0-9a-f]{0,4}|candidate|rendererId=|content=|MessageSaved' | cut -c1-400 | tail -6000 || true
+}
+# The log from Jollity's first opening until the game lab (a game run) or the end (a rehearsal): Jollity asks the app
+# for her username and makes its TURN proof when it opens.
+early_kept=0
+stop_early_log() {
+  (( early_kept == 0 )) || return 0
+  early_kept=1
+  kill "${early_logcat_pid:-}" 2>/dev/null || true
+  { echo "from Jollity's first opening to $( [[ "$mode" == game ]] && echo "the game lab" || echo "the end of the rehearsal"): the app's own lines"
+    app_lines "$early_log" "$(ask_device shell pidof "$package" 2>/dev/null | tr -d '\r' || true)"
+  } > "$out/device-log-early.txt"
+  say "kept the app's own device-log lines from Jollity's first opening: $(($(wc -l < "$out/device-log-early.txt") - 1))"
+}
+# The game lab's log, whatever its outcome.
+keep_game_log() {
+  { echo "the game lab: the app's own lines (its process at the lab's start: ${app_pid:-none}; at the end: $(ask_device shell pidof "$package" 2>/dev/null | tr -d '\r' || true))"
+    app_lines "$device_log" "${app_pid:-}"
+  } > "$out/device-log-game.txt"
+  say "kept the app's own device-log lines of the game lab: $(($(wc -l < "$out/device-log-game.txt") - 1))"
+}
+# After a failed sign-up, before anything else changes the screen: what the phone shows outside the page (text), and
+# the film of the minutes before the game (no other person on her screen yet).
 signup_evidence() {
-  say "the sign-up failed: keeping the native screen, the app's device-log lines and the sign-up film"
+  say "the sign-up failed: keeping the native screen and the sign-up film"
   ask_device shell uiautomator dump /sdcard/signup-screen.xml > /dev/null 2>&1 || true
   ask_device exec-out cat /sdcard/signup-screen.xml > "$out/signup-screen.xml" 2>/dev/null || true
   [[ -s "$out/signup-screen.xml" ]] || echo "uiautomator gave no dump of the screen" > "$out/signup-screen.xml"
-  local pid="${app_pid:-}"; [[ -n "$pid" ]] || pid="$(ask_device shell pidof "$package" 2>/dev/null | tr -d '\r' || true)"
-  { echo "the app's process at the game lab's start: ${app_pid:-none}; now: $(ask_device shell pidof "$package" 2>/dev/null | tr -d '\r' || true)"
-    grep -E "^[0-9-]+ +[0-9:.]+ +${pid:-NOPID} |INFO:CONSOLE|chromium|${package//./\\.}" "$device_log" 2>/dev/null \
-      | grep -vE '([0-9]{1,3}\.){3}[0-9]{1,3}' | grep -vE 'rendererId=|content=|MessageSaved' | cut -c1-400 | tail -4000 || true
-  } > "$out/signup-device-log.txt"
-  # Before the game lab: Jollity's first opening and the rehearsal, where it asked the app for her username. The host
-  # calls and the pages' console lines only (the app's socket log is thousands of lines of chain traffic).
-  { echo "from Jollity's first opening to the game lab: the app's host calls and page console lines"
-    grep -E 'truapi|ProductWebChromeClient|[Ii]dentity|[Ll]ogin|[Uu]ser[Ii]d|[Uu]sername|[Cc]onsent|[Pp]ersonhood|[Rr]ing[Vv][Rr][Ff]|RingVrf|[Pp]roof|[Ll]ite[Pp]erson|peopl\.|[Aa]lias|[Jj]wt|[Ii]ntegrity' "${early_log:-/dev/null}" 2>/dev/null \
-      | grep -v WsConnectionLogger | grep -vE '([0-9]{1,3}\.){3}[0-9]{1,3}' | grep -vE 'rendererId=|content=|MessageSaved' | cut -c1-400 | tail -3000 || true
-  } > "$out/signup-device-log-early.txt"
   mkdir -p "$film_dir"
   for file in $(ask_device shell 'ls /sdcard/signup-*.mp4' 2>/dev/null | tr -d '\r'); do
     ask_device pull "$file" "$film_dir/" > /dev/null 2>&1 || true
@@ -187,7 +208,7 @@ if [[ "$mode" == game ]]; then
       # 26 November 2026: quiet right after the game) leaves no word in the lab's reports of whether the app died,
       # was killed or hung; device_state below takes the lines that say so, and nothing else, into the artifact.
       device_log="${RUNNER_TEMP:-$(mktemp -d)}/device.log"
-      kill "$early_logcat_pid" 2>/dev/null || true
+      stop_early_log
       adb -s "$serial" logcat -c 2>/dev/null || true
       app_pid="$(adb -s "$serial" shell pidof "$package" 2>/dev/null | tr -d '\r' || true)"
       adb -s "$serial" logcat -v threadtime > "$device_log" 2>/dev/null & logcat_pid=$!
@@ -197,6 +218,7 @@ if [[ "$mode" == game ]]; then
       if grep -qE '✗ .*registers for the game' "$out/lab-game.log" 2>/dev/null; then signup_evidence; else drop_signup_film; fi
       (( status == 0 )) || device_state
       kill "$logcat_pid" 2>/dev/null || true
+      keep_game_log
       # The second half of the whole flow: the same person on the same phone opens Scarcity, which lists the
       # items her book held after the game (scarcity-steps.ts). Only when the game lab wrote what the book held.
       if [[ -s "$out/pieces.json" ]]; then
@@ -240,6 +262,6 @@ if compgen -G "$film_dir/*.mp4" > /dev/null; then
   mkdir -p "$out/signup-film"; cp "$film_dir"/*.mp4 "$out/signup-film/"
   say "the failed sign-up's film is uploaded too: $(ls "$out/signup-film" | tr '\n' ' ')"
 fi
-kill "${early_logcat_pid:-}" 2>/dev/null || true
+stop_early_log
 say "finished with status $status as $username"
 exit "$status"
