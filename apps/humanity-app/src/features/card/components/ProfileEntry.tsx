@@ -18,7 +18,7 @@ export function ProfileEntry({ set, onOpen }: ProfileEntryProps) {
   if (set) {
     return (
       <button type="button" className="profile-line" onClick={onOpen} data-testid="profile-entry">
-        <span className="profile-line-text">Edit photo and name</span>
+        <span className="profile-line-text">Edit profile</span>
         <Icon name="chevron-right" size={18} className="route-arrow" />
       </button>
     );

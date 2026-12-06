@@ -102,7 +102,7 @@ describe("the home's photo and name", () => {
     expect(view.queryByTestId("profile-screen")).toBeNull();
     const line = view.getByTestId("profile-entry");
     expect(line.hasAttribute("data-setup")).toBe(false);
-    expect(line.textContent).toContain("Edit photo and name");
+    expect(line.textContent).toContain("Edit profile");
     expect(view.getByTestId("card-username").textContent).toBe("Ada");
     expect(view.getByTestId("card-handle").textContent).toBe("marlow.42");
 
@@ -120,6 +120,14 @@ describe("the home's photo and name", () => {
     fireEvent.click(view.getByRole("button", { name: "Cancel" }));
     expect(view.getByTestId("profile-entry").hasAttribute("data-setup")).toBe(true);
     expect(view.getByTestId("card-username").textContent).toBe("marlow.42");
+  });
+
+  it("sits directly under the card, above the line that says where the person stands", () => {
+    const view = render(<Home state={{ kind: "caution", activeWeeks: 4, lastAttendedGame: 40, attendanceHistory: 0x0f, window: 8, misses: 1, allowedMisses: 2 }} />);
+    const entry = view.getByTestId("profile-entry");
+    const notice = view.getByTestId("home-notice");
+    expect(entry.compareDocumentPosition(notice) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(entry.previousElementSibling?.className).toContain("card-wrap");
   });
 
   it("offers nothing before the silver card", () => {

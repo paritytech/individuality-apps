@@ -349,9 +349,9 @@ export function MemberHomeScreen({
         )}
 
         {!staged && <>
-        <UnderCard title={homeTitle(state)} sub={homeSub(state, cautionWhen, suspendedRecovery)} />
-
         {profileEntry != null && <ProfileEntry set={profileEntry.set} onOpen={profileEntry.onOpen} />}
+
+        <UnderCard title={homeTitle(state)} sub={homeSub(state, cautionWhen, suspendedRecovery)} />
 
         {/* Above the next game: finishing the membership is what this home
             is doing for the person right now. */}
