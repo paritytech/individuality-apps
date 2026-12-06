@@ -299,6 +299,9 @@ body.reduced button.route-card:active { transform: none; }
   padding: 6px 16px; background: transparent; border: 0; text-align: left;
   color: var(--fg-secondary); font: 500 14px var(--font-body); cursor: pointer;
 }
+.member-home-col > .card-wrap + .profile-line { margin-top: -9px; }
+.member-home-col:has(> .profile-line:first-child) { padding-top: env(safe-area-inset-top); }
+.member-home-col > .profile-line:first-child { padding-top: 4px; }
 /* Before anything is set the entry is a thing to do: the dollar block's
    look (border, silver disc), plus a halo so it reads as the next step. */
 .member-home-col .route-card.is-setup {
