@@ -132,15 +132,29 @@ export function noteScreen(meeting: Meeting, text: string): void {
   for (const [headline, said] of TROUBLES) if (headline.test(text) && !meeting.troubles.includes(said)) meeting.troubles.push(said);
 }
 
+/**
+ * The co-player whose first video frame a debug log line reports, or the line itself when it names none. Jollity says
+ * so as `[role] presented first frame { "peer": … }` and `[jollity-rtc] round-link stage=first-video … peer=…` (Paseo
+ * game 404, 6 December 2026: both for each co-player, while the older "first video after" line was gone, so the lab
+ * counted no video at all); "first video after" is kept for older builds.
+ */
+function firstVideoOf(line: string): string | undefined {
+  const peer = /\[role\] presented first frame \{ "peer": "([^"]+)"/.exec(line) ?? /\[jollity-rtc\] round-link stage=first-video\b.*\bpeer=(\S+)/.exec(line);
+  if (peer) return peer[1]!;
+  return /\[jollity-rtc\] first video after/.test(line) ? line : undefined;
+}
+
 /** Jollity's debug log lines, added to what is known: a seat whose video came through is a player she met. */
 export function noteDebugLog(meeting: Meeting, lines: readonly string[]): void {
-  const live = new Set<string>();
+  const live = new Set<string>(), video = new Set<string>();
   for (const line of lines) {
     const seat = /\[jollity-rtc\] seat (\S+): \S+ → (?:live|weak)\b/.exec(line);
     if (seat) live.add(seat[1]!);
-    if (/\[jollity-rtc\] first video after/.test(line)) meeting.firstVideo++;
+    const from = firstVideoOf(line);
+    if (from !== undefined) video.add(from);
   }
   meeting.seatsLive = Math.max(meeting.seatsLive, live.size);
+  meeting.firstVideo = Math.max(meeting.firstVideo, video.size);
 }
 
 /**

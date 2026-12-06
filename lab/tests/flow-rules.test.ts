@@ -150,6 +150,29 @@ describe('whether anyone reached her in the game', () => {
   it('passes when the waiting room says she is connected to everyone', () => {
     expect(judgeMeeting(seen(['You’re connected to everyone']))).toEqual([]);
   });
+
+  // The GitHub iOS bot of Paseo game 404 (6 December 2026, three players): both co-players' video came, in Jollity's
+  // words of today, twice each; the lab counted none.
+  const game404 = [
+    '13:00:00.255 [role] presented first frame { "peer": "player-e71df39d", "round": 0, "turn": 0 }',
+    '13:00:00.288 [role] presented first frame { "peer": "player-8db46976", "round": 0, "turn": 0 }',
+    '13:01:13.164 [rtc] [jollity-rtc] round-link stage=first-video round=2 peer=player-e71df39d',
+    '13:01:13.165 [rtc] [jollity-rtc] round-link stage=first-video round=2 peer=player-8db46976',
+    '13:01:12.357 [rtc] [jollity-rtc] round-link stage=channel-open round=2 peer=player-e71df39d',
+  ];
+  it("counts each co-player whose video came once, in today's words (game 404: two co-players)", () => {
+    const meeting = seen([], game404);
+    expect(meeting.firstVideo).toBe(2);
+    noteDebugLog(meeting, game404.slice(0, 1));
+    expect(meeting.firstVideo).toBe(2);
+  });
+  it('a player reached by video alone is someone, with no waiting-room count at all', () => {
+    expect(judgeMeeting(seen([], game404))).toEqual([]);
+  });
+  it("negative control: the old rule's words are not in game 404's log, so it counted no video", () => {
+    expect(game404.filter(line => /\[jollity-rtc\] first video after/.test(line))).toEqual([]);
+    expect(judgeMeeting(seen([], game404.slice(4)))[0]).toContain("no co-player's video came through");
+  });
 });
 
 // Scarcity's list and Jollity's book as the emulator's person (jollityphone.01) showed them on 1 December 2026.
