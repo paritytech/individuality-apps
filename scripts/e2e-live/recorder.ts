@@ -120,10 +120,12 @@ export function undurableTailDetail(capture: TailReading & Pick<RelaunchStorageC
   return `${tailInMemory(capture.pendingTailLines, capture.newestTailLineAgeMs)}, ${capture.savedTailLines} saved${capture.savedTailHoldsNewestLine ? ", the newest among them" : ""}`
 }
 
+const LEGACY_GAME_LOG_ACTIVE_KEY = GAME_LOG_ACTIVE_KEY.slice(0, -1)
+
 function savedActiveTail(records: readonly StorageRecord[], newestLine?: { from: number; to: number }): { savedTailLines: number; savedTailHoldsNewestLine?: boolean } {
   let latest: { lines: number; newestTs: number } | undefined
   for (const record of records) {
-    if (!record.name.startsWith(GAME_LOG_ACTIVE_KEY)) continue
+    if (record.name !== LEGACY_GAME_LOG_ACTIVE_KEY && !record.name.startsWith(GAME_LOG_ACTIVE_KEY)) continue
     try {
       const lines = (JSON.parse(record.value) as { lines?: unknown } | null)?.lines
       if (!Array.isArray(lines)) continue
@@ -262,7 +264,7 @@ export async function captureRelaunchStorage(
     ...(checkpointError ? { checkpointError } : {}),
     ...(pendingTailLines === undefined ? {} : { pendingTailLines }),
     ...(newestTailLineAgeMs === undefined ? {} : { newestTailLineAgeMs }),
-    ...savedTail,
+    ...(storage === pausedStorage ? savedTail : {}),
   }
 }
 

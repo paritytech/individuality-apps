@@ -51,6 +51,7 @@ describe("authoritative recap capture", () => {
     pausedTail?: { durable: boolean; pendingLines: number; newestLineAgeMs: number | null }
     pausedClock?: { before: number; after: number }
     savedTails?: Array<{ name: string; value: string }>
+    cookiesError?: Error
   } = {}) => {
     const calls: string[] = []
     let paused = false
@@ -92,7 +93,10 @@ describe("authoritative recap capture", () => {
     let storageCall = 0
     const context = {
       newCDPSession: async () => cdp,
-      cookies: async () => [{ name: "session", value: "latest", domain: "localhost", path: "/", expires: -1, httpOnly: false, secure: false, sameSite: "Lax" as const }],
+      cookies: async () => {
+        if (options.cookiesError) throw options.cookiesError
+        return [{ name: "session", value: "latest", domain: "localhost", path: "/", expires: -1, httpOnly: false, secure: false, sameSite: "Lax" as const }]
+      },
       storageState: async () => {
         calls.push("storage")
         const value = options.storageValues?.[storageCall] ?? (storageCall === 0 ? "baseline-snapshot" : "fresh-fallback")
@@ -234,6 +238,38 @@ describe("authoritative recap capture", () => {
 
       // Then
       expect(staleUndurableTailError(result)).toBe("12 line(s) in memory, newest 485 ms old, and no saved tail record")
+    })
+
+    it("reads the saved tail record under the legacy key without the trailing dot", async () => {
+      // Given
+      const record = savedTailRecord("session", 12, now - 485)
+      const rig = unsavedTail([{ name: GAME_LOG_ACTIVE_KEY.slice(0, -1), value: record.value }])
+
+      // When
+      const result = await captureRelaunchStorage(rig.page, rig.context, { settleMs: 0 })
+
+      // Then
+      expect(staleUndurableTailError(result)).toBeUndefined()
+      expect(undurableTailDetail(result)).toBe("12 line(s) in memory, newest 485 ms old, 12 saved, the newest among them")
+    })
+
+    it("fails when the paused snapshot holds the newest line but the relaunch restores another snapshot", async () => {
+      // Given
+      const rig = relaunchRig({
+        settledTail: { durable: false, pendingLines: 12, newestLineAgeMs: 300 },
+        pausedTail: { durable: false, pendingLines: 12, newestLineAgeMs: 485 },
+        pausedClock: { before: now, after: now },
+        savedTails: [savedTailRecord("session", 12, now - 485)],
+        cookiesError: new Error("browser context closed"),
+      })
+
+      // When
+      const result = await captureRelaunchStorage(rig.page, rig.context, { settleMs: 0 })
+
+      // Then
+      expect(result.storage).toEqual(storage("fresh-fallback"))
+      expect(result.savedTailLines).toBeUndefined()
+      expect(staleUndurableTailError(result)).toBe("12 line(s) in memory, newest 485 ms old, not all saved")
     })
 
     it("fails when the paused snapshot holds no saved tail record", async () => {
