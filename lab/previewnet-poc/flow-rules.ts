@@ -172,16 +172,20 @@ export function judgeMeeting(meeting: Meeting): string[] {
 export type PlayedGame = { name: string; alone: readonly string[]; loop: PromiseSettledResult<unknown> };
 
 /**
- * What a game makes of the run, given whom each person met. A person whom nobody reached is a warning, not a failure
- * (Reinhard, 7 December 2026: "nobody reached her" is amber): a game without anybody to play with says nothing about
- * her app, so her play loop's failure (no tile to vote on) goes into the warning with it. A person who was reached and
- * whose play loop failed fails the step with her loop's own failure, the first such one.
+ * What a game makes of the run, given whom each of the lab's people met (Reinhard, 7 December 2026).
+ * - One person of the lab's, alone among strangers, whom nobody reached: a warning, not a failure ("nobody reached
+ *   her" is amber). A game without anybody to play with says nothing about her app, so her play loop's failure (no
+ *   tile to vote on) goes into the warning with it.
+ * - Two or more of the lab's people, and one of them reached by nobody: a failure, `noCoPlayer` ("2bot red"). Our own
+ *   people who play each other and never meet are the app's failure, whoever else was in the game.
+ * - A person who was reached and whose play loop failed fails the step with her loop's own failure, the first such one.
  */
-export function judgeLoneGames(people: readonly PlayedGame[], game: number): { warnings: string[]; failed: PromiseRejectedResult | undefined } {
-  const warnings = people.filter(person => person.alone.length).map(({ name, alone, loop }) => `No co-player reached ${name} in game ${game}: ${alone.join('; ')}${loop.status === 'rejected'
+export function judgeLoneGames(people: readonly PlayedGame[], game: number): { warnings: string[]; noCoPlayer: string | null; failed: PromiseRejectedResult | undefined } {
+  const alone = people.filter(person => person.alone.length).map(({ name, alone, loop }) => `No co-player reached ${name} in game ${game}: ${alone.join('; ')}${loop.status === 'rejected'
     ? `. Her play loop: ${String((loop.reason as Error)?.message ?? loop.reason).slice(0, 300)}` : '. Her play loop passed all the same'}`);
   const failed = people.map(person => person.alone.length ? undefined : person.loop).find((loop): loop is PromiseRejectedResult => loop?.status === 'rejected');
-  return { warnings, failed };
+  if (people.length > 1) return { warnings: [], noCoPlayer: alone.length ? alone.join(' | ') : null, failed };
+  return { warnings: alone, noCoPlayer: null, failed };
 }
 
 /**

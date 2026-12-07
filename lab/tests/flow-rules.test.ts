@@ -175,8 +175,8 @@ describe('whether anyone reached her in the game', () => {
   });
 });
 
-// Nobody reached her: amber, not red (Reinhard, 7 December 2026). Her play loop's own failure is part of the warning;
-// a person who was reached keeps hers.
+// Nobody reached her: amber, not red, for a lone bot of ours (Reinhard, 7 December 2026). Her play loop's own failure
+// is part of the warning; a person who was reached keeps hers.
 describe('what a game where nobody reached her makes of the run', () => {
   const alone = ['nobody reached her: the waiting room said "Connected to 0 of 10" at most, no co-player\'s video came through'];
   const passed: PromiseSettledResult<unknown> = { status: 'fulfilled', value: { taps: 1 } };
@@ -184,24 +184,37 @@ describe('what a game where nobody reached her makes of the run', () => {
   const threw = (reason: Error): PromiseSettledResult<unknown> => ({ status: 'rejected', reason });
   it('warns and does not fail when nobody reached her and her play loop passed (game 388, Android)', () => {
     expect(judgeLoneGames([{ name: 'Pat', alone, loop: passed }], 388)).toEqual({
-      warnings: [`No co-player reached Pat in game 388: ${alone[0]}. Her play loop passed all the same`], failed: undefined });
+      warnings: [`No co-player reached Pat in game 388: ${alone[0]}. Her play loop passed all the same`], noCoPlayer: null, failed: undefined });
   });
   it('warns with her play loop failure in it, and does not fail, when nobody reached her and her loop failed', () => {
     const judged = judgeLoneGames([{ name: 'Pat', alone, loop: threw(noTile) }], 388);
-    expect(judged.failed).toBeUndefined();
+    expect(judged).toMatchObject({ noCoPlayer: null, failed: undefined });
     expect(judged.warnings).toEqual([`No co-player reached Pat in game 388: ${alone[0]}. Her play loop: no tile to vote on within 90 s`]);
   });
   it('fails with her own play loop failure when somebody reached her', () => {
-    expect(judgeLoneGames([{ name: 'Pat', alone: [], loop: threw(lostPage) }], 404)).toEqual({ warnings: [], failed: { status: 'rejected', reason: lostPage } });
-  });
-  it('fails for the person who was reached, and warns for the one who was not, in a game of two', () => {
-    const judged = judgeLoneGames([{ name: 'Ada', alone, loop: threw(noTile) }, { name: 'Bob', alone: [], loop: threw(lostPage) }], 390);
-    expect(judged.failed?.reason).toBe(lostPage);
-    expect(judged.warnings).toHaveLength(1);
-    expect(judged.warnings[0]).toMatch(/^No co-player reached Ada in game 390: .*Her play loop: no tile to vote on/);
+    expect(judgeLoneGames([{ name: 'Pat', alone: [], loop: threw(lostPage) }], 404)).toEqual({ warnings: [], noCoPlayer: null, failed: { status: 'rejected', reason: lostPage } });
   });
   it('control: neither warns nor fails when somebody reached her and her loop passed (game 405)', () => {
-    expect(judgeLoneGames([{ name: 'Pat', alone: [], loop: passed }], 405)).toEqual({ warnings: [], failed: undefined });
+    expect(judgeLoneGames([{ name: 'Pat', alone: [], loop: passed }], 405)).toEqual({ warnings: [], noCoPlayer: null, failed: undefined });
+  });
+
+  // Two of our own bots who play each other and never meet stay red ("2bot red", 7 December 2026).
+  it('fails, and does not warn, when one of two of our bots was reached by nobody, even with both loops passed', () => {
+    const judged = judgeLoneGames([{ name: 'Ada', alone, loop: passed }, { name: 'Bob', alone: [], loop: passed }], 390);
+    expect(judged.warnings).toEqual([]);
+    expect(judged.noCoPlayer).toBe(`No co-player reached Ada in game 390: ${alone[0]}. Her play loop passed all the same`);
+  });
+  it('names both of two bots that never reached each other, with each play loop', () => {
+    const judged = judgeLoneGames([{ name: 'Ada', alone, loop: threw(noTile) }, { name: 'Bob', alone, loop: passed }], 390);
+    expect(judged.noCoPlayer).toMatch(/^No co-player reached Ada in game 390: .*Her play loop: no tile to vote on within 90 s \| No co-player reached Bob in game 390: .*passed all the same$/);
+    expect(judged).toMatchObject({ warnings: [], failed: undefined });
+  });
+  it('control: the same lone person is amber when she is the only one of ours (one bot), red with a second bot', () => {
+    expect(judgeLoneGames([{ name: 'Ada', alone, loop: passed }], 390)).toMatchObject({ noCoPlayer: null, warnings: [expect.stringMatching(/^No co-player reached Ada/)] });
+    expect(judgeLoneGames([{ name: 'Ada', alone, loop: passed }, { name: 'Bob', alone: [], loop: passed }], 390)).toMatchObject({ noCoPlayer: expect.stringMatching(/^No co-player reached Ada/), warnings: [] });
+  });
+  it('control: two of our bots that reached each other neither warn nor fail', () => {
+    expect(judgeLoneGames([{ name: 'Ada', alone: [], loop: passed }, { name: 'Bob', alone: [], loop: passed }], 390)).toEqual({ warnings: [], noCoPlayer: null, failed: undefined });
   });
 });
 

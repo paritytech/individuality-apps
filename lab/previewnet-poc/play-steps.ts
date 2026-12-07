@@ -243,22 +243,24 @@ async function play(lab: StepLab, names: readonly unknown[]) {
   }));
   await lab.attach(jsonEvidence({ connections: Object.fromEntries(people.map(person => [person.name, connections(person.name)])) }));
   await lab.attach(jsonEvidence({ warmed, screenshots: join(state.directory, 'screens'), timeline: watching.timeline, play: evidence }));
-  // Whom she met. A person who came into the game and was reached by nobody is a warning, not a failure, whether her
-  // play loop passed (one tap on a tile that was briefly ready) or failed (no tile to vote on): a game without anybody
-  // to play with says nothing about her app (Paseo game 388; judgeLoneGames). The warning goes with the evidence and to
-  // PREVIEWNET_POC_WARNINGS_OUT, which the bot scripts raise on the run (ci/raise-warnings.sh). One who never came into
-  // the game, or was reached, keeps her own failure.
+  // Whom she met. A person of the lab's, alone among strangers, who came into the game and was reached by nobody is a
+  // warning, not a failure, whether her play loop passed (one tap on a tile that was briefly ready) or failed (no tile
+  // to vote on): a game without anybody to play with says nothing about her app (Paseo game 388; judgeLoneGames). The
+  // warning goes with the evidence and to PREVIEWNET_POC_WARNINGS_OUT, which the bot scripts raise on the run
+  // (ci/raise-warnings.sh). Two of the lab's people, one of them reached by nobody, fail for it (`no-co-player`). One
+  // who never came into the game, or was reached, keeps her own failure.
   const met = people.map((person, index) => {
     const meeting = watching.meetings.get(person.id)!;
     noteDebugLog(meeting, evidence[index]!.debugLog);
     return { person, meeting, alone: watching.inGame.has(person.id) ? judgeMeeting(meeting) : [] };
   });
   await lab.attach(jsonEvidence({ met: Object.fromEntries(met.map(({ person, meeting, alone }) => [person.name, { ...meeting, inGame: watching.inGame.has(person.id), alone }])) }));
-  const { warnings, failed } = judgeLoneGames(met.map(({ person, alone }, index) => ({ name: person.name, alone, loop: outcomes[index]! })), game.index);
+  const { warnings, noCoPlayer, failed } = judgeLoneGames(met.map(({ person, alone }, index) => ({ name: person.name, alone, loop: outcomes[index]! })), game.index);
   if (warnings.length) {
     await lab.attach(jsonEvidence({ warnings }));
     if (process.env.PREVIEWNET_POC_WARNINGS_OUT) appendFileSync(process.env.PREVIEWNET_POC_WARNINGS_OUT, warnings.map(warning => `${warning.replace(/\s+/g, ' ')}\n`).join(''));
   }
+  if (noCoPlayer) fail('no-co-player', noCoPlayer);
   if (failed) throw failed.reason;
 }
 step('{actor} and {actor} play the game and vote for each other', async ({ lab }, first, second) => play(lab, [first, second]), playTakes);
