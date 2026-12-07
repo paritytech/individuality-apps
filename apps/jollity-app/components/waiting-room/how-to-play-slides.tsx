@@ -15,8 +15,8 @@ import { asset } from "@/lib/asset"
 import type { HowToPlayStep } from "@/lib/waiting-room"
 
 const STEPS = [
-  { title: "Copy the gesture", img: "/how-to-play/step-1-copy-host.png", ratio: "338 / 295" },
-  { title: "Tap other players who also copy the gesture", img: "/how-to-play/step-2-vote.png", ratio: "338 / 278.83" },
+  { title: "Copy the gesture", img: "/how-to-play/step-1-copy-host.webp", ratio: "338 / 295" },
+  { title: "Tap other players who also copy the gesture", img: "/how-to-play/step-2-vote.webp", ratio: "338 / 278.83" },
 ] as const
 
 /** a page moves a little more than its own width, so a page off screen is fully off */
