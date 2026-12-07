@@ -37,8 +37,6 @@ import { chatCount, describeError } from "./telemetry"
 export const BOT_ID = "weekly-game-bot"
 export const BOT_NAME = "Weekly Game"
 export const BOT_ICON = __BOT_ICON__
-// The id stays "jollity": the host keys the room on it, and a new id would
-// register a second room beside the old one.
 export const ROOM_ID = "jollity"
 export const ROOM_NAME = "Polkadot"
 export const ROOM_ICON = __ROOM_ICON__
