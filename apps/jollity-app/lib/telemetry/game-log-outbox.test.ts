@@ -211,6 +211,49 @@ describe("the durable game-log outbox", () => {
     stop()
   })
 
+  it("reports a saved tail durable when a volatile seal leads it", async () => {
+    // Given
+    const stop = installGameLogOutbox()
+    beginGameLogOutbox(744)
+    const originalSet = storage.setItem.bind(storage)
+    vi.spyOn(storage, "setItem").mockImplementation((key, value) => {
+      if (key.startsWith(GAME_LOG_CHUNK_KEY_PREFIX)) throw new Error("quota")
+      originalSet(key, value)
+    })
+    devLog("role", "sealed before the kill")
+    checkpointGameLog("payoff")
+    devLog("role", "captured after the seal")
+    expect(gameLogTailDurable()).toBe(false)
+
+    // When
+    await new Promise((resolve) => setTimeout(resolve, 300))
+
+    // Then
+    const saved = JSON.parse(localStorage.getItem(liveTailKeys()[0]!)!) as { lines: GameLogChunkLine[] }
+    expect(saved.lines.map((item) => item.message)).toEqual(["sealed before the kill", "captured after the seal"])
+    expect(gameLogTailDurable()).toBe(true)
+    expect(gameLogTailState()).toMatchObject({ durable: true, pendingLines: 1 })
+    stop()
+  })
+
+  it("reports a volatile seal with no later lines not durable when its tail write failed", async () => {
+    // Given
+    const stop = installGameLogOutbox()
+    beginGameLogOutbox(745)
+    devLog("role", "saved before quota")
+    await new Promise((resolve) => setTimeout(resolve, 300))
+    expect(gameLogTailDurable()).toBe(true)
+    vi.spyOn(storage, "setItem").mockImplementation(() => { throw new Error("quota") })
+
+    // When
+    checkpointGameLog("payoff")
+
+    // Then
+    expect(gameLogTailState().pendingLines).toBe(0)
+    expect(gameLogTailDurable()).toBe(false)
+    stop()
+  })
+
   it("retains startup linkage at game capture start with its original identity, not other pre-game logs", async () => {
     const stop = installGameLogOutbox()
     const payload = {
