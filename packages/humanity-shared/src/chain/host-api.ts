@@ -45,6 +45,7 @@ export {
   type NotificationManager,
   type PaymentManager,
   type PaymentTopUpSource,
+  type PreimageManager,
   type ProductAccount,
   type ProductProofContext,
   type PushNotificationInput,
@@ -114,6 +115,12 @@ export const getChatManager: typeof sdk.getChatManager = () =>
 export const getPocketManager: typeof sdk.getPocketManager = () =>
   traceHostCall("host.getPocketManager", () => sdk.getPocketManager()).then((pocket) =>
     traced("pocket", pocket),
+  );
+
+/** The host's Bulletin preimages: lookup by content hash, and submit. */
+export const getPreimageManager: typeof sdk.getPreimageManager = () =>
+  traceHostCall("host.getPreimageManager", () => sdk.getPreimageManager()).then((preimages) =>
+    traced("preimage", preimages),
   );
 
 export const requestDevicePermission: typeof sdk.requestDevicePermission = (...args) =>

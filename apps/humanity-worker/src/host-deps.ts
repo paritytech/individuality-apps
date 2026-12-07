@@ -2,16 +2,32 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 /**
- * Wires the real host handles into {@link PocketCardDeps}. This is the only
- * module in this package that talks to the container, which is what keeps
- * the renderer (`pocket-card.ts`) testable without one. The card it draws is
- * read exactly as the app's card reads it (`readHumanityCard` under
+ * Wires the real host handles into {@link PocketCardDeps} and
+ * {@link AvatarTrackerDeps}. This is the only module in this package that
+ * talks to the container, which is what keeps the renderer (`pocket-card.ts`)
+ * and the tracker (`avatar-tracker.ts`) testable without one. The card it
+ * draws is read exactly as the app's card reads it (`readHumanityCard` under
  * `runBoundedChainRead`), so the Pocket face can never show a state the
  * in-app card does not.
  */
 import { resolveAirdropAccount } from "@humanity/shared/airdrops/chain/airdrop-account.ts";
+import {
+  readAvatarRetention,
+  writeAvatarRetention,
+} from "@humanity/shared/avatar/avatar-retention-cache.ts";
+import { AVATAR_MAX_BYTES } from "@humanity/shared/avatar/profile-avatar.ts";
+import { profileNameOf } from "@humanity/shared/avatar/profile-name.ts";
+import { readAvatarDigest } from "@humanity/shared/avatar/read-profile-record.ts";
+import { readBulletin } from "@humanity/shared/bulletin-retention/read-retention.ts";
+import { storeAgain, type StoreOutcome } from "@humanity/shared/bulletin-retention/store-again.ts";
 import { CHAIN_READ_TIMEOUT_MS, runBoundedChainRead } from "@humanity/shared/chain/bounded-read.ts";
+import { hasBulletin } from "@humanity/shared/chain/bulletin-client.ts";
 import { getPeopleClient } from "@humanity/shared/chain/client.ts";
+import { evictClient } from "@humanity/shared/chain/connection.ts";
+import { describeError } from "@humanity/shared/chain/error-detail.ts";
+import { getPreimageManager, getTruApi } from "@humanity/shared/chain/host-api.ts";
+import { resolveNetwork } from "@humanity/shared/chain/networks.ts";
+import { envConfig } from "@humanity/shared/config/env.ts";
 import type { ResolvedHumanityCard } from "@humanity/shared/card/humanity-card-data.ts";
 import { linkedCardIdentity } from "@humanity/shared/card/linked-card-identity.ts";
 import {
@@ -30,6 +46,7 @@ import { loggerFor } from "@humanity/shared/logging/logger.ts";
 import { withTimeout } from "@humanity/shared/utils/with-timeout.ts";
 import { setIdentityContext } from "@humanity/shared/telemetry/app-context.ts";
 
+import type { AvatarTrackerDeps } from "./avatar-tracker.ts";
 import type { PocketCardDeps } from "./pocket-card.ts";
 
 const logger = loggerFor("worker", "host-deps");
@@ -135,4 +152,57 @@ export function createPocketCardDeps(): PocketCardDeps {
       return { face: { name, state }, floor: card.failed };
     },
   };
+}
+
+/** What the avatar tracker reads, and how it stores an avatar again. */
+export function createAvatarTrackerDeps(): AvatarTrackerDeps {
+  return {
+    hasBulletin,
+    resolveName: async () => profileNameOf(await resolveHumanityUserId()),
+    readAvatarDigest,
+    readBulletin,
+    storeAgain: (digest) => insideWorkerOperation("avatar store", () => storeThroughHost(digest)),
+    releaseChains,
+    readCache: readAvatarRetention,
+    writeCache: writeAvatarRetention,
+    now: () => Date.now(),
+  };
+}
+
+/** Stores the avatar again through the host's preimage manager. */
+async function storeThroughHost(digest: `0x${string}`): Promise<StoreOutcome> {
+  const preimages = await getPreimageManager();
+  if (preimages == null) return { ok: false, reason: "the host has no preimage manager" };
+  return storeAgain(digest, preimages, AVATAR_MAX_BYTES);
+}
+
+/** Closes the Asset Hub and Bulletin clients. In the worker only the avatar tracker reads these two chains. */
+function releaseChains(): void {
+  const { assetHub, bulletin } = resolveNetwork(envConfig.chain.network);
+  evictClient(assetHub.genesisHash);
+  if (bulletin != null) evictClient(bulletin.genesisHash);
+}
+
+/**
+ * Runs `work` inside a worker operation. The host keeps a worker running while
+ * it has an open operation, so a store that takes minutes is not cut off. A
+ * host that opens none still gets the work.
+ */
+async function insideWorkerOperation<T>(label: string, work: () => Promise<T>): Promise<T> {
+  let end: (() => void) | undefined;
+  try {
+    const truApi = await getTruApi();
+    const begun = await truApi?.worker.beginOperation({ label });
+    if (truApi != null && begun?.isOk() === true) {
+      const { id } = begun.value;
+      end = () => void truApi.worker.endOperation({ id });
+    }
+  } catch (error) {
+    logger.warning("worker operation not opened: {error}", { error: describeError(error) });
+  }
+  try {
+    return await work();
+  } finally {
+    end?.();
+  }
 }

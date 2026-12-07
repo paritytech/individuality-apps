@@ -127,7 +127,8 @@ if (rawGameAccountIndex !== "" && !/^\d+$/.test(rawGameAccountIndex)) {
 
 /**
  * Genesis hashes that replace a hosted network's built-in ones
- * (`VITE_PEOPLE_GENESIS_HASH`, `VITE_ASSET_HUB_GENESIS_HASH`). Previewnet's
+ * (`VITE_PEOPLE_GENESIS_HASH`, `VITE_ASSET_HUB_GENESIS_HASH`,
+ * `VITE_BULLETIN_GENESIS_HASH`). Previewnet's
  * genesis rotates on every reset, so a build for a reset previewnet sets them
  * instead of waiting for a code change. Each must be `0x` and 64 hex
  * characters; anything else is reported and ignored. Ignored for local, which
@@ -149,6 +150,10 @@ const peopleGenesisHash = parseGenesisOverride(
 const assetHubGenesisHash = parseGenesisOverride(
   "VITE_ASSET_HUB_GENESIS_HASH",
   import.meta.env["VITE_ASSET_HUB_GENESIS_HASH"],
+);
+const bulletinGenesisHash = parseGenesisOverride(
+  "VITE_BULLETIN_GENESIS_HASH",
+  import.meta.env["VITE_BULLETIN_GENESIS_HASH"],
 );
 
 /** True only in `vite dev`; a production build folds this to `false` so
@@ -199,6 +204,7 @@ export interface EnvConfig {
     readonly genesisOverride: {
       readonly people: `0x${string}` | null;
       readonly assetHub: `0x${string}` | null;
+      readonly bulletin: `0x${string}` | null;
     };
     /** `dim2.<tld>` product-account index the game is played on. */
     readonly gameAccountIndex: number;
@@ -238,7 +244,11 @@ export const envConfig: EnvConfig = Object.freeze({
     network,
     peopleWsUrl: network === "local" || peopleWsUrl === "" ? null : peopleWsUrl,
     localNetwork,
-    genesisOverride: Object.freeze({ people: peopleGenesisHash, assetHub: assetHubGenesisHash }),
+    genesisOverride: Object.freeze({
+      people: peopleGenesisHash,
+      assetHub: assetHubGenesisHash,
+      bulletin: bulletinGenesisHash,
+    }),
     gameAccountIndex,
     gameStorageLabel,
   }),

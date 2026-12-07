@@ -10,9 +10,12 @@
  *   `system_properties` (PAS, 10 decimals). Previewnet is ephemeral: its
  *   genesis rotates on every reset, so re-verify when connections start
  *   failing, and set `VITE_PEOPLE_GENESIS_HASH` / `VITE_ASSET_HUB_GENESIS_HASH`
- *   to build against a reset network before this table is updated.
+ *   / `VITE_BULLETIN_GENESIS_HASH` to build against a reset network before
+ *   this table is updated.
  * Asset Hubs (the dotNS contracts and the `DotnsGateway` pallet): genesis read
  * with `chain_getBlockHash(0)`.
+ * Bulletin chains (where profile avatars are stored): genesis read with
+ * `chain_getBlockHash(0)`.
  */
 
 import { envConfig } from "../config/env.ts";
@@ -37,6 +40,11 @@ export interface NetworkConfig {
   peopleChain: ChainEndpoint;
   /** The network's Asset Hub: the dotNS contracts and `DotnsGateway`. */
   assetHub: ChainEndpoint;
+  /**
+   * The network's Bulletin chain, which stores the avatars that profile
+   * records point at. Absent on `local`.
+   */
+  bulletin?: ChainEndpoint;
   nativeToken: NativeToken;
   /**
    * DotNS suffix this network issues names under, without the leading dot.
@@ -54,8 +62,11 @@ export interface NetworkConfig {
 
 export const DEFAULT_NETWORK = "paseo-next-v2";
 
+/** A hosted network has every chain. */
+export type HostedNetworkConfig = NetworkConfig & { bulletin: ChainEndpoint };
+
 /** Hosted networks only; local config is resolved on explicit selection. */
-export const NETWORKS: Record<Exclude<NetworkKey, "local">, NetworkConfig> = {
+export const NETWORKS: Record<Exclude<NetworkKey, "local">, HostedNetworkConfig> = {
   "paseo-next-v2": {
     key: "paseo-next-v2",
     displayName: "Paseo Next V2",
@@ -69,6 +80,11 @@ export const NETWORKS: Record<Exclude<NetworkKey, "local">, NetworkConfig> = {
       wsUrl: "wss://paseo-asset-hub-next-rpc.polkadot.io",
       genesisHash:
         "0x4349b00e54897e21196fd331015fc5be0f14e118beb0375ed2bb1793737bb57a",
+    },
+    bulletin: {
+      wsUrl: "wss://paseo-bulletin-next-rpc.polkadot.io",
+      genesisHash:
+        "0x8cfe6717dc4becfda2e13c488a1e2061ff2dfee96e7d031157f72d36716c0a22",
     },
     nativeToken: { symbol: "PAS", decimals: 10 },
     dotnsSuffix: "paseo",
@@ -86,6 +102,11 @@ export const NETWORKS: Record<Exclude<NetworkKey, "local">, NetworkConfig> = {
       wsUrl: "wss://previewnet.substrate.dev/asset-hub",
       genesisHash:
         "0x413886e711b79dd1bb8d8fdf0b5988670c63ac10fc7a91d52314c89003bed8e0",
+    },
+    bulletin: {
+      wsUrl: "wss://previewnet.substrate.dev/bulletin",
+      genesisHash:
+        "0x1c0a1c27946ca0e7def02955315633db590bc38b0c537936e423efeb6c554876",
     },
     nativeToken: { symbol: "PAS", decimals: 10 },
     dotnsSuffix: "testnet",
@@ -124,20 +145,20 @@ export function resolveNetwork(
     : withGenesisOverride(NETWORKS[parsed], genesis);
 }
 
-/** Genesis hashes that replace a hosted network's built-in ones; null keeps the table's. */
-export interface GenesisOverride {
-  readonly people: `0x${string}` | null;
-  readonly assetHub: `0x${string}` | null;
-}
+/** Genesis hashes that replace a hosted network's built-in ones; a chain that is null or absent keeps the table's. */
+export type GenesisOverride = Readonly<Partial<Record<"people" | "assetHub" | "bulletin", `0x${string}` | null>>>;
 
 /** The hosted network with the build's genesis overrides applied: the same
  *  object when none is set (or a config without the field, as test mocks are). */
-function withGenesisOverride(network: NetworkConfig, genesis: GenesisOverride | undefined): NetworkConfig {
-  if (genesis == null || (genesis.people == null && genesis.assetHub == null)) return network;
+function withGenesisOverride(network: HostedNetworkConfig, genesis: GenesisOverride | undefined): NetworkConfig {
+  if (genesis == null || (genesis.people == null && genesis.assetHub == null && genesis.bulletin == null)) {
+    return network;
+  }
   return {
     ...network,
     peopleChain: { ...network.peopleChain, genesisHash: genesis.people ?? network.peopleChain.genesisHash },
     assetHub: { ...network.assetHub, genesisHash: genesis.assetHub ?? network.assetHub.genesisHash },
+    bulletin: { ...network.bulletin, genesisHash: genesis.bulletin ?? network.bulletin.genesisHash },
   };
 }
 

@@ -90,7 +90,7 @@ function render(value: unknown, depth: number): string {
       return typeof value;
   }
   if (value instanceof Error) return `${value.name}: ${value.message}`;
-  if (value instanceof Uint8Array) return clip(hex(value), MAX_STRING);
+  if (value instanceof Uint8Array) return clip(hex(value.subarray(0, MAX_STRING / 2)), MAX_STRING);
   if (isResultLike(value)) {
     return value.isOk() ? render(value.value, depth) : `Err(${render(value.error, depth)})`;
   }
