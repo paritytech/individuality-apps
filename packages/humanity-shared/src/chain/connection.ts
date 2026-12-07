@@ -208,6 +208,22 @@ export async function getOrCreateClient(
   return entry.promise;
 }
 
+/**
+ * Drop one genesis's cache entry so the next getOrCreateClient connects afresh.
+ * The abandoned client is destroyed if it ever does connect.
+ */
+export function evictClient(genesis: `0x${string}`): void {
+  const entry = clientCache.get(genesis);
+  if (entry == null) return;
+  clientCache.delete(genesis);
+  void entry.promise.then(
+    (client) => {
+      client.destroy();
+    },
+    () => undefined,
+  );
+}
+
 /** Destroy every cached client and empty the cache. */
 export async function resetClientCache(): Promise<void> {
   for (const [genesis, entry] of clientCache) {

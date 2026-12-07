@@ -99,6 +99,18 @@ describe("the debug log without IndexedDB", () => {
     expect(stats.approxBytes).toBeGreaterThan(0)
   })
 
+  it("leaves this session's own lines out of a late export (the newest game's window has no end)", async () => {
+    const { devLog, buildLogsExport } = await boot()
+    devLog("status", "status", { game: 9, registered: true })
+    devLog("home", "a fresh home page")
+    const late = JSON.parse((await buildLogsExport({ since: 0, excludeCurrentSession: true })).json)
+    expect(late.entries).toEqual([])
+    expect(late.meta.entryCount).toBe(0)
+    // the manual export and every other copy keep the memory
+    const manual = JSON.parse((await buildLogsExport({ since: 0 })).json)
+    expect(manual.entries.map((entry: { message: string }) => entry.message)).toContain("a fresh home page")
+  })
+
   it("finishes an export when worker evidence storage never answers", async () => {
     vi.useFakeTimers()
     try {

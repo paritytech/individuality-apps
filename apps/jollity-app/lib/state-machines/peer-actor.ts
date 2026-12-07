@@ -9,7 +9,7 @@
  * per-connection, per-peer and per-round budgets, and is the mesh's only
  * recovery decision path.
  */
-import { backoffMs, RETURN_GAP_MS, SUPERVISOR_TIMING } from "../webrtc/supervisor-timing"
+import { nextAttemptWaitMs, RETURN_GAP_MS, SUPERVISOR_TIMING } from "../webrtc/supervisor-timing"
 
 /** The one link axis: where this peer's connection is, moved
  *  only by the browser's facts, a replace, the yield and the close. A
@@ -52,7 +52,8 @@ export interface PeerDeadlines {
   strandedBy: number | null
   /** upAt + connectedWithoutChannelMs: a link up with no channel is rebuilt at it */
   channelBy: number | null
-  /** lastAttemptAt + backoffMs(failCount): the next attempt may come at it */
+  /** lastAttemptAt + backoffMs(failCount): the next attempt may come at it; after
+   *  the one ICE restart of a still-disconnected link, at the next sweep (#48) */
   nextAttemptAt: number | null
   /** max(firstHeardAt, connectingSince) + initialTimeoutMs: this connection
    *  must reach connected by it */
@@ -114,6 +115,11 @@ export interface PeerActorState {
   /** When recovery was last attempted on this peer, by Mesh's clock (null:
    *  never). With failCount it is the supervisor's backoff. */
   lastAttemptAt: number | null
+  /** #48: the lastAttemptAt of the supervisor's own ICE restart (recover with
+   *  restart). A later attempt, a network change's restart for one, stamps a
+   *  different lastAttemptAt: the early rebuild applies only while the two are
+   *  the same instant. */
+  restartAt: number | null
   /** The recovery times the supervisor decides from, each
    *  stamped from the fact that moves it, by Mesh's clock (null: never).
    *  This connection's: */
@@ -179,7 +185,7 @@ void everyBudgetScoped
 /** The peer's own state besides its budgets, kept across its connections
  *  (rebuildPeer carries presence over) and forgotten with them when it
  *  leaves (removePeer). */
-const PEER_LIFETIME_FIELDS = ["lastAttemptAt", "away", "lastSignalAt", "downAt", "everConnected", "firstHeardAt"] as const satisfies readonly (keyof PeerActorState)[]
+const PEER_LIFETIME_FIELDS = ["lastAttemptAt", "restartAt", "away", "lastSignalAt", "downAt", "everConnected", "firstHeardAt"] as const satisfies readonly (keyof PeerActorState)[]
 
 /** The times that belong to one connection: a replace starts them over. */
 export const CONNECTION_TIMES = ["upAt", "connectingSince", "disconnectedAt", "lastRecvDescAt", "offerSentAt", "yieldedAt", "localDescribedAt", "remoteDescribedAt"] as const satisfies readonly (keyof PeerActorState)[]
@@ -197,6 +203,17 @@ interface EventEpochs {
 /** #1917: a decoder that refreezes is rebuilt at most this often a round; then
  *  the frozen path stops (no ask, no rebuild) and the seat's own rules apply */
 export const FROZEN_REBUILDS_PER_ROUND = 2
+
+/** #1523 F5: one ICE restart per stall, then the rebuild — a second restart
+ *  while the first's lane offer is still unanswered sends no offer, so the
+ *  rebuild would come one attempt late. */
+export const STALL_ICE_RESTARTS = 1
+
+/** #1523 F5: one ICE restart per unseen episode — no back-to-back restart
+ *  while the first's lane offer is still unanswered, and the budget refills
+ *  once the peer reports it sees our video again (no rebuild rung without
+ *  hard-SDP authorisation). */
+export const UNSEEN_ICE_RESTARTS = 1
 
 /** Back after this long in the background, every link is swept at once
  *  instead of waiting out backoffs counted while the phone could not answer. */
@@ -286,8 +303,16 @@ export type SupervisorDecision = {
   | { act: "rebuild"; cause: "failed" | "soft-disconnect" | "connect-by-deadline" | "gathering-stalled" }
 )
 
+/** #48: the last attempt was the supervisor's own ICE restart on this very
+ *  connection, which has not come back since. A rebuild replaces the
+ *  connection and clears disconnectedAt; a later attempt (a network change's
+ *  restart) stamps another lastAttemptAt than the one the supervisor's restart
+ *  remembered, and keeps its backoff. */
+const restartedStillDown = (state: Pick<PeerActorState, "disconnectedAt" | "lastAttemptAt" | "restartAt">): boolean =>
+  state.disconnectedAt !== null && state.lastAttemptAt !== null && state.disconnectedAt <= state.lastAttemptAt && state.lastAttemptAt === state.restartAt
+
 /** The deadlines of a state, from its times and failures. */
-export function armDeadlines(state: Pick<PeerActorState, "disconnectedAt" | "downAt" | "lastSignalAt" | "offerSentAt" | "yieldedAt" | "upAt" | "lastAttemptAt" | "firstHeardAt" | "connectingSince" | "lastRecvDescAt"> & Partial<Pick<PeerActorState, "link" | "localDescribedAt" | "remoteDescribedAt" | "gatherHiddenMs">> & { budgets: Pick<PeerBudgets, "failCount"> & Partial<Pick<PeerBudgets, "gatherStallRebuilds">> }): PeerDeadlines {
+export function armDeadlines(state: Pick<PeerActorState, "disconnectedAt" | "downAt" | "lastSignalAt" | "offerSentAt" | "yieldedAt" | "upAt" | "lastAttemptAt" | "restartAt" | "firstHeardAt" | "connectingSince" | "lastRecvDescAt"> & Partial<Pick<PeerActorState, "link" | "localDescribedAt" | "remoteDescribedAt" | "gatherHiddenMs">> & { budgets: Pick<PeerBudgets, "failCount"> & Partial<Pick<PeerBudgets, "gatherStallRebuilds">> }): PeerDeadlines {
   const t = SUPERVISOR_TIMING
   const after = (at: number | null, ms: number) => (at === null ? null : at + ms)
   return {
@@ -298,7 +323,7 @@ export function armDeadlines(state: Pick<PeerActorState, "disconnectedAt" | "dow
     unansweredBy: after(state.offerSentAt, t.answerWaitMs),
     strandedBy: after(state.yieldedAt, t.answerWaitMs),
     channelBy: after(state.upAt, t.connectedWithoutChannelMs),
-    nextAttemptAt: after(state.lastAttemptAt, backoffMs(state.budgets.failCount)),
+    nextAttemptAt: after(state.lastAttemptAt, nextAttemptWaitMs(state.budgets.failCount, restartedStillDown(state))),
     connectBy: state.firstHeardAt === null || state.connectingSince === null
       ? null
       : Math.max(state.firstHeardAt, state.connectingSince) + t.initialTimeoutMs,
@@ -448,7 +473,10 @@ export type PeerActorEvent =
    *  when Mesh stamps it: the unseen heal waits for it, and it can come up
    *  after the actor started. */
   /** haveLocalOffer: the connection holds our offer (signalingState
-   *  have-local-offer) at the read. */
+   *  have-local-offer) at the read: neither the unseen heal nor the
+   *  media-stall heal restarts ICE then (#1523).
+   *  peerSeesUs: the peer's fresh view has said, for Mesh's confirm window,
+   *  that it decodes our video: the unseen budget refills (#1523). */
   /** packetsMoving (#1917): inbound video packets rose since the sweep
    *  before, read from the same getStats as the frames (absent: not moving).
    *  healDue: the media heals' window is open (no keyframe on its way, the
@@ -456,7 +484,7 @@ export type PeerActorEvent =
    *  camera; Mesh closes it for a peer whose own view says its camera is off.
    *  frozenAskAfter: the frozen sweeps before the keyframe ask, on either side
    *  (absent: stallAfter); the rebuild still waits for stallAfter in all. */
-  | ({ type: "stats-observed"; readSequence: number; framesDecoded: number; browserConnectionState: RTCPeerConnectionState; peerCannotSeeUs?: boolean; noVideoDeadline?: boolean; stallAfter?: number; recoveryDue?: boolean; cameraLive?: boolean; haveLocalOffer?: boolean; packetsMoving?: boolean; healDue?: boolean; frozenAskAfter?: number } & EventEpochs)
+  | ({ type: "stats-observed"; readSequence: number; framesDecoded: number; browserConnectionState: RTCPeerConnectionState; peerCannotSeeUs?: boolean; peerSeesUs?: boolean; noVideoDeadline?: boolean; stallAfter?: number; recoveryDue?: boolean; cameraLive?: boolean; haveLocalOffer?: boolean; packetsMoving?: boolean; healDue?: boolean; frozenAskAfter?: number } & EventEpochs)
   /** keyframe false: the page was never marked away, so Mesh asks for no
    *  keyframe and only sweeps after a long absence (setSelfAway's kick). */
   | ({ type: "visibility-changed"; hidden: boolean; hiddenForMs?: number; keyframe?: false } & EventEpochs)
@@ -509,8 +537,11 @@ export type PeerActorEvent =
   | ({ type: "connection-replaced-externally" } & EventEpochs)
 
 export type PeerActorCommand = (
-  /** heal: the media heal's count after this one (the stall's stallHeals,
-   *  the unseen heal's unseenHeals), which Mesh's "(heal n)" line prints */
+  /** heal: the heal's count after this one (the stall's stallHeals, the
+   *  unseen heal's unseenHeals). Mesh prints it as "(heal n)" on the
+   *  media-stall line and the unseen line, except the unseen line says
+   *  "the last until the peer sees us again" when the count reaches
+   *  UNSEEN_ICE_RESTARTS. */
   | { kind: "restart-ice"; cause: string; heal?: number }
   | { kind: "yield-responder" }
   /** answererMayOffer: the leave to offer this replace grants the answerer of
@@ -521,7 +552,8 @@ export type PeerActorCommand = (
   | { kind: "replace-connection"; cause: string; initiate: boolean; answererMayOffer?: true; heal?: number }
   | { kind: "set-remote-description"; lane: boolean }
   | { kind: "rollback"; cause: "glare" | "codec-guard" | "superseded" }
-  | { kind: "ignore-offer" }
+  /** `lane`: which wire the ignored glare came on (Mesh reads no "last wire") */
+  | { kind: "ignore-offer"; lane: boolean }
   | { kind: "create-channel" }
   | { kind: "send-offer"; lane: boolean }
   | { kind: "send-answer"; lane: boolean }
@@ -581,6 +613,7 @@ export function createPeerActorState(scope: PeerActorScope, options: Partial<Pic
     rejoinAnswer: false,
     lastSignalAt: null,
     lastAttemptAt: null,
+    restartAt: null,
     upAt: null,
     connectingSince: options.connectingSince ?? null,
     disconnectedAt: null,
@@ -669,6 +702,7 @@ export function stepPeerActor(previous: PeerActorState, event: PeerActorEvent): 
   const forgive = () => {
     state.budgets.failCount = 0
     state.lastAttemptAt = null
+    state.restartAt = null
   }
   /** The away mark goes back to here (Mesh's markBack): the failures are
    *  forgiven, and a link still down gets a fresh budget before it reads
@@ -752,6 +786,7 @@ export function stepPeerActor(previous: PeerActorState, event: PeerActorEvent): 
     state.budgets.failCount += 1
     if (restart) {
       attempted()
+      state.restartAt = state.lastAttemptAt
       emit({ kind: "restart-ice", cause })
     } else replace(cause, true, false, heal)
   }
@@ -892,7 +927,7 @@ export function stepPeerActor(previous: PeerActorState, event: PeerActorEvent): 
       else state.stallSamples = 0
       if (event.lane !== false) endFrozenEpisode()
       if (event.polite === false) {
-        emit({ kind: "ignore-offer" })
+        emit({ kind: "ignore-offer", lane: event.lane })
       } else if (event.lane && event.remoteCarriesVideo && state.budgets.glareRebuilds === 0) {
         state.budgets.glareRebuilds = 1
         state.budgets.failCount += 1
@@ -901,7 +936,7 @@ export function stepPeerActor(previous: PeerActorState, event: PeerActorEvent): 
         if (event.lane) {
           emit({ kind: "rollback", cause: "glare" })
           applyRemote(true, true)
-        } else emit({ kind: "ignore-offer" })
+        } else emit({ kind: "ignore-offer", lane: event.lane })
       }
       break
     case "codec-guard-rtx":
@@ -925,6 +960,11 @@ export function stepPeerActor(previous: PeerActorState, event: PeerActorEvent): 
         return { state, commands: [], ignored: "held" }
       }
       if (event.readSequence < state.framesReadSequence) return { state: previous, commands: [], ignored: "stale-command" }
+      // #1523 per-episode unseen budget: the peer's view has said for the
+      // confirm window that it decodes our video again, so the episode the unseen heal answered is over and a
+      // later one gets its own restart. Held sweeps (hidden, away, standby,
+      // not connected) do not refill: they return above.
+      if (event.peerSeesUs) state.budgets.unseenHeals = 0
       if (event.noVideoDeadline && event.framesDecoded <= 0) {
         // A rebuild already spent this round is skipped, and the sweep carries
         // on to the heals below. #1607: a link that still holds our unanswered
@@ -985,8 +1025,9 @@ export function stepPeerActor(previous: PeerActorState, event: PeerActorEvent): 
         state.framesReadSequence = event.readSequence
         state.stallSamples = 0
         state.budgets.stallHeals += 1
-        // the rebuild goes through recover
-        if (state.budgets.stallHeals <= 2) {
+        // the rebuild goes through recover; #1523: an ICE restart while our
+        // lane offer is unanswered sends no offer, so that stall rebuilds at once
+        if (state.budgets.stallHeals <= STALL_ICE_RESTARTS && event.haveLocalOffer !== true) {
           emit({ kind: "restart-ice", cause: "media-stall", heal: state.budgets.stallHeals })
         } else recover("media-stall", false, state.budgets.stallHeals)
         break
@@ -1000,7 +1041,8 @@ export function stepPeerActor(previous: PeerActorState, event: PeerActorEvent): 
         if (state.budgets.negotiationImmediate > 0 && state.budgets.negotiationUnseen === 0) {
           state.budgets.negotiationUnseen = 1
           replace("peer-no-video-hard-sdp", true)
-        } else if (state.budgets.unseenHeals < 2) {
+        } else if (state.budgets.unseenHeals < UNSEEN_ICE_RESTARTS && event.haveLocalOffer !== true) {
+          // #1523 F5: never a restart while our last lane offer is unanswered
           state.budgets.unseenHeals += 1
           // the unseen heal restarts the stall count with its ICE restart
           state.stallSamples = 0

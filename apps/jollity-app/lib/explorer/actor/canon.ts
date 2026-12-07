@@ -80,6 +80,9 @@ function canonActor(actor: PeerActorState, bases: Bases) {
     framesReadSequence: actor.framesReadSequence - bases.read,
     lastSignalAt: age(bases.now, actor.lastSignalAt),
     lastAttemptAt: age(bases.now, actor.lastAttemptAt),
+    // #172: the only read of restartAt is whether it equals lastAttemptAt
+    // (restartedStillDown), so it is keyed as that, never as an absolute time
+    restartAt: actor.restartAt === null ? null : actor.restartAt === actor.lastAttemptAt ? "attempt" : "other",
     // the actor's own recovery times: null is never
     ...Object.fromEntries(ACTOR_TIMES.map((field) => [field, age(bases.now, actor[field])])),
   }
@@ -146,8 +149,8 @@ export const DOMAIN = {
   pendingConnectionOffset: [-4, 0],
   readOffset: [-16, 0],
   failCount: 6,
-  stallHeals: 4,
-  unseenHeals: 2,
+  stallHeals: 2,
+  unseenHeals: 1,
   roundBudgets: 1,
   roundGeneration: 2,
   framesSeen: 2,

@@ -25,31 +25,35 @@ function pureModule(path: URL): Record<string, unknown> {
 }
 type State = { epoch: number };
 type ScreenView = { vessel: { pieces: unknown[]; canOpen: boolean; open: boolean } | null; action: string | null; notice: unknown };
-const screen = pureModule(new URL('../../../jollity-app/lib/chest/chest-screen.ts', import.meta.url)) as {
-  startChestScreen(): State;
-  chestScreenStep(state: State, event: Record<string, unknown>): { state: State; commands: Array<{ kind: string; timer: string; ms: number }> };
-  chestScreenView(state: State): ScreenView;
+const screen = pureModule(new URL('../../../jollity-app/lib/collectables/collectables-screen.ts', import.meta.url)) as {
+  startCollectablesScreen(): State;
+  collectablesScreenStep(state: State, event: Record<string, unknown>): { state: State; commands: Array<{ kind: string; timer: string; ms: number }> };
+  collectablesScreenView(state: State): ScreenView;
 };
 function engine() {
-  const source = readFileSync(new URL('../../../jollity-app/lib/chest-scene/engine.ts', import.meta.url), 'utf8');
+  // The scene imports its pure layout helpers (./float), so it is loaded as a module, with the browser's few globals.
+  const enginePath = new URL('../../../jollity-app/lib/collectables-scene/engine.ts', import.meta.url);
+  const source = transpileModule(readFileSync(enginePath, 'utf8'), { compilerOptions: { module: ModuleKind.CommonJS } }).outputText;
   const context = new Proxy({}, { get: () => () => context });
   const canvas = { clientWidth: 390, clientHeight: 600, getContext: () => context };
   type Scene = { open(): void; addPiece(tint: string): number; press(x: number, y: number): void; release(): void };
   let frame: (now: number) => void = () => {}, now = 0, blend = 0, added = 0, collected = 0, opened = false;
-  let state = screen.startChestScreen();
+  let state = screen.startCollectablesScreen();
   const timers = new Map<string, number>(), events: string[] = [];
-  const view = () => screen.chestScreenView(state);
+  const view = () => screen.collectablesScreenView(state);
   const send = (event: Record<string, unknown>) => {
-    const result = screen.chestScreenStep(state, event); state = result.state;
+    const result = screen.collectablesScreenStep(state, event); state = result.state;
     for (const cmd of result.commands) {
       if (cmd.kind === 'arm-timer') timers.set(cmd.timer, now + cmd.ms);
       if (cmd.kind === 'clear-timer') timers.delete(cmd.timer);
     }
   };
-  const create = runInNewContext(source.replace('export function createChestScene', 'function createChestScene') + '\ncreateChestScene', {
+  const loaded: Record<string, unknown> = {};
+  runInNewContext(source, { exports: loaded, require: (name: string) => pureModule(new URL(name + '.ts', enginePath)),
     document: { createElement: () => canvas }, devicePixelRatio: 1, performance: { now: () => 0 },
     requestAnimationFrame: (next: (now: number) => void) => { frame = next; return 1; }, cancelAnimationFrame: () => {},
-  }) as (canvas: unknown, opts: unknown) => Scene;
+  });
+  const create = loaded.createCollectablesScene as (canvas: unknown, opts: unknown) => Scene;
   const scene = create(canvas, { count: 0, canOpen: () => view().vessel?.canOpen === true,
     onEvent: (name: string) => {
       events.push(name);
@@ -131,8 +135,8 @@ it.each([
   ['the backstop at 61 s on a bubble that never opened', 61_000, 'backstop-or-late'],
 ] as const)('@negative-control the real reducer\'s Continue from %s (%i ms after entry) is reported as %s', async (_label, at, reveal) => {
   // Claims are read; the vessel either lands and opens at `at`, or never lands and the slow timer fires (C9/C11).
-  let state = screen.startChestScreen();
-  const step = (event: Record<string, unknown>) => { state = screen.chestScreenStep(state, event).state; };
+  let state = screen.startCollectablesScreen();
+  const step = (event: Record<string, unknown>) => { state = screen.collectablesScreenStep(state, event).state; };
   step({ type: 'opened' }); step({ type: 'source', seed: 'offline:308', game: 308 });
   step({ type: 'answered', epoch: state.epoch, tag: { gameIndex: 308, epoch: 1 },
     answer: { kind: 'claims', game: 308, seed: 'offline:308', items: [{ hash: '0x' + '1'.repeat(64), name: 'Piece 1', image: '', rarity: 'common', choices: [] }], settling: false, partial: false } });
@@ -145,9 +149,9 @@ it.each([
         fired = true;
         if (reveal === 'opened') { step({ type: 'landed' }); step({ type: 'collected', count: 1 }); step({ type: 'vessel-opened' }); }
         else step({ type: 'timer', timer: 'slow' });
-        expect(screen.chestScreenView(state)).toMatchObject({ vessel: { open: reveal === 'opened' }, notice: null, action: 'continue' });
+        expect(screen.collectablesScreenView(state)).toMatchObject({ vessel: { open: reveal === 'opened' }, notice: null, action: 'continue' });
       }
-      return { path: '/chest', game: '308', scene: true, buttons: [{ name: 'Continue', enabled: screen.chestScreenView(state).action === 'continue' }] };
+      return { path: '/chest', game: '308', scene: true, buttons: [{ name: 'Continue', enabled: screen.collectablesScreenView(state).action === 'continue' }] };
     },
     getByRole: () => ({ click: async () => {} }) } as unknown as BrowserPage;
   try {

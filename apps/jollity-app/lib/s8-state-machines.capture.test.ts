@@ -316,6 +316,14 @@ const legacyCameraResult = (result: ReturnType<typeof cameraRecoveryStep>) => ({
   },
   commands: result.commands,
 })
+// The one deliberate difference from main (#208): a fired retry is labelled with
+// the attempt that was scheduled ("retry 1"); main read its live counter at fire
+// time, so a `live` between the schedule and the fire made it say "retry 0".
+// Compared without the number; the pinned test below holds the intended label.
+const withoutRetryNumber = (commands: CameraRecoveryCommand[]) =>
+  commands.map((command) =>
+    command.kind === "recover" ? { ...command, reason: command.reason.replace(/^retry \d+$/, "retry") } : command,
+  )
 describe("S8 reducer extraction parity", () => {
   it("keeps reachable camera recovery decisions equal to verbatim main branches", () => {
     const events: CameraRecoveryEvent[] = [
@@ -343,6 +351,26 @@ describe("S8 reducer extraction parity", () => {
     }
   })
 
+  it("labels a fired retry with its scheduled attempt even when live reset the count (#208)", () => {
+    // fast-check seed 904362495, path 327:2:2:4:4:4:5:11:11 (CI runs 46258544483, 46310502689, 46312916259)
+    const events: CameraRecoveryEvent[] = [
+      { kind: "retry", held: true, hidden: false, reason: "busy", trigger: "warm-up" },
+      { kind: "live" },
+      { kind: "retry-fired", attempt: 1, held: true, hidden: false },
+    ]
+    const frozen = createFrozenMainCamera()
+    let state = startCameraRecovery()
+    const last: { got?: ReturnType<typeof legacyCameraResult>; old?: ReturnType<typeof frozen> } = {}
+    for (const event of events) {
+      const next = cameraRecoveryStep(state, event)
+      last.got = legacyCameraResult(next)
+      last.old = frozen(event)
+      state = next.state
+    }
+    expect(last.got!.commands).toEqual([{ kind: "recover", reason: "retry 1", trigger: "retry" }])
+    expect(last.old!.commands).toEqual([{ kind: "recover", reason: "retry 0", trigger: "retry" }])
+  })
+
   it("keeps launch-stall public outcomes equal to verbatim main", async () => {
     const outcomes: Array<[boolean, ChainHealthResult | undefined]> = [
       [false, undefined],
@@ -368,7 +396,9 @@ describe("S8 reducer extraction parity", () => {
       let reducer = startCameraRecovery()
       for (const event of events) {
         const old = frozen(event); const next = cameraRecoveryStep(reducer, event)
-        expect(legacyCameraResult(next)).toEqual(old); reducer = next.state
+        const got = legacyCameraResult(next)
+        expect({ ...got, commands: withoutRetryNumber(got.commands) }).toEqual({ ...old, commands: withoutRetryNumber(old.commands) })
+        reducer = next.state
       }
     }), { numRuns: 500 })
   })

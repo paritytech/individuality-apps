@@ -10,7 +10,7 @@ import { peerMutationProbes, peerScenarios } from "../../state-machines/peer.def
 import { ALPHABET } from "./alphabet"
 import { bfs, collisionBound, hash64, ShardedIndex, fairWorlds, FAIR_RUNS, seedWorlds, successor, type Stepper } from "./bfs"
 import { canonical, DOMAIN, normaliseCommands, outOfDomain, SAT } from "./canon"
-import { ACTOR_MUTATIONS } from "./mutations"
+import { ACTOR_MUTATIONS, ACTOR_REQUIRES } from "./mutations"
 import { formatLayerProgress } from "./run"
 import { cloneWorld, initialWorlds, nextDeadline, START_NOW, tickEvent, type ActorWorld, type Queued } from "./world"
 
@@ -65,7 +65,7 @@ function shiftTime(world: ActorWorld, by: number): ActorWorld {
   const move = (at: number | null) => (at === null ? null : at + by)
   const moveSentinel = (at: number) => (at === 0 ? 0 : at + by)
   next.now += by
-  next.actor = { ...world.actor, lastSignalAt: move(world.actor.lastSignalAt), lastAttemptAt: move(world.actor.lastAttemptAt) }
+  next.actor = { ...world.actor, lastSignalAt: move(world.actor.lastSignalAt), lastAttemptAt: move(world.actor.lastAttemptAt), restartAt: move(world.actor.restartAt) }
   for (const field of ACTOR_TIMES) next.actor[field] = move(world.actor[field])
   next.actor.deadlines = armDeadlines(next.actor)
   for (const field of ["lastSignalAt", "firstHeardAt", "lastRecvDescAt", "offerSentAt", "yieldedAt"] as const) next.facts[field] = move(world.facts[field] ?? null)
@@ -88,7 +88,12 @@ function perturbAboveSat(world: ActorWorld, rand: () => number): ActorWorld {
   const back = (at: number, floor: number) => Math.max(floor, at - 1 - Math.floor(rand() * 60_000))
   const actor = { ...world.actor }
   if (old(actor.lastSignalAt)) actor.lastSignalAt = back(actor.lastSignalAt!, -1e9)
-  if (old(actor.lastAttemptAt)) actor.lastAttemptAt = back(actor.lastAttemptAt!, -1e9)
+  if (old(actor.lastAttemptAt)) {
+    const moved = back(actor.lastAttemptAt!, -1e9)
+    // restartAt is read only as equal to lastAttemptAt: it moves with it
+    if (actor.restartAt === actor.lastAttemptAt) actor.restartAt = moved
+    actor.lastAttemptAt = moved
+  }
   // the actor's own copies move with Mesh's (they stay equal: design B, B1)
   next.actor = actor
   for (const field of ["lastSignalAt", "firstHeardAt", "lastRecvDescAt", "offerSentAt", "yieldedAt"] as const) {
@@ -130,6 +135,68 @@ const UNREACHED_PROBES: Record<string, string> = {
 
 const supervisorView = { initiator: false, lastAttemptAt: null, budgets: { failCount: 0, noVideoRebuilds: 0 } }
 const NOW = START_NOW
+
+// a witness key may open several scenarios, but they must agree on the event type
+const witnessType = (key: string) => {
+  const types = new Set(peerScenarios.filter((scenario) => scenario.events[0]!.key === key).map((scenario) => scenario.events[0]!.event.type))
+  if (types.size !== 1) throw new Error(`witness ${key} opens scenarios of ${types.size} event types: ${[...types].join(", ") || "none"}`)
+  return [...types][0]!
+}
+// each probe mutates the step for its witness's event type only, as it is written
+const scoped = (type: PeerActorEvent["type"], mutate: Stepper): Stepper => (state, event) => (event.type === type ? mutate(state, event) : stepPeerActor(state, event))
+const mutantOf = (probe: (typeof ACTOR_MUTATIONS)[number]): [PeerActorEvent["type"], Stepper] => [witnessType(probe.witness), scoped(witnessType(probe.witness), probe.mutate as Stepper)]
+type Edge = NonNullable<ReturnType<typeof successor>>
+/** The key or the commands differ: how every probe but the gated five is killed. */
+const differsAnywhere = (world: ActorWorld, candidate: (typeof ALPHABET)[number], clean: Edge, mutant: Stepper): boolean => {
+  let mutated
+  try {
+    mutated = successor(world, candidate, mutant)
+  } catch {
+    return true
+  }
+  if (!mutated) return true
+  return canonical(mutated.world) !== canonical(clean.world) || normaliseCommands(mutated.commands, world.actor) !== normaliseCommands(clean.commands, world.actor)
+}
+/** A gated probe counts only where its witness's state holds, and only for different commands: its edit leaves the mutated times in the key. */
+const kills = (name: string, world: ActorWorld, candidate: (typeof ALPHABET)[number], clean: Edge, mutant: Stepper): boolean => {
+  const requires = ACTOR_REQUIRES[name]
+  if (!requires) return differsAnywhere(world, candidate, clean, mutant)
+  if (!requires(world.actor)) return false
+  let mutated
+  try {
+    mutated = successor(world, candidate, mutant)
+  } catch {
+    return true
+  }
+  return !mutated || normaliseCommands(mutated.commands, world.actor) !== normaliseCommands(clean.commands, world.actor)
+}
+/** The probes no world in the list kills. Worlds outside, mutants inside: each clean successor is computed once. */
+const survivorsOf = (worlds: readonly ActorWorld[], only?: readonly string[]): string[] => {
+  const alive = new Map(ACTOR_MUTATIONS.filter((probe) => !only || only.includes(probe.mutation)).map((probe) => [probe.mutation, mutantOf(probe)] as const))
+  for (const world of worlds) {
+    if (alive.size === 0) break
+    for (const candidate of ALPHABET) {
+      const clean = successor(world, candidate)
+      if (!clean) continue
+      // a mutant scoped to an event type the edge never steps behaves as the clean one
+      const types = new Set(clean.steps.map((step) => step.event.type))
+      for (const [name, [type, mutant]] of alive) if (types.has(type) && kills(name, world, candidate, clean, mutant)) alive.delete(name)
+    }
+  }
+  return [...alive.keys()]
+}
+const exploredWorlds = (): ActorWorld[] => {
+  const base = [
+    ...bfs({ depth: 5, maxStates: 15_000, faults: 2 }, { keepWorlds: true, check: false }).worlds!,
+    ...bfs({ depth: 4, maxStates: 25_000, faults: 2 }, { initial: fairWorlds(2), keepWorlds: true, check: false }).worlds!,
+    ...bfs({ depth: 4, maxStates: 25_000, faults: 2 }, { initial: seedWorlds(2), keepWorlds: true, check: false }).worlds!,
+  ]
+  // #172: a restart still down is deep in a search from the start, so the worlds that reach one seed a search of their own
+  // (the window after it holds the link going down again and a network change's restart)
+  const restarted = new Map<string, ActorWorld>()
+  for (const world of base) if (ACTOR_REQUIRES["wait the full backoff after a restart that did not connect"]!(world.actor)) restarted.set(canonical(world), world)
+  return [...base, ...bfs({ depth: 3, maxStates: 25_000, faults: 2 }, { initial: [...restarted.values()], keepWorlds: true, check: false }).worlds!]
+}
 
 describe("slice 3: the pure peer-actor search", () => {
   it("formats one deterministic progress line for a finished BFS layer", () => {
@@ -369,45 +436,36 @@ describe("slice 3: the pure peer-actor search", () => {
 
   it("kills every peerMutationProbes mutation", () => {
     expect(ACTOR_MUTATIONS.map((probe) => probe.mutation), "keeps the probe list in step").toEqual(peerMutationProbes.map((probe) => probe.mutation))
-    const worlds = [
-      ...bfs({ depth: 5, maxStates: 15_000, faults: 2 }, { keepWorlds: true, check: false }).worlds!,
-      ...bfs({ depth: 4, maxStates: 25_000, faults: 2 }, { initial: fairWorlds(2), keepWorlds: true, check: false }).worlds!,
-      ...bfs({ depth: 4, maxStates: 25_000, faults: 2 }, { initial: seedWorlds(2), keepWorlds: true, check: false }).worlds!,
-    ]
-    const witnessType = (key: string) => peerScenarios.find((scenario) => scenario.events[0]!.key === key)!.events[0]!.event.type
-    // each probe mutates the step for its witness's event type only, as it is written
-    const scoped = (type: PeerActorEvent["type"], mutate: Stepper): Stepper => (state, event) => (event.type === type ? mutate(state, event) : stepPeerActor(state, event))
-    const mutants: [name: string, [type: PeerActorEvent["type"], step: Stepper]][] = [
-      ...ACTOR_MUTATIONS.map((probe): [string, [PeerActorEvent["type"], Stepper]] => [probe.mutation, [witnessType(probe.witness), scoped(witnessType(probe.witness), probe.mutate as Stepper)]]),
-    ]
-    // worlds outside, mutants inside: each clean successor is computed once
-    const alive = new Map(mutants)
-    const differs = (world: ActorWorld, candidate: (typeof ALPHABET)[number], clean: NonNullable<ReturnType<typeof successor>>, mutant: Stepper): boolean => {
-      let mutated
-      try {
-        mutated = successor(world, candidate, mutant)
-      } catch {
-        return true
-      }
-      if (!mutated) return true
-      return canonical(mutated.world) !== canonical(clean.world) || normaliseCommands(mutated.commands, world.actor) !== normaliseCommands(clean.commands, world.actor)
-    }
-    for (const world of worlds) {
-      if (alive.size === 0) break
-      for (const candidate of ALPHABET) {
-        const clean = successor(world, candidate)
-        if (!clean) continue
-        // a mutant scoped to an event type the edge never steps behaves as the clean one
-        const types = new Set(clean.steps.map((step) => step.event.type))
-        for (const [name, [type, mutant]] of alive) if (types.has(type) && differs(world, candidate, clean, mutant)) alive.delete(name)
-      }
-    }
-    const survivors = [...alive.keys()].sort()
+    expect(ACTOR_MUTATIONS.map((probe) => [probe.mutation, probe.witness]), "keeps every probe's witness in step").toEqual(peerMutationProbes.map((probe) => [probe.mutation, probe.witness]))
+    const worlds = exploredWorlds()
+    const survivors = survivorsOf(worlds).sort()
     // Every probe the faithful world can reach is killed. These are not, and
     // each says why: they are the next task's evidence, never a gap to close
     // by building an event Mesh cannot send.
     expect(survivors).toEqual(Object.keys(UNREACHED_PROBES).sort())
 
+  })
+
+  it("kills #172's restart-backoff probes only in a world that reaches the restart state they test", () => {
+    const gated = Object.keys(ACTOR_REQUIRES)
+    expect(gated.length).toBe(5)
+    const worlds = exploredWorlds()
+    const without = worlds.filter((world) => gated.every((name) => !ACTOR_REQUIRES[name]!(world.actor)))
+    expect(without.length, "the sample holds worlds that never restarted").toBeGreaterThan(0)
+    // their edit leaves the mutated times in the key, so the key alone would call them killed there
+    const looseKills = gated.filter((name) => {
+      const probe = ACTOR_MUTATIONS.find((entry) => entry.mutation === name)!
+      const [type, mutant] = mutantOf(probe)
+      return without.some((world) => ALPHABET.some((candidate) => {
+        const clean = successor(world, candidate)
+        return clean !== null && clean.steps.some((step) => step.event.type === type) && differsAnywhere(world, candidate, clean, mutant)
+      }))
+    })
+    expect(looseKills.length, "a key-only kill would pass a world that never restarted").toBeGreaterThan(0)
+    // remove the witness's state and every one of the five survives
+    expect(survivorsOf(without, gated).sort()).toEqual([...gated].sort())
+    // with the witness's state in the worlds, each is killed
+    expect(survivorsOf(worlds, gated)).toEqual([])
   })
 
   it("keeps a reason for every alphabet exclusion", () => {

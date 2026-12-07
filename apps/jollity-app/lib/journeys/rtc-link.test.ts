@@ -12,6 +12,7 @@ const facts = (over: Partial<LinkFacts> = {}): LinkFacts => ({
   seen: true,
   links: 1,
   freezeMs: 0,
+  stampedEarlier: false,
   ...over,
 })
 
@@ -34,11 +35,25 @@ describe("linkRow: one row per link per round", () => {
     expect(linkRow(facts()).ttffMs).toBe(2900)
   })
 
-  it("no time to first frame without both stamps: a link carried over from an earlier round's room has none", () => {
-    const carried = linkRow(facts({ stages: {} }))
+  it("no time to first frame without both stamps: a link carried over from an earlier round has none", () => {
+    const carried = linkRow(facts({ stages: {}, stampedEarlier: true }))
     expect(carried.ttffMs).toBeUndefined()
     expect(carried.attrs["rtc.last_stage"]).toBe("carried")
     expect(linkRow(facts({ stages: { first_frame: 3000 } })).ttffMs).toBeUndefined()
+  })
+
+  it("a link with no stamps this round says carried only when an earlier round stamped it, none when no round did", () => {
+    // Given
+    const neverStamped = facts({ connected: false, video: false, seen: false, stages: {}, stampedEarlier: false })
+    const stampedBefore = facts({ connected: false, video: false, seen: false, stages: {}, stampedEarlier: true })
+
+    // When
+    const never = linkRow(neverStamped)
+    const before = linkRow(stampedBefore)
+
+    // Then
+    expect(never.attrs).toMatchObject({ "rtc.outcome": "not-connected", "rtc.last_stage": "none" })
+    expect(before.attrs).toMatchObject({ "rtc.outcome": "not-connected", "rtc.last_stage": "carried" })
   })
 
   it("freeze time is always on the row, 0 included, so a p95 over links is honest", () => {

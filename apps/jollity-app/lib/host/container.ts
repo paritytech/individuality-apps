@@ -28,3 +28,20 @@ export function hostPortParked(): boolean {
     return false
   }
 }
+
+/**
+ * Whether this page runs in the Polkadot app itself — a native webview, where
+ * the host's bridge parks `__HOST_API_PORT__` or sets `__HOST_WEBVIEW_MARK__`
+ * before the page's scripts run. NOT "any host container": truapi's
+ * isCorrectEnvironment also answers true for a plain iframe (dot.li embeds
+ * the product in one), where there is no app to update and the update advice
+ * is wrong. No SDK load.
+ */
+export function inPolkadotApp(): boolean {
+  try {
+    if (typeof window === "undefined" || window === null) return false
+    return "__HOST_API_PORT__" in window || (window as unknown as Record<string, unknown>).__HOST_WEBVIEW_MARK__ === true
+  } catch {
+    return false
+  }
+}

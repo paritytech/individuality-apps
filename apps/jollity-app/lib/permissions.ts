@@ -272,6 +272,14 @@ export async function requestPermissionItem(id: PermissionId): Promise<Permissio
 
   switch (id) {
     case "camera": {
+      // A stored "off" short-circuits only while the browser also says
+      // "denied" for certain (cameraRefusedFromStorage): a soft refusal (a
+      // dismissed prompt, Android's first) can still be asked again, and
+      // "unknown" evidence proves nothing, so getUserMedia decides (#88).
+      if (await cameraRefusedFromStorage()) {
+        devLog("permissions", "camera answered off from storage, not asking", undefined, "info")
+        return { ok: false, reason: "denied" }
+      }
       // host device permission first (no-op outside), then the native prompt —
       // the grant is the goal, nothing is captured
       if (sdk) {
@@ -440,6 +448,35 @@ export async function markPermissionsGranted(): Promise<void> {
 /** The camera answer the chat card draws its line from, as JSON because the worker storage reads only JSON. */
 export async function markCameraAnswer(answer: "on" | "off"): Promise<void> {
   await writeStoredJSON(`${CAMERA_KEY}:${productAccount()}`, answer)
+}
+
+/**
+ * The stored camera answer, read side. Undefined when nothing is stored or
+ * the read failed (a failed read must not masquerade as a refusal).
+ */
+export async function readStoredCameraAnswer(): Promise<"on" | "off" | undefined> {
+  // tryReadStoredString, not readStoredJSON: that one falls back to localStorage
+  // when host storage errors, and a stale "off" there would read as a refusal (#151)
+  const read = await withTimeout(tryReadStoredString(`${CAMERA_KEY}:${productAccount()}`), GRANTED_FLAG_READ_TIMEOUT_MS)
+  if (read === null || !read.ok || !read.value) return undefined
+  try {
+    const stored: unknown = JSON.parse(read.value)
+    return stored === "on" || stored === "off" ? stored : undefined
+  } catch {
+    return undefined
+  }
+}
+
+/**
+ * Whether the camera is a refusal the player can only undo in Settings, so
+ * the permission page shows it Denied and never asks (#88): a stored "off"
+ * AND a definitive "denied" from the Permissions API. A stored "off" alone
+ * is not final (a dismissed prompt, Android's first refusal, the host's own
+ * modal refused from the chat card), and an unknown or granted browser state
+ * means the player may have turned the camera on in Settings since.
+ */
+export async function cameraRefusedFromStorage(): Promise<boolean> {
+  return (await readStoredCameraAnswer()) === "off" && (await readCameraEvidence()) === "denied"
 }
 
 /** What a camera result says the player answered, nothing when the host or the device failed before they could. */

@@ -30,18 +30,19 @@ vi.mock('@features/airdrops/hooks/use-auto-register-draws.ts', () => ({ useAutoR
 vi.mock('@humanity/shared/logging/logger.ts', () => ({ loggerFor: () => ({ debug: vi.fn() }) }));
 
 import { useAirdropPrizePageData } from '@features/prize/hooks/use-airdrop-prize-page.ts';
+import { useWeeklyGameData } from '@features/card/hooks/use-weekly-game-data.ts';
 
 afterEach(() => { state.record = null; state.queries.length = 0; });
 
 it.each(['registering', 'sent', 'registered'] as const)('uses 3 s reads for Jollity app phase %s', phase => {
   state.record = { gameIndex: 1, phase, surface: 'app', at: Date.now(), attempt: 1 };
-  renderHook(() => useAirdropPrizePageData(true));
+  renderHook(() => useAirdropPrizePageData(true, useWeeklyGameData(true)));
   expect(state.queries.find(q => q.queryKey[0] === 'host')?.refetchInterval).toBe(2_000);
   expect(state.queries.find(q => q.queryKey[1] === 'current-game')?.refetchInterval).toBe(3_000);
 });
 
 it.each(['absent', 'failed'] as const)('negative control: keeps 30 s reads when the record is %s', kind => {
   state.record = kind === 'failed' ? { gameIndex: 1, phase: 'failed', surface: 'app', at: Date.now(), attempt: 1 } : null;
-  renderHook(() => useAirdropPrizePageData(true));
+  renderHook(() => useAirdropPrizePageData(true, useWeeklyGameData(true)));
   expect(state.queries.find(q => q.queryKey[1] === 'current-game')?.refetchInterval).toBe(30_000);
 });

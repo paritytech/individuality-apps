@@ -55,9 +55,9 @@ vi.mock("./collectable-art", () => ({ loadCollectableImage: vi.fn() }))
 vi.mock("./host/game-reminder", () => ({
   holdGameReminder: vi.fn(async (_time: number, _startsAt: number, onAsked?: (outcome: string) => void) => {
     onAsked?.("held")
-    return "held"
+    return { outcome: "held" }
   }),
-  reminderForSignup: vi.fn(async () => "held"),
+  reminderForSignup: vi.fn(async () => ({ outcome: "held" })),
 }))
 // the host SDK: the factory runs when resolveSource first imports it, so what
 // the app-open journey holds at that moment is what the import did not time
@@ -122,6 +122,7 @@ import { readGameRegistration } from "./host/game-registration"
 import { acceptFallbackGame, getGameSource, heldStatus, makeSource, NOT_READ, statusGate, watchHostChannel, logHostExtrinsic, type GameStatus } from "./game-source"
 import { withExtrinsicLogging } from "./engine"
 import { noteHostChannelLost, noteHostChannelRestored } from "./telemetry/session-record"
+import { failClockWatchOnce } from "./telemetry/clock-fault"
 
 const PLAYER = "5HGjWAeFDfFCWPsjFQdVV2Msvz2XtMktvgocEZcCj68kUMaw"
 const OTHER = "5FHneW46xGXgs5mUiveU4sbTyGBzmstUspZC92UhjJM694ty"
@@ -1835,6 +1836,19 @@ describe("statusGate: not read is not empty (#289)", () => {
     expect(statusGate(OVER, NOT_READ, true, NOW)).toBeNull()
     expect(statusGate(OVER, NOW + 600, NOT_READ, NOW)).toEqual({ game: OVER, nextScheduleAt: NOW + 600, registered: false })
   })
+  it("waits on the queue, not on the player, for a game the chain cancels", () => {
+    // Given
+    const cancelling: PalletGame = { ...GAME, state: { type: "Cancelling" }, game_date: NOW - 30 }
+    const nextAt = NOW + 10_800
+
+    // When
+    const withoutQueue = statusGate(cancelling, NOT_READ, true, NOW)
+    const withoutPlayer = statusGate(cancelling, nextAt, NOT_READ, NOW)
+
+    // Then
+    expect(withoutQueue).toBeNull()
+    expect(withoutPlayer).toEqual({ game: cancelling, nextScheduleAt: nextAt, registered: false })
+  })
 })
 
 describe("heldStatus: what stays on screen while the gate waits (#1108)", () => {
@@ -2235,6 +2249,29 @@ describe("the game clock", () => {
     expect(stops[0]).toHaveBeenCalledTimes(1)
     vi.advanceTimersByTime(1_000)
     expect(watchNow).toHaveBeenCalledTimes(2)
+  })
+
+  it("registers no clock fault in a build without the harness", async () => {
+    const chain = fakeEngine()
+    makeSource("host", chain.engine)
+    await flush()
+
+    expect(failClockWatchOnce()).toBe(false)
+    vi.advanceTimersByTime(1_000)
+    expect(chain.clockWatchCount()).toBe(1)
+  })
+
+  it("lets the bot harness fail one clock watch without repeating the fault, in a previewnet build", async () => {
+    vi.stubEnv("NEXT_PUBLIC_E2E_HARNESS", "1")
+    const chain = fakeEngine()
+    makeSource("host", chain.engine)
+    await flush()
+
+    expect(failClockWatchOnce()).toBe(true)
+    expect(failClockWatchOnce()).toBe(false)
+    vi.advanceTimersByTime(1_000)
+    expect(chain.clockWatchCount()).toBe(2)
+    vi.unstubAllEnvs()
   })
 
   it("ignores callbacks from a failed watch generation after its replacement starts (#869)", async () => {
@@ -3372,7 +3409,7 @@ describe("journey.game-signup", () => {
       options?.onBroadcast?.()
       return { ok: true }
     })
-    let answer!: (outcome: "held") => void
+    let answer!: (held: { outcome: "held" }) => void
     vi.mocked(reminderForSignup).mockClear().mockReturnValueOnce(new Promise((resolve) => (answer = resolve)))
     const { source, statuses, stop } = watching(chain.engine)
     chain.game()
@@ -3383,7 +3420,7 @@ describe("journey.game-signup", () => {
     await flush()
     const phaseWhileAsking = lastSignup(statuses)
     const signUpsWhileAsking = vi.mocked(chain.engine.register).mock.calls.length
-    answer("held")
+    answer({ outcome: "held" })
     await attempt
 
     // Then
@@ -3398,13 +3435,13 @@ describe("journey.game-signup", () => {
 
   it.each([
     ["failed", "alarm-required", "ask-failed"],
-    ["denied", "reminders-off", "reminders-denied"],
+    ["denied", "alarm-required", "reminders-denied"],
   ] as const)("holds the sign-up back when the host answers %s, and says why", async (answer, phase, reason) => {
     // Given
     const chain = fakeEngine()
     vi.mocked(liteKey).mockResolvedValue(null)
     vi.mocked(chain.engine.seat).mockImplementation(seatsOf(facts(["AlreadyPlaying"])))
-    vi.mocked(reminderForSignup).mockClear().mockResolvedValueOnce(answer)
+    vi.mocked(reminderForSignup).mockClear().mockResolvedValueOnce({ outcome: answer })
     const { source, statuses, stop } = watching(chain.engine)
     chain.game()
     await flush()
@@ -3421,6 +3458,57 @@ describe("journey.game-signup", () => {
     stop()
   })
 
+  it.each([
+    ["alarms", "alarms-off", "refused-alarms"],
+    ["notifications", "reminders-off", "refused-notifications"],
+    ["calendar", "calendar-off", "refused-calendar"],
+    [undefined, "alarm-required", "ask-failed"],
+  ] as const)("holds the sign-up back when the host fails the reminder over %s, and names the prompt", async (refused, phase, reason) => {
+    // Given
+    const chain = fakeEngine()
+    vi.mocked(liteKey).mockResolvedValue(null)
+    vi.mocked(chain.engine.seat).mockImplementation(seatsOf(facts(["AlreadyPlaying"])))
+    vi.mocked(reminderForSignup).mockClear().mockResolvedValueOnce({ outcome: "failed", ...(refused && { refused }) })
+    const { source, statuses, stop } = watching(chain.engine)
+    chain.game()
+    await flush()
+
+    // When
+    await source.register!()
+    await flush()
+
+    // Then
+    expect(chain.engine.register).not.toHaveBeenCalled()
+    expect(lastSignup(statuses)).toBe(phase)
+    expect(recorded.metrics).toContainEqual({ type: "count", name: "register.blocked", value: 1, attrs: { reason, surface: "app" } })
+    stop()
+  })
+
+  it("asks the player for the notifications with no Settings when the answer names no prompt though an ask named one", async () => {
+    // Given
+    const chain = fakeEngine()
+    vi.mocked(liteKey).mockResolvedValue(null)
+    vi.mocked(chain.engine.seat).mockImplementation(seatsOf(facts(["AlreadyPlaying"])))
+    vi.mocked(reminderForSignup).mockClear().mockImplementationOnce(async (_gamePlayTime, _startsAtMs, onAsked) => {
+      onAsked?.("failed", "HostFailure: notifications are not allowed")
+      onAsked?.("failed", "HostFailure: the app is not open to ask for alarms")
+      return { outcome: "failed" }
+    })
+    const { source, statuses, stop } = watching(chain.engine)
+    chain.game()
+    await flush()
+
+    // When
+    await source.register!()
+    await flush()
+
+    // Then
+    expect(chain.engine.register).not.toHaveBeenCalled()
+    expect(lastSignup(statuses)).toBe("alarm-required")
+    expect(recorded.metrics).toContainEqual({ type: "count", name: "register.blocked", value: 1, attrs: { reason: "ask-failed", surface: "app" } })
+    stop()
+  })
+
   it("signs up without a reminder when the host refuses one as StartsInPast", async () => {
     // Given
     const chain = fakeEngine()
@@ -3432,7 +3520,7 @@ describe("journey.game-signup", () => {
     })
     vi.mocked(reminderForSignup).mockClear().mockImplementationOnce(async (_gamePlayTime, _startsAtMs, onAsked) => {
       onAsked?.("starts-in-past", "Domain.V1: StartsInPast")
-      return "starts-in-past"
+      return { outcome: "starts-in-past" }
     })
     const { source, stop } = watching(chain.engine)
     chain.game()
@@ -3460,7 +3548,7 @@ describe("journey.game-signup", () => {
       options?.onBroadcast?.()
       return { ok: true }
     })
-    vi.mocked(reminderForSignup).mockClear().mockResolvedValueOnce("failed").mockResolvedValueOnce("held")
+    vi.mocked(reminderForSignup).mockClear().mockResolvedValueOnce({ outcome: "failed" }).mockResolvedValueOnce({ outcome: "held" })
     const { source, statuses, stop } = watching(chain.engine)
     chain.game()
     await flush()
@@ -3486,7 +3574,7 @@ describe("journey.game-signup", () => {
       options?.onBroadcast?.()
       return { ok: true }
     })
-    vi.mocked(reminderForSignup).mockClear().mockResolvedValueOnce("unsupported")
+    vi.mocked(reminderForSignup).mockClear().mockResolvedValueOnce({ outcome: "unsupported" })
     const { source, stop } = watching(chain.engine)
     chain.game()
     await flush()
@@ -3512,7 +3600,7 @@ describe("journey.game-signup", () => {
       options?.onBroadcast?.()
       return { ok: true }
     })
-    vi.mocked(reminderForSignup).mockClear().mockResolvedValueOnce(answer)
+    vi.mocked(reminderForSignup).mockClear().mockResolvedValueOnce(answer && { outcome: answer })
     const { source, stop } = watching(chain.engine)
     chain.game()
     await flush()
@@ -3756,7 +3844,9 @@ describe("journey.game-signup", () => {
     await tap(chain)
     await answerReads(chain, 15_000)
     expect(signupJourneys()[0].outcome).toBe("retrying")
-    expect(signupJourneys()[0].attrs["signup.retry_reason"]).toBe("tracking-lost")
+    // the retry reason is the failed re-read's own ("rpc down"), not the
+    // dispatch error's: the re-read is what left the landing unknown (row 3)
+    expect(signupJourneys()[0].attrs["signup.retry_reason"]).toBe("other")
   })
 
   it("continues sign-up after a game-window read hangs, and records the bounded timeout", async () => {
@@ -4347,7 +4437,7 @@ describe("journey.game-signup", () => {
     })
   })
 
-  it("does not hang on a quiet host channel: the attempt times out, the chain is re-read, and it goes again", async () => {
+  it("does not hang on a quiet host channel: the attempt times out, and the pending wire is waited on, not signed over (#82)", async () => {
     const chain = fakeEngine()
     vi.mocked(liteKey).mockResolvedValue(null)
     let call = 0
@@ -4360,10 +4450,17 @@ describe("journey.game-signup", () => {
     })
     const { outcome, source } = await tap(chain)
     await expect(outcome).resolves.toBe("resolved") // on the wire
+    await answerReads(chain, 60_000)
+    // the first tx is still pending (the watch never answered, so it is never
+    // known dropped): the loop waits on the reads and does not sign a second
+    // one while the wire is pending (#82)
+    expect(chain.engine.register).toHaveBeenCalledTimes(1)
+    expect(signupJourneys().every((journey) => journey.outcome === "retrying")).toBe(true)
+    expect(signupJourneys()[0].attrs["signup.retry_reason"]).toBe("timeout")
+    expect(signupJourneys().at(-1)!.attrs["signup.retry_reason"]).toBe("wire-pending")
+    // past the bounded wait the wire is freed and the ladder signs again
     await answerReads(chain, 120_000)
     expect(chain.engine.register).toHaveBeenCalledTimes(2)
-    expect(signupJourneys().map((journey) => journey.outcome)).toEqual(["retrying", "landed"])
-    expect(signupJourneys()[0].attrs["signup.retry_reason"]).toBe("timeout")
     source.cancelRegister!()
   })
 
@@ -5051,7 +5148,7 @@ describe("journey.game-signup", () => {
 
   // The names on the prize-draw wheel (#456): the player's username is linked to
   // the account that holds their tickets in the background, and no sign-up
-  // goes without it ("Saving your seat…" until it links).
+  // goes without it.
   describe("the name link before a sign-up", () => {
     const landsAtOnce = (chain: ReturnType<typeof fakeEngine>) =>
       vi.mocked(chain.engine.register).mockImplementation(async (_capabilities, _id, options) => {
@@ -5442,6 +5539,28 @@ describe("the home's first reads retry on a wall-clock timer (#530)", () => {
     stop()
   })
 
+  it("moves on from a game the chain cancels when neither the watch nor a block says more", async () => {
+    // Given
+    const chain = fakeEngine()
+    chain.engine.game = async () => undefined
+    chain.engine.schedules = async () => [{ game_play_time: GAME.game_date, rounds: 2, max_group_size: 6 }]
+    const { statuses, stop } = watching(chain.engine)
+    await flush()
+    chain.game({ ...GAME, index: 397, state: { type: "Cancelling" }, game_date: NOW - 30 })
+    chain.player(undefined)
+    await flush()
+    expect(last(statuses)).toBe("cancelled")
+
+    // When
+    chain.engine.game = async () => ({ ...GAME, index: 398 })
+    await vi.advanceTimersByTimeAsync(3_000)
+    await flush()
+
+    // Then
+    expect(statuses[statuses.length - 1]).toMatchObject({ kind: "registration", gameAt: GAME.game_date })
+    stop()
+  })
+
   it("stops the timer when the watch stops", async () => {
     const chain = fakeEngine()
     chain.engine.game = async () => undefined
@@ -5588,6 +5707,97 @@ describe("the home after the last turn (#1418)", () => {
     await flush()
 
     expect(schedules.mock.calls.length).toBe(calls)
+    stop()
+  })
+})
+
+describe("the home on a game the chain is ending works", () => {
+  const NEXT_AT = NOW + 10_800
+  const QUEUE = [{ game_play_time: NEXT_AT, rounds: 2, max_group_size: 6 }]
+  const CANCELLING: PalletGame = { ...GAME, index: 397, state: { type: "Cancelling" }, game_date: NOW - 30 }
+  const TEARING_DOWN: PalletGame = { ...CANCELLING, state: { type: "PlayerProcess" } }
+  const NEXT: PalletGame = { ...GAME, index: 398 }
+  const last = (statuses: GameStatus[]) => statuses[statuses.length - 1]
+
+  it("names the cancelled game and the next one, never a line without the next one", async () => {
+    // Given
+    const chain = fakeEngine()
+    chain.engine.game = async () => CANCELLING
+    let answerQueue: (queue: typeof QUEUE) => void = () => {}
+    chain.engine.schedules = () => new Promise((resolve) => (answerQueue = resolve))
+    const { statuses, stop } = watching(chain.engine)
+    chain.player(undefined)
+    await flush()
+    expect(statuses.some((status) => status.kind === "cancelled")).toBe(false)
+
+    // When
+    answerQueue(QUEUE)
+    await flush()
+
+    // Then
+    expect(last(statuses)).toEqual({ kind: "cancelled", gameAt: CANCELLING.game_date, nextGameAt: NEXT_AT })
+    stop()
+  })
+
+  it("names only the cancelled game when the queue is empty", async () => {
+    // Given
+    const chain = fakeEngine()
+    chain.engine.game = async () => CANCELLING
+    chain.engine.schedules = async () => []
+
+    // When
+    const { statuses, stop } = watching(chain.engine)
+    chain.player(undefined)
+    await flush()
+
+    // Then
+    expect(last(statuses)).toEqual({ kind: "cancelled", gameAt: CANCELLING.game_date })
+    stop()
+  })
+
+  it("reads the queue again on a chain tick, so a game added while the chain cancels shows", async () => {
+    // Given
+    let queue: typeof QUEUE = []
+    const chain = fakeEngine()
+    chain.engine.game = async () => CANCELLING
+    chain.engine.schedules = async () => queue
+    const { statuses, stop } = watching(chain.engine)
+    chain.player(undefined)
+    await flush()
+    expect(last(statuses)).toEqual({ kind: "cancelled", gameAt: CANCELLING.game_date })
+
+    // When
+    queue = QUEUE
+    chain.now(NOW + 6, 1)
+    await flush()
+
+    // Then
+    expect(last(statuses)).toEqual({ kind: "cancelled", gameAt: CANCELLING.game_date, nextGameAt: NEXT_AT })
+    stop()
+  })
+
+  it.each([
+    ["cancelled", CANCELLING, "cancelled"],
+    ["torn down", TEARING_DOWN, "processing"],
+  ] as const)("moves on from a %s game on the next block when the watch goes quiet", async (_case, ending, shown) => {
+    // Given
+    const chain = fakeEngine()
+    chain.engine.game = async () => undefined
+    chain.engine.schedules = async () => QUEUE
+    const { statuses, stop } = watching(chain.engine)
+    await flush()
+    chain.game(ending)
+    chain.player(undefined)
+    await flush()
+    expect(last(statuses)?.kind).toBe(shown)
+
+    // When
+    chain.engine.game = async () => NEXT
+    chain.now(NOW + 6, 1)
+    await flush()
+
+    // Then
+    expect(last(statuses)).toMatchObject({ kind: "registration", gameAt: NEXT.game_date })
     stop()
   })
 })

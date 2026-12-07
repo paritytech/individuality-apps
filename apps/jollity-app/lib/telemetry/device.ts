@@ -237,6 +237,77 @@ export async function collectDevice({ userAgent: ua }: { userAgent: string }): P
   }
 }
 
+export type DeviceClass = "emulator" | "ios" | "android" | "browser" | "unknown"
+
+/** Google's emulator images name themselves sdk_gphone64_x86_64, sdk_gphone_x86,
+ *  sdk_google_phone_x86 or "Android SDK built for x86"; Genymotion-style
+ *  images say "Emulator". A real phone never uses these names. */
+const EMULATOR_MODEL = /^sdk_|^android sdk built for|^emulator/i
+
+/** What kind of device a page ran on: the monitor filters emulators out with it.
+ *  A desktop host or a plain browser is "browser"; no profile yet is "unknown". */
+export function deviceClassOf(profile: Pick<ParsedUserAgent, "os" | "model">): DeviceClass {
+  switch (profile.os) {
+    case "ios":
+      return "ios"
+    case "android":
+      return profile.model && EMULATOR_MODEL.test(profile.model) ? "emulator" : "android"
+    case "macos":
+    case "windows":
+    case "linux":
+      return "browser"
+    default:
+      return "unknown"
+  }
+}
+
+export interface DeviceIdentity {
+  deviceModel?: string
+  deviceClass: DeviceClass
+}
+
+/** A real iPhone's WebGL renderer reads "Apple GPU"; the iOS Simulator runs on the Mac's
+ *  chip and reads "Apple M<n>" (normaliseGpu keeps that family). */
+const SIMULATOR_GPU = /^Apple M\d/
+
+let profileClass: DeviceIdentity | null = null
+let gpuFamily: string | null = null
+let automated = false
+
+const driven = (): boolean => {
+  try {
+    return typeof navigator !== "undefined" && (navigator as { webdriver?: unknown }).webdriver === true
+  } catch {
+    return false
+  }
+}
+
+/** init.ts hands over the resolved profile. The session record reads it
+ *  synchronously, so the record on disk names the device of the page that ends.
+ *  A page driven by automation (the live E2E bots run Playwright's Pixel 7) is not a
+ *  real phone: it reads as "emulator", the class the monitor already filters out. */
+export function setDeviceIdentity(profile: Pick<ParsedUserAgent, "os" | "model">, webdriver: boolean = driven()): void {
+  automated = webdriver
+  profileClass = { ...(profile.model ? { deviceModel: profile.model } : {}), deviceClass: deviceClassOf(profile) }
+}
+
+/** init.ts hands over the GPU family once it is read (later than the profile). */
+export function setDeviceGpu(family: string | null): void {
+  gpuFamily = family
+}
+
+export function readDeviceIdentity(): DeviceIdentity | null {
+  if (!profileClass) return null
+  const simulator = profileClass.deviceClass === "ios" && gpuFamily !== null && SIMULATOR_GPU.test(gpuFamily)
+  return automated || simulator ? { ...profileClass, deviceClass: "emulator" } : profileClass
+}
+
+export function resetDeviceIdentityForTests(): void {
+  profileClass = null
+  gpuFamily = null
+  automated = false
+}
+
 /** The device context we send Sentry ourselves (issue 231), Android only.
  *  Left to itself, Sentry parses the request's User-Agent, and its parser cut a
  *  Motorola's model to "rola edge 30 pro Build/U1SHS34.1-177-6-4; wv". It fills

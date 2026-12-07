@@ -34,6 +34,7 @@ import {
   ACTION_TUTORIAL,
   ACTION_USERNAME,
   ACTION_STASH,
+  ACTION_NOTIFICATION_SETTINGS,
   IDLE_UI,
   INTRO,
   MESSAGE_GAME_CARD,
@@ -74,11 +75,14 @@ import {
 import { gameRegistrationStore, type GameRegistration } from "@individuality/shared-records"
 import {
   ASK_UNDER_WAY_MS,
+  NOTIFICATION_SETTINGS_URL,
   askUnderClaim,
   joinAtMs,
   askUnderWay,
+  reminderRefusal,
   type HostReminder,
   type HostReminderStore,
+  type ReminderRefusal,
 } from "@individuality/sign-up"
 import { HOST_PILL_LEAD_S, JOIN_LEAD_S, hostPillUp } from "@individuality/sign-up/reminder"
 import { GAME_REGISTRATION_KEY, liveGameRegistration } from "@individuality/shared-records"
@@ -205,7 +209,7 @@ function countMalformedFrame(error: unknown, messageType: string): void {
 }
 // A registration already open is announced this soon after the worker sees it.
 const OPENS_DELAY_MS = 5_000
-// Let the player finish the previous game's draw and chest before announcing
+// Let the player finish the previous game's draw and collectables screen before announcing
 // that registration for the next one is open.
 const AFTER_GAME_OPENS_DELAY_MS = 10 * MIN
 const WORKER_STARTED_AT = Date.now()
@@ -373,6 +377,9 @@ let hostRemindedGame: number | null = null
 // The index of the game a sign-up from the chat is under way for, which the
 // polls take as registered so they keep the reminders the sign-up asked for.
 let joiningGame: number | null = null
+// Set by main() to the chat's sign-up, so a reminder the host held after the
+// deadline of its ask (#74) can send the sign-up the player asked for.
+let signupAfterLateHold: ((gameIndex: number) => void) | null = null
 // A live card drawn before the first chain read would guess its face from the
 // clock alone, so cards wait until the first poll has run, read or not.
 let firstPollDone = false
@@ -415,6 +422,7 @@ function renderIntroHandler(host: WorkerHost, req: RenderRequest, send: (node: W
 // no news on these.
 const REGISTERED_SLOTS: ReadonlySet<string> = new Set(["registered", "starting", "pending", "results"])
 const CAMERA_LINE_SLOTS: ReadonlySet<string> = new Set(["register", "registered"])
+const REMINDER_NEEDS: ReadonlySet<SignupNeed> = new Set(["notifications", "notifications-refused", "alarms", "calendar"])
 
 export type HumanitySignup = "registering" | "registered" | null
 
@@ -460,7 +468,8 @@ export function signupUi(state: SignupState, gameIndex: number | undefined, slot
         notice: {
           text: state.notice,
           tone: "fg.error",
-          ...(state.needs === "notifications" && { blocked: true as const }),
+          ...(state.needs !== undefined && REMINDER_NEEDS.has(state.needs) && { blocked: true as const }),
+          ...(state.needs === "notifications-refused" && { settings: true as const }),
           ...((state.needs === "username" || state.needs === "update") && { registerOff: true }),
         },
       }
@@ -493,6 +502,7 @@ function renderGameCardHandler(
   let seen: Seen = UNSEEN
   let camera: CardUi["camera"]
   let cameraAsk: Promise<void> | undefined
+  let signupAfterAsk = false
   let cameraAnswers = 0
   let cameraRead = false
   let cameraReading = false
@@ -511,7 +521,14 @@ function renderGameCardHandler(
   let heldSince: number | null = null
   let shownSlot: string | null = null
   let openFailed: string | null = null
+  let settingsUnopened = false
   let shownIndex: number | undefined
+  // The index a tap resolved from a fresh chain read, for a card whose own
+  // sources (outcome, games, latest) name none. The card draws the sign-up
+  // state of that game until a poll or a sync resolves the same one (#85).
+  let tappedIndex: number | undefined
+  // One in-flight tap re-read per card: further taps join it, as they do the camera ask.
+  let registerReread: Promise<void> | undefined
   const requestedAt = Date.now()
   let firstDrawReported = false
 
@@ -561,9 +578,10 @@ function renderGameCardHandler(
       chatCount("chat.card.shown", { slot: slot.kind, game: index === undefined ? "unknown" : String(index) }, { key: slot.kind })
     }
     const ui = signupUiWithHumanity(state, humanity, index, slot.kind, nameGateFor(host).unowned())
-    const shown = ui.notice || openFailed === null ? ui : { ...ui, notice: { text: openFailed, tone: "fg.error" as const } }
+    const unopened = ui.notice?.settings && settingsUnopened ? cardCopy.openFailed(cardCopy.NOTIFICATION_SETTINGS) : ui.notice ? null : openFailed
+    const shown = unopened === null ? ui : { ...ui, notice: { text: unopened, tone: "fg.error" as const } }
     const node = toWire(
-      gameCardNode(slot, { ...shown, busy: shown.busy || cameraAsk !== undefined, camera }, deviceNowSeconds(), {
+      gameCardNode(slot, { ...shown, busy: shown.busy || cameraAsk !== undefined || registerReread !== undefined || signupAfterAsk, camera }, deviceNowSeconds(), {
         docked: req.messageId === footerMessageId(ROOM_ID),
         slide: slideRegister,
         nameSet: latest?.nameSet ?? false,
@@ -589,7 +607,21 @@ function renderGameCardHandler(
   const indexOf = () =>
     outcome?.gameIndex ??
     games.find((game) => game.gamePlayTime === data.gamePlayTime)?.index ??
-    (latest?.running?.gamePlayTime === data.gamePlayTime ? latest.running.index : undefined)
+    (latest?.running?.gamePlayTime === data.gamePlayTime ? latest.running.index : undefined) ??
+    tappedIndex
+
+  /**
+   * The card's own game as a fresh chain read holds it running, or undefined
+   * when the read fails or holds a different game. A card of a scheduled game
+   * the chain has not created yet has no index of its own, and the chain's
+   * sign-up takes none: it signs the player up for the game it holds. So the
+   * tap re-reads the chain and signs up when that running game is the card's
+   * own; the other card the chat posts is the running one.
+   */
+  const runningGameIndex = async (): Promise<number | undefined> => {
+    const read = await freshGameRead(host)
+    return read?.running?.gamePlayTime === data.gamePlayTime ? read.running.index : undefined
+  }
 
   const readCamera = async () => {
     cameraReading = true
@@ -671,16 +703,68 @@ function renderGameCardHandler(
     return cameraAsk
   }
 
+  /**
+   * The sign-up of one game, after the camera ask, whose refusal still signs up.
+   *
+   * The card stays busy from the ask into the sign-up. An idle face drawn
+   * between them can be the one the iOS app keeps on screen, which leaves
+   * I'll be there under the finger of the player while the sign-up runs.
+   */
+  const registerWithCamera = (index: number) => {
+    signupAfterAsk = true
+    return askForCamera().finally(() => {
+      signupAfterAsk = false
+      const signing = signup.register(index)
+      draw()
+      return signing
+    })
+  }
+
   const unsubscribeActions = onAction((actionId) => {
     const index = indexOf()
     switch (actionId) {
       case ACTION_REGISTER:
-        if (index === undefined) void openGame(host)
-        else void askForCamera().finally(() => signup.register(index))
+        // unresolved index: re-read the chain, sign up if it runs this card's game, else open the app (#85)
+        if (index !== undefined) void registerWithCamera(index)
+        else if (!registerReread) {
+          draw() // busy while the tap's read runs
+          registerReread = runningGameIndex()
+            .then((found) => {
+              if (disposed) return
+              if (found === undefined) {
+                chatCount("chat.card.register_reread", { result: "no-game" }, { key: "no-game" })
+                void openGame(host)
+                return
+              }
+              chatCount("chat.card.register_reread", { result: "found" }, { key: "found" })
+              tappedIndex = found
+              draw()
+              void registerWithCamera(found)
+            })
+            .catch(() => {
+              if (disposed) return
+              chatCount("chat.card.register_reread", { result: "failed" }, { key: "failed" })
+              void openGame(host)
+            })
+            .finally(() => {
+              registerReread = undefined
+              draw()
+            })
+        }
         return
       case ACTION_TURN_ON_CAMERA:
         void askForCamera()
         return
+      case ACTION_NOTIFICATION_SETTINGS: {
+        const asked = signup.state()
+        void navigate(host, NOTIFICATION_SETTINGS_URL, "the notification settings", "notification-settings").then((opened) => {
+          if (signup.state() !== asked) return
+          settingsUnopened = !opened
+          lastSent = ""
+          draw()
+        })
+        return
+      }
       case ACTION_OPEN_GAME:
         opening(openGame(host), cardCopy.openFailed("Jollity"))
         return
@@ -697,7 +781,10 @@ function renderGameCardHandler(
     }
   })
 
-  const unsubscribeSignup = signup.subscribe(draw)
+  const unsubscribeSignup = signup.subscribe(() => {
+    settingsUnopened = false
+    draw()
+  })
   const unsubscribeClaims = claims.subscribe(() => {
     lastSent = ""
     draw()
@@ -1097,7 +1184,7 @@ export async function tick(host: WorkerHost, autoClaim?: AutoClaim): Promise<voi
     await oneAtATime(async () => {
       const current = latest!
       const { view, sentPastItsLifetime } = await signUpView(host, current, joiningGame !== null && current.running?.index === joiningGame)
-      const hostReminds = await keepReminder(host, view, false, latestObservation)
+      const hostReminds = await keepReminder(host, view, false, latestObservation, current)
       hostRemindedGame = hostReminds ? (view.running?.gamePlayTime ?? null) : null
       await bookReminders(host, view, hostReminds, false, sentPastItsLifetime)
     })
@@ -1358,16 +1445,16 @@ export function settledOver(early: StoredOutcome, settled: StoredOutcome): Store
   }
 }
 
-// A chest read is the claims, every approved collection, a preview per claim
+// A collectables read is the claims, every approved collection, a preview per claim
 // and a manifest per item, which takes longer than one host call.
-const CHEST_DEADLINE_MS = 90_000
-// Claims reach Asset Hub a block or two after the game, so a chest that cannot
+const COLLECTABLES_DEADLINE_MS = 90_000
+// Claims reach Asset Hub a block or two after the game, so a collectables screen that cannot
 // deal them all yet is read again soon rather than on the booking cadence.
-const CHEST_RETRY_MS = 60_000
+const COLLECTABLES_RETRY_MS = 60_000
 
-/** When to read the collectibles of a game again, on the booking cadence after a failure that is logged once, and sooner while the chest cannot deal every claim. */
+/** When to read the collectibles of a game again, on the booking cadence after a failure that is logged once, and sooner while the collectables screen cannot deal every claim. */
 const earnedRetryAt = new Map<number, number>()
-/** The games whose last count or chest read failed: an early refresh waits out their retry too. */
+/** The games whose last count or collectables read failed: an early refresh waits out their retry too. */
 const earnedFailed = new Set<number>()
 
 /** Counts the collectibles of one game outside the poll, for the card that shows them. */
@@ -1393,14 +1480,14 @@ function needsCount(outcome: StoredOutcome, seen: Seen = UNSEEN): boolean {
  *
  * Until then the stored results carry no count. A failed read is tried again
  * only once BOOKING_RETRY_MS has passed, from the poll or from a card, so a
- * host without an Asset Hub is not asked on every card sync. A failed chest
- * read waits as long. The pictures are stored only once the chest can deal
- * every claim, and until then they are read again after CHEST_RETRY_MS.
+ * host without an Asset Hub is not asked on every card sync. A failed collectables screen
+ * read waits as long. The pictures are stored only once the collectables screen can deal
+ * every claim, and until then they are read again after COLLECTABLES_RETRY_MS.
  *
  * `refresh` counts again a game whose credits are still landing: the outcome
  * is early, or the game has just settled. Co-players' reports award credits
  * as they come in, and the settle awards the rest, so the count can grow
- * until then. A grown count reads the chest again; while that cannot deal
+ * until then. A grown count reads the collectables again; while that cannot deal
  * every claim the pictures already drawn stay, and once the game has settled
  * (`refresh: "settled"`) they are dropped, so the read above draws them later.
  */
@@ -1420,7 +1507,7 @@ async function recordEarned(
   let earned: number | null = refresh ? null : known
   let collectables = stored.results.collectables
   let failure = "no Asset Hub from the host"
-  let chestFailure: string | null = null
+  let collectablesFailure: string | null = null
   try {
     const hub = await within(connectAssetHub(host))
     if (hub && earned === null) {
@@ -1429,14 +1516,14 @@ async function recordEarned(
     }
     const grew = earned !== null && known !== null && earned !== known
     if (hub && earned !== null && earned > 0 && (collectables === null || grew)) {
-      const read = await within(readCollectables(host, people, hub, address, gameIndex), CHEST_DEADLINE_MS)
-      if (read === null) chestFailure = "the chest read failed"
+      const read = await within(readCollectables(host, people, hub, address, gameIndex), COLLECTABLES_DEADLINE_MS)
+      if (read === null) collectablesFailure = "the collectables read failed"
       else if (read.pending === 0) collectables = read.items
       else if (grew && refresh === "settled") collectables = null
     }
   } catch (error) {
     failure = (error as Error)?.message ?? String(error)
-    chestFailure = failure
+    collectablesFailure = failure
   }
   if (earned === null) {
     countFailed(host, gameIndex, failure)
@@ -1444,13 +1531,13 @@ async function recordEarned(
   }
   earnedFailed.delete(gameIndex)
   const pictured = earned === 0 || collectables !== null
-  if (pictured && !chestFailure) earnedRetryAt.delete(gameIndex)
-  else if (chestFailure) {
-    chatCount("chat.earned.failed", { stage: "collectables", "game.index": String(gameIndex) }, { key: "collectables", detail: { error: describeError(chestFailure) } })
-    if (!earnedRetryAt.has(gameIndex)) void workerLog.append(host, "error", `The collectibles of game ${gameIndex} could not be drawn: ${chestFailure}.`)
+  if (pictured && !collectablesFailure) earnedRetryAt.delete(gameIndex)
+  else if (collectablesFailure) {
+    chatCount("chat.earned.failed", { stage: "collectables", "game.index": String(gameIndex) }, { key: "collectables", detail: { error: describeError(collectablesFailure) } })
+    if (!earnedRetryAt.has(gameIndex)) void workerLog.append(host, "error", `The collectibles of game ${gameIndex} could not be drawn: ${collectablesFailure}.`)
     earnedRetryAt.set(gameIndex, Date.now() + BOOKING_RETRY_MS)
     earnedFailed.add(gameIndex)
-  } else earnedRetryAt.set(gameIndex, Date.now() + CHEST_RETRY_MS)
+  } else earnedRetryAt.set(gameIndex, Date.now() + COLLECTABLES_RETRY_MS)
   const latest = await readJSON<StoredOutcome>(host, key)
   if (!latest?.results) return null
   const written: StoredOutcome = { ...latest, results: { ...latest.results, earned, collectables } }
@@ -1555,8 +1642,8 @@ async function confirmedClaim(
  * A missed game of a registered player is not either until a report says they
  * played, since the app can write that long after the worker stored the miss,
  * and then not until its collectibles are counted.
- * The collectibles open in the stash, not the chest of the app, so whether the
- * app marked the chest seen does not matter.
+ * The collectibles open in the stash, not the collectables screen of the app, so whether the
+ * app marked the collectables screen seen does not matter.
  */
 export function settledCard(outcome: StoredOutcome | null, seen: Seen): boolean {
   if (!outcome || outcome.early) return false
@@ -1662,7 +1749,11 @@ function backfillRow(index: number, playedAt: number): SeenGame {
 
 /**
  * Posts the card of every game since the first game of the player that the
- * chat does not have, oldest first, a few a poll.
+ * chat does not have, oldest first, a few a poll. A run of games the player
+ * missed goes as ONE plain-text line, not one card each (#63), while a game
+ * the player attended keeps its own card, since its results differ. A missed
+ * run is deliberately not bounded by BACKFILL_PER_POLL: it costs one line
+ * whatever its length, and bounding it would split it into several lines.
  *
  * A game with a recap, a tracked row or an announced play time counts as
  * posted, so a game the worker first saw while it was settling gets no card. A
@@ -1693,39 +1784,95 @@ async function backfillPastGames(host: WorkerHost, people: People, address: stri
     .sort(([a], [b]) => a - b)
   let done = start
   let posted = 0
+  // The games missed since the watermark, gathered until a game the player
+  // attended ends the run, so the line can go out once for all of them.
+  // `runStart` is the watermark the run began after, captured when the first
+  // game joins the run: game indices can have gaps, so `done - run.length`
+  // would not be that value.
+  let missedRun: { index: number; playedAt: number }[] = []
+  let runStart = start
+  const flush = async () => {
+    await flushMissedRun(host, missedRun, runStart)
+    missedRun = []
+  }
   for (const [index, playedAt] of candidates) {
     const stored = await readJSON<StoredOutcome>(host, `${RECAP_KEY}:${playedAt}`)
     if (stored === undefined) return
     if (stored === null && !announcedAt.has(playedAt) && !trackedIndexes.has(index)) {
+      const attended = past.attended.has(index) || index === past.lastAttended
+      if (!attended) {
+        if (missedRun.length === 0) runStart = done
+        missedRun.push({ index, playedAt })
+        done = index
+        continue
+      }
+      await flush()
       if (posted === BACKFILL_PER_POLL) return
       await backfillGame(host, index, playedAt, past, done, tracked ?? [])
       posted++
+      done = index
+      continue
     }
+    // A game already posted ends a run of missed ones without a card of its own.
+    await flush()
     done = index
   }
+  await flush()
   if (done > start) await tryWriteJSON(host, BACKFILL_KEY, done)
   backfillCheckedFor = running
 }
 
 /**
- * Posts one past card, as `announce` posts a live one: claimed first, the claim
- * given back on a prompt refusal, and kept past a deadline, since the host may
- * have posted. The outcome or row stored before the post is the record of a
- * game whose watermark write failed. A refusal clears it with the claim, or the
- * next poll reads it as a card already posted.
+ * Posts the one line for a run of missed games, so every one of them counts as
+ * posted: the line claims the watermark at the run's first index first, like a
+ * card, then stores the outcome of each game, then posts; a prompt refusal
+ * gives the records and the watermark back to `previous`, and a deadline keeps
+ * them, since the host may have posted. The caller moves the watermark past
+ * the whole run once the line is out.
+ */
+async function flushMissedRun(host: WorkerHost, missed: { index: number; playedAt: number }[], previous: number) {
+  if (missed.length === 0) return
+  const firstIndex = missed[0]!.index
+  if (!(await tryWriteJSON(host, BACKFILL_KEY, firstIndex))) countMemoryClaim("card")
+  try {
+    for (const { index, playedAt } of missed) {
+      const recorded = await tryWriteJSON(host, `${RECAP_KEY}:${playedAt}`, backfillOutcome(index, playedAt, false))
+      if (!recorded) throw new Error(`The record of game ${index} was not stored.`)
+    }
+    await within(host.chat.postText(ROOM_ID, cardCopy.MISSED_N_GAMES(missed.length)))
+    console.log(TAG, `posted the missed-games line for ${missed.length} ${missed.length === 1 ? "game" : "games"} up to index ${missed[missed.length - 1]!.index}`)
+    void workerLog.append(host, "success", `The worker posted one line for ${missed.length} missed ${missed.length === 1 ? "game" : "games"}.`)
+    chatCount("chat.card.backfilled", { outcome: "missed" }, { key: "missed" })
+  } catch (error) {
+    const how = error instanceof CallDeadlineError ? "timed-out" : "failed"
+    chatCount("chat.card.backfilled", { outcome: how }, { key: how, detail: { error: describeError(error) } })
+    countMalformedFrame(error, "text")
+    if (how === "failed") {
+      for (const { playedAt } of missed) await tryWriteJSON(host, `${RECAP_KEY}:${playedAt}`, null)
+      await tryWriteJSON(host, BACKFILL_KEY, previous)
+    }
+    throw error
+  }
+}
+
+/**
+ * Posts the card of one attended past game, as `announce` posts a live one:
+ * claimed first, the claim given back on a prompt refusal, and kept past a
+ * deadline, since the host may have posted. The outcome or row stored before
+ * the post is the record of a game whose watermark write failed. A refusal
+ * clears it with the claim, or the next poll reads it as a card already posted.
  */
 async function backfillGame(host: WorkerHost, index: number, playedAt: number, past: PastGames, previous: number, tracked: SeenGame[]) {
   const key = `${RECAP_KEY}:${playedAt}`
   const newest = index === past.lastAttended
-  const attended = past.attended.has(index)
   if (!(await tryWriteJSON(host, BACKFILL_KEY, index))) countMemoryClaim("card")
   try {
     const recorded = newest
       ? await tryWriteJSON(host, GAMES_KEY, await trimGames(host, [...tracked, backfillRow(index, playedAt)]))
-      : await tryWriteJSON(host, key, backfillOutcome(index, playedAt, attended))
+      : await tryWriteJSON(host, key, backfillOutcome(index, playedAt, true))
     if (!recorded) throw new Error(`The record of game ${index} was not stored.`)
     await postGameCard(host, { gamePlayTime: playedAt })
-    const how = newest ? "pending" : attended ? "played" : "missed"
+    const how = newest ? "pending" : "played"
     chatCount("chat.card.backfilled", { outcome: how }, { key: how })
   } catch (error) {
     const how = error instanceof CallDeadlineError ? "timed-out" : "failed"
@@ -1819,7 +1966,7 @@ export interface Reminder {
  * before it has settled, which is long before the registration start its
  * schedule projects. The opening notice of every game is therefore booked for
  * ten minutes after the game before it starts settling, which lets the player
- * finish the draw and chest of that game, or a few seconds from now when those
+ * finish the draw and collectables screen of that game, or a few seconds from now when those
  * ten minutes have passed.
  * Every moment carries the play time of its game, so a rescheduled game, or
  * the next one, is a new moment and the old one is cancelled.
@@ -2265,7 +2412,7 @@ export function keepHostReminder(host: WorkerHost, read: ChainRead, retryNow = f
 
 type ObservedHostReminder = HostReminder & { outSeenObservation?: number }
 
-async function keepReminder(host: WorkerHost, read: ChainRead, retryNow = false, observation?: number): Promise<boolean> {
+async function keepReminder(host: WorkerHost, read: ChainRead, retryNow = false, observation?: number, beforeJoining: ChainRead = read): Promise<boolean> {
   const stored = await readJSON<ObservedHostReminder>(host, HOST_REMINDER_KEY)
   // Without the record the worker would ask the host again on every poll.
   if (stored === undefined) return false
@@ -2312,6 +2459,7 @@ async function keepReminder(host: WorkerHost, read: ChainRead, retryNow = false,
       return true
     }
     if (stored.outcome === "starts-in-past" || (stored.outcome === "unsupported" && !retryNow)) return false
+    if (!retryNow && (stored.outcome === "denied" || stored.refused !== undefined)) return false
     if (!retryNow && stored.outcome !== "dropped" && Date.now() < (stored.at ?? 0) + BOOKING_RETRY_MS) return false
   }
   const store: HostReminderStore = {
@@ -2321,19 +2469,20 @@ async function keepReminder(host: WorkerHost, read: ChainRead, retryNow = false,
   let askError: string | undefined
   const ask = (startsAt: number) => {
     const asked = host.game.remindNextGame(startsAt, (text) => (askError = text))
-    return within(asked).catch((error) => {
+    const answered = within(asked).then((outcome) => ({ outcome, refused: reminderRefusal(askError) }))
+    return answered.catch((error) => {
       askError = describeError(error)
       // The host may hold the call while it asks the player, and hold the
       // reminder after the deadline. That answer is recorded when it comes.
       if (error instanceof CallDeadlineError) {
         void asked.then(
           (late) => {
-            if (late === "held") void oneAtATime(() => recordLateHold(host, due.gamePlayTime, startsAt))
+            if (late === "held") void oneAtATime(() => recordLateHold(host, beforeJoining, due.gamePlayTime, startsAt))
           },
           () => {},
         )
       }
-      return "failed" as const
+      return { outcome: "failed" as const }
     })
   }
   // A minute ahead of kickoff, so the host brings the player in for the dial.
@@ -2372,13 +2521,44 @@ function possiblyHeld(record: HostReminder | null | undefined): boolean {
   return record?.outcome === "held" || record?.outcome === "asking" || record?.outcome === "failed"
 }
 
-/** Records a held answer that came after its ask was given up on, unless a newer word stands in the record. */
-async function recordLateHold(host: WorkerHost, gamePlayTime: number, startsAt: number) {
+/**
+ * Records a held answer that came after its ask was given up on, unless a
+ * newer word stands in the record. The host held the call while it asked the
+ * player for the alarm, so on a slow Allow (iOS, #74) the sign-up the tap
+ * started ended blocked at the reminder gate while the host holds the
+ * reminder after all: the sign-up the player asked for goes out now, unless
+ * sign-ups for that game have closed on the chain clock or one is on its way.
+ */
+async function recordLateHold(host: WorkerHost, beforeJoining: ChainRead, gamePlayTime: number, startsAt: number) {
   const record = await readJSON<HostReminder>(host, HOST_REMINDER_KEY)
+  // A `failed`/`dropped` record of this ask is the one the late answer answers;
+  // an `asking` claim of another ask (the app's, a later one) is a newer word
+  // and stands.
   if (!record || record.gamePlayTime !== gamePlayTime || (record.outcome !== "failed" && record.outcome !== "dropped")) return
   await writeJSON(host, HOST_REMINDER_KEY, { gamePlayTime, startsAt: record.startsAt ?? startsAt, outcome: "held", at: Date.now() } satisfies HostReminder)
   chatCount("chat.reminder.ask", { outcome: "held-late", retry: "false" }, { key: "held-late" })
   void workerLog.append(host, "info", `Game reminder for game at ${gamePlayTime} answered held after its deadline.`)
+  // Whichever read names this game: the poll's latest, else the ask's read from
+  // before asJoining forced its player registered (#198).
+  const names = (candidate: ChainRead | null) => candidate !== null && isUpcoming(candidate.running) && candidate.running.gamePlayTime === gamePlayTime
+  const base = [latest, beforeJoining].find(names)
+  if (!base) return
+  const running = base.running
+  // An unread registration (null) is not evidence the player is out, so it
+  // must not start a sign-up the player never asked for.
+  if (!isUpcoming(running) || running.gamePlayTime !== gamePlayTime || running.registered !== false) return
+  const chainNowMs = Date.now() + base.clockOffsetMs
+  if (chainNowMs >= running.registrationEnds * 1000) return
+  const [registration, humanity] = await Promise.all([
+    gameRegistrationStore(async () => ({ readJSON: (key) => within(host.storage.readJSON(key)) })).read(),
+    humanityRegistration(host),
+  ])
+  // A sign-up of any surface still on its way, or one that has landed, holds
+  // the retry; the tap that timed out stands as `failed` and does not.
+  const inFlight = (record: GameRegistration | null) =>
+    record !== null && record.gameIndex === running.index && record.phase !== "failed"
+  if (inFlight(registration) || inFlight(humanity)) return
+  signupAfterLateHold?.(running.index)
 }
 
 /** The read with the player registered for the game it is about, for a sign-up under way. */
@@ -2442,6 +2622,13 @@ function humanityRecords(host: WorkerHost) {
   }))
 }
 
+/** The notice of Register and what it waits on when the host failed the reminder over the prompt the player refused. */
+const REFUSALS: Record<ReminderRefusal, { notice: string; needs: SignupNeed }> = {
+  alarms: { notice: cardCopy.ALARMS_REQUIRED, needs: "alarms" },
+  notifications: { notice: cardCopy.NOTIFICATIONS_REQUIRED, needs: "notifications-refused" },
+  calendar: { notice: cardCopy.CALENDAR_REQUIRED, needs: "calendar" },
+}
+
 /**
  * The gate of Register from the chat. Null once the reminders of the game are
  * in place, else the notice that says why they are not.
@@ -2479,11 +2666,14 @@ async function reminderGate(
     return notice
   }
   const needsNotifications = (reason: string) => blocked(reason, cardCopy.NOTIFICATIONS_REQUIRED, "notifications")
+  const needsPrompt = (refused: ReminderRefusal) => blocked(`refused-${refused}`, REFUSALS[refused].notice, REFUSALS[refused].needs)
+  let before = read
   let joining = read && asJoining(read)
   let due = joining && registeredStart(joining)
   if (!joining || !due) {
     const fresh = await refreshRead()
     if (fresh) {
+      before = fresh
       joining = asJoining(fresh)
       due = registeredStart(joining)
     }
@@ -2491,11 +2681,11 @@ async function reminderGate(
   if (!joining) return blocked("chain-unread", cardCopy.SIGN_UP_FAILED)
   if (!due) return blocked("no-game-to-join", cardCopy.SIGN_UP_FAILED)
   await answerUnderWay(host, due.gamePlayTime)
-  if (await keepReminder(host, joining, true)) return null
+  if (await keepReminder(host, joining, true, undefined, before!)) return null
   let record = await readJSON<HostReminder>(host, HOST_REMINDER_KEY)
   if (record?.gamePlayTime === due.gamePlayTime && (record.outcome === "failed" || record.outcome === "denied" || record.outcome === "dropped")) {
     retried = true
-    if (await keepReminder(host, joining, true)) return null
+    if (await keepReminder(host, joining, true, undefined, before!)) return null
     record = await readJSON<HostReminder>(host, HOST_REMINDER_KEY)
   }
   const otherGame = record && record.gamePlayTime !== due.gamePlayTime
@@ -2506,12 +2696,12 @@ async function reminderGate(
     if (notificationPermissionState !== "granted") return blocked(`permission-${notificationPermissionState}`, cardCopy.SIGN_UP_FAILED)
   }
   if (otherGame || !record || record.outcome === "asking") {
-    if (await keepReminder(host, joining, true)) return null
+    if (await keepReminder(host, joining, true, undefined, before!)) return null
     record = await readJSON<HostReminder>(host, HOST_REMINDER_KEY)
     if (!record || record.outcome === "asking" || record.gamePlayTime !== due.gamePlayTime) return blocked("reminder-unanswered", cardCopy.SIGN_UP_FAILED)
   }
   if (record.outcome === "held" || record.outcome === "starts-in-past") return null
-  if (record.outcome === "failed") return needsNotifications("ask-failed")
+  if (record.outcome === "failed") return record.refused && Object.hasOwn(REFUSALS, record.refused) ? needsPrompt(record.refused) : needsNotifications("ask-failed")
   if (record.outcome !== "unsupported") return needsNotifications(`reminders-${record.outcome}`)
   if (gameProduct) return blocked("reminders-unsupported", cardCopy.REMINDERS_UNSUPPORTED, "update")
   await requestNotificationPermission(host)
@@ -2605,6 +2795,7 @@ async function cancelHostReminder(
     ...(stored?.gamePlayTime === gamePlayTime && stored.startsAt !== undefined ? { startsAt: stored.startsAt } : {}),
     outcome: dropped ? "dropped" : "held",
     at: Date.now(),
+    ...(stored?.gamePlayTime === gamePlayTime && stored.refused !== undefined ? { refused: stored.refused } : {}),
     ...(dropped ? {} : { retryAt: Date.now() + BOOKING_RETRY_MS }),
   } satisfies HostReminder)
   void workerLog.append(
@@ -2710,6 +2901,17 @@ export function recheckUnownedName(host: WorkerHost): void {
   if (gate.unowned()) gate.recheck()
 }
 
+/**
+ * A chain read outside the poll, for a tap or a gate that cannot wait for the
+ * next one: connect and the player's address in parallel, then the game read.
+ * Null when the connect fails; a failed address read still lets the game read
+ * run with no player, as countEarned does.
+ */
+async function freshGameRead(host: WorkerHost): Promise<ChainRead | null> {
+  const [people, address] = await Promise.all([within(connect(host)).catch(() => null), within(playerAddress(host)).catch(() => null)])
+  return people ? within(readGame(host, people, address)) : null
+}
+
 /** The sign-up from the chat, over the client and the account the reads use. */
 function signupFor(host: WorkerHost): Signup {
   let engine: { people: People; value: SignupEngine } | undefined
@@ -2722,11 +2924,7 @@ function signupFor(host: WorkerHost): Signup {
       return { engine: engine.value, address }
     },
     account: { name: productAccount(), index: signupAccountIndex() },
-    remindersInPlace: (reportBlocked) =>
-      remindersInPlace(host, latest, IS_GAME_PRODUCT, reportBlocked, async () => {
-        const [people, address] = await Promise.all([within(connect(host)), within(playerAddress(host))])
-        return people ? within(readGame(host, people, address)) : null
-      }),
+    remindersInPlace: (reportBlocked) => remindersInPlace(host, latest, IS_GAME_PRODUCT, reportBlocked, () => freshGameRead(host)),
     reportInterrupted: () => reportInterruptedSignup(host),
     openApp: () => openGame(host),
     // the names on the prize-draw wheel (#456): linked ahead of Register,
@@ -2821,6 +3019,7 @@ export async function main(host: WorkerHost): Promise<void> {
     hostInfoReady = Promise.resolve()
   }
   const signup = signupFor(host)
+  signupAfterLateHold = (gameIndex) => void signup.register(gameIndex)
   const claims = claimsFor(host)
   const autoClaim = autoClaimFor(claims)
   artWellFor(host)

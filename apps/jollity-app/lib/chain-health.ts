@@ -154,6 +154,39 @@ export function reduceHostStuckEvidence(
   }
 }
 
+/** The round's re-check (game-session.ts): the first 10 s in, then every
+ *  ROUND_RECHECK_MS, and every ROUND_RECHECK_STEADY_MS after two healthy
+ *  samples in a row while the host is not stuck. */
+export const ROUND_RECHECK_MS = 10_000
+export const ROUND_RECHECK_STEADY_MS = 30_000
+/** A first timeout is checked again within this, so the second sample the
+ *  stuck-host rule needs lands inside its window. */
+export const ROUND_TIMEOUT_RETRY_MS = 2_000
+/** Past the first, each timeout in a row waits longer before the next build
+ *  (#244): a host or RPC path that is behind is not handed another
+ *  transaction build every few seconds by every phone of the game at once. */
+const ROUND_TIMEOUT_BACKOFF_MS = [15_000, 30_000, 60_000] as const
+
+/** The wait before the round's next re-check, from the samples so far.
+ *  `random` in [0, 1) spreads the retries of phones that timed out together:
+ *  the first over [0, ROUND_TIMEOUT_RETRY_MS), the later ones ±20%. */
+export function roundRecheckDelayMs(
+  samples: { healthyInARow: number; timeoutsInARow: number; hostStuck: boolean },
+  random: number,
+): number {
+  const { healthyInARow, timeoutsInARow, hostStuck } = samples
+  if (timeoutsInARow === 1) return Math.floor(ROUND_TIMEOUT_RETRY_MS * random)
+  if (timeoutsInARow > 1) {
+    const base = ROUND_TIMEOUT_BACKOFF_MS[Math.min(timeoutsInARow - 2, ROUND_TIMEOUT_BACKOFF_MS.length - 1)]!
+    return Math.round(base * (0.8 + 0.4 * random))
+  }
+  if (hostStuck) return ROUND_RECHECK_MS
+  return healthyInARow >= 2 ? ROUND_RECHECK_STEADY_MS : ROUND_RECHECK_MS
+}
+
+if (ROUND_TIMEOUT_RETRY_MS + CHAIN_HEALTH_TIMEOUT_MS >= HOST_STUCK_TIMEOUT_WINDOW_MS)
+  throw new Error("a first timeout's retry must land inside the stuck-host window")
+
 /** Consume each TURN outcome once, including replay after a route remount. */
 export function consumeTurnChainHealthResult(
   outcome: TurnOutcome,
@@ -434,7 +467,7 @@ export interface RestartCardCopy {
 const RESTART_HEADING = "Restart the Polkadot app"
 const RESTART_ADVICE = "Close it fully (swipe it away) and open it again."
 
-/** The chest uses the shared stuck-host verdict and restart treatment, but its
+/** The collectables screen uses the shared stuck-host verdict and restart treatment, but its
  * kept-on-chain consequence is the last sentence instead of a game place. */
 const RECONNECTING_HEADING = "Getting the connection back"
 
@@ -447,12 +480,12 @@ function reconnectingCopy(kept: string, timeLeft = ""): RestartCardCopy {
   }
 }
 
-export function chestRestartCardCopy(reconnecting = false): RestartCardCopy {
-  if (reconnecting) return reconnectingCopy("Your chest and collectables are kept.")
+export function collectablesRestartCardCopy(reconnecting = false): RestartCardCopy {
+  if (reconnecting) return reconnectingCopy("Your collectables are kept.")
   return {
     eyebrow: "No answer",
     heading: RESTART_HEADING,
-    body: `Your Polkadot app is not answering. ${RESTART_ADVICE} Your chest and collectables are kept.`,
+    body: `Your Polkadot app is not answering. ${RESTART_ADVICE} Your collectables are kept.`,
     escalated: false,
   }
 }

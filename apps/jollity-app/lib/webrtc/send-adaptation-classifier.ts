@@ -157,6 +157,10 @@ export interface SendWindowSummary {
   route: SendRoute
   pressure: SendPressure
   severe: boolean
+  /** The window reads healthy only because the absolute 250 ms RTT bar was
+   * waived (#227). It counts towards stepping up but never teaches the RTT
+   * baseline. Set only when true. */
+  rttWaived?: boolean
   baselineOnly?: boolean
 }
 
@@ -252,14 +256,26 @@ export function summarizeSendWindow(window: SendAdaptationWindow, baselines: Rea
   return { ...summary, ...classifySendWindow(summary) }
 }
 
-export function classifySendWindow(summary: SendWindowSummary): Pick<SendWindowSummary, "pressure" | "severe"> {
+/** The baseline-relative RTT ceiling a window must stay under to read as
+ * healthy, once a baseline is learnt. The absolute 250 ms bar applies too,
+ * except where complete near-cap targets, an empty queue and no bandwidth
+ * share waive it (#227). One definition for the classifier and the per-window
+ * log. */
+export const relativeRttCeilingMs = (baselineRttMs: number | undefined): number | undefined =>
+  baselineRttMs === undefined ? undefined : Math.max(200, 1.25 * baselineRttMs)
+
+/** The highest RTT the waiver accepts when no baseline exists yet: without a
+ * baseline nothing else bounds it, and a path this slow is not a healthy one. */
+export const WAIVED_RTT_NO_BASELINE_CAP_MS = 600
+
+export function classifySendWindow(summary: SendWindowSummary): Pick<SendWindowSummary, "pressure" | "severe" | "rttWaived"> {
   if (summary.hidden || summary.validSenders === 0) return { pressure: "unknown", severe: false }
   const queuePressure = (summary.queueMsPerPacket ?? -Infinity) >= 10
   const absoluteRttPressure = (summary.rttMs ?? -Infinity) >= 250
   // Path changes can legitimately move a very low Wi-Fi RTT to a higher
   // cellular RTT. Keep the historical absolute floor so that a frozen 21 ms
   // baseline does not make an otherwise healthy 65 ms route look congested.
-  const relativeRttCeiling = summary.baselineRttMs === undefined ? undefined : Math.max(200, 1.25 * summary.baselineRttMs)
+  const relativeRttCeiling = relativeRttCeilingMs(summary.baselineRttMs)
   const relativeRttPressure = relativeRttCeiling !== undefined && (summary.rttMs ?? -Infinity) >= relativeRttCeiling
   const targetsCompleteAndNearCap = summary.targetBitrateCoverage === 1 && summary.targetNearCapShare === 1
   // A complete near-cap target says congestion control is still asking the
@@ -282,14 +298,25 @@ export function classifySendWindow(summary: SendWindowSummary): Pick<SendWindowS
 
   const queueValuesHealthy = summary.queueMsPerPacket !== undefined && summary.queueMsPerPacket < 10
   const relativeRttHealthy = relativeRttCeiling === undefined || summary.rttMs! < relativeRttCeiling
-  const rttValuesHealthy = summary.rttMs !== undefined && summary.rttMs < 250 && relativeRttHealthy
+  // The absolute 250 ms bar is waived only when all of these hold: complete
+  // near-cap targets, an empty queue and no bandwidth share, and either the
+  // RTT is within the baseline-relative ceiling or, with no baseline yet, it is
+  // under WAIVED_RTT_NO_BASELINE_CAP_MS (#227).
+  const highRttWaived =
+    targetsCompleteAndNearCap
+    && queueValuesHealthy
+    && summary.bandwidthShare === 0
+    && (relativeRttCeiling !== undefined || (summary.rttMs ?? Infinity) < WAIVED_RTT_NO_BASELINE_CAP_MS)
+  const rttValuesHealthy = summary.rttMs !== undefined && (summary.rttMs < 250 || highRttWaived) && relativeRttHealthy
   const targetsHealthy = targetsCompleteAndNearCap
   const targetlessHealthy =
     summary.targetBitrateCoverage === 0
     && summary.noneShare > 0.5
     && summary.bandwidthShare < 0.5
   if (((summary.noneShare >= 0.5 || summary.bandwidthShare >= 0.5) && targetsHealthy || targetlessHealthy) && queueValuesHealthy && rttValuesHealthy)
-    return { pressure: "healthy", severe: false }
+    return summary.rttMs! >= 250
+      ? { pressure: "healthy", severe: false, rttWaived: true }
+      : { pressure: "healthy", severe: false }
   if (summary.bandwidthShare > 0 && summary.cpuShare > 0) return { pressure: "mixed", severe: false }
   return { pressure: "unknown", severe: false }
 }

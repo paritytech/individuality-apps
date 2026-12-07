@@ -18,6 +18,7 @@ there reaches the app but not the worker, so export it in the shell for both bui
 | `NEXT_PUBLIC_SENTRY_DSN` | empty: off | Your project's DSN. Set it to send anything at all. |
 | `NEXT_PUBLIC_SENTRY_DSN_TEST` | empty | A second project's DSN. Pages and workers served from `localhost` or a loopback address report there instead, so development traffic stays out of your production project. A page served from any other origin always uses the production DSN. |
 | `NEXT_PUBLIC_SENTRY_TAG` | empty | Adds a `test.tag` to events, metrics and log records, so scripted runs can be filtered out. It does nothing else. |
+| `NEXT_PUBLIC_E2E_HARNESS` | empty: off | `1` compiles in the live E2E bots' read-only hook, `window.__jollityHarness` (`lib/telemetry/harness.ts`), which installs only on a page whose test tag is set. The deploy sets it on previewnet only. |
 | `NEXT_PUBLIC_TELEMETRY_LOGS` | on | `0` sends game logs as events with an attachment instead of Sentry log items. |
 | `NEXT_PUBLIC_APP_VERSION` | `package.json` version | The release is `jollity@<this>`, for the app and the worker alike. |
 | `NEXT_PUBLIC_DEBUG_LOGS` | on | The on-device debug log. `0` turns off the log, its hidden sheet (five taps at the top of the screen, or Cmd/Ctrl+D), and with them the log-line breadcrumbs and the game logs below. |
@@ -31,7 +32,11 @@ When a DSN is set:
   events of one kind per page session. There is no switch to leave the player's identity out while
   telemetry is on; Humanity has one (`VITE_SENTRY_SEND_IDENTITY`).
 - **Journeys** (sign-up, joining a game, the game itself, the payoff) as transactions with their
-  timings.
+  timings. A game's `rtc.reconnect` span (a link that dropped after it had connected) always
+  ends, with `rtc.outcome` `reconnected` (the link came back), `retired` (the roster dropped the
+  peer, as at a round boundary) or `unrecovered` (the mesh closed first). The last two carry
+  `away.reason` (`said`, `timeout` or `none`: why the far phone was away) and `rtc.turn_servers`
+  (this phone's TURN server count). Both are for filtering only.
 - **Metrics**: video link quality per round, frame smoothness and connection funnel steps. A link
   is named by `rtc.pair`, a short hash of the game, the round and the two players' accounts, and a
   peer by `rtc.peer`, its index in the game; neither carries another player's account. Anyone who

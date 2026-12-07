@@ -233,7 +233,7 @@ export function GameHints({
             style={PILL_SURFACE}
             onClick={cue === "no-host" ? onDismiss : undefined}
           >
-            <span style={PILL_TEXT}>No host - copy other players</span>
+            <span style={PILL_TEXT}>No host – tap who&apos;s human</span>
           </div>
         </div>
       </HintBox>

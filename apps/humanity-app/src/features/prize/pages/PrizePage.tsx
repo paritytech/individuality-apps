@@ -15,6 +15,7 @@ import { dailyPrizeEntryAvailable } from "@features/prize/domain/daily-prize-ent
 import { restoreSettledWin } from "@features/prize/domain/live-prize-surface.ts";
 import { humanityActionQueriesReady } from "@features/prize/domain/next-humanity-action.ts";
 import { parsePrizeDemoState } from "@features/prize/domain/prize-demo.ts";
+import { useWeeklyGameSession } from "@features/card/hooks/weekly-game-session.tsx";
 import { useAirdropPrizePageData } from "@features/prize/hooks/use-airdrop-prize-page.ts";
 import { useDailyPrizeSettlementState } from "@features/prize/hooks/use-prize-winnings.ts";
 import { useDailyPrizeScratchState } from "@features/prize/hooks/use-daily-scratch.ts";
@@ -52,7 +53,8 @@ export interface PrizePageProps {
 export function PrizePage({ demo, demoHint = false, routeScreen = "home" }: PrizePageProps) {
   const demoState = parsePrizeDemoState(demo, import.meta.env.DEV);
   const isLive = demoState === "live";
-  const live = useAirdropPrizePageData(isLive);
+  const weekly = useWeeklyGameSession();
+  const live = useAirdropPrizePageData(isLive, weekly);
   // The card as it was when the person left, or as the persisted cache kept
   // it, is not the card now: nothing under it shows until a read of this
   // foreground session has landed, and the launch action waits the same.
@@ -110,7 +112,10 @@ export function PrizePage({ demo, demoHint = false, routeScreen = "home" }: Priz
   );
   // Beside the promotion it feeds: once the card clears the threshold this
   // sends `Score.register`, and its landing is what turns the card member.
-  const membershipNote = useAutoRegisterPersonhood(live.cardQuery.data, isLive);
+  // Driven from the FINALIZED card only: the best-block overlay is display
+  // only, and a registration sent off an unfinalized score can be refused by
+  // the chain (and then held for a minute) — see HumanityCardQuery.finalizedData.
+  const membershipNote = useAutoRegisterPersonhood(live.cardQuery.finalizedData, isLive);
   // And once the card shows a full username, the dotNS half of the claim:
   // `DotnsGateway.register_name`, for a name claimed here a moment ago or
   // one People has held since before the app registered names in dotNS.
@@ -228,6 +233,7 @@ export function PrizePage({ demo, demoHint = false, routeScreen = "home" }: Priz
 
   return (
     <PrizeLiveHomeBlock
+      signUp={weekly.signUp}
       cardResult={cardResult}
       game={gameError ? null : live.gameQuery.data ?? null}
       gamePending={live.gameQuery.isPending}
@@ -236,7 +242,6 @@ export function PrizePage({ demo, demoHint = false, routeScreen = "home" }: Priz
       openDaily={openDaily}
       promotion={promotion}
       membershipNote={membershipNote}
-      signUpUnderWay={live.signUpUnderWay}
     />
   );
 }

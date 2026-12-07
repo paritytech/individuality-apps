@@ -31,6 +31,7 @@ export {
   decodeAbsenceGracePolicy,
   derivePersonhoodState,
   fromPapi,
+  gameAirdropEventIds,
   missesInWindow,
   parsePeopleAirdropsEventId,
   peopleAirdropsEventId,

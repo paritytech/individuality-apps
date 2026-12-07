@@ -102,7 +102,7 @@ import { describeError } from "./host/error-detail"
 import { useDebounced, useDebouncedFor } from "./use-debounced"
 import { REPORT_RETRY_MS, submitReportAttempt } from "./report-retry"
 import { useChainHealthCard } from "./use-chain-health-card"
-import type { ChainHealthCardState } from "./chain-health"
+import { ROUND_RECHECK_MS, roundRecheckDelayMs, type ChainHealthCardState } from "./chain-health"
 import { RECOVERY_GRACE_MS, type SignalStats } from "@jollity/statement-core"
 import { recordCount, recordDistribution } from "./telemetry"
 import {
@@ -197,7 +197,7 @@ export function ctaLabel(
   if (s.reportWindowClosed) return "Voting has closed · Continue"
   if (s.votesLoading) return "Loading your votes…"
   if (s.submitState === "submitting") return "Submitting..."
-  // a rejected report reads as a retry, never a silent jump to the chest
+  // a rejected report reads as a retry, never a silent jump to the collectables screen
   if (s.submitState === "error") return "Vote didn't send — tap to retry"
   if (!s.autoActive) return "Confirm votes"
   return s.autoCount > 0 ? `Confirming in ${s.autoCount}` : "Confirming..."
@@ -413,7 +413,7 @@ export interface GameSessionView {
   confirmVotes: () => void
   /** the report's status: "submitting" while the end-of-game report is in
    *  flight, "error" if it never landed (a tap retries), "idle" otherwise.
-   *  Only a resolved submit advances to the chest. */
+   *  Only a resolved submit advances to the collectables screen. */
   submitState: "idle" | "submitting" | "error"
   autoActive: boolean
   /** the confirm stage stands but what it judges on (the stored votes and the
@@ -421,7 +421,7 @@ export interface GameSessionView {
   votesLoading: boolean
   /** the chain's report window has closed with no report filed: the CTA
    *  reads "Voting has closed", nothing is filed, and the session hands over
-   *  by itself (the draw if the chain holds the report, else the chest as a
+   *  by itself (the draw if the chain holds the report, else the collectables screen as a
    *  missed report, #303) */
   reportWindowClosed: boolean
   /** whole seconds still on the auto-confirm countdown, `autoConfirmSeconds`
@@ -503,14 +503,14 @@ export function useGameSession(): GameSessionView {
   const [liveView, setLiveView] = useState<LiveGameView | null>(null)
   const [submitted, setSubmitted] = useState(false)
   // the report counted: the payoff normally opens on the DRAW, whose winners
-  // are drawn before play ends while the chest waits for THIS game to settle.
+  // are drawn before play ends while the collectables waits for THIS game to settle.
   // When the waiting-room game-row read already proved that no draw was
   // scheduled, there is no ceremony to show and the payoff begins at the
-  // chest instead. Unknown stays on the draw route for a fresh read.
-  // Name the game for every screen after. From here to the chest every step
+  // collectables screen instead. Unknown stays on the draw route for a fresh read.
+  // Name the game for every screen after. From here to the collectables screen every step
   // REPLACES the page, never pushes one (#427): the end screens share one
   // history entry, so Android's Back cannot walk back into the game or the
-  // draw, and on the chest it finds no history and the host collapses us.
+  // draw, and on the collectables screen it finds no history and the host collapses us.
   const finishReport = (gameIndex: number) => {
     setSubmitted(true)
     reportLanded(gameIndex)
@@ -672,7 +672,7 @@ export function useGameSession(): GameSessionView {
       else recordCount(step.metric, step.value, {})
     }
   }
-  // the report's own status. We celebrate (navigate to the chest) ONLY on a
+  // the report's own status. We celebrate (navigate to the collectables screen) ONLY on a
   // resolved submit: a rejected report must not look like a counted vote.
   const [submitState, setSubmitState] = useState<"idle" | "submitting" | "error">("idle")
   /** Pure report decisions. React remains the command interpreter until the
@@ -1080,14 +1080,17 @@ export function useGameSession(): GameSessionView {
   }, [phase, liveView, probeHostHealth])
 
   // During active play: the first probe 10 s in, then every 10 s, and every
-  // 30 s after two healthy samples in a row. A timeout retries immediately
-  // after its own five-second bound so a real stall gets the required second
-  // sample without six healthy probes/minute.
+  // 30 s after two healthy samples in a row. A first timeout retries within
+  // 2 s of its own five-second bound, so a real stall gets the second sample
+  // the stuck-host rule needs; each later timeout in a row waits longer (15,
+  // 30, 60 s), so a host or RPC path that is behind is not handed a new
+  // transaction build every five seconds by every phone (#244).
   // Confirm/report never probe merely because /game is still mounted.
   useEffect(() => {
     if ((phase !== "live") || snapshot?.kind !== "round" || !source?.probeChainHealth || !liveView) return
     let stopped = false
-    let healthySamples = 0
+    let healthyInARow = 0
+    let timeoutsInARow = 0
     let timer: ReturnType<typeof setTimeout> | undefined
     const schedule = (delayMs: number) => {
       timer = setTimeout(() => void probe(), delayMs)
@@ -1097,10 +1100,11 @@ export function useGameSession(): GameSessionView {
       if (!result) return
       if (stopped) return
       const timedOut = result.outcome === "unknown" && result.errorClass === "timeout"
-      healthySamples = result.outcome === "healthy" ? healthySamples + 1 : 0
-      schedule(timedOut ? 0 : hostStuckRef.current ? 10_000 : healthySamples >= 2 ? 30_000 : 10_000)
+      healthyInARow = result.outcome === "healthy" ? healthyInARow + 1 : 0
+      timeoutsInARow = timedOut ? timeoutsInARow + 1 : 0
+      schedule(roundRecheckDelayMs({ healthyInARow, timeoutsInARow, hostStuck: hostStuckRef.current }, Math.random()))
     }
-    schedule(10_000)
+    schedule(ROUND_RECHECK_MS)
     return () => {
       stopped = true
       if (timer !== undefined) clearTimeout(timer)
@@ -1679,7 +1683,8 @@ export function useGameSession(): GameSessionView {
   // NO HOST, NO SPOTLIGHT. A host whose feed is not here as their intro
   // begins is not zoomed to centre stage — their tile is static, there is no
   // gesture to show — so the grid stays put and the no-host pill tells the
-  // players to copy each other instead. Decided ONCE, as the intro begins, on
+  // players to tap who is human (the seal rejects every co-player left
+  // untapped; there is nobody to copy). Decided ONCE, as the intro begins, on
   // the live reading, and kept for the whole intro: a link that lands or drops
   // midway never zooms the tile in late or out early.
   const introKey = isIntro && phase === "live" && inRound ? hostTurn : null
@@ -2168,7 +2173,7 @@ export function useGameSession(): GameSessionView {
   const reportWindowClosed = confirming && (!windowOpen || chainClosed)
   // THE WINDOW HAS CLOSED, so the chain says where the player goes (#303): a
   // report it holds opens the draw (a submit that failed here but landed is
-  // not a miss), none at all is a MISSED report — no retry, no draw, the chest
+  // not a miss), none at all is a MISSED report — no retry, no draw, the collectables screen
   // starts on "preparing your collectables" and says why. "Missed" is read off
   // the chain (`reportSent`) at the source's clock, never off the local error.
   // It needs no tap: a player who never touches the CTA must not sit on /game
@@ -2180,7 +2185,7 @@ export function useGameSession(): GameSessionView {
   // Reporting at report_ends (or earlier, once every attendance is decided)
   // and gameView() then reads null for good (#596). A status the chain no
   // longer holds ("gone": processed, not attended) still leaves /game, for the
-  // chest, which reads attendance itself, and claims no failure.
+  // collectables screen, which reads attendance itself, and claims no failure.
   const handOverClosed = reportWindowClosed && submitState !== "submitting" && !submitted
   const gameIndex = liveView?.gameIndex
   useEffect(() => {
@@ -2206,13 +2211,13 @@ export function useGameSession(): GameSessionView {
         }
         trail("report missed", { gameIndex })
         outboxRef.current = reportOutbox(outboxRef.current, { kind: "handover-result", result: "missed" }).state
-        router.replace(`/chest?game=${gameIndex}`)
+        router.replace(`/collectables?game=${gameIndex}`)
         return
       }
       if (status?.closed && status.report === "gone") {
         trail("report unknown after the game", { gameIndex })
         outboxRef.current = reportOutbox(outboxRef.current, { kind: "handover-result", result: "gone" }).state
-        router.replace(`/chest?game=${gameIndex}`)
+        router.replace(`/collectables?game=${gameIndex}`)
         return
       }
       const reduced = reportOutbox(outboxRef.current, { kind: "handover-result", result: "pending" })

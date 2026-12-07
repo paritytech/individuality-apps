@@ -537,9 +537,9 @@ describe("payoff telemetry characterisation", () => {
     }
   }
 
-  const finishChest = () => {
-    trace.chestOpened()
-    trace.chestShown({ "chest.outcome": "collectables", "chest.count": "1" })
+  const finishCollectables = () => {
+    trace.collectablesOpened()
+    trace.collectablesShown({ "chest.outcome": "collectables", "chest.count": "1" })
     trace.payoffHandedOff()
   }
 
@@ -547,33 +547,33 @@ describe("payoff telemetry characterisation", () => {
     landed()
     trace.gameSettledFor(5)
     trace.drawShown({ kind: "ready", draw: { userTicket: "t", wheel: {}, won: false } as never }, null, 5)
-    finishChest()
+    finishCollectables()
     expect(payoffSnapshot()).toEqual({ steps: ["draw.show", "attestations.ready", "chest.show"], stalledAt: undefined, outcome: "shown" })
   })
 
-  it("records a chest stall before ending stalled", () => {
+  it("records a collectables screen stall before ending stalled", () => {
     landed()
     trace.gameSettledFor(5)
     trace.drawShown({ kind: "ready", draw: { userTicket: "t", wheel: {}, won: false } as never }, null, 5)
-    trace.chestOpened()
+    trace.collectablesOpened()
     trace.payoffStalled("chest.load")
-    trace.chestShown({ "chest.outcome": "none", "chest.reason": "failed" })
+    trace.collectablesShown({ "chest.outcome": "none", "chest.reason": "failed" })
     trace.payoffHandedOff()
     expect(payoffSnapshot()).toEqual({ steps: ["draw.show", "attestations.ready", "chest.show"], stalledAt: "chest.load", outcome: "stalled" })
   })
 
-  it("records a skipped draw before the chest and shown ending", () => {
+  it("records a skipped draw before the collectables screen and shown ending", () => {
     landed()
     trace.gameSettledFor(5)
     trace.drawShown({ kind: "none" }, null, 5)
-    finishChest()
+    finishCollectables()
     expect(payoffSnapshot()).toEqual({ steps: ["draw.show", "attestations.ready", "chest.show"], stalledAt: undefined, outcome: "shown" })
   })
 
   it("reloading directly into payoff pages re-emits no payoff facts", () => {
     trace.drawShown({ kind: "ready", draw: { userTicket: "t", wheel: {}, won: false } as never }, null, 5)
-    trace.chestOpened()
-    trace.chestShown({ "chest.outcome": "collectables", "chest.count": "1" })
+    trace.collectablesOpened()
+    trace.collectablesShown({ "chest.outcome": "collectables", "chest.count": "1" })
     trace.payoffHandedOff()
     expect(journeysNamed("payoff")).toEqual([])
     expect(recorded.gameLogs).toEqual([])
@@ -702,6 +702,34 @@ describe("journey.game", () => {
     expect(recorded.failures).toHaveLength(0)
   })
 
+  it("ends a reconnect span as retired when the roster drops the peer, with the away reason and TURN count", () => {
+    joinWith(true)
+    trace.roundChanged(0)
+    observe({ a: "connected", b: "connected" }, ["a", "b"])
+    observe({ a: "disconnected", b: "connected" }, ["a", "b"])
+    trace.peerAway("a", "said")
+    trace.peerBack("a") // the mesh clears the away state as it drops the peer, before the next tick
+    observe({ b: "connected" }, ["b"]) // the round boundary retired the link to a
+    const reconnect = journeysNamed("game")[0].steps.find((step) => step.name === "rtc.reconnect")
+    expect(reconnect).toMatchObject({
+      ended: true,
+      endAttrs: { "rtc.outcome": "retired", "away.reason": "said", "rtc.turn_servers": 2 },
+    })
+  })
+
+  it("ends a reconnect span as unrecovered when the mesh closes, saying none when the far phone was not away", () => {
+    joinWith(true)
+    trace.roundChanged(0)
+    observe({ a: "connected" }, ["a"])
+    observe({ a: "failed" }, ["a"])
+    trace.meshClosed()
+    const reconnect = journeysNamed("game")[0].steps.find((step) => step.name === "rtc.reconnect")
+    expect(reconnect).toMatchObject({
+      ended: true,
+      endAttrs: { "rtc.outcome": "unrecovered", "away.reason": "none", "rtc.turn_servers": 2 },
+    })
+  })
+
   it("spans each period a peer is away, with who and why", () => {
     joinWith(true)
     trace.roundChanged(0)
@@ -801,7 +829,7 @@ describe("journey.payoff", () => {
 
   it("ends attestations.ready when the chain settles this game, and only this game", () => {
     landed()
-    trace.chestOpened()
+    trace.collectablesOpened()
     trace.gameSettledFor(4)
     expect(journeysNamed("payoff")[0].steps.find((step) => step.name === "attestations.ready")?.ended).toBe(false)
     trace.gameSettledFor(5)
@@ -815,11 +843,11 @@ describe("journey.payoff", () => {
     expect(recorded.failures).toHaveLength(0)
   })
 
-  it("sends attestations-late once, 60 s after the chest opens", async () => {
+  it("sends attestations-late once, 60 s after the collectables screen opens", async () => {
     vi.useFakeTimers()
     landed()
     await vi.advanceTimersByTimeAsync(trace.ATTESTATIONS_LATE_MS)
-    trace.chestOpened()
+    trace.collectablesOpened()
     await vi.advanceTimersByTimeAsync(trace.ATTESTATIONS_LATE_MS - 1)
     expect(recorded.failures).toHaveLength(0)
     await vi.advanceTimersByTimeAsync(1)
@@ -834,12 +862,12 @@ describe("journey.payoff", () => {
     expect(trace.currentSignupSkip()).toBe("no draw scheduled")
   })
 
-  it("collects the draw and the chest, ends shown at the hand-off and sends the game log", () => {
+  it("collects the draw and the collectables screen, ends shown at the hand-off and sends the game log", () => {
     landed()
     trace.gameSettledFor(5)
     trace.drawShown({ kind: "ready", draw: { userTicket: "t", wheel: {}, won: false } as never }, null, 5)
-    trace.chestOpened()
-    trace.chestShown({ "chest.outcome": "collectables", "chest.count": "3" })
+    trace.collectablesOpened()
+    trace.collectablesShown({ "chest.outcome": "collectables", "chest.count": "3" })
     trace.payoffHandedOff()
     const [payoff] = journeysNamed("payoff")
     expect(payoff.steps.map((step) => [step.name, step.ended])).toEqual([
@@ -863,6 +891,65 @@ describe("journey.payoff", () => {
     expect(draw?.endAttrs).toEqual({ "draw.invited": "false", "draw.reason": "not-entered", "draw.won": "false" })
   })
 
+  it("sends the payoff log at the collectables result, with no hand-off (issue 35)", () => {
+    landed()
+    trace.gameSettledFor(5)
+    trace.drawShown({ kind: "none" }, null, 5)
+    trace.payoffSettled()
+    const [payoff] = journeysNamed("payoff")
+    expect(recorded.gameLogs).toEqual([
+      { gameIndex: 5, since: expect.any(Number), trace: payoff.handle.trace, stage: "report" },
+      { gameIndex: 5, since: expect.any(Number), trace: payoff.handle.trace, stage: "payoff" },
+    ])
+  })
+
+  it("sends exactly one payoff log when the result is followed by a hand-off (issue 35)", async () => {
+    landed()
+    trace.gameSettledFor(5)
+    trace.drawShown({ kind: "none" }, null, 5)
+    trace.payoffSettled()
+    await vi.waitFor(() => expect(recorded.gameLogs).toHaveLength(2)) // the settle copy goes
+    await Promise.resolve()
+    await Promise.resolve() // and its success is recorded
+    trace.payoffHandedOff()
+    expect(recorded.gameLogs.map((request) => request.stage)).toEqual(["report", "payoff"])
+  })
+
+  it("falls back to the hand-off's send when the early send did not go (issue 35)", async () => {
+    landed()
+    trace.gameSettledFor(5)
+    trace.drawShown({ kind: "none" }, null, 5)
+    const send = recorded.sendGameLogAnswers
+    send.push(false) // the settle send is refused: a report copy still pending
+    trace.payoffSettled()
+    await Promise.resolve()
+    await Promise.resolve()
+    trace.payoffHandedOff()
+    expect(recorded.gameLogs.map((request) => request.stage)).toEqual(["report", "payoff", "payoff"])
+  })
+
+  it("sends the payoff log once when the result lands twice (a reread)", () => {
+    landed()
+    trace.gameSettledFor(5)
+    trace.drawShown({ kind: "none" }, null, 5)
+    trace.payoffSettled()
+    trace.payoffSettled()
+    expect(recorded.gameLogs.map((request) => request.stage)).toEqual(["report", "payoff"])
+  })
+
+  it("still sends the payoff log at a hand-off with no result (the skip), once", () => {
+    landed()
+    trace.gameSettledFor(5)
+    trace.drawShown({ kind: "none" }, null, 5)
+    trace.payoffHandedOff()
+    expect(recorded.gameLogs.map((request) => request.stage)).toEqual(["report", "payoff"])
+  })
+
+  it("a settle with no payoff journey sends nothing", () => {
+    trace.payoffSettled()
+    expect(recorded.gameLogs).toEqual([])
+  })
+
   it("sends the game log the moment the report lands, before any payoff screen", () => {
     landed()
     const [payoff] = journeysNamed("payoff")
@@ -871,22 +958,22 @@ describe("journey.payoff", () => {
     expect(recorded.gameLogs.map((request) => request.stage)).toEqual(["report", "payoff"])
   })
 
-  it("ends stalled at the chest's stall escape", () => {
+  it("ends stalled at the collectables screen's stall escape", () => {
     landed()
-    trace.chestOpened()
+    trace.collectablesOpened()
     trace.payoffStalled("chest.load")
-    trace.chestShown({ "chest.outcome": "none", "chest.reason": "failed" })
+    trace.collectablesShown({ "chest.outcome": "none", "chest.reason": "failed" })
     trace.payoffHandedOff()
     const [payoff] = journeysNamed("payoff")
     expect(payoff.outcome).toBe("stalled")
     expect(payoff.endAttrs).toMatchObject({ "payoff.stage": "chest.load" })
   })
 
-  it("records how long a later chest read took to recover", () => {
+  it("records how long a later collectables read took to recover", () => {
     landed()
-    trace.chestOpened()
-    trace.chestReadRecovered(33_000)
-    trace.chestShown({ "chest.outcome": "collectables", "chest.count": "2" })
+    trace.collectablesOpened()
+    trace.collectablesReadRecovered(33_000)
+    trace.collectablesShown({ "chest.outcome": "collectables", "chest.count": "2" })
     const [payoff] = journeysNamed("payoff")
     expect(payoff.attrs).toMatchObject({ "chest.recovered": "true" })
     expect(recorded.metrics).toContainEqual({
@@ -898,9 +985,9 @@ describe("journey.payoff", () => {
     })
   })
 
-  it("ignores the payoff pages when there is no payoff (a reload into /chest)", () => {
-    trace.chestOpened()
-    trace.chestShown({ "chest.outcome": "none", "chest.reason": "absent" })
+  it("ignores the payoff pages when there is no payoff (a reload into /collectables)", () => {
+    trace.collectablesOpened()
+    trace.collectablesShown({ "chest.outcome": "none", "chest.reason": "absent" })
     trace.payoffHandedOff()
     expect(journeysNamed("payoff")).toHaveLength(0)
     expect(recorded.gameLogs).toHaveLength(0)
@@ -1046,7 +1133,7 @@ describe("smoothness scenes", () => {
   it("the payoff screens own their scenes (useScene): the trace enters none, so none is left behind", () => {
     trace.drawShown({ kind: "loading" }, null, 5)
     trace.drawShown(ready, null, 5)
-    trace.chestOpened()
+    trace.collectablesOpened()
     trace.payoffHandedOff()
     expect(scenes.calls.filter((call) => call.startsWith("enter"))).toEqual([])
   })
@@ -1529,6 +1616,16 @@ describe("restart and rebuild detail (#261)", () => {
           round: "1",
         },
       },
+    ])
+  })
+
+  it("sends an ignored statement glare as a counter of 1 and a time, by exit, with the pair and the round", () => {
+    join()
+    trace.recordMeshEvent("amy", { kind: "glare_ignored", exit: "connect_by", ms: 30_500 })
+    const link = { "rtc.pair": "g5:r1:6fc008fbdd24", "rtc.peer": "0", round: "1" }
+    expect(recorded.metrics.filter((point) => point.name.startsWith("rtc.statement_glare_ignored"))).toEqual([
+      { type: "count", name: "rtc.statement_glare_ignored", value: 1, attrs: { "rtc.glare_exit": "connect_by", ...link } },
+      { type: "distribution", name: "rtc.statement_glare_ignored_ms", value: 30_500, unit: "millisecond", attrs: { "rtc.glare_exit": "connect_by", ...link } },
     ])
   })
 

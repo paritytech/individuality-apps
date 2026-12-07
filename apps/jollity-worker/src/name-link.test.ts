@@ -125,6 +125,23 @@ describe("the chat's journey.name-link (#456)", () => {
     expect(events[0]?.tags).toMatchObject({ "journey.outcome": "skipped", "name_link.why": "no-username", "name_link.stage": "setup" })
   })
 
+  it("ends a kept link already-linked with the kept fact, and sends no failure (apps#38)", async () => {
+    const trace = nameLinkTrace()
+    trace.stage("lookup")
+    trace.facts({ "name_link.lookup_reason": "named", "name_link.already_linked": "false", "name_link.kept": "host-name-unowned" })
+    trace.end("already-linked")
+    await flush()
+
+    const events = sent(fetchImpl)
+    expect(events).toHaveLength(1)
+    expect(events[0]?.tags).toMatchObject({
+      "journey.outcome": "already-linked",
+      "journey.sad": "false",
+      "name_link.stage": "lookup",
+      "name_link.kept": "host-name-unowned",
+    })
+  })
+
   it("records why the existing note is named and that the root decision stopped the link", async () => {
     const trace = nameLinkTrace()
     trace.stage("lookup")
