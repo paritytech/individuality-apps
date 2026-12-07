@@ -58,7 +58,7 @@ if (( wait > 0 )); then say "waiting $(( wait / 60 )) minutes, to 25 minutes bef
 
 status=0
 say "lab: $feature"
-node_modules/.bin/product-lab test "lab/previewnet-poc/$feature" --config "lab/previewnet-poc/$config" \
+PREVIEWNET_POC_WARNINGS_OUT="$out/warnings.txt" node_modules/.bin/product-lab test "lab/previewnet-poc/$feature" --config "lab/previewnet-poc/$config" \
   --environment "$environment" --own-lab --report-dir "$out/report-game" > "$out/lab-game.log" 2>&1 || status=$?
 grep -E "^Scenario|^ +[✔✖✓✗–-] |^Result|^ +(passed|failed|skipped)|product-lab test " "$out/lab-game.log" | cut -c1-300 | sed -E 's/(^|[^1-9A-HJ-NP-Za-km-z])5[1-9A-HJ-NP-Za-km-z]{9,47}/\1player-…/g' || true
 
@@ -74,5 +74,7 @@ if [[ "$network" == previewnet ]] && (( status != 0 )); then
 fi
 # Nothing that could hold a phrase leaves the runner.
 if grep -rlE "MNEMONIC=|HOST_CLI_SIGNER_MNEMONIC" "$out" > /dev/null 2>&1; then echo "A file of the artifact names a phrase variable with a value: nothing is uploaded" >&2; rm -rf "$out"; mkdir -p "$out"; status=1; fi
+# What the lab found and did not fail for (a game in which nobody reached her) is raised on the run, also a green one.
+bash lab/previewnet-poc/ci/raise-warnings.sh "$out/warnings.txt" || true
 say "finished with status $status"
 exit "$status"

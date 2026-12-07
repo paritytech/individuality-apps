@@ -99,7 +99,7 @@ run_lab() {
   say "lab: $*"
   local result=0
   # The game lab writes what the collectables book held to pieces.json; the Scarcity lab reads it.
-  PREVIEWNET_POC_PIECES_OUT="$out/pieces.json" PREVIEWNET_POC_PIECES_IN="$out/pieces.json" PREVIEWNET_POC_PHONE_HOST="${PREVIEWNET_POC_PHONE_HOST:-ios}" \
+  PREVIEWNET_POC_PIECES_OUT="$out/pieces.json" PREVIEWNET_POC_PIECES_IN="$out/pieces.json" PREVIEWNET_POC_PHONE_HOST="${PREVIEWNET_POC_PHONE_HOST:-ios}" PREVIEWNET_POC_WARNINGS_OUT="$out/warnings.txt" \
     PRODUCT_LAB_PHONES="Pat=$udid/$username" node_modules/.bin/product-lab test "$@" --config "${LAB_CONFIG:-$config}" \
     --environment live-next-v2 --own-lab --report-dir "$out/report-$name" > "$out/lab-$name.log" 2>&1 || result=$?
   grep -E "^Scenario|^ +[✔✖✓✗–-] |^Result|^ +(passed|failed|skipped)|^      |product-lab test " "$out/lab-$name.log" | cut -c1-300 | sed -E 's/(^|[^1-9A-HJ-NP-Za-km-z])5[1-9A-HJ-NP-Za-km-z]{9,47}/\1player-…/g' || true
@@ -149,5 +149,7 @@ for report in "$out"/report-*/*.json; do
     console.log(`[phone-bot] ${file.split("/").slice(-2).join("/")}: ${dropped} picture(s) dropped`);
   ' "$report"
 done
+# What the labs found and did not fail for (a game in which nobody reached her) is raised on the run, also a green one.
+bash lab/previewnet-poc/ci/raise-warnings.sh "$out/warnings.txt" || true
 say "finished with status $status as $username"
 exit "$status"

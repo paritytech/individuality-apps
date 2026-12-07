@@ -86,7 +86,7 @@ run_lab() {
   say "lab: $*"
   local status=0
   # The game lab writes what the collectables book held to pieces.json; the Scarcity lab reads it.
-  PREVIEWNET_POC_PIECES_OUT="$out/pieces.json" PREVIEWNET_POC_PIECES_IN="$out/pieces.json" PREVIEWNET_POC_PHONE_HOST="${PREVIEWNET_POC_PHONE_HOST:-android}" \
+  PREVIEWNET_POC_PIECES_OUT="$out/pieces.json" PREVIEWNET_POC_PIECES_IN="$out/pieces.json" PREVIEWNET_POC_PHONE_HOST="${PREVIEWNET_POC_PHONE_HOST:-android}" PREVIEWNET_POC_WARNINGS_OUT="$out/warnings.txt" \
     PRODUCT_LAB_PHONES="Pat=$serial/$username" node_modules/.bin/product-lab test "$@" --config "${LAB_CONFIG:-$config}" \
     --environment live-next-v2 --own-lab --report-dir "$out/report-$name" > "$out/lab-$name.log" 2>&1 || status=$?
   # The steps and their results, for the job's log; the whole output is in the artifact.
@@ -263,5 +263,7 @@ if compgen -G "$film_dir/*.mp4" > /dev/null; then
   say "the failed sign-up's film is uploaded too: $(ls "$out/signup-film" | tr '\n' ' ')"
 fi
 stop_early_log
+# What the labs found and did not fail for (a game in which nobody reached her) is raised on the run, also a green one.
+bash lab/previewnet-poc/ci/raise-warnings.sh "$out/warnings.txt" || true
 say "finished with status $status as $username"
 exit "$status"

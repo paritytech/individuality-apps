@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { describe, expect, it } from 'vitest';
-import { bookWaitSaid, judgeAttendance, judgeDrawWalk, judgeMeeting, judgeMinted, judgePieces, judgeScarcity, lastWhere, newMeeting, rowStands, noteDebugLog, noteScreen, scarcityNames, type Credit, type DrawPart, type Standing } from '../previewnet-poc/flow-rules.ts';
+import { bookWaitSaid, judgeAttendance, judgeDrawWalk, judgeLoneGames, judgeMeeting, judgeMinted, judgePieces, judgeScarcity, lastWhere, newMeeting, rowStands, noteDebugLog, noteScreen, scarcityNames, type Credit, type DrawPart, type Standing } from '../previewnet-poc/flow-rules.ts';
 
 // Facts as Paseo Next V2 held them on 30 November 2026 (ci/paseo-facts.mts), for games the bots played.
 const credit = (awardedAt: string, state: Credit['state'] = 'claimable'): Credit => ({ hash: '0x7d922e35', awardBlock: 3758361, awardedAt, state });
@@ -172,6 +172,36 @@ describe('whether anyone reached her in the game', () => {
   it("negative control: the old rule's words are not in game 404's log, so it counted no video", () => {
     expect(game404.filter(line => /\[jollity-rtc\] first video after/.test(line))).toEqual([]);
     expect(judgeMeeting(seen([], game404.slice(4)))[0]).toContain("no co-player's video came through");
+  });
+});
+
+// Nobody reached her: amber, not red (Reinhard, 7 December 2026). Her play loop's own failure is part of the warning;
+// a person who was reached keeps hers.
+describe('what a game where nobody reached her makes of the run', () => {
+  const alone = ['nobody reached her: the waiting room said "Connected to 0 of 10" at most, no co-player\'s video came through'];
+  const passed: PromiseSettledResult<unknown> = { status: 'fulfilled', value: { taps: 1 } };
+  const noTile = Error('no tile to vote on within 90 s'), lostPage = Error('the page stopped answering');
+  const threw = (reason: Error): PromiseSettledResult<unknown> => ({ status: 'rejected', reason });
+  it('warns and does not fail when nobody reached her and her play loop passed (game 388, Android)', () => {
+    expect(judgeLoneGames([{ name: 'Pat', alone, loop: passed }], 388)).toEqual({
+      warnings: [`No co-player reached Pat in game 388: ${alone[0]}. Her play loop passed all the same`], failed: undefined });
+  });
+  it('warns with her play loop failure in it, and does not fail, when nobody reached her and her loop failed', () => {
+    const judged = judgeLoneGames([{ name: 'Pat', alone, loop: threw(noTile) }], 388);
+    expect(judged.failed).toBeUndefined();
+    expect(judged.warnings).toEqual([`No co-player reached Pat in game 388: ${alone[0]}. Her play loop: no tile to vote on within 90 s`]);
+  });
+  it('fails with her own play loop failure when somebody reached her', () => {
+    expect(judgeLoneGames([{ name: 'Pat', alone: [], loop: threw(lostPage) }], 404)).toEqual({ warnings: [], failed: { status: 'rejected', reason: lostPage } });
+  });
+  it('fails for the person who was reached, and warns for the one who was not, in a game of two', () => {
+    const judged = judgeLoneGames([{ name: 'Ada', alone, loop: threw(noTile) }, { name: 'Bob', alone: [], loop: threw(lostPage) }], 390);
+    expect(judged.failed?.reason).toBe(lostPage);
+    expect(judged.warnings).toHaveLength(1);
+    expect(judged.warnings[0]).toMatch(/^No co-player reached Ada in game 390: .*Her play loop: no tile to vote on/);
+  });
+  it('control: neither warns nor fails when somebody reached her and her loop passed (game 405)', () => {
+    expect(judgeLoneGames([{ name: 'Pat', alone: [], loop: passed }], 405)).toEqual({ warnings: [], failed: undefined });
   });
 });
 

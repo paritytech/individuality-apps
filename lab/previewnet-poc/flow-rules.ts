@@ -159,13 +159,29 @@ export function noteDebugLog(meeting: Meeting, lines: readonly string[]): void {
 
 /**
  * Whether anyone reached her in the game: a player connected in the waiting room, or a co-player's video in the game.
- * Nobody at all is its own outcome (reason `no-co-player`), apart from a bot that failed among people it reached: in
- * Paseo game 388 (1,513 players) no bot of ours met anybody, and an Android bot passed on one tap all the same.
+ * Nobody at all is a warning, not a failure (judgeLoneGames): in Paseo game 388 (1,513 players) no bot of ours met
+ * anybody, and an Android bot passed on one tap all the same.
  */
 export function judgeMeeting(meeting: Meeting): string[] {
   if (meeting.connectedMost > 0 || meeting.everyone || meeting.seatsLive > 0 || meeting.firstVideo > 0) return [];
   const room = meeting.expected === null ? 'the waiting room never said how many she reached' : `the waiting room said "Connected to 0 of ${meeting.expected}" at most`;
   return [`nobody reached her: ${room}, no co-player's video came through${meeting.troubles.length ? `, and Jollity said ${meeting.troubles.join('; ')}` : ''}`];
+}
+
+/** One person of a game: what judgeMeeting said of her (empty when somebody reached her) and how her play loop ended. */
+export type PlayedGame = { name: string; alone: readonly string[]; loop: PromiseSettledResult<unknown> };
+
+/**
+ * What a game makes of the run, given whom each person met. A person whom nobody reached is a warning, not a failure
+ * (Reinhard, 7 December 2026: "nobody reached her" is amber): a game without anybody to play with says nothing about
+ * her app, so her play loop's failure (no tile to vote on) goes into the warning with it. A person who was reached and
+ * whose play loop failed fails the step with her loop's own failure, the first such one.
+ */
+export function judgeLoneGames(people: readonly PlayedGame[], game: number): { warnings: string[]; failed: PromiseRejectedResult | undefined } {
+  const warnings = people.filter(person => person.alone.length).map(({ name, alone, loop }) => `No co-player reached ${name} in game ${game}: ${alone.join('; ')}${loop.status === 'rejected'
+    ? `. Her play loop: ${String((loop.reason as Error)?.message ?? loop.reason).slice(0, 300)}` : '. Her play loop passed all the same'}`);
+  const failed = people.map(person => person.alone.length ? undefined : person.loop).find((loop): loop is PromiseRejectedResult => loop?.status === 'rejected');
+  return { warnings, failed };
 }
 
 /**

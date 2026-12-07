@@ -19,7 +19,7 @@ import { ConfirmTogether } from '../shared/upstream/lab/steps/dim2/confirm-toget
 import { eventBelongsToAccount, playDim2InApp, type Dim2VoteDiagnostics } from '../shared/upstream/lab/steps/dim2/live-game.ts';
 import { goOnAfterGame } from './after-game.ts';
 import { debugLog } from './debug-sheet.ts';
-import { judgeMeeting, newMeeting, noteDebugLog, noteScreen, type Meeting } from './flow-rules.ts';
+import { judgeLoneGames, judgeMeeting, newMeeting, noteDebugLog, noteScreen, type Meeting } from './flow-rules.ts';
 import { afterGames, gamesPlayed } from './flow-state.ts';
 import { camera, playerOf, world, type Player } from './people.ts';
 import { chainedNth } from './rules.ts';
@@ -243,19 +243,22 @@ async function play(lab: StepLab, names: readonly unknown[]) {
   }));
   await lab.attach(jsonEvidence({ connections: Object.fromEntries(people.map(person => [person.name, connections(person.name)])) }));
   await lab.attach(jsonEvidence({ warmed, screenshots: join(state.directory, 'screens'), timeline: watching.timeline, play: evidence }));
-  // Whom she met. A person who came into the game and was reached by nobody fails for that reason, `no-co-player`,
-  // whether her play loop passed (one tap on a tile that was briefly ready) or failed (no tile to vote on): a game
-  // without anybody to play with says nothing about her app (Paseo game 388). One who never came into the game keeps
-  // her own failure.
+  // Whom she met. A person who came into the game and was reached by nobody is a warning, not a failure, whether her
+  // play loop passed (one tap on a tile that was briefly ready) or failed (no tile to vote on): a game without anybody
+  // to play with says nothing about her app (Paseo game 388; judgeLoneGames). The warning goes with the evidence and to
+  // PREVIEWNET_POC_WARNINGS_OUT, which the bot scripts raise on the run (ci/raise-warnings.sh). One who never came into
+  // the game, or was reached, keeps her own failure.
   const met = people.map((person, index) => {
     const meeting = watching.meetings.get(person.id)!;
     noteDebugLog(meeting, evidence[index]!.debugLog);
     return { person, meeting, alone: watching.inGame.has(person.id) ? judgeMeeting(meeting) : [] };
   });
   await lab.attach(jsonEvidence({ met: Object.fromEntries(met.map(({ person, meeting, alone }) => [person.name, { ...meeting, inGame: watching.inGame.has(person.id), alone }])) }));
-  const failed = outcomes.find((outcome): outcome is PromiseRejectedResult => outcome.status === 'rejected');
-  const alone = met.filter(entry => entry.alone.length);
-  if (alone.length) fail('no-co-player', `No co-player reached ${alone.map(entry => entry.person.name).join(' and ')} in game ${game.index}: ${alone.map(entry => `${entry.person.name}: ${entry.alone.join('; ')}`).join(' | ')}${failed ? `. Her play loop: ${String((failed.reason as Error)?.message ?? failed.reason).slice(0, 300)}` : '. Her play loop passed all the same'}`);
+  const { warnings, failed } = judgeLoneGames(met.map(({ person, alone }, index) => ({ name: person.name, alone, loop: outcomes[index]! })), game.index);
+  if (warnings.length) {
+    await lab.attach(jsonEvidence({ warnings }));
+    if (process.env.PREVIEWNET_POC_WARNINGS_OUT) appendFileSync(process.env.PREVIEWNET_POC_WARNINGS_OUT, warnings.map(warning => `${warning.replace(/\s+/g, ' ')}\n`).join(''));
+  }
   if (failed) throw failed.reason;
 }
 step('{actor} and {actor} play the game and vote for each other', async ({ lab }, first, second) => play(lab, [first, second]), playTakes);
