@@ -71,6 +71,20 @@ username=$(tail -1 "$out/onboard.log")
 [[ "$username" =~ ^[a-z]{6,}\.[0-9]+$ ]] || { echo "The onboarding gave no username" >&2; exit 1; }
 package=$(adb -s "$serial" shell pm list packages | tr -d '\r' | sed -n 's/^package:\(io\.parity\.polkadotapp.*\)$/\1/p' | head -1)
 
+# The app session that onboarded her holds no username on the Android nightlies since early December 2026: a product's
+# getUserId answers "No primary username for this session" however long after the backend assigned the name, so
+# Jollity can never link it and never signs her up. A new app session has it (local emulator, 7 December 2026: nightly
+# 17c39d0 failed 68 s after ASSIGNED and gave the name after a force-stop and relaunch; def7fdc gave it in the
+# onboarding session). So the app starts afresh before Jollity first opens: a workaround for the app's bug, not a step
+# a person takes. APP_RESTART=off leaves the onboarding session, to see the bug.
+if [[ "${APP_RESTART:-on}" != off ]]; then
+  say "restarting the app: its onboarding session holds no username on the nightlies"
+  adb -s "$serial" shell am force-stop "$package"
+  sleep 2
+  adb -s "$serial" shell monkey -p "$package" -c android.intent.category.LAUNCHER 1 > /dev/null 2>&1 || true
+  sleep 15
+fi
+
 # The app's first opening of a product after a cold start can outlast the lab's wait: open it once before the lab does.
 # The device log from Jollity's first opening to the game lab: Jollity asks the app for her username when it opens, and
 # on the Android nightlies since 1 Dec 2026 the answer is none (Jollity's debug sheet, game 401: "no username to link:
