@@ -72,6 +72,9 @@ if [[ "$network" == previewnet ]] && (( status != 0 )); then
   mkdir -p "$out/processes"
   cp .product-lab/previewnet-poc/run-*/hosts/processes/*.log .product-lab/previewnet-poc/run-*/processes/*.log "$out/processes/" 2>/dev/null || true
 fi
+# Each report's steps and attachments as text (evidence.txt): the JSON keeps them base64, unreadable to a search. Written
+# before the phrase check below, which then reads the attachments decoded too.
+node --import tsx lab/previewnet-poc/ci/write-evidence.mts "$out" || true
 # Nothing that could hold a phrase leaves the runner.
 if grep -rlE "MNEMONIC=|HOST_CLI_SIGNER_MNEMONIC" "$out" > /dev/null 2>&1; then echo "A file of the artifact names a phrase variable with a value: nothing is uploaded" >&2; rm -rf "$out"; mkdir -p "$out"; status=1; fi
 # What the lab found and did not fail for (a game in which nobody reached her) is raised on the run, also a green one.

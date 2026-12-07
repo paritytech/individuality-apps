@@ -65,8 +65,26 @@ for _ in $(seq 1 60); do adb -s "$serial" shell pm path android 2>/dev/null | gr
 say "installing $(basename "$apk") on $serial"
 adb -s "$serial" install -r "$apk" > "$out/install.log" 2>&1 || { tail -5 "$out/install.log"; exit 1; }
 
+# After a failed onboarding: what is in front, how loaded the device and the runner are, and the device log's lines
+# about an ANR, a crash, a kill or dropped frames (Paseo game 407: "Pixel Launcher isn't responding", then the app sat
+# on "Creating new account", and the run kept nothing but its own words). No network address, no page console.
+onboarding_state() {
+  local ask=(adb -s "$serial"); command -v timeout > /dev/null && ask=(timeout 30 adb -s "$serial")
+  { echo "after the failed onboarding, at $(date -u +%H:%M:%S)Z"
+    echo "in front: $("${ask[@]}" shell dumpsys activity activities 2>/dev/null | grep -m1 -E 'topResumedActivity|mResumedActivity' | tr -d '\r' | cut -c1-200 || true)"
+    echo "device load: $("${ask[@]}" shell cat /proc/loadavg 2>/dev/null | tr -d '\r' || true); runner load: $(cut -d' ' -f1-3 /proc/loadavg 2>/dev/null || true)"
+    echo "device memory: $("${ask[@]}" shell cat /proc/meminfo 2>/dev/null | grep -E '^(MemTotal|MemAvailable)' | tr -d '\r' | tr -s ' ' | tr '\n' ' ' || true)"
+    echo "runner memory: $(free -m 2>/dev/null | sed -n 2p | tr -s ' ' || true)"
+    echo "the device log's lines about an ANR, a crash, a kill or dropped frames:"
+    "${ask[@]}" logcat -d -v threadtime 2>/dev/null \
+      | grep -E 'ANR in|am_anr|Not responding|isn.t responding|Input dispatching timed out|has died|am_kill|lowmemorykiller|Killing [0-9]+:|FATAL EXCEPTION|Fatal signal|OutOfMemory|Skipped [0-9]{3,} frames|Watchdog' \
+      | grep -v 'INFO:CONSOLE' | grep -vE '([0-9]{1,3}\.){3}[0-9]{1,3}' | cut -c1-300 | tail -200 || true
+  } > "$out/device-state-onboarding.txt" 2>&1
+  say "device state after the failed onboarding: $(sed -n 2,3p "$out/device-state-onboarding.txt" | tr '\n' ';' | cut -c1-260)"
+}
+
 say "onboarding a new person"
-node --import tsx lab/previewnet-poc/onboard-android.mts "$serial" 2>&1 | tee "$out/onboard.log"
+node --import tsx lab/previewnet-poc/onboard-android.mts "$serial" 2>&1 | tee "$out/onboard.log" || { onboarding_state; exit 1; }
 username=$(tail -1 "$out/onboard.log")
 [[ "$username" =~ ^[a-z]{6,}\.[0-9]+$ ]] || { echo "The onboarding gave no username" >&2; exit 1; }
 package=$(adb -s "$serial" shell pm list packages | tr -d '\r' | sed -n 's/^package:\(io\.parity\.polkadotapp.*\)$/\1/p' | head -1)
@@ -268,6 +286,8 @@ for report in "$out"/report-*/*.json; do
     console.log(`[phone-bot] ${file.split("/").slice(-2).join("/")}: ${dropped} picture(s) dropped`);
   ' "$report"
 done
+# Each report's steps and attachments as text (evidence.txt): the JSON keeps them base64, unreadable to a search.
+node --import tsx lab/previewnet-poc/ci/write-evidence.mts "$out" || true
 mkdir -p "$out/console"; cp .product-lab/previewnet-poc/run-*/console/*.log "$out/console/" 2>/dev/null || true
 left=$(find "$out" -type f \( -name '*.png' -o -name '*.jpg' -o -name '*.jpeg' -o -name '*.mp4' -o -name '*.webm' \) 2>/dev/null | wc -l | tr -d ' ')
 say "pictures or videos in what is uploaded: $left"

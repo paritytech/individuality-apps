@@ -31,6 +31,7 @@
 import { execFile } from 'node:child_process';
 import { appendFileSync } from 'node:fs';
 import { setTimeout as delay } from 'node:timers/promises';
+import { FIRST_TRY_MS, deadlineAfterRestart, stallAction } from './onboard-rules.ts';
 
 type Node = { text: string; id: string; rawId: string; enabled: boolean; x: number; y: number };
 
@@ -44,7 +45,7 @@ const IDENTITY_SEARCH: Readonly<Record<string, string>> = {
 const [serial, given] = process.argv.slice(2);
 if (!serial) { console.error('usage: onboard-android.mts <serial> [username base]'); process.exit(2); }
 const letters = (count: number) => Array.from({ length: count }, () => String.fromCharCode(97 + Math.floor(Math.random() * 26))).join('');
-const base = given ?? `jolci${letters(6)}`;
+let base = given ?? `jolci${letters(6)}`;
 if (!/^[a-z]{6,}$/.test(base)) { console.error(`The username base must be six or more lowercase letters, got ${JSON.stringify(base)}`); process.exit(2); }
 
 const say = (line: string) => console.log(`[onboard ${serial}] ${line}`);
@@ -117,7 +118,8 @@ async function assigned(app: string, username: string) {
 }
 
 async function onboard() {
-  const app = await appPackage(), deadline = Date.now() + 8 * 60_000;
+  const app = await appPackage(), started = Date.now();
+  let deadline = started + FIRST_TRY_MS;
   const launch = () => shell(`monkey -p ${app} -c android.intent.category.LAUNCHER 1`);
   await network();
   // Two things of a Play Store image take the keys meant for the app: the Google search box, and the stylus tip that
@@ -127,7 +129,7 @@ async function onboard() {
   const size = /(\d+)x(\d+)/.exec(await shell('wm size').catch(() => '')), width = Number(size?.[1] ?? 1080), height = Number(size?.[2] ?? 2400);
   await launch();
   say(`opened ${app}; the username base is ${base}`);
-  let typed = false, username: string | undefined, last = '', onTabs = 0, atCheckIn = 0, typings = 0;
+  let typed = false, username: string | undefined, last = '', onTabs = 0, atCheckIn = 0, typings = 0, restarted = false, sameSince = Date.now();
   // The field emptied, key by key: what a mistyped or half-typed base leaves must not become her name.
   const clear = async (length: number) => { await shell('input keyevent 123'); for (let key = 0; key < length + 2; key++) await shell('input keyevent 67'); };
   while (Date.now() < deadline) {
@@ -137,8 +139,17 @@ async function onboard() {
     if (focus.includes('com.google.android.gms')) { say("Google's sign-in sheet: back"); await shell('input keyevent 4'); await delay(2_000); if ((await shell('dumpsys window | grep mCurrentFocus').catch(() => '')).includes('com.google.android.gms')) { await shell('input keyevent 3'); await delay(1_000); await launch(); } await delay(2_000); continue; }
     const nodes = await screen(), words = (text: string) => nodes.find(node => node.text === text), has = (part: string) => nodes.find(node => node.text.includes(part));
     const seen = nodes.map(node => node.text).filter(Boolean).slice(0, 12).join(' | ');
-    if (seen && seen !== last) say(`screen: ${(last = seen).slice(0, 220)}`);
+    if (seen && seen !== last) { say(`screen: ${(last = seen).slice(0, 220)}`); sameSince = Date.now(); }
     if (username && words('Chats')) { say('the app is on its tabs'); return { app, username }; }
+    // A hang after the claim (game 407: "Creating new account" for eight minutes while the backend had the name
+    // ASSIGNED) gets one restart, as a person gives an app that hangs (onboard-rules.ts).
+    if (stallAction({ claimed: Boolean(username), restarted, sameScreenSinceMs: sameSince, startedMs: started, nowMs: Date.now() }) === 'restart') {
+      say(`the app has shown the same screen for ${Math.round((Date.now() - sameSince) / 60_000)} minutes since the claim (${last.slice(0, 80) || 'nothing readable'}); ${await identityCalls()}; restarting it once`);
+      restarted = true;
+      await shell(`am force-stop ${app}`).catch(() => ''); await delay(2_000); await launch();
+      deadline = deadlineAfterRestart(deadline, started, Date.now()); sameSince = Date.now(); last = '';
+      continue;
+    }
     // Its tabs before any username was typed: the app has a person already. Seen three times in a row, since a
     // notification over the screen leaves little else in the tree to tell by.
     onTabs = !typed && words('Chats') && !nodes.some(node => node.id === 'username_input') ? onTabs + 1 : 0;
@@ -156,6 +167,12 @@ async function onboard() {
     if (words('Claim your interface') && words('Continue')) { say('theme: Continue'); await tap(words('Continue')!); await delay(2_000); continue; }
     if (has("Google Play services aren't available")) throw Error('The app says Google Play services are not available: the emulator needs a Play Store system image');
     const input = nodes.find(node => node.id === 'username_input');
+    // Back at the username after the restart: the app kept no person. The claimed name stays with a key nobody holds
+    // now, so she claims a new one.
+    if (input && username && restarted) {
+      const lost = username; base = `${base.slice(0, 5)}${letters(6)}`; username = undefined; typed = false; typings = 0;
+      say(`the app asks for a username again after the restart: ${lost} is left behind, claiming with the base ${base}`); continue;
+    }
     if (input && !typed) {
       if (++typings > 3) throw Error(`The username field did not take the base in three tries; it shows ${JSON.stringify(input.text)}`);
       await tap(input); await delay(800);
@@ -181,7 +198,8 @@ async function onboard() {
     if (on) { say(`tapped "${on.text.slice(0, 40)}"`); await tap(on); await delay(2_000); continue; }
     await delay(2_000);
   }
-  throw Error(`${username ? `Claimed ${username}, but the app did not reach its tabs in eight minutes` : 'The app did not claim a username in eight minutes'}; last screen: ${last.slice(0, 300) || 'nothing readable'}; ${await identityCalls()}`);
+  const took = `${Math.round((Date.now() - started) / 60_000)} minutes${restarted ? ', one restart of the app included' : ''}`;
+  throw Error(`${username ? `Claimed ${username}, but the app did not reach its tabs in ${took}` : `The app did not claim a username in ${took}`}; last screen: ${last.slice(0, 300) || 'nothing readable'}; ${await identityCalls()}`);
 }
 
 try {

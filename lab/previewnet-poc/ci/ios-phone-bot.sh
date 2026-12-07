@@ -149,6 +149,8 @@ for report in "$out"/report-*/*.json; do
     console.log(`[phone-bot] ${file.split("/").slice(-2).join("/")}: ${dropped} picture(s) dropped`);
   ' "$report"
 done
+# Each report's steps and attachments as text (evidence.txt): the JSON keeps them base64, unreadable to a search.
+node --import tsx lab/previewnet-poc/ci/write-evidence.mts "$out" || true
 # What the labs found and did not fail for (a game in which nobody reached her) is raised on the run, also a green one.
 bash lab/previewnet-poc/ci/raise-warnings.sh "$out/warnings.txt" || true
 say "finished with status $status as $username"
