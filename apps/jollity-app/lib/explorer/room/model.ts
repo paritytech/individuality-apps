@@ -281,25 +281,14 @@ export const pairsOf = (n: number): [number, number][] => {
 
 export const quiet = (room: Room): boolean => room.phones.every((phone) => phone.queue.length === 0)
 
-/** The statement transport's heartbeat period while any link of a phone is forming or down, and its stable-hello period once every link is up (statementTransport.ts:186-190). */
-const HEARTBEAT_MS = 8_000
-export const STABLE_HELLO_MS = 16_000
+/** The statement transport's hello period, whatever the links (statement-core signalPacing.ts REFRESH_MS,
+ *  statementTransport rule 9, #244); kept as a copy on purpose, the model is the independent oracle. */
+export const HELLO_MS = 16_000
 
-/** Every open link of phone i is connected with its lane open: the beat slows to STABLE_HELLO_MS. */
-const allLinksUp = (room: Room, i: number): boolean => {
-  for (let j = 0; j < room.n; j++) {
-    if (j === i) continue
-    const world = room.halves[i]![j]!
-    if (world.actor.link === "closed") continue
-    if (world.facts.browserConnectionState !== "connected" || !world.facts.laneOpen) return false
-  }
-  return true
-}
-
-/** When phone i's next beat is due (the beat label only): at once after a boot, else one period after the last beat. */
+/** When phone i's next beat is due (the beat label only): at once after a boot, else one hello period after the last beat. */
 export const beatDueAt = (room: Room, i: number): number => {
   const last = room.phones[i]!.lastBeat
-  return last === null || last === undefined ? localNow(room, i) : last + (allLinksUp(room, i) ? STABLE_HELLO_MS : HEARTBEAT_MS)
+  return last === null || last === undefined ? localNow(room, i) : last + HELLO_MS
 }
 
 /** Is any phone's beat due now? A beat is not optional: time does not pass a due beat. */

@@ -36,6 +36,8 @@ export function signUpWords(phase: SignupPhase): SignUpWords {
     case "idle":
     case "alarm-required":
     case "reminders-off":
+    case "alarms-off":
+    case "calendar-off":
       return quiet(false);
     // The bind and the name link, which a sign-up never goes without.
     case "waiting-seat":
