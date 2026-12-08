@@ -28,6 +28,7 @@
  */
 import { act, cleanup, fireEvent, render, screen, type RenderResult } from "@testing-library/react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { itemTitle } from "@jollity/collectables"
 import { gatewayImageUrl } from "@/lib/bulletin-gateway"
 import { FIXTURE_COLLECTIONS } from "@/lib/collectables-fixtures"
 import type { CollectablesChoice, CollectablesItem, CollectablesView } from "@/lib/game-source"
@@ -203,7 +204,7 @@ function choice(collectionIndex: number, itemIndex: number): CollectablesChoice 
   return {
     collectionId: collection.id,
     collection: collection.name,
-    name: item.archetype.replace(/-/g, " ").replace(/\b\w/g, (c) => c.toUpperCase()),
+    name: itemTitle({ name: null, attributes: { archetype: item.archetype } }, collection.name) ?? collection.name,
     tier: item.tier,
     rarity: item.rarity,
     image: gatewayImageUrl(item.thumbnail),
