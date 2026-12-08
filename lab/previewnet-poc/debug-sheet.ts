@@ -35,3 +35,22 @@ export async function debugLog(page: Pick<BrowserPage, 'evaluate'>) {
     return lines.slice(-250);
   } catch (error) { return [`unreadable: ${String(error).slice(0, 200)}`]; }
 }
+
+/**
+ * A phone step's body, and after it, passed or failed, Jollity's debug log as it then stands, attached to the step.
+ * The sheet keeps only its last 250 entries, so each phone step keeps its own (game 408, 7 Dec 2026: the iOS book
+ * said "Finding your collectables" for 62 minutes and the run kept no word from Jollity after the game). It is read
+ * once the body is done with the page, since the sheet lies over it. The body's error stays the step's: a log that
+ * cannot be read or attached is never thrown in its place.
+ */
+export async function keepingDebugLog<T>(attach: (evidence: unknown) => unknown, page: Pick<BrowserPage, 'evaluate'>, body: () => Promise<T>,
+  read: (page: Pick<BrowserPage, 'evaluate'>) => Promise<string[]> = debugLog): Promise<T> {
+  try {
+    return await body();
+  } finally {
+    try {
+      const lines = await read(page);
+      await attach({ debugLog: { when: 'the end of the step', entries: lines.length, lines } });
+    } catch { /* evidence only: the step's outcome is the body's */ }
+  }
+}

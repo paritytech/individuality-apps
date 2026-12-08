@@ -18,7 +18,7 @@ import { jsonEvidence } from '../shared/observations.ts';
 import { ConfirmTogether } from '../shared/upstream/lab/steps/dim2/confirm-together.ts';
 import { eventBelongsToAccount, playDim2InApp, type Dim2VoteDiagnostics } from '../shared/upstream/lab/steps/dim2/live-game.ts';
 import { goOnAfterGame } from './after-game.ts';
-import { debugLog } from './debug-sheet.ts';
+import { debugLog, keepingDebugLog } from './debug-sheet.ts';
 import { judgeLoneGames, judgeMeeting, newMeeting, noteDebugLog, noteScreen, type Meeting } from './flow-rules.ts';
 import { afterGames, gamesPlayed } from './flow-state.ts';
 import { camera, playerOf, world, type Player } from './people.ts';
@@ -390,14 +390,16 @@ step('{actor} holds on the draw and closes the book on her collectables', async 
     if (png) writeFileSync(join(shots, `after-${String(++taken).padStart(2, '0')}-${who.name}-${label}-${new Date().toISOString().slice(11, 19).replace(/:/g, '')}.png`), png);
   };
   const wait = await afterGameWait(state);
-  const went = await goOnAfterGame(page, { waitMs: wait.ms, signal: state.signal, bookOpenMs: BOOK_OPEN_MS, shot });
-  afterGames.set(who.id, went);
-  await shot('end');
-  await lab.attach(jsonEvidence({ afterGame: went, waited: { minutes: Math.round(wait.ms / 6_000) / 10, why: wait.why }, screenshots: shots }));
-  if (went.coin === 'stayed') throw Error(`${who.name}'s drag of her coin into the draw's slot did not start the draw (${went.ended}); trail: ${JSON.stringify(went.trail)}`);
-  if (went.hold === 'did-nothing') throw Error(`${who.name}'s hold on the draw did not take the page on (${went.ended}); trail: ${JSON.stringify(went.trail)}`);
-  if (went.book === 'still-open') throw Error(`${who.name}'s drag of the book's cover did not shut it (${went.ended}); trail: ${JSON.stringify(went.trail)}`);
-  if ('unreadable' in went.last) throw Error(`${who.name}'s page could not be read at the end of her way on after the game (${went.last.unreadable}): ${went.ended}; trail: ${JSON.stringify(went.trail)}`);
-  if (went.book === 'not-shown' && 'collectables' in went.last && went.last.collectables === 'waiting')
-    throw Error(`${who.name}'s collectables never came to their last word in ${Math.round(wait.ms / 60_000)} minutes (${wait.why}): ${went.ended}; trail: ${JSON.stringify(went.trail)}`);
+  await keepingDebugLog(evidence => lab.attach(jsonEvidence(evidence)), page, async () => {
+    const went = await goOnAfterGame(page, { waitMs: wait.ms, signal: state.signal, bookOpenMs: BOOK_OPEN_MS, shot });
+    afterGames.set(who.id, went);
+    await shot('end');
+    await lab.attach(jsonEvidence({ afterGame: went, waited: { minutes: Math.round(wait.ms / 6_000) / 10, why: wait.why }, screenshots: shots }));
+    if (went.coin === 'stayed') throw Error(`${who.name}'s drag of her coin into the draw's slot did not start the draw (${went.ended}); trail: ${JSON.stringify(went.trail)}`);
+    if (went.hold === 'did-nothing') throw Error(`${who.name}'s hold on the draw did not take the page on (${went.ended}); trail: ${JSON.stringify(went.trail)}`);
+    if (went.book === 'still-open') throw Error(`${who.name}'s drag of the book's cover did not shut it (${went.ended}); trail: ${JSON.stringify(went.trail)}`);
+    if ('unreadable' in went.last) throw Error(`${who.name}'s page could not be read at the end of her way on after the game (${went.last.unreadable}): ${went.ended}; trail: ${JSON.stringify(went.trail)}`);
+    if (went.book === 'not-shown' && 'collectables' in went.last && went.last.collectables === 'waiting')
+      throw Error(`${who.name}'s collectables never came to their last word in ${Math.round(wait.ms / 60_000)} minutes (${wait.why}): ${went.ended}; trail: ${JSON.stringify(went.trail)}`);
+  });
 }, { timeoutMs: Math.max(AFTER_GAME_WAIT_MS, AFTER_GAME_LIMIT_MS) + 3 * 60_000 });

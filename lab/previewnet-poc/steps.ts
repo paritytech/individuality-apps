@@ -20,7 +20,7 @@ import { assertOpening, observeOpening } from '../../apps/humanity-app/lab/openi
 import { standingLabel, type Participant } from './rules.ts';
 import { reachHome } from '../../apps/jollity-app/lab/opening/gate.ts';
 import { camera, playerOf, world } from './people.ts';
-import { debugLog } from './debug-sheet.ts';
+import { debugLog, keepingDebugLog } from './debug-sheet.ts';
 import { CONSOLE_KEY } from './session.ts';
 
 type Account = { data?: { free?: bigint; reserved?: bigint } } | undefined;
@@ -55,14 +55,16 @@ step("{actor}'s Humanity card shows her standing on chain", async ({ lab }, name
  */
 step('{actor} allows DIM2 its permissions', async ({ lab }, name) => {
   const state = world(), who = playerOf(lab.actor(String(name))), page = await who.page();
-  await reachHome(page, state.signal);
-  const seen = await camera(page, true);
-  // A picture of the home she ended on, where one can be taken: on a phone the first proof that the page is hers.
-  const png = await who.screenshot(), shots = join(state.directory, 'screens');
-  if (png) { mkdirSync(shots, { recursive: true }); writeFileSync(join(shots, `permissions-${who.name}.png`), png); }
-  await lab.attach(jsonEvidence({ camera: seen, account: await who.account().catch(error => `unreadable: ${String(error).slice(0, 120)}`), screenshot: png ? join(shots, `permissions-${who.name}.png`) : null }));
-  const opened = 'opened' in seen ? seen.opened : undefined;
-  if (!opened?.live) fail('unsupported-here', `${who.name}'s camera did not open at sign-up: ${JSON.stringify(seen)}`);
+  await keepingDebugLog(evidence => lab.attach(jsonEvidence(evidence)), page, async () => {
+    await reachHome(page, state.signal);
+    const seen = await camera(page, true);
+    // A picture of the home she ended on, where one can be taken: on a phone the first proof that the page is hers.
+    const png = await who.screenshot(), shots = join(state.directory, 'screens');
+    if (png) { mkdirSync(shots, { recursive: true }); writeFileSync(join(shots, `permissions-${who.name}.png`), png); }
+    await lab.attach(jsonEvidence({ camera: seen, account: await who.account().catch(error => `unreadable: ${String(error).slice(0, 120)}`), screenshot: png ? join(shots, `permissions-${who.name}.png`) : null }));
+    const opened = 'opened' in seen ? seen.opened : undefined;
+    if (!opened?.live) fail('unsupported-here', `${who.name}'s camera did not open at sign-up: ${JSON.stringify(seen)}`);
+  });
 }, { timeoutMs: 420_000 });
 
 /** What Jollity's console said about the sign-up: the reason a sign-up waits is there and nowhere on screen. Only the
