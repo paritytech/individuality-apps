@@ -108,8 +108,10 @@ jobs:
     name: Plan (${{ inputs.host }}, ${{ inputs.network }}, ${{ inputs.mode }})
     if: github.event_name != 'push'
     runs-on: ubuntu-24.04
-    # Up to two and a half hours of it is the wait for a game dispatched early (see "Wait until the bot is due").
-    timeout-minutes: 160
+    # Most of it is the wait for a game dispatched early (see "Wait until the bot is due"), which refuses a wait longer
+    # than WAIT_LIMIT_MINUTES: keep that below this. 8 Dec 2026: at 160 minutes, games 410 and 411, dispatched 3.5 and
+    # 4.3 hours ahead, ran out of time in this wait and GitHub showed them as cancelled.
+    timeout-minutes: 350
     outputs:
       play_time: ${{ steps.game.outputs.play_time || inputs.play_time }}
     env:
@@ -157,12 +159,22 @@ jobs:
       # up to 20 minutes late) waits here, on this small runner, and not on a Mac or an emulator runner. The phone job
       # then starts 35 minutes before the game: its setup took about 8 minutes in Paseo game 388 (runner in 11 s,
       # signed up at about 09:50 for 10:00), and its script waits on to 25 minutes before the game.
+      # A game this wait cannot reach is refused here, before a Mac or an emulator runner starts: one more than five and a
+      # half hours away, which would outlast the job, and one too close or past for the phone job's setup (about 8
+      # minutes) and its script (at least 12 before the game).
       - name: Wait until the bot is due
         if: inputs.mode == 'game' && inputs.play_time != ''
         env:
           DUE_SECONDS: ${{ vars.JOLLITY_BOT_DUE_SECONDS || '2100' }}
+          WAIT_LIMIT_MINUTES: 330
         run: |
-          wait=$(( PLAY_TIME - DUE_SECONDS - $(date +%s) ))
+          now=$(date +%s); at=$(date -u -d "@$PLAY_TIME" +%H:%M); wait=$(( PLAY_TIME - DUE_SECONDS - now ))
+          if (( PLAY_TIME - now < 1200 )); then
+            echo "::error title=Game too close or past::The game at $at UTC is $(( (PLAY_TIME - now) / 60 )) minutes away: a phone bot needs at least 20."; exit 1
+          fi
+          if (( wait > WAIT_LIMIT_MINUTES * 60 )); then
+            echo "::error title=Dispatched too early::The game at $at UTC is $(( (PLAY_TIME - now) / 60 )) minutes away: this job waits at most $WAIT_LIMIT_MINUTES minutes. Dispatch it after $(date -u -d "@$(( PLAY_TIME - DUE_SECONDS - WAIT_LIMIT_MINUTES * 60 ))" +%H:%M) UTC."; exit 1
+          fi
           if (( wait > 0 )); then
             echo "The game is at $(date -u -d "@$PLAY_TIME" +%H:%M) UTC: the bot starts $(( DUE_SECONDS / 60 )) minutes before it, in $(( wait / 60 )) minutes."
             sleep "$wait"
