@@ -47,7 +47,7 @@ vec3 field(vec2 uv, vec2 light, float aspect) {
   c = mix(c, c * arcTone * 1.3, band * p_arc * 0.95);
   vec2 dir = normalize(vec2(0.62, -0.78));
   float across = dot(p - vec2(aspect * (0.45 - light.x * 0.35), 0.5 - light.y * 0.3), dir);
-  float panel = smoothstep(0.1, 0.0, abs(p.x - aspect * (0.5 + light.x * 0.3)) - 0.06);
+  float panel = 1.0 - smoothstep(0.0, 0.1, abs(p.x - aspect * (0.5 + light.x * 0.3)) - 0.06);
   c += vec3(exp(-across * across / 0.01) * 0.12 + panel * 0.12) * p_sheen;
   // Thin film: a soft hue that turns with the viewing angle across the surface.
   float filmPhase = dot(p, vec2(0.55, 0.85)) * 1.3 + light.x * 0.9 - light.y * 0.7;
@@ -117,7 +117,8 @@ vec4 material(vec2 uv) {
   // The side face: the slab's edge, darker and lit along its top.
   vec3 sideTone = mix(p_tint2 * 0.62, p_tint2 * 0.85, clamp(dot(outward, -normalize(lightDir.xy)) * 0.5 + 0.5, 0.0, 1.0));
   c = mix(c, mix(c, sideTone, 0.5), onSide);
-  float seam = exp(-pow(inside - side, 2.0) / 1.2);
+  float seamOffset = inside - side;
+  float seam = exp(-seamOffset * seamOffset / 1.2);
   c += vec3(seam * 0.12 * (1.0 - p_frost * 0.5));
   return vec4(clamp(c, 0.0, 1.0), 1.0);
 }

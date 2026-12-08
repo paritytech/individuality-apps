@@ -187,8 +187,8 @@ export type CardArtSource = (face: PocketFace) => Promise<CardArt | null>;
 
 /**
  * Draws the art for a face, or answers null when it has no design or the art
- * cannot be drawn. The last face's art is kept: a card redraws the same face
- * often, and drawing it takes a canvas round trip.
+ * cannot be drawn. The last face's art is kept unless it failed: a card
+ * redraws the same face often, and drawing it takes a canvas round trip.
  */
 export function createCardArt(): CardArtSource {
   let last: { key: string; art: Promise<CardArt | null> } | null = null;
@@ -214,6 +214,11 @@ export function createCardArt(): CardArtSource {
       return null;
     });
     last = { key, art };
+    // Art that failed is dropped, so the next paint draws it again rather than
+    // answering null for as long as the worker lives.
+    void art.then((drawn) => {
+      if (drawn === null && last?.art === art) last = null;
+    });
     return art;
   };
 }

@@ -314,6 +314,32 @@ describe("pocket card materials", () => {
     expect(await drawn(member, true, null)).toEqual([member]);
   });
 
+  async function drawnWithArt(art: () => Promise<typeof ART | null>): Promise<unknown[]> {
+    await createPocketCardRenderer({
+      resolveFace: () => Promise.resolve({ face: member, floor: false }),
+      materials: { supported: () => Promise.resolve(true), art },
+    }).start();
+    const sent: unknown[] = [];
+    const draw = host.draw;
+    if (draw == null) throw new Error("the card was never registered");
+    await draw((next) => sent.push(next));
+    return sent;
+  }
+
+  it("draws plain once the art is a second late, rather than keeping the old face", async () => {
+    const sent = await drawnWithArt(() => new Promise(() => undefined));
+    await vi.advanceTimersByTimeAsync(900);
+    expect(sent).toEqual([]);
+    await vi.advanceTimersByTimeAsync(200);
+    expect(sent).toEqual([member]);
+  });
+
+  it("draws plain when drawing the art throws", async () => {
+    const sent = await drawnWithArt(() => Promise.reject(new Error("no canvas")));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(sent).toEqual([member]);
+  });
+
   it("keeps a cautioned card plain", async () => {
     const caution: PocketFace = { name: "frank.01", state: { kind: "caution", misses: 1, allowedMisses: 3 } };
     expect(await drawn(caution, true)).toEqual([caution]);

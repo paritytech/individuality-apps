@@ -65,6 +65,9 @@ const STORAGE_POLL_INTERVAL_MS = 2_000;
  */
 const MATERIALS_ANSWER_MS = 2_000;
 
+/** How long the card art may take before the card is drawn plain instead. */
+const ART_DEADLINE_MS = 1_000;
+
 /**
  * The stripe's fill, eased one frame at a time. The render vocabulary has no
  * animation, so a smooth fill is the worker sending successive trees; the host
@@ -209,9 +212,19 @@ export function createPocketCardRenderer(deps: PocketCardDeps): PocketCardRender
             // Drawn at its standing at once: easing the stripe would draw the art
             // a frame at a time.
             settle(state.kind === "candidate" ? progressShare(state.score, state.threshold) : 0);
-            void materials.art(current).then((art) => {
-              if (!released && token === painted) send(materialsFace(current, art));
-            });
+            // Art that never lands would leave the card on its old face, so a
+            // slow canvas draws the plain face instead.
+            void withTimeout(materials.art(current), ART_DEADLINE_MS, "card art")
+              .catch((error: unknown) => {
+                logger.warn("card art late or failed, drawing plain: {error}", { error: String(error) });
+                return null;
+              })
+              .then((art) => {
+                if (!released && token === painted) send(materialsFace(current, art));
+              })
+              .catch((error: unknown) => {
+                logger.warn("card face not sent: {error}", { error: String(error) });
+              });
             return;
           }
           if (state.kind !== "candidate") {

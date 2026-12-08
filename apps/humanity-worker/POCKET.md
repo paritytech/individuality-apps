@@ -137,10 +137,10 @@ fake here, and has been raised with the host:
 ## Materials
 
 Where the host draws [materials](https://github.com/paritytech/trinity-user-agents/blob/main/docs/rfcs/materials.md)
-(the Android app with them switched on), the card is a physical object rather than flat greys: frosted
-white plastic for Devicehood, smoky plastic for a candidate, emerald glass with an inner glow for a member,
-each lit by the phone's tilt. Caution and suspended stay plain, and so does every host that does not
-draw materials, iOS included.
+(the Android and iOS apps with them switched on), the card is a physical object rather than flat greys:
+frosted white plastic for Devicehood, smoky plastic for a candidate, emerald glass with an inner glow for a
+member, each lit by the phone's tilt. Caution and suspended stay plain, and so does every host that does
+not draw materials.
 
 - The worker asks `system.featureSupported(Materials)` once when it starts (`src/host-deps.ts`); no answer
   in two seconds is a no. A host that cannot read a `Materials` node refuses the whole tree, so the node is
@@ -161,7 +161,7 @@ All of these must hold, or the card is today's plain one:
 
 | | |
 | :-- | :-- |
-| Host | The Android app, with materials on: builds follow the `materials_enabled` remote flag, and a debug-menu switch for it is in review ([trinity-user-agents#2391](https://github.com/paritytech/trinity-user-agents/pull/2391)). iOS answers no today, and is drawn plain. |
+| Host | The Android or iOS app, with materials on: both follow the `materials_enabled` remote flag, read at launch (a missing flag is off). An Android debug-menu switch for it is in review ([trinity-user-agents#2391](https://github.com/paritytech/trinity-user-agents/pull/2391)). |
 | Standing | Devicehood and not enrolled: frosted plastic. Candidate: smoky plastic with the progress stripe. Membership ready and member: emerald glass. Caution and suspended: plain. Later tenures get designs of their own in `cardDesignOf`. |
 | Materials | All three published on the network's Bulletin and not yet expired. |
 | Art | The worker could draw the masks (a canvas, and each PNG under 64 KiB). |
@@ -196,10 +196,13 @@ way iOS would.
 
 ### Trying it on a phone
 
-In an Android debug build with materials on (the remote flag, or **Debug menu → Materials (shaders)** once
-[#2391](https://github.com/paritytech/trinity-user-agents/pull/2391) is in), add a PR's preview card
-with `polkadotapp://pocket/add?product=<label>-pr<N>-preview.testnet&card=humanity`. The card shows the
-account's own standing, so trying the other designs takes an account in that standing.
+In a build with materials on (the remote flag, or on Android **Debug menu → Materials (shaders)** once
+[#2391](https://github.com/paritytech/trinity-user-agents/pull/2391) is in), add a card with
+`polkadotapp://pocket/add?product=<name>&card=humanity`. A PR's preview is
+`<label>-pr<N>-preview.testnet`, on previewnet, which the debug builds run; the iOS debug build answers the
+`polkadotappdev://` scheme instead. The nightlies run Paseo, so they take a Paseo name such as staging's
+`<label>next.paseo`. The card shows the account's own standing, so trying the other designs takes an
+account in that standing.
 
 Colours, the stripe and the tilt response (`TILT`) are arguments in `card-designs.ts`: changing them needs
 no publish. The tilt is eased (strong near the resting pose, gentle at the extremes) and never stops: a

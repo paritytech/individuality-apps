@@ -24,8 +24,8 @@ vec4 material(vec2 uv) {
   vec2 p = (uv - 0.5) * aspect;
   vec2 box = vec2(-0.35 - light.x * 0.55, -0.3 - light.y * 0.45);
   float soft = mix(0.5, 0.12, p_sharpness);
-  float panel = smoothstep(0.42 + soft, 0.42 - soft * 0.3, length((p - box) * vec2(0.7, 1.5)));
-  float streak = smoothstep(0.06 + soft * 0.2, 0.0, abs(dot(p - box * 0.6, normalize(vec2(0.8, -0.6)))) - 0.02);
+  float panel = 1.0 - smoothstep(0.42 - soft * 0.3, 0.42 + soft, length((p - box) * vec2(0.7, 1.5)));
+  float streak = 1.0 - smoothstep(0.0, 0.06 + soft * 0.2, abs(dot(p - box * 0.6, normalize(vec2(0.8, -0.6)))) - 0.02);
   float edge = pow(clamp(length(p * vec2(1.0 / aspect.x, 1.0)) * 1.25, 0.0, 1.0), 4.0);
   float coat = (panel * 0.22 + streak * 0.18 + edge * 0.06) * p_gloss;
   colour.rgb = colour.rgb + (1.0 - colour.rgb) * coat;

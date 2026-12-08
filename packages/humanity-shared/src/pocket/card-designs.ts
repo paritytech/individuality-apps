@@ -24,9 +24,9 @@ import { humanityFace, type PocketFace, type PocketFaceState } from "@humanity/s
 
 /** BLAKE2b-256 of each file in `materials/`; `card-designs.test.ts` hashes the files. */
 export const CARD_MATERIAL_IDS = {
-  glass: "0x26ebb704803ed09e652b0a652c33a79a232604920e86a7c7c8e2265fe59df7aa",
+  glass: "0x3d630f0607dda924b2dca604b6359f0c620f1fd5d0fcc781744db8f65cbb63a1",
   ink: "0x2d1b47f136b12dcbe88d4e55a73cf1acba8c11aa4436f09eba83edb54e7fc28b",
-  coat: "0x1703628b7e362454a431cd82e449baf6d4abe6b027fbade18b813dd3f6276b8f",
+  coat: "0x3b440726ddcfb3d1e933b97a998eded76d27e2096ff05065aa39dc5536062977",
 } as const;
 
 /** Pocket cards are this tall in dp; materials place art from the height. */
