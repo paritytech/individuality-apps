@@ -153,7 +153,7 @@ import {
   tileTapReady,
   tileVotable,
 } from "./record"
-import { BotRecorder, captureRelaunchStorage, captureWithReservedRelaunchBudget, flushGameLog, RELAUNCH_STORAGE_RESERVE_MS, installGameLogDeliveryInit, installTelemetryRecoveryInit, proveNextOpenGameLogDelivery, readPage, staleUndurableTailError } from "./recorder"
+import { BotRecorder, captureRelaunchStorage, captureWithReservedRelaunchBudget, flushGameLog, RELAUNCH_STORAGE_RESERVE_MS, installGameLogDeliveryInit, installTelemetryRecoveryInit, proveNextOpenGameLogDelivery, readPage, staleUndurableTailError, undurableTailDetail } from "./recorder"
 import { emptyResult, groupsOfReport, othersReported, resultFile, stageOfTitle, stageStatus, supersededRun, type RecordingSegment, type SlotResult } from "./result"
 import {
   BACKGROUND_IDLE,
@@ -630,7 +630,7 @@ interface Home {
   onGame?: boolean
   expectedOutcome?: { kind: "camera-unavailable"; reason: "denied" | "no-camera"; helpShown: boolean; handedOver: boolean }
 }
-const HOME_WORDS = /Update available|No game scheduled|Next game|Registration soon|You're in|Game at|Game starts at|Game starting|Wrapping up|You missed this one|Waiting room|Top up to play|Joining your group|round (finished|started) without you/
+const HOME_WORDS = /Update available|No game scheduled|Next game|Registration soon|You're in|Game at|Game starts at|Game starting|Game cancelled|Wrapping up|You missed this one|Waiting room|Top up to play|Joining your group|round (finished|started) without you/
 async function readHome(page: Page): Promise<Home> {
   // ONE in-page read: the root, its attributes and the words in the same tick, never a locator count and then a getAttribute
   // per attribute. Those auto-wait: a home that router.replace()d to /game between the count and the reads left each of
@@ -2025,12 +2025,13 @@ async function collectRetirementEvidence(i: number, old: Page, budgetMs = 10_000
       }),
     })
     if (captured.preparationError) slotResults[i].role.notes.push(`pre-kill page evidence budget: ${captured.preparationError.message}`)
-    const { checkpointed, checkpointError, storage } = captured.snapshot
+    const { checkpointed, storage } = captured.snapshot
     relaunchStorage[i] = storage
     relaunchStorageKillAt[i] = Date.now()
     const staleTail = staleUndurableTailError(captured.snapshot)
     if (staleTail) roleProblems.push(`pre-kill game-log durability NOT PROVEN: ${staleTail}`)
-    if (!checkpointed) slotResults[i].role.notes.push(`pre-kill game-log tail not proven durable${checkpointError ? `: ${checkpointError}` : ""}`)
+    const tailDetail = undurableTailDetail(captured.snapshot)
+    if (!checkpointed) slotResults[i].role.notes.push(`pre-kill game-log tail not proven durable${tailDetail ? `: ${tailDetail}` : ""}`)
   } catch (error) {
     slotResults[i].role.notes.push(`pre-kill localStorage snapshot skipped: ${String(error).split("\n")[0]}`)
   }
@@ -2173,7 +2174,8 @@ async function freezeAndReopenAfterReport(i: number, old: Page): Promise<void> {
   if (relaunch) {
     const staleTail = staleUndurableTailError(relaunch)
     if (staleTail) throw new Error(`T6 NOT PROVEN: ${staleTail}`)
-    if (!relaunch.checkpointed) slotResults[i].role.notes.push(`T6 pre-kill game-log tail not proven durable${relaunch.checkpointError ? `: ${relaunch.checkpointError}` : ""}`)
+    const tailDetail = undurableTailDetail(relaunch)
+    if (!relaunch.checkpointed) slotResults[i].role.notes.push(`T6 pre-kill game-log tail not proven durable${tailDetail ? `: ${tailDetail}` : ""}`)
   }
   slotResults[i].role.notes.push(`T6: freezing ${seconds} s immediately after report.landed; old document will not resume`)
   const { pausedMs, leaks } = await freezePageUntilCrash(old, seconds * 1000, oldSessionId)

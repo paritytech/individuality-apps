@@ -187,7 +187,8 @@ Recovery from a disconnect (27 labels past the drop on the fair schedule, the tw
 ### The heartbeat and L1 (#1525)
 
 **`hb:<side>`** is the statement transport's heartbeat (statementTransport.ts `heartbeat`). It is
-normal traffic, not a fault, and costs no F. It is offered once 8 s of fake time have passed since that
+normal traffic, not a fault, and costs no F. It is offered once 16 s of fake time (the transport's
+REFRESH_MS, rule 9, #244: the hello, and a frame the store no longer holds, go again within one) have passed since that
 side's last beat (its session's open, or its last `hb`), only where the signalling is quiet (no op,
 gather, negotiation or statement frame waiting; lane frames aside), and only once the peer has heard
 the side's current session, or that session's first hello was dropped. A beat:
@@ -198,8 +199,9 @@ the side's current session, or that session's first hello was dropped. A beat:
   `reannounced`) when it was dropped, unless the side's PC reads connected and the description is
   older than FRESH_DESC_MS (`setLinked`). A description the peer already took is deduped by the model.
 
-Not modelled: a lost beat (a later beat is the same), the slower hello of a stable side
-(STABLE_HELLO_MS), PEER_TTL_MS's onPeerLeft, and the candidates' re-flush (the controller sends none).
+Not modelled: a lost beat (a later beat is the same), a failed submit's retry on the transport's next
+8 s beat (the model waits the slower refresh), the re-announce a peer's hello brings
+(REANNOUNCE_MIN_MS), PEER_TTL_MS's onPeerLeft, and the candidates' re-flush (the controller sends none).
 `--no-heartbeat` runs the room without it, to compare.
 
 **L1, eventually steady** (`room.checkLiveness`, `--liveness` or `--liveness-every N`, default off).
@@ -242,9 +244,9 @@ shared with other runs):
 | after-reload d = 6 `--liveness --no-heartbeat` | 7,345 | 1,055 stuck, 4 L1 findings (the room artefact the beat removes) |
 
 - **The beat barely grows a tree where it is due** (mid-glare, +4.2 % at d = 6, clean, its 1/100 dedup
-  check passing), **and not at all from steady or after-reload.** Those two anchors sit at t = 1 s, and a side's first beat is due
-  8 s after its session opened, about nine clock steps on, so `hb` enters a search only past d of
-  about 10. Where it does, it is at most one label per side per 8 s of fake time, and only at a
+  check passing; measured with the 8 s beat before #244), **and not at all from steady or after-reload.** Those two anchors sit at t = 1 s, and a side's first beat is due
+  one beat after its session opened (16 s since #244), at least nine clock steps on, so `hb` enters a search only past d of
+  about 10. Where it does, it is at most one label per side per beat of fake time, and only at a
   signalling-quiet point. If it grows a deep tree too much, the bound to add is to offer it only when
   it changes something: the peer's presence is older than one beat, or a description or hello was lost.
 - **L1 costs about 12 ms a checked leaf** (worst under 100 ms: a stuck leaf runs the full 90 s, about

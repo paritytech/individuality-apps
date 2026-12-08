@@ -154,6 +154,14 @@ describe("the bind", () => {
 })
 
 describe("the sign-up", () => {
+  it("uses the seat the caller just checked for this submission", async () => {
+    const chain = signUpFlowChain(client(), { tld: "paseo" })
+    sdk.readGameSeat.mockResolvedValue(ok({ path: "returning", registered: false, open: true }))
+    const seat = await chain.seat(PLAYER, { litePerson: false })
+    await chain.register(capabilities(), new Uint8Array(65), { seat })
+    expect(registered().options.seat).toBe(seat)
+  })
+
   it("lands at finality, says when it is on the wire, and checks every ticket", async () => {
     const onBroadcast = vi.fn()
     const result = await signUpFlowChain(client({ score: 0, streak: { type: "Attended", value: 0 }, recognition: { type: "Recognized" }, reached_personhood: false }), { tld: "paseo" })

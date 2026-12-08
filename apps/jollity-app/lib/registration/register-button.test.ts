@@ -15,8 +15,20 @@ describe("the register button", () => {
   it.each(["reminders", "waiting-seat", "sending", "chat", "slow"] as const)("is gone with nothing in its place while the sign-up goes: %s", (phase) => {
     expect(registerButton(phase)).toEqual({ shown: false })
   })
-  it.each(["alarm-required", "reminders-off"] as const)("comes back for the next tap when the host gave no game reminder, and says why: %s", (phase) => {
-    expect(registerButton(phase)).toEqual({ shown: true, notice: "Enable notifications to join game." })
+  it("comes back for the next tap when the host gave no game reminder, and says why", () => {
+    expect(registerButton("alarm-required")).toEqual({ shown: true, notice: "Enable notifications to join game." })
+  })
+  it("offers the notification settings when the player refused the notifications", () => {
+    expect(registerButton("reminders-off")).toEqual({ shown: true, notice: "Enable notifications to join game.", settings: true })
+  })
+  it("says the notification settings did not open, with no second link, after a tap on Settings failed", () => {
+    expect(registerButton("reminders-off", undefined, true)).toEqual({ shown: true, notice: "The Polkadot app couldn't open its notification settings. Update it to the latest version." })
+  })
+  it.each([
+    ["alarms-off", "Enable alarms to join game."],
+    ["calendar-off", "Enable calendar to join game."],
+  ] as const)("names the prompt the player refused, with no settings link: %s", (phase, notice) => {
+    expect(registerButton(phase)).toEqual({ shown: true, notice })
   })
   it("explains how to recover when the host chain client stays broken", () => {
     expect(registerButton("host-chain", "23:45")).toEqual({

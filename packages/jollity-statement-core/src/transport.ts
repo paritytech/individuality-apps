@@ -76,6 +76,9 @@ export interface SignalStats {
    *  names, or they came with no signer (statementTransport `signerOf`);
    *  absent without that option */
   signerDropped?: number
+  /** subscriptions opened again because no co-player's statement came for
+   *  the silence window (statementTransport rule 10) */
+  silentResubscribes?: number
 }
 
 /** Counters of the sealed wire's drops, each since the room opened. */

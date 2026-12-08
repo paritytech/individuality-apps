@@ -55,6 +55,13 @@ export const SIGN_UP_FAILED = "Couldn't sign you up."
 export const NAME_UNOWNED = "Your username isn't registered. Open your membership card to set it up."
 /** The notice under I'll be there while the host or the phone refuses the reminders of the game. */
 export const NOTIFICATIONS_REQUIRED = "Enable notifications to join game."
+/** The notice under I'll be there while the player refuses the alarm the host rings for the game. */
+export const ALARMS_REQUIRED = "Enable alarms to join game."
+/** The notice under I'll be there while the player refuses the calendar the host writes the game to. */
+export const CALENDAR_REQUIRED = "Enable calendar to join game."
+export const SETTINGS = "Settings"
+/** What the Polkadot app calls the page the settings link opens, for the notice when it could not. */
+export const NOTIFICATION_SETTINGS = "its notification settings"
 /** The notice under I'll be there of the game product in a host that cannot remind yet. */
 export const REMINDERS_UNSUPPORTED = "Update to new version to join game."
 /** The notice under a button whose product the host did not open, by the name the player knows. */

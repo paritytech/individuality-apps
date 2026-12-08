@@ -59,6 +59,9 @@ import {
 import { loggerFor } from "@humanity/shared/logging/logger.ts";
 import { withTimeout } from "@humanity/shared/utils/with-timeout.ts";
 
+import { signedAccountNonce } from "./promotion-nonce.ts";
+import { guardedAccountSigner } from "./game-account-submission.ts";
+
 const logger = loggerFor("card", "register-personhood");
 
 /** Per host registry call; a dropped call must not hang the button. */
@@ -92,12 +95,16 @@ export interface RegisterPersonhoodArgs {
   candidate: GameAccount;
   /** Called with a short line as each stage starts, for a live readout
    *  (the debug panel). The same facts also go to the log. */
+  signal?: AbortSignal;
   onStage?: (stage: string) => void;
+  onSigning?: (nonce: number) => void;
+  onFinalized?: (result: { txHash: string; ok: boolean }) => void;
+  onBroadcast?: (txHash: string) => void;
 }
 
 export type RegisterPersonhoodOutcome =
-  /** Sent. `confirmed` is false when it was broadcast but finality was not
-   *  seen in time: the card read decides, and nothing may send it again. */
+  /** Only a finalized dispatch is confirmed. After broadcast or best-block
+   *  inclusion the receipt stays sent and the card reads the chain. */
   | { kind: "registered"; confirmed: boolean; txHash: string; candidate: string }
   /** Re-read before sending: the chain has nothing to register for this
    *  candidate (already recognised, suspended, or below the threshold). */
@@ -171,7 +178,11 @@ export async function registerPersonhood({
   client,
   network,
   candidate,
+  signal,
   onStage,
+  onSigning,
+  onFinalized,
+  onBroadcast,
 }: RegisterPersonhoodArgs): Promise<RegisterPersonhoodOutcome> {
   if (!isPersonhoodProduct()) {
     return stop(
@@ -215,11 +226,13 @@ export async function registerPersonhood({
     });
 
     onStage?.("list-key: listing the people ring-VRF key");
+    signal?.throwIfAborted();
     let listing = await listPeopleKey(provider, network);
     if (listing.kind === "unsupported") return stop("unsupported-host", listing.detail);
     if (listing.kind === "refused") return stop("refused", listing.detail);
     if (listing.key == null) {
       onStage?.("register-key: minting the people key (index 0)");
+      signal?.throwIfAborted();
       const minted = await withTimeout(
         registerPersonhoodRingKey(provider, network, "people"),
         HOST_TIMEOUT_MS,
@@ -263,6 +276,7 @@ export async function registerPersonhood({
       | { kind: "signed"; signature: Uint8Array }
       | { kind: "unsupported"; detail: string }
       | { kind: "refused"; detail: string };
+    signal?.throwIfAborted();
     const signed = await withTimeout(
       provider.ringVrfSign(key.handle, message).match<Signed>(
         (signature) => ({ kind: "signed", signature }),
@@ -292,41 +306,46 @@ export async function registerPersonhood({
       "stage submit: Score.register from {candidate} with member key {memberKey}",
       { candidate: candidate.address, memberKey: toHex(memberKey) },
     );
+    signal?.throwIfAborted();
+    const signer = signal
+      ? guardedAccountSigner(candidate.signer, signal, (payload) => onSigning?.(signedAccountNonce(payload)))
+      : candidate.signer;
     const submission = await watchTransactionSubmission(
       tx,
-      withScoreParticipant(candidate.signer),
+      withScoreParticipant(signer),
       {},
       {
+        settleOn: "bestBlock",
+        provisionalDispatchFailure: true,
+        onFinalized,
         signingTimeoutMs: SIGNING_TIMEOUT_MS,
         finalityTimeoutMs: FINALITY_TIMEOUT_MS,
         signingFailureMessage: REGISTER_REFUSED_MESSAGE,
         finalityFailureMessage: FINALITY_FAILURE_MESSAGE,
         onBroadcast: (txHash) => {
-          onStage?.(`broadcast ${txHash}; waiting for finality`);
-          logger.info("stage broadcast: {txHash}", { txHash });
+          if (signal?.aborted) return;
+          onBroadcast?.(txHash);
+          onStage?.(`broadcast Score.register ${txHash}; waiting for inclusion`);
+          logger.info("Score.register broadcast: {txHash}", { txHash });
         },
       },
     );
     if (submission.status === "unknown") {
-      logger.warning("stage settle: unconfirmed {txHash}: {detail}", {
+      logger.warning("Score.register unconfirmed {txHash}: {detail}", {
         txHash: submission.txHash,
         detail: submission.detail,
       });
-      return {
-        kind: "registered",
-        confirmed: false,
-        txHash: submission.txHash,
-        candidate: candidate.address,
-      };
+    } else {
+      logger.info("Score.register {status} {txHash}", { status: submission.status, txHash: submission.txHash });
     }
-    logger.info("stage settle: finalized {txHash}", { txHash: submission.txHash });
     return {
       kind: "registered",
-      confirmed: true,
+      confirmed: submission.status === "finalized",
       txHash: submission.txHash,
       candidate: candidate.address,
     };
   } catch (error) {
+    signal?.throwIfAborted();
     if (error instanceof TransactionSubmissionError) {
       return stop(error.code === "signing" ? "refused" : "failed", error.detail);
     }

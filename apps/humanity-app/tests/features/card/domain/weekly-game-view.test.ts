@@ -337,30 +337,11 @@ describe("resolveWeeklyGameView", () => {
     });
   });
 
-  it("keeps known game details without a seat-registration claim", () => {
-    const view = resolveWeeklyGameView(
-      game({ registered: null }),
-      false,
-      false,
-      now,
-    );
-    expect(view.mode).toBe("unknown");
-    if (view.mode === "unknown") {
-      expect(view.chip).toBe("in 7 days");
-      expect(view).not.toHaveProperty("note");
-    }
+  it("offers Register to recheck an unknown seat during a known open window", () => {
+    expect(resolveWeeklyGameView(game({ registered: null }), false, false, now))
+      .toMatchObject({ mode: "registration-open", cta: "Register", chip: "in 7 days" });
   });
 
-  it("does not offer registration while unknown", () => {
-    const view = resolveWeeklyGameView(
-      game({ registered: null }),
-      false,
-      false,
-      now,
-    );
-    expect(view.mode).not.toBe("registration-open");
-    expect(view.mode).not.toBe("confirmed");
-  });
 });
 
 describe("formatGameDate", () => {
@@ -454,10 +435,10 @@ describe("formatRegisteredCountdown", () => {
 });
 
 describe("offersRegister", () => {
-  it("is true only for a game the account is not registered for", () => {
+  it("requires a fresh check for any unconfirmed seat", () => {
     expect(offersRegister(game({ registered: false }))).toBe(true);
     expect(offersRegister(game({ registered: true }))).toBe(false);
-    expect(offersRegister(game({ registered: null }))).toBe(false);
+    expect(offersRegister(game({ registered: null }))).toBe(true);
     expect(offersRegister({ kind: "no-game", gameIndex: 1, nextGame: null })).toBe(false);
     expect(offersRegister(undefined)).toBe(false);
   });

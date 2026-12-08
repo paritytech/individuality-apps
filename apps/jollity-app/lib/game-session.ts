@@ -102,7 +102,7 @@ import { describeError } from "./host/error-detail"
 import { useDebounced, useDebouncedFor } from "./use-debounced"
 import { REPORT_RETRY_MS, submitReportAttempt } from "./report-retry"
 import { useChainHealthCard } from "./use-chain-health-card"
-import type { ChainHealthCardState } from "./chain-health"
+import { ROUND_RECHECK_MS, roundRecheckDelayMs, type ChainHealthCardState } from "./chain-health"
 import { RECOVERY_GRACE_MS, type SignalStats } from "@jollity/statement-core"
 import { recordCount, recordDistribution } from "./telemetry"
 import {
@@ -1080,14 +1080,17 @@ export function useGameSession(): GameSessionView {
   }, [phase, liveView, probeHostHealth])
 
   // During active play: the first probe 10 s in, then every 10 s, and every
-  // 30 s after two healthy samples in a row. A timeout retries immediately
-  // after its own five-second bound so a real stall gets the required second
-  // sample without six healthy probes/minute.
+  // 30 s after two healthy samples in a row. A first timeout retries within
+  // 2 s of its own five-second bound, so a real stall gets the second sample
+  // the stuck-host rule needs; each later timeout in a row waits longer (15,
+  // 30, 60 s), so a host or RPC path that is behind is not handed a new
+  // transaction build every five seconds by every phone (#244).
   // Confirm/report never probe merely because /game is still mounted.
   useEffect(() => {
     if ((phase !== "live") || snapshot?.kind !== "round" || !source?.probeChainHealth || !liveView) return
     let stopped = false
-    let healthySamples = 0
+    let healthyInARow = 0
+    let timeoutsInARow = 0
     let timer: ReturnType<typeof setTimeout> | undefined
     const schedule = (delayMs: number) => {
       timer = setTimeout(() => void probe(), delayMs)
@@ -1097,10 +1100,11 @@ export function useGameSession(): GameSessionView {
       if (!result) return
       if (stopped) return
       const timedOut = result.outcome === "unknown" && result.errorClass === "timeout"
-      healthySamples = result.outcome === "healthy" ? healthySamples + 1 : 0
-      schedule(timedOut ? 0 : hostStuckRef.current ? 10_000 : healthySamples >= 2 ? 30_000 : 10_000)
+      healthyInARow = result.outcome === "healthy" ? healthyInARow + 1 : 0
+      timeoutsInARow = timedOut ? timeoutsInARow + 1 : 0
+      schedule(roundRecheckDelayMs({ healthyInARow, timeoutsInARow, hostStuck: hostStuckRef.current }, Math.random()))
     }
-    schedule(10_000)
+    schedule(ROUND_RECHECK_MS)
     return () => {
       stopped = true
       if (timer !== undefined) clearTimeout(timer)
