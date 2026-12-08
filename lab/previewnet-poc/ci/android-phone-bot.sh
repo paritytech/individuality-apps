@@ -186,12 +186,13 @@ drop_signup_film() { ask_device shell 'rm -f /sdcard/signup-*.mp4' > /dev/null 2
 # lines of host calls (truapi.*: auth, core, tracing), the pages' and the worker's console (ProductWebChromeClient,
 # chromium), chain health, crashes, and its other lines by its process; never its raw socket log (WsConnectionLogger:
 # chain and statement traffic, other players' keys in hex, which the account redaction does not catch), never a line
-# with a network address (IPv4 or IPv6) or an ICE candidate, never a chat line.
+# with a network address (IPv4 or IPv6) or an ICE candidate, never a chat line. Up to the last 100000 lines (8 Dec
+# 2026: the 6000 it kept before held only a game lab's last six minutes, 17:00 to 17:05 in game 408).
 app_lines() { # <device log> <the app's process id, or empty>
   local pid="${2:-}"
   grep -E "truapi|ProductWebChromeClient|INFO:CONSOLE|chromium|ChainHealth|AndroidRuntime|FATAL|ANR in|[Ii]dentity|[Ll]ogin|[Uu]ser[Ii]d|[Uu]sername|[Cc]onsent|[Pp]ersonhood|RingVrf|[Pp]roof|peopl\.|[Jj]wt|[Ii]ntegrity${pid:+|^[0-9-]+ +[0-9:.]+ +${pid} }" "$1" 2>/dev/null \
     | grep -v WsConnectionLogger | grep -vE '([0-9]{1,3}\.){3}[0-9]{1,3}' \
-    | grep -viE '([0-9a-f]{1,4}:){3,7}[0-9a-f]{0,4}|candidate|rendererId=|content=|MessageSaved' | cut -c1-400 | tail -6000 || true
+    | grep -viE '([0-9a-f]{1,4}:){3,7}[0-9a-f]{0,4}|candidate|rendererId=|content=|MessageSaved' | cut -c1-400 | tail -100000 || true
 }
 # The log from Jollity's first opening until the game lab (a game run) or the end (a rehearsal): Jollity asks the app
 # for her username and makes its TURN proof when it opens.

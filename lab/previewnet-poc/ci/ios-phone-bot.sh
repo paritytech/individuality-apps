@@ -15,9 +15,10 @@
 # waits at most 22 minutes for the game to begin.
 #
 # No picture is taken and no video recorded: a game's screen shows the faces of the real people in her group, and
-# this runs on a machine that is not ours. What it keeps is text only, under $OUT (default artifacts/phone-bot).
-# Appium's own log stays on the runner: during a game it holds what the page said, the names of the people in her
-# group among it.
+# this runs on a machine that is not ours. What it keeps is text only, under $OUT (default artifacts/phone-bot), and
+# its logs whole but for chat text and network addresses (8 Dec 2026; usernames may stay): Appium's log as appium.log
+# (the lab's commands and the driver's errors; it logs no answer's body), and of the simulator's own log of the app
+# only how many lines each process wrote (device-log-counts.txt), until its chat lines have been seen.
 #
 # Written for the bash a Mac has (3.2).
 set -euo pipefail
@@ -64,9 +65,18 @@ fi
 [[ -n "$device" ]] || { echo "This machine has no iPhone 15, 16 or 17 simulator type" >&2; exit 1; }
 udid=$(xcrun simctl create "jollity-bot-$$" "$device")
 say "simulator $device ($udid)"
-appium_pid=""
+appium_pid=""; log_pid=""; device_log="$work/simulator-$$.log"
+bundle_exe=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app/Info.plist" 2>/dev/null || echo "")
+# The run's logs, on every way out, before the simulator goes: Appium's whole, without chat lines (the redaction step
+# masks network addresses in every file it uploads); the simulator's as counts only (see the top).
+keep_logs() {
+  node --import tsx lab/previewnet-poc/ci/keep-log.mts "$work/appium.log" "$out/appium.log" "Appium's log" 200000 || true
+  node --import tsx lab/previewnet-poc/ci/keep-log.mts --counts "$device_log" "$out/device-log-counts.txt" "the simulator's log of ${bundle_exe:-the app} and its web views" || true
+}
 finish() {
   [[ -n "$appium_pid" ]] && kill "$appium_pid" 2>/dev/null || true
+  [[ -n "$log_pid" ]] && kill "$log_pid" 2>/dev/null || true
+  keep_logs || true
   xcrun simctl shutdown "$udid" 2>/dev/null || true
   xcrun simctl delete "$udid" 2>/dev/null || true
 }
@@ -76,6 +86,10 @@ trap finish EXIT
 # booting within 120000ms").
 open -Fgn "$(xcode-select -p)/Applications/Simulator.app" --args -CurrentDeviceUDID "$udid"
 xcrun simctl bootstatus "$udid" -b > /dev/null
+# The simulator's log of the app and of the web views it draws Jollity in, from here to the end of the run.
+xcrun simctl spawn "$udid" log stream --style compact --level info \
+  --predicate "process == \"${bundle_exe:-none}\" OR process BEGINSWITH \"com.apple.WebKit\" OR process == \"ReportCrash\"" > "$device_log" 2>&1 &
+log_pid=$!
 say "installing $(basename "$app") ($bundle)"
 xcrun simctl install "$udid" "$app"
 
@@ -83,14 +97,16 @@ say "starting Appium on port $port"
 appium --port "$port" --use-drivers xcuitest > "$work/appium.log" 2>&1 &
 appium_pid=$!
 for _ in $(seq 1 60); do curl -s -m 2 "$APPIUM_URL/status" > /dev/null && break; sleep 1; done
-curl -s -m 5 "$APPIUM_URL/status" > /dev/null || { echo "Appium did not come up:" >&2; tail -20 "$work/appium.log" >&2; exit 1; }
+# Appium's last lines on the job's page, which is as public as its upload: without network addresses and chat lines.
+appium_tail() { tail -"$1" "$work/appium.log" | grep -viE 'rendererId=|content=|MessageSaved|chat\s*message|message\s*text' | sed -E 's/([0-9]{1,3}\.){3}[0-9]{1,3}/ip-…/g' | cut -c1-300 >&2 || true; }
+curl -s -m 5 "$APPIUM_URL/status" > /dev/null || { echo "Appium did not come up:" >&2; appium_tail 20; exit 1; }
 
 # The first session builds WebDriverAgent, which takes minutes on a runner. The product is opened once at the end,
 # so that the lab's own opening does not meet a first fetch.
 say "onboarding a new person"
 status=0
 IOS_BUNDLE_ID="$bundle" OPEN_PRODUCT=dim2.paseo node --import tsx lab/previewnet-poc/onboard-ios.mts "$udid" 2>&1 | tee "$out/onboard.log" || status=$?
-if (( status != 0 )); then echo "The onboarding failed; Appium's last lines:" >&2; tail -25 "$work/appium.log" | cut -c1-300 >&2; exit 1; fi
+if (( status != 0 )); then echo "The onboarding failed; Appium's last lines (all of them in appium.log):" >&2; appium_tail 25; exit 1; fi
 username=$(tail -1 "$out/onboard.log")
 [[ "$username" =~ ^[a-z]{6,}\.[0-9]+$ ]] || { echo "The onboarding gave no username" >&2; exit 1; }
 

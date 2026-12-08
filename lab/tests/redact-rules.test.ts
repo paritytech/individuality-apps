@@ -32,14 +32,14 @@ describe("a bot run's files before they are uploaded", () => {
     expect(count).toBe(1);
   });
   it('replaces an account that is a whole JSON string, which looks like base64 too (game 388: a peers list)', () => {
-    expect(redactText(`{"self":"${OWN}","peers":["${OTHER}"]}`, new Set([OWN]), alias)).toEqual({ text: `{"self":"${OWN}","peers":["player-EPbB"]}`, count: 1 });
+    expect(redactText(`{"self":"${OWN}","peers":["${OTHER}"]}`, new Set([OWN]), alias)).toEqual({ text: `{"self":"${OWN}","peers":["player-EPbB"]}`, count: 1, addresses: 0 });
   });
   it('never takes letters inside base64 for an account', () => {
     // Decoded, the attachment names an account; encoded, its letters hold runs that look like one and are left alone.
     const attachment = b64(`${'x'.repeat(30)} 5${'k'.repeat(47)}`), line = `{"data":"${attachment}"}`;
-    expect(redactText(line, new Set(), alias)).toEqual({ text: line.replace(attachment, b64(`${'x'.repeat(30)} player-${'k'.repeat(4)}`)), count: 1 });
+    expect(redactText(line, new Set(), alias)).toEqual({ text: line.replace(attachment, b64(`${'x'.repeat(30)} player-${'k'.repeat(4)}`)), count: 1, addresses: 0 });
     const lookalike = `{"data":"${'Q'.repeat(10)}+5${'k'.repeat(47)}+${'Q'.repeat(10)}"}`;
-    expect(redactText(lookalike, new Set(), alias)).toEqual({ text: lookalike, count: 0 });
+    expect(redactText(lookalike, new Set(), alias)).toEqual({ text: lookalike, count: 0, addresses: 0 });
   });
   it('leaves bytes that are not text alone, and a longer base58 run that is not an account', () => {
     const picture = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0xff, 0xfe, 0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0x0e, 0x0f, 0x10, 0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17]).toString('base64');

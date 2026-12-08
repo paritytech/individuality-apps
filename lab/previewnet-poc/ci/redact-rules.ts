@@ -38,25 +38,41 @@ export function keptAccounts(texts: readonly string[], given: readonly string[] 
 const CUT = /(?<![1-9A-HJ-NP-Za-km-z])5(?=[1-9A-HJ-NP-Za-km-z]*[A-HJ-NP-Za-km-z])[1-9A-HJ-NP-Za-km-z]{9,46}(?![1-9A-HJ-NP-Za-km-z])/g;
 
 /**
- * The text with every account not kept replaced by its alias, and every cut-short one by `player-…`, inside base64
- * attachments too, and how many were. Base64 is only ever decoded and encoded again whole: the plain pass skips it, so
- * that a run of letters inside it is never taken for an account.
+ * A network address (8 Dec 2026: a run's logs are kept whole, without chat text and network addresses). IPv4 with each
+ * part at most 255, so that a version like 142.0.7444.0 is not one; the machine's own (127.x, 0.0.0.0) stays readable.
  */
-export function redactText(text: string, keep: ReadonlySet<string>, alias: (account: string) => string): { text: string; count: number } {
-  let count = 0;
+const OCTET = '(?:25[0-5]|2[0-4]\\d|1\\d\\d|[1-9]?\\d)';
+const IPV4 = new RegExp(`(?<![\\w.])(?:${OCTET}\\.){3}${OCTET}(?!\\w|\\.\\d)`, 'g');
+const OWN_MACHINE = /^(127\.|0\.0\.0\.0$)/;
+/**
+ * IPv6, and the like of it (a MAC address): hex groups and colons, with a `::` or at least five colons, so that a clock
+ * (17:02:39.304) is not one; `::1` is the machine's own. A longer run of hex pairs (a DTLS fingerprint) is not matched.
+ */
+const IPV6 = /(?<![\w:.])(?:[0-9a-f]{0,4}:){2,7}[0-9a-f]{0,4}(?![\w:])/gi;
+const isIpv6 = (value: string) => value !== '::1' && /[0-9a-f]/i.test(value) && (value.includes('::') || value.split(':').length > 5);
+
+/**
+ * The text with every account not kept replaced by its alias, and every cut-short one by `player-…`, every network
+ * address by `ip-…`, inside base64 attachments too, and how many of each were. Base64 is only ever decoded and encoded
+ * again whole: the plain pass skips it, so that a run of letters inside it is never taken for an account.
+ */
+export function redactText(text: string, keep: ReadonlySet<string>, alias: (account: string) => string): { text: string; count: number; addresses: number } {
+  let count = 0, addresses = 0;
   const kept = [...keep];
   const plain = (value: string) => value
     .replace(ACCOUNT, account => keep.has(account) ? account : (count++, alias(account)))
-    .replace(CUT, start => kept.some(account => account.startsWith(start)) ? start : (count++, 'player-…'));
+    .replace(CUT, start => kept.some(account => account.startsWith(start)) ? start : (count++, 'player-…'))
+    .replace(IPV4, address => OWN_MACHINE.test(address) ? address : (addresses++, 'ip-…'))
+    .replace(IPV6, address => isIpv6(address) ? (addresses++, 'ip-…') : address);
   let out = '', from = 0;
   for (const match of text.matchAll(BASE64)) {
     out += plain(text.slice(from, match.index));
     // An account alone in a JSON string (`"peers": ["5Fy9…"]`) has base64's letters too: it is an account first.
     if (ALONE.test(match[1]!)) { out += plain(match[0]); from = match.index + match[0].length; continue; }
-    const decoded = decode(match[1]!), before = count;
+    const decoded = decode(match[1]!), before = count + addresses;
     const redacted = decoded === null ? null : plain(decoded);
-    out += redacted === null || count === before ? match[0] : `"${Buffer.from(redacted, 'utf8').toString('base64')}"`;
+    out += redacted === null || count + addresses === before ? match[0] : `"${Buffer.from(redacted, 'utf8').toString('base64')}"`;
     from = match.index + match[0].length;
   }
-  return { text: out + plain(text.slice(from)), count };
+  return { text: out + plain(text.slice(from)), count, addresses };
 }
