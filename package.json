@@ -102,7 +102,7 @@
     "typescript": "^5",
     "vitest": "^4.1.12",
     "yaml": "^2.9.1",
-    "@parity/product-lab": "0.7.0",
+    "@parity/product-lab": "0.8.0",
     "polkadot-cli": "1.24.0"
   },
   "overrides": {

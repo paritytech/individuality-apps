@@ -9,6 +9,18 @@ import { forkBundleManifestPath, markedComplete, preparedEngine, savedForkEngine
 import { refuseOlderScenarioNodes } from './older-copy-nodes.ts';
 import { keepBundle } from './bundle.ts';
 
+type Tooling = NonNullable<EnvironmentProvider['tooling']>;
+type ItemOf<T> = T extends readonly (infer Item)[] ? Item : T;
+type ToolingItem = ItemOf<Tooling>;
+
+/** Every tooling item stays checkable, and none prepares itself. Since product-lab 0.8.0 the Paseo copy declares a list
+ * (its Engine checkout and its stack descriptor); spreading that list into one object would hand the lab no tooling. */
+function refusingPreparation(tooling: Tooling): ToolingItem[] {
+  return ([] as ToolingItem[]).concat(tooling).map(item => ({ ...item,
+    async prepare() { throw Error('Humanity scenarios require the existing prepared Engine; automatic preparation is refused'); },
+  }));
+}
+
 function fullCopy(options?: NetworkCopyOptions): EnvironmentProvider {
   const provider = paseoCopy(options)['paseo-copy']?.choices.find(choice => choice.id === 'full')?.environment;
   if (!provider || !('start' in provider)) throw Error('Pinned Paseo full-copy provider is unavailable');
@@ -22,9 +34,7 @@ export function freshPaseoCopy(): EnvironmentProvider {
   const declared = fullCopy();
   return {
     ...declared, description: 'A fresh full Paseo copy from the cached bundle; missing or incomplete bundles are refused', updates: [], keeps: undefined,
-    ...(declared.tooling ? { tooling: { ...declared.tooling,
-      async prepare() { throw Error('Humanity scenarios require the existing prepared Engine; automatic preparation is refused'); },
-    } } : {}),
+    ...(declared.tooling ? { tooling: refusingPreparation(declared.tooling) } : {}),
     async start(context) {
       if (context.keep || context.update) throw Error('Humanity scenarios require a fresh cached copy, without keep or updates');
       if (process.env.PRODUCT_LAB_FORK_BUNDLE !== 'keep') throw Error('Humanity scenarios require PRODUCT_LAB_FORK_BUNDLE=keep');

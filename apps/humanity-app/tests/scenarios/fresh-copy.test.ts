@@ -15,7 +15,11 @@ const harness = vi.hoisted(() => ({ workspace: '', prepare: vi.fn(), start: vi.f
 vi.mock('@parity/product-lab/env-engine', async original => ({ ...await original<object>(), preparedEngine: vi.fn(() => ({ workspace: harness.workspace })) }));
 vi.mock('@parity/product-lab/composition', async original => ({ ...await original<object>(), paseoCopy: vi.fn((options?: NetworkCopyOptions) => ({
   'paseo-copy': { choices: [{ id: 'full', environment: { offer: { chains: ['people', 'asset-hub', 'bulletin'], local: true },
-    tooling: { id: 'engine', kind: 'engine', label: 'Engine', check: () => ({ ready: true, detail: 'fixture' }), prepare: harness.prepare },
+    // product-lab 0.8.0's full copy declares two tooling items, as a list.
+    tooling: [
+      { id: 'engine', kind: 'engine', label: 'Engine', check: () => ({ ready: true, detail: 'fixture' }), prepare: harness.prepare },
+      { id: 'stack-descriptor', kind: 'stack-descriptor', label: 'Stack descriptor', check: () => ({ ready: true, detail: 'fixture' }), prepare: harness.prepare },
+    ],
     start: (context: unknown) => harness.start(options, context),
   } }] },
 })) }));
@@ -70,7 +74,11 @@ it('refuses non-keep starts, update/keep requests and automatic tooling preparat
   vi.stubEnv('PRODUCT_LAB_FORK_BUNDLE', 'keep');
   await expect(provider.start({ ...context, keep: true })).rejects.toThrow('fresh cached copy');
   await expect(provider.start({ ...context, update: 'refresh' })).rejects.toThrow('fresh cached copy');
-  await expect(provider.tooling!.prepare({ system: {} })).rejects.toThrow('automatic preparation is refused');
+  const tooling = [provider.tooling!].flat();
+  expect(tooling.map(item => [item.id, item.kind, item.check({})])).toEqual([
+    ['engine', 'engine', { ready: true, detail: 'fixture' }], ['stack-descriptor', 'stack-descriptor', { ready: true, detail: 'fixture' }],
+  ]);
+  for (const item of tooling) await expect(item.prepare({ system: {} })).rejects.toThrow('automatic preparation is refused');
   expect(harness.prepare).not.toHaveBeenCalled(); expect(harness.start).not.toHaveBeenCalled();
 });
 
