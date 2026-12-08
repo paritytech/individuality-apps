@@ -326,12 +326,24 @@ describe("pocket card materials", () => {
     return sent;
   }
 
-  it("draws plain once the art is a second late, rather than keeping the old face", async () => {
-    const sent = await drawnWithArt(() => new Promise(() => undefined));
-    await vi.advanceTimersByTimeAsync(900);
+  it("waits for slow art, with no plain face first", async () => {
+    const sent = await drawnWithArt(() => new Promise((resolve) => setTimeout(() => resolve(ART), 3_000)));
+    await vi.advanceTimersByTimeAsync(3_100);
+    expect(sent).toHaveLength(1);
+    expect(tagOf(sent[0])).toBe("Materials");
+  });
+
+  it("draws plain once the art is ten seconds late, and the materials when it lands", async () => {
+    let land: (art: typeof ART) => void = () => undefined;
+    const sent = await drawnWithArt(() => new Promise((resolve) => (land = resolve)));
+    await vi.advanceTimersByTimeAsync(9_900);
     expect(sent).toEqual([]);
     await vi.advanceTimersByTimeAsync(200);
     expect(sent).toEqual([member]);
+    land(ART);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(sent).toHaveLength(2);
+    expect(tagOf(sent[1])).toBe("Materials");
   });
 
   it("draws plain when drawing the art throws", async () => {

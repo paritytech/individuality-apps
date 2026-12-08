@@ -65,8 +65,13 @@ const STORAGE_POLL_INTERVAL_MS = 2_000;
  */
 const MATERIALS_ANSWER_MS = 2_000;
 
-/** How long the card art may take before the card is drawn plain instead. */
-const ART_DEADLINE_MS = 1_000;
+/**
+ * How long the card art may take before the card is drawn plain meanwhile.
+ * Until then the host keeps the face it last showed, so a slow canvas (over a
+ * second on a phone whose worker is busy with its first reads) shows no plain
+ * frame. Art that lands later still replaces the plain face.
+ */
+const ART_DEADLINE_MS = 10_000;
 
 /**
  * The stripe's fill, eased one frame at a time. The render vocabulary has no
@@ -212,14 +217,23 @@ export function createPocketCardRenderer(deps: PocketCardDeps): PocketCardRender
             // Drawn at its standing at once: easing the stripe would draw the art
             // a frame at a time.
             settle(state.kind === "candidate" ? progressShare(state.score, state.threshold) : 0);
+            const startedAt = Date.now();
             // Art that never lands would leave the card on its old face, so a
-            // slow canvas draws the plain face instead.
-            void withTimeout(materials.art(current), ART_DEADLINE_MS, "card art")
+            // very late one draws the plain face until it does.
+            const deadline = setTimeout(() => {
+              if (released || token !== painted) return;
+              logger.warn("card art not drawn in {ms} ms, drawing plain until it is", { ms: ART_DEADLINE_MS });
+              send(humanityFace(current));
+            }, ART_DEADLINE_MS);
+            void materials
+              .art(current)
               .catch((error: unknown) => {
-                logger.warn("card art late or failed, drawing plain: {error}", { error: String(error) });
+                logger.warn("card art failed, drawing plain: {error}", { error: String(error) });
                 return null;
               })
               .then((art) => {
+                clearTimeout(deadline);
+                logger.debug("card art ready in {elapsedMs} ms", { elapsedMs: Date.now() - startedAt });
                 if (!released && token === painted) send(materialsFace(current, art));
               })
               .catch((error: unknown) => {
