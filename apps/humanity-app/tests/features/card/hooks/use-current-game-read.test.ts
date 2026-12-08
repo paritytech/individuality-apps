@@ -346,20 +346,22 @@ describe("useCurrentGame on the assembled card's game account", () => {
 
   // DIM2 confirms at the best block and the finalized read trails it: a
   // person back from registering must not be offered Register again.
-  it("counts a sign-up the best block holds before the finalized read does", async () => {
+  it("shows a best-block seat until a reorg removes it before finality", async () => {
     const players = vi.fn(async () => ({ registered: true }));
     mocks.getPeopleClient.mockResolvedValue({
       ...PEOPLE,
       api: { query: { Game: { Players: { getValue: players } } } },
     });
-    const running = { tag: "Running" as const, at: { blockHash: "0xblock", blockNumber: 42 }, registration: { tag: "NotRegistered" as const } };
-    mocks.readCurrentGame.mockResolvedValue({ ok: true, value: running });
+    const now = Math.floor(Date.now() / 1000);
+    mocks.readCurrentGame.mockResolvedValue(registeredOnGameAccountOnly(now)({ players: [] }));
+    mocks.toCurrentGameResult.mockImplementation(translateGame as never);
 
-    await runRead();
-
+    expect(resolveWeeklyGameView(await read(), false, false, now).mode).toBe("confirmed");
     expect(players).toHaveBeenCalledWith(expect.anything(), { at: "best" });
-    expect((mocks.toCurrentGameResult.mock.calls[0] as unknown[] | undefined)?.[0]).toMatchObject({
-      registration: { tag: "Registered" },
+
+    players.mockResolvedValue({ registered: false });
+    expect(resolveWeeklyGameView(await read(), false, false, now)).toMatchObject({
+      mode: "registration-open", cta: "Register",
     });
   });
 

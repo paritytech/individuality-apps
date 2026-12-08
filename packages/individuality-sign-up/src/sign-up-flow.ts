@@ -49,7 +49,7 @@ import { BIND_TIMEOUT_MS } from "./free-seat"
 import type { Funds } from "./funds"
 import type { NameGate, NameLinkTrigger } from "@individuality/name-link"
 import { namedSeat, SeatUnfundedError } from "./seat"
-import { drawResult, type DrawSkipKind, type SignUpChain, type SignUpFlowChain } from "./sign-up-types"
+import { drawResult, type DrawSkipKind, type RegisterOptions, type RegisterResult, type SignUpChain, type SignUpFlowChain } from "./sign-up-types"
 import { signupFailureReason } from "./signup-failure"
 import type { GameRegistration, RegistrationPhase, RegistrationSurface } from "@individuality/shared-records"
 import {
@@ -70,6 +70,12 @@ import {
 const PRE_WIRE_TIMEOUT_MS = 90_000
 /** from the wire: finalization takes ~2 blocks (12 s) on the People chain */
 const WIRE_TIMEOUT_MS = 45_000
+/** how many answered "not registered" reads a pending wire gets before it is
+ *  presumed dropped and the next attempt may sign again (#82): the Players
+ *  row is at the best block and cannot see the pool, so a not-in read says
+ *  nothing of the pending tx; past this many the wait has run past the tx's
+ *  mortality and the pallet's AlreadyRegistered keeps a late landing safe */
+const WIRE_PENDING_READS = 5
 /** after an error past the broadcast the outcome is unknown: wait about two
  *  blocks and ask the chain before filing again */
 const LANDING_WAIT_MS = 12_000
@@ -153,7 +159,15 @@ export interface SignUpRetryOptions<T> {
   signal?: AbortSignal
 }
 
-export interface SignUpFlowOptions {
+type SubmitRegistration = (options: RegisterOptions) => Promise<RegisterResult | { ok: true; alreadyRegistered: true }>
+
+export type SignUpFlowOptions = (
+  | { communicationIdentifier: (gameIndex: number | undefined) => Promise<Uint8Array> }
+  /** A surface that reserves its communication key and signs under one lock. */
+  | { submitRegistration: SubmitRegistration }
+) & {
+  /** Return a failed submission to the surface for an explicit retry. Defaults to retrying. */
+  retrySubmission?: boolean
   chain: SignUpFlowChain
   /** the account that plays (SS58) when there are no capabilities to sign
    *  with: a read-only source. None, and no capabilities: no seat, no sign-up */
@@ -163,9 +177,6 @@ export interface SignUpFlowOptions {
    *  and the personhood keys (`hostGameRegistrationCapabilities` of the SDK's
    *  `/host` entry builds them). None: a read-only source. */
   capabilities?: GameRegistrationCapabilities
-  /** the communication identifier this sign-up registers for the game, the
-   *  slot's as last read (./communication-key.ts) */
-  communicationIdentifier: (gameIndex: number | undefined) => Promise<Uint8Array>
   /** the name link the sign-up waits for; none: no name gate */
   nameGate?: NameGate | null
   /** the game reminder gate: null lets the sign-up go; none: no reminder gate.
@@ -242,6 +253,7 @@ export interface SignUpFlow {
 /** what one tap's attempts share: when the page leaves, and whether the draw's
  *  missing tickets were already reported */
 interface RunState {
+  gameIndex?: number
   stop: () => Promise<void>
   /** the draw-skipped event went out for this tap: once per sign-up, though
    *  a retry decides the draw again */
@@ -250,6 +262,20 @@ interface RunState {
    *  window check an attempt makes when the page returns */
   window?: { current: { index: number; registrationEnds: number } | undefined }
   lastReason?: () => RetryReason | undefined
+  /** the attempt whose broadcast put the optimistic flag up, once one of this
+   *  tap's attempts went out: the loop's end takes the flag down through it */
+  wireOwner?: object
+  /** this tap's sign-up is on the wire and still pending (sent, not yet
+   *  included or dropped): while set, no attempt signs again — a second
+   *  sign-up would only collide with it (#82). Cleared when a block holds
+   *  the tx (a block-sourced dispatch failure, or a read answering
+   *  registered), when the dispatch says `Dropped`, or once
+   *  WIRE_PENDING_READS answered not-in reads have passed: past that the tx
+   *  is presumed gone and the next attempt may sign (AlreadyRegistered keeps
+   *  a late landing safe) */
+  wirePending?: true
+  /** answered "not registered" reads since this tap's sign-up went on the wire */
+  wireNotInReads?: number
 }
 
 function deferred<T>() {
@@ -311,7 +337,7 @@ const messageOf = (error: unknown) => (error instanceof Error ? error.message : 
 
 /** Builds the sign-up flow a surface runs on a Register tap: every gate in the module header, the sign-up itself and its record. */
 export function createSignUpFlow(options: SignUpFlowOptions): SignUpFlow {
-  const { chain, capabilities, communicationIdentifier, nowSeconds } = options
+  const { chain, capabilities, nowSeconds } = options
   const player = capabilities?.account.address ?? options.player
   const telemetry = options.telemetry ?? NO_TELEMETRY
   const log = options.log ?? (() => {})
@@ -337,8 +363,8 @@ export function createSignUpFlow(options: SignUpFlowOptions): SignUpFlow {
   let latestSlotIndex: number | undefined
   let latestRegistrationWindow: { index: number; registrationEnds: number; gamePlayTime: number } | undefined
   const optimisticListeners = new Set<() => void>()
-  /** what the sign-up under way is waiting for, for the status (the Register
-   *  button reads it); every status subscriber re-emits when it moves */
+  /** what the sign-up under way is waiting for, for the status (the sign-up
+   *  button reads it). Every status subscriber re-emits when it moves. */
   let signupPhase: SignupPhase = "idle"
   const setSignupPhase = (phase: SignupPhase) => {
     if (signupPhase === phase) return
@@ -348,7 +374,65 @@ export function createSignUpFlow(options: SignUpFlowOptions): SignUpFlow {
   const setOptimisticRegistered = (value: boolean) => {
     if (optimisticRegistered === value) return
     optimisticRegistered = value
+    if (!value) stopPostLoopReader()
     optimisticListeners.forEach((notify) => notify())
+  }
+  /** takes the optimistic flag down, when the call that put it up still owns
+   *  it: a later chain confirmation (`optimisticOwner` cleared) or a newer
+   *  slot's flag is not this call's to touch */
+  const clearOptimistic = (owner: object) => {
+    if (optimisticOwner !== owner) return
+    optimisticOwner = undefined
+    setOptimisticRegistered(false)
+  }
+
+  /** THE POST-LOOP READER: a sign-up on the wire whose loop has ended (the
+   *  page left, the window shut unverified) still may land, and nothing of
+   *  the ended loop confirms it any more. While the flag of a wired attempt
+   *  is up, this keeps reading Game.Players on a slow poll and takes the flag
+   *  down ONLY on a read that answers "not in" — a failed read is unknown,
+   *  never "not in" (#1355). It belongs to one wired sign-up (its owner) and
+   *  ends by itself once that sign-up no longer owns the flag (a later tap
+   *  put its own on the wire, or the chain confirmed it). It stops when the
+   *  flag comes down (a new game's slot, confirmRegistered, an answer); a
+   *  stop while a read is in flight cancels that run too, so its read
+   *  re-arms nothing. A later tap that never reaches the wire leaves it
+   *  running for the earlier sign-up's flag. */
+  const POST_LOOP_READ_MS = 15_000
+  let postLoop: { owner: object; timer?: ReturnType<typeof setTimeout> } | undefined
+  const stopPostLoopReader = () => {
+    if (postLoop?.timer !== undefined) clearTimeout(postLoop.timer)
+    postLoop = undefined
+  }
+  const startPostLoopReader = (owner: object) => {
+    if (!player || optimisticOwner !== owner || !optimisticRegistered) return
+    if (postLoop?.owner === owner) return // already reading for this sign-up
+    stopPostLoopReader()
+    const run: { owner: object; timer?: ReturnType<typeof setTimeout> } = { owner }
+    postLoop = run
+    const current = () => postLoop === run && !!player && optimisticOwner === owner && optimisticRegistered
+    const end = () => {
+      if (postLoop === run) postLoop = undefined
+    }
+    const read = async () => {
+      run.timer = undefined
+      if (!current()) return end()
+      const answer = await registeredOnChain(player!)
+      if (!current()) return end()
+      if (answer === false) {
+        // an answered not-in is the only thing that takes the flag down here
+        optimisticOwner = undefined
+        setOptimisticRegistered(false)
+        return end()
+      }
+      if (answer === true) {
+        optimisticOwner = undefined
+        return end()
+      }
+      // still unknown: keep reading
+      run.timer = setTimeout(() => void read(), POST_LOOP_READ_MS)
+    }
+    run.timer = setTimeout(() => void read(), POST_LOOP_READ_MS)
   }
   /** the game registration record (@individuality/shared-records), as the
    *  surface last read it. This flow writes it for its own sign-up too; what
@@ -665,6 +749,10 @@ export function createSignUpFlow(options: SignUpFlowOptions): SignUpFlow {
     telemetry.failure("signup-failed", { reason: "not-eligible", context: { route: why } }, journey)
     journey.end("not-eligible", { "signup.reason": why })
   }
+  const observedSeat = (journey: SignUpJourney) => {
+    taps.reset()
+    journey.end("already-registered")
+  }
   /** The chain already has the player, found by a read and not by this
    *  sign-up's own watch: the journey lands, the home shows it, the reminder
    *  is asked. One body for an attempt's re-read and the loop's (#582). */
@@ -745,8 +833,11 @@ export function createSignUpFlow(options: SignUpFlowOptions): SignUpFlow {
             return { kind: "retry", reason }
           }
           const reconciled = (): AttemptResult => {
-            landedByReread(journey)
-            onWire()
+            if (options.retrySubmission === false) observedSeat(journey)
+            else {
+              landedByReread(journey)
+              onWire()
+            }
             return { kind: "registered" }
           }
           // The authoritative player row comes before every route/seat
@@ -755,20 +846,47 @@ export function createSignUpFlow(options: SignUpFlowOptions): SignUpFlow {
           // the best block that already contains Game.Players.
           const beforeRoute = await registeredOnChain(player)
           if (beforeRoute === true) return reconciled()
+          // a read that answers "not registered" takes the optimistic flag of a
+          // sign-up an earlier attempt of this tap put on the wire down. (The
+          // read is at the best block and cannot see the pool, so it is not
+          // the last word — settle()'s post-landing-wait read is.)
+          if (beforeRoute === false && run.wireOwner) clearOptimistic(run.wireOwner)
+          // a failed read says the chain could not answer, not that the player
+          // is out: its own reason goes on the retry, whatever the wire's state
           if (typeof beforeRoute === "string") return retryAfter(beforeRoute)
+          // WHILE THIS TAP'S SIGN-UP IS STILL PENDING IN THE POOL, no attempt
+          // signs again (#82): the Players row cannot see the pool, so an
+          // answered not-in says nothing of the pending tx. The wire is freed
+          // by a block holding the tx, by the dispatch's Dropped, or after
+          // WIRE_PENDING_READS not-in reads — until then the loop waits.
+          if (run.wirePending) {
+            run.wireNotInReads = (run.wireNotInReads ?? 0) + 1
+            if (run.wireNotInReads >= WIRE_PENDING_READS) {
+              run.wirePending = undefined
+              run.wireNotInReads = undefined
+            } else {
+              log("signup", `a sign-up of this tap is still on the wire, waiting for it to land or be dropped`, { reads: run.wireNotInReads })
+              return retryAfter("wire-pending")
+            }
+          }
           const routeStep = journey.step("route")
           // the route step covers everything that decides the route, the
           // identifier and the lite person included: a throw in any of them
           // is a read that failed, and the attempt goes again
           // the HOST signs (product-sdk) — the app never holds a key
           const readRoute = async () => {
-            const commId = await communicationIdentifier(latestSlotIndex)
+            let submit: SubmitRegistration
+            if ("submitRegistration" in options) submit = options.submitRegistration
+            else {
+              const identifier = await options.communicationIdentifier(latestSlotIndex)
+              submit = (registration) => chain.register(capabilities, identifier, registration)
+            }
             const lite = await retry({ operation: "signup-route", run: seatLite })
             const seat = await retry({
               operation: "signup-seat",
               run: () => readSeat(chain, player, lite, bindState === "bound", nameReady()),
             })
-            return { commId, lite, ...seat }
+            return { submit, lite, ...seat }
           }
           let routed: Awaited<ReturnType<typeof readRoute>>
           try {
@@ -790,7 +908,7 @@ export function createSignUpFlow(options: SignUpFlowOptions): SignUpFlow {
             log("signup", "the route could not be read, trying again", { detail: describe(error) }, "warn")
             return retryAfter(classifyRetry(describe(error)), undefined, { stage: "route", error: describe(error), route: "unknown" })
           }
-          const { commId, seat, funds, bindReady } = routed
+          const { submit, seat, funds, bindReady } = routed
           routeStep.end({ "signup.route": seat.path })
           // amendment A8: the game this sign-up is for goes on the `game.index`
           // tag now, so the sign-up's own events carry it (the join sets it
@@ -877,17 +995,26 @@ export function createSignUpFlow(options: SignUpFlowOptions): SignUpFlow {
             // attempt, with one exception: a refusal of the sign-up it
             // broadcast takes down the flag it put up, unless the chain has
             // the player anyway (another sign-up, or the result is wrong
-            // about this one). Nothing else would: the player read only ever
-            // raises it, and a new slot only clears another game's (#580).
+            // about this one). A read that fails says nothing — the broadcast
+            // may have landed all the same — so the flag stays up until a
+            // read that answers says the player is not in (#1355).
             const rollBackAbandoned = async (error: string) => {
               if (!wired || optimisticOwner !== owner) return
-              if (classifyPermanent(error) === "registered") return
+              const permanent = classifyPermanent(error)
+              if (permanent === "registered") return
               // one Players read first, as settle() does before it ends closed
-              if ((await registeredOnChain(player)) === true) return
-              if (optimisticOwner !== owner) return
-              optimisticOwner = undefined
-              log("signup", `${route} sign-up refused after the page let it go: ${error}`, undefined, "warn")
-              setOptimisticRegistered(false)
+              const read = await registeredOnChain(player)
+              if (read === true) return
+              // a permanent refused/closed error is the chain's own word on
+              // this sign-up, whatever a failed read says; an answered not-in
+              // read is definitive: either takes the flag down. A failed read
+              // after any other error is unknown, never "not in": keep the flag
+              if (permanent !== null || read === false) {
+                if (optimisticOwner !== owner) return
+                optimisticOwner = undefined
+                log("signup", `${route} sign-up refused after the page let it go: ${error}`, undefined, "warn")
+                setOptimisticRegistered(false)
+              }
             }
             let over = false
             let deadline: ReturnType<typeof setTimeout> | undefined
@@ -925,7 +1052,7 @@ export function createSignUpFlow(options: SignUpFlowOptions): SignUpFlow {
               // timer, then the page's return, must not start a second)
               if (over || abandoned) return
               abandon()
-              log("signup", `${route} sign-up gave no answer in ${armedMs / 1000}s`, undefined, "error")
+              log("signup", `${route} sign-up gave no answer in ${armedMs / 1000}s`, undefined, options.retrySubmission === false ? "warn" : "error")
               void settle({ error: "the attempt timed out", landingUnknown: true })
             }
             arm(PRE_WIRE_TIMEOUT_MS)
@@ -996,7 +1123,14 @@ export function createSignUpFlow(options: SignUpFlowOptions): SignUpFlow {
               const registered = await registeredOnChain(player)
               if (over) return
               if (registered === true) {
+                // The player row confirms a seat, but only this submission's
+                // watcher can confirm its transaction and draw tickets.
+                if (wired && options.retrySubmission === false) {
+                  if (Date.now() >= deadlineAt) timedOut()
+                  return
+                }
                 abandon()
+                if (options.retrySubmission === false) return resolve(reconciled())
                 return landed({ "signup.landed_by": "reread", "signup.on_return": "true" })
               }
               // a failed read is unknown: treat the window as open
@@ -1029,13 +1163,35 @@ export function createSignUpFlow(options: SignUpFlowOptions): SignUpFlow {
             // AlreadyRegistered, and the seat read's AlreadyPlaying blocker
             // keeps the free route from signing twice.) A sign-up has been
             // registered nearly three minutes after "Tracking stopped".
-            const settle = async (failure: { error: string; landingUnknown?: true; thrown?: unknown }) => {
+            const settle = async (failure: { error: string; code?: string; landingUnknown?: true; thrown?: unknown }) => {
+              if (options.retrySubmission === false) {
+                clearOptimistic(owner)
+                failSignup(journey, stage(), failure.error, route)
+                return reject(failure.thrown ?? new Error(failure.error))
+              }
               const permanent = failure.thrown ? null : classifyPermanent(failure.error)
               if (permanent === "registered") return landed({ "signup.landed_by": "reread" })
+              // a block held the tx (its dispatch failed, so the error came from
+              // the block, not the pool) or the watch ended before any block did
+              // ("Dropped"): either way the tx has left the pool for good, so
+              // this tap's pending wire is free and the next attempt may sign
+              // again (#82). A landingUnknown failure carries no block's answer
+              // and frees nothing.
+              if (wired && run.wirePending && (!failure.landingUnknown || failure.code === "Dropped")) {
+                run.wirePending = undefined
+                run.wireNotInReads = undefined
+              }
+              // past the broadcast the outcome is unknown until a chain read
+              // answers: a failed read is "still confirming", never a failure
+              // that takes the optimistic "you're in" down (#1355)
+              // undefined: no read was made (a pre-wire failure, a permanent
+              // refusal), which is not an answer and clears nobody else's flag
+              let reRead: boolean | RetryReason | undefined
               if (!permanent && (wired || failure.landingUnknown)) {
                 if (wired) await Promise.race([new Promise((r) => setTimeout(r, LANDING_WAIT_MS)), run.stop()])
                 if (over) return
-                if ((await registeredOnChain(player)) === true) return landed({ "signup.landed_by": "reread" })
+                reRead = await registeredOnChain(player)
+                if (reRead === true) return landed({ "signup.landed_by": "reread" })
               }
               // the window shut, but an earlier sign-up of this player may
               // have landed meanwhile: that is no missed window (#582). Asked
@@ -1044,7 +1200,19 @@ export function createSignUpFlow(options: SignUpFlowOptions): SignUpFlow {
               // ended while this waited (the page's return found it landed):
               // nothing of the attempt is this settle's any more
               if (over) return
-              setOptimisticRegistered(false)
+              // a re-read that failed says nothing: the broadcast may have
+              // landed all the same, so the flag stays up until a chain read
+              // that answers says the player is not in
+              if (wired && typeof reRead === "string") {
+                log("signup", `${route} sign-up still confirming: the landing re-read failed (${reRead})`, { detail: failure.error }, "warn")
+                return resolve(retryAfter(reRead, undefined, { stage: stage(), error: failure.error, route }))
+              }
+              // a later read that answered says the player is not in: the flag
+              // this tap put up comes down. The clear below only when this
+              // attempt owns the flag or a read answered — a later tap's
+              // pre-wire failure must not take an earlier tap's wired flag down
+              if (wired && reRead === false) clearOptimistic(owner)
+              if (optimisticOwner === owner || reRead === false) setOptimisticRegistered(false)
               const refused = signupFailureReason(failure.error, stage()) === "signing-refused"
               if (refused) {
                 failSignup(journey, stage(), failure.error, route)
@@ -1074,7 +1242,9 @@ export function createSignUpFlow(options: SignUpFlowOptions): SignUpFlow {
               // it reads afresh, one ticket or proof per draw the game
               // schedules, and the draws never fail the sign-up. This only
               // records what it decided.
-              run: () => chain.register(capabilities, commId, {
+              run: () => submit({
+                gameIndex: run.gameIndex,
+                preparedRoute: route,
                 // given up on, the call is aborted: it sends nothing more
                 signal: abort.signal,
                 onDraws: (draws) => {
@@ -1118,6 +1288,8 @@ export function createSignUpFlow(options: SignUpFlowOptions): SignUpFlow {
                   landedStep = journey.step("tx.landed")
                   optimisticGame = signupGameIndex ?? latestSlotIndex
                   optimisticOwner = owner
+                  run.wireOwner = owner
+                  run.wirePending = true // on the wire and pending: no second sign-up (#82)
                   setOptimisticRegistered(true)
                   // Let the sign-up's own game read settle first when it is
                   // already available. A slow read stays unknown rather than
@@ -1130,8 +1302,19 @@ export function createSignUpFlow(options: SignUpFlowOptions): SignUpFlow {
             })
               .then((result) => {
                 if (abandoned) {
+                  // the owner's own dispatch result still frees its pending wire:
+                  // a block-sourced failure or Dropped means the tx is out of
+                  // the pool, whatever this attempt was given up on for (#82)
+                  if (!result.ok && run.wirePending && (!result.landingUnknown || result.code === "Dropped")) {
+                    run.wirePending = undefined
+                    run.wireNotInReads = undefined
+                  }
                   if (!result.ok) void rollBackAbandoned(result.error)
                   return
+                }
+                if ("alreadyRegistered" in result) {
+                  observedSeat(journey)
+                  return resolve({ kind: "registered" })
                 }
                 if (result.ok) return landed()
                 // a dispatch failure after broadcast (a race: game full,
@@ -1140,7 +1323,7 @@ export function createSignUpFlow(options: SignUpFlowOptions): SignUpFlow {
                   "signup",
                   `${route} sign-up ${wired ? "dispatch failed" : "never reached the wire"}`,
                   { detail: result.error, after: since() },
-                  "error",
+                  options.retrySubmission === false ? "warn" : "error",
                 )
                 return settle(result)
               })
@@ -1149,7 +1332,7 @@ export function createSignUpFlow(options: SignUpFlowOptions): SignUpFlow {
                   void rollBackAbandoned(describe(error))
                   return
                 }
-                log("signup", `${route} sign-up never reached the wire`, { detail: describe(error), after: since() }, "error")
+                log("signup", `${route} sign-up never reached the wire`, { detail: describe(error), after: since() }, options.retrySubmission === false ? "warn" : "error")
                 return settle({ error: describe(error), thrown: error })
               })
           })
@@ -1300,7 +1483,7 @@ export function createSignUpFlow(options: SignUpFlowOptions): SignUpFlow {
           const registrationWindow = {
             current: latestRegistrationWindow ? { ...latestRegistrationWindow } : undefined,
           }
-          const run: RunState = { stop: () => stopWaiter.promise, window: registrationWindow, lastReason: () => lastReason }
+          const run: RunState = { gameIndex: recordGame, stop: () => stopWaiter.promise, window: registrationWindow, lastReason: () => lastReason }
           let chainClosed = false
           /** the Players read before the window-closed end failed */
           let closedUnverified = false
@@ -1325,7 +1508,9 @@ export function createSignUpFlow(options: SignUpFlowOptions): SignUpFlow {
                 if (await registrationOpen(registrationWindow, lastReason)) return true
                 const isIn = await registeredOnChain(player)
                 if (isIn === true) {
-                  landedByReread(telemetry.journey("game-signup", { "signup.taps": String(tapCount), "signup.attempt": String(attemptsMade) }))
+                  const journey = telemetry.journey("game-signup", { "signup.taps": String(tapCount), "signup.attempt": String(attemptsMade) })
+                  if (options.retrySubmission === false) observedSeat(journey)
+                  else landedByReread(journey)
                   return "registered"
                 }
                 closedUnverified = typeof isIn !== "boolean"
@@ -1356,21 +1541,42 @@ export function createSignUpFlow(options: SignUpFlowOptions): SignUpFlow {
               },
             })
               .then(({ end, attempts, elapsedMs }) => {
+                // a loop that ends closed or refused takes the optimistic flag
+                // of a sign-up that went out down with it when the chain
+                // answered: the chain never confirmed it, and nothing of
+                // this tap leaves "you're in" standing. A loop that ends
+                // stopped, or closed with the Players read unverified, never
+                // clears a wired flag here: the sign-up is on the wire and may
+                // land all the same, so the post-loop reader keeps reading and
+                // only an answered not-in takes the flag down (#1355)
+                if (end === "refused" && run.wireOwner) clearOptimistic(run.wireOwner)
+                if (end === "closed" && (chainClosed || !closedUnverified) && run.wireOwner) clearOptimistic(run.wireOwner)
                 if (end === "closed" && !chainClosed) {
                   // the window shut between attempts: the one end the player must hear of
+                  const unverifiedWire = closedUnverified && run.wireOwner !== undefined
                   const journey = telemetry.journey("game-signup", { "signup.taps": String(tapCount), "signup.attempt": String(attempts) })
-                  telemetry.failure("signup-failed", { reason: "window-closed", context: { route: "unknown", error: lastReason ?? "none" } }, journey)
-                  journey.end("closed", {
+                  const attrs = {
                     ...(lastReason ? { "signup.retry_reason": lastReason } : {}),
                     ...(closedUnverified ? { "signup.closed_unverified": "true" } : {}),
-                  })
+                  }
+                  if (unverifiedWire) {
+                    // on the wire and unverified: no window-closed failure
+                    // (Ionut 7.1), but the tap's end is on record as unknown
+                    journey.end("unknown", { ...attrs, "signup.stage": "closed-unverified" })
+                  } else {
+                    telemetry.failure("signup-failed", { reason: "window-closed", context: { route: "unknown", error: lastReason ?? "none" } }, journey)
+                    journey.end("closed", attrs)
+                  }
                 }
                 if (end === "closed" || end === "refused") taps.reset()
-                if (end === "landed" || end === "registered") {
+                if (end === "landed" || (end === "registered" && options.retrySubmission !== false)) {
                   telemetry.distribution("signup.landed_ms", elapsedMs, "millisecond", { "signup.attempt": String(attempts) })
                   record("registered")
-                } else if (end === "closed") record("failed", "window-closed")
-                else if (end === "refused") record("failed", "refused")
+                } else if (end === "closed") {
+                  // closed unverified after this tap broadcast: the record stays
+                  // sent and lapses via SENT_TTL_MS (Ionut's decision, 7.1)
+                  if (!(closedUnverified && !chainClosed && run.wireOwner !== undefined)) record("failed", "window-closed")
+                } else if (end === "refused") record("failed", "refused")
                 // a loop the page stopped is not a success for the tap. One
                 // nothing went out of takes its record with it; one on the wire
                 // stands, and its sent record with it, until the chain or the
@@ -1380,6 +1586,10 @@ export function createSignUpFlow(options: SignUpFlowOptions): SignUpFlow {
                   outer.reject(new Error("the sign-up was cancelled"))
                 }
                 if (end !== "stopped") outer.resolve() // a no-op once wired
+                // a wired flag the loop ended without confirming is left to
+                // the post-loop reader, which clears it only on an answered
+                // not-in
+                if (run.wireOwner) startPostLoopReader(run.wireOwner)
               })
               .catch((error: unknown) => {
                 record("failed", "refused")
@@ -1406,7 +1616,10 @@ export function createSignUpFlow(options: SignUpFlowOptions): SignUpFlow {
           return outer.promise
         }
       : undefined
-  /** the page left: stop trying. A sign-up already on the wire stands. */
+  /** the page left: stop trying. A sign-up already on the wire still stands
+   *  (it may land all the same); the optimistic flag of this tap stays up for
+   *  the post-loop reader, which takes it down only on a chain read that
+   *  answers the player is not in. */
   const cancelRegister = () => {
     stopSignup = true
     stopWaiter.resolve() // an attempt still waiting on the host ends too
@@ -1448,7 +1661,10 @@ export function createSignUpFlow(options: SignUpFlowOptions): SignUpFlow {
       if (index !== optimisticGame) setOptimisticRegistered(false)
       if (!signingUp) setSignupPhase("idle") // a "closed" belongs to the game that closed
     },
-    confirmRegistered: () => setOptimisticRegistered(false),
+    confirmRegistered: () => {
+      stopPostLoopReader()
+      setOptimisticRegistered(false)
+    },
     onChange(listener) {
       optimisticListeners.add(listener)
       return () => {

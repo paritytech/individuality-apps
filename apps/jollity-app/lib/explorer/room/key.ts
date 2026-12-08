@@ -27,7 +27,7 @@ import { cloneWorld, type ActorWorld } from "../actor/world"
 import { SUPERVISOR_TIMING } from "../../webrtc/supervisor-timing"
 import { ShardedIndex } from "../actor/bfs"
 import { KICK_AFTER_HIDDEN_MS } from "../../state-machines/peer-actor"
-import { DROP_DELAY_MS, epochOf, halfId, ICE_CONSENT_EXPIRY_MS, localNow, pairsOf, sessionOf, STABLE_HELLO_MS, type ConnId, type Gen, type Room } from "./model"
+import { DROP_DELAY_MS, epochOf, halfId, ICE_CONSENT_EXPIRY_MS, localNow, pairsOf, sessionOf, HELLO_MS, type ConnId, type Gen, type Room } from "./model"
 
 const t = SUPERVISOR_TIMING
 
@@ -159,8 +159,8 @@ export function pairKey(room: Room, lo: number, hi: number): string {
   })
 }
 
-/** The beat's age is kept exact up to the longest beat period (model.ts STABLE_HELLO_MS) and clamped past it. */
-const BEAT_CAP = STABLE_HELLO_MS + 1
+/** The beat's age is kept exact up to the beat period (model.ts HELLO_MS) and clamped past it. */
+const BEAT_CAP = HELLO_MS + 1
 
 export function phoneKey(room: Room, i: number): string {
   const phone = room.phones[i]!

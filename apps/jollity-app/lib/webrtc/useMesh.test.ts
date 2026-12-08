@@ -7,6 +7,8 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 import { encodeGesture } from "./gesture"
 
 const meshes = vi.hoisted(() => [] as Array<{ onData: (peerId: string, bytes: Uint8Array) => void }>)
+// the fault seams' module and the page's test tag: a spy on whether the module is ever fetched
+const e2e = vi.hoisted(() => ({ imported: 0, testTag: "" }))
 
 vi.mock("./mesh", () => {
   function ownMemberOrNoop(target: object, key: string | symbol) {
@@ -28,6 +30,14 @@ vi.mock("./mesh", () => {
     },
   }
 })
+vi.mock("./mesh-e2e", () => {
+  e2e.imported++
+  return { meshFaultsEnabled: () => true, MeshE2E: class { register = () => () => {} } }
+})
+vi.mock("../telemetry/init", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../telemetry/init")>()),
+  configFromEnvironment: () => ({ testTag: e2e.testTag }) as never,
+}))
 vi.mock("./ice", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./ice")>()),
   fetchIceServers: async () => [],
@@ -57,6 +67,9 @@ function mountMesh(gameTurn: number) {
 afterEach(() => {
   cleanup()
   meshes.length = 0
+  e2e.imported = 0
+  e2e.testTag = ""
+  vi.unstubAllEnvs()
 })
 
 describe("useMesh gestures", () => {
@@ -121,5 +134,46 @@ describe("useMesh, the wire listens to the roster (#1959)", () => {
     // Then
     expect(setPeers).toHaveBeenLastCalledWith(["bob", "cat", "eve"])
     expect(opened).toHaveLength(1)
+  })
+})
+
+describe("useMesh, the fault seams' module (a flagged previewnet build)", () => {
+  it("is never fetched on a page without a test tag, so a real player's room does not wait on it", async () => {
+    // Given
+    vi.stubEnv("NEXT_PUBLIC_E2E_HARNESS", "1")
+    e2e.testTag = ""
+
+    // When
+    mountMesh(1)
+
+    // Then
+    await waitFor(() => expect(meshes).toHaveLength(1))
+    expect(e2e.imported).toBe(0)
+  })
+
+  it("is fetched on a page whose test tag is set, the bots' own", async () => {
+    // Given
+    vi.stubEnv("NEXT_PUBLIC_E2E_HARNESS", "1")
+    e2e.testTag = "e2e-run"
+
+    // When
+    mountMesh(1)
+
+    // Then
+    await waitFor(() => expect(meshes).toHaveLength(1))
+    expect(e2e.imported).toBe(1)
+  })
+
+  it("is never fetched in a build without the flag, tag or not (production)", async () => {
+    // Given
+    vi.stubEnv("NEXT_PUBLIC_E2E_HARNESS", "")
+    e2e.testTag = "e2e-run"
+
+    // When
+    mountMesh(1)
+
+    // Then
+    await waitFor(() => expect(meshes).toHaveLength(1))
+    expect(e2e.imported).toBe(0)
   })
 })

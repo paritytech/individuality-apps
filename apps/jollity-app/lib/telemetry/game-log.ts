@@ -18,7 +18,7 @@
  * THE BONUS-COPY RULE: the report copy settles nothing. It does not mark the
  * game sent, does not prune the delivery-health record and never clears the
  * persisted log, so a reload mid-game still finds its pre-reload lines and the
- * payoff or late copy is the full log. Only those two settle the game
+ * payoff, late or flush copy is the full log. Only those three settle the game
  * (mark it sent, and stop queueing the persisted log once every game has gone
  * out).
  *
@@ -33,9 +33,9 @@
  * human export, never an automatic upload.
  *
  * Every event carries `game_log.stage`: "report" and "payoff" as above, "late"
- * for the next-open upload below.
+ * for the next-open upload below, "flush" for flushCurrentGameLog.
  *
- * A late upload is skipped while ANY send of its game is in flight.
+ * A late upload or a flush is skipped while ANY send of its game is in flight.
  *
  * A game that did not end cleanly (abandoned, isolated, the app closed) is
  * sent on the next open instead, tagged `game_log.late`. The local store
@@ -60,9 +60,11 @@ import { deliveryHealthFields, settledGameLogHealth } from "./health-event"
 import {
   checkpointGameLog,
   drainGameLogOutbox,
+  emitGameLogDiagnostic,
   enqueueFullGameLog,
   gameLogManifest,
   hasPendingFullGameLog,
+  pendingFullCopySummary,
   setFullGameLogDeliveredHandler,
 } from "./game-log-outbox"
 
@@ -76,8 +78,8 @@ export interface GameLogRequest {
   until?: number
   /** which send this is, tagged `game_log.stage` (and `game_log.late` for
    *  "late"). Set by the caller for "report" and "payoff", by this module for
-   *  "late". Each stage of a game is its own in-flight slot. */
-  stage: "report" | "payoff" | "late"
+   *  "late" and "flush". Each stage of a game is its own in-flight slot. */
+  stage: "report" | "payoff" | "late" | "flush"
   trace: { traceId: string; spanId: string } | null
 }
 
@@ -104,7 +106,7 @@ const gameInFlight = (gameIndex: number): boolean => [...inFlight].some((key) =>
 const fullLogInFlight = (gameIndex: number): boolean => inFlight.has(`${gameIndex}:late`) || inFlight.has(`${gameIndex}:flush`)
 
 /** Host storage in a container (it survives a webview cache clear), the page's
- *  localStorage anywhere else (lib/chest-picks.ts keeps its key the same way
+ *  localStorage anywhere else (lib/collectables-picks.ts keeps its key the same way
  *  in host storage alone). Null when neither holds the key. */
 async function readStored(key: string): Promise<unknown> {
   const raw = await readStoredString(key)
@@ -248,7 +250,7 @@ export async function readLastHandover(): Promise<Handover | null> {
 
 export async function uploadGameLog(request: GameLogRequest, deadlineMs = DELIVERY_TIMEOUT_MS): Promise<boolean> {
   const key = slot(request)
-  const taken = request.stage === "late" ? gameInFlight(request.gameIndex) : inFlight.has(key) || fullLogInFlight(request.gameIndex)
+  const taken = request.stage === "late" || request.stage === "flush" ? gameInFlight(request.gameIndex) : inFlight.has(key) || fullLogInFlight(request.gameIndex)
   if (taken) return false
   if (hasPendingFullGameLog(request.gameIndex)) {
     void drainGameLogOutbox(true)
@@ -267,6 +269,34 @@ export async function uploadGameLog(request: GameLogRequest, deadlineMs = DELIVE
   }
 }
 
+export interface GameLogFlush {
+  gameIndex: number | null
+  /** true once Sentry has it, now or earlier */
+  sent: boolean
+  note: string
+}
+
+/**
+ * The last handed-over game's log, now, unless it already went. For a page
+ * about to close before journey.payoff ends: a page that never reaches the
+ * payoff would otherwise wait for the next open's late upload. Not late,
+ * whatever its age; never a second copy.
+ */
+export async function flushCurrentGameLog(): Promise<GameLogFlush> {
+  const last = await readLastHandover()
+  if (!last) return { gameIndex: null, sent: false, note: "no game handed over on this device" }
+  const { gameIndex } = last
+  if ((await readSentGames()).includes(gameIndex)) return { gameIndex, sent: true, note: "already sent" }
+  if (gameInFlight(gameIndex)) return { gameIndex, sent: false, note: "a send is already in flight" }
+  const sent = await uploadGameLog({ gameIndex, since: last.at, stage: "flush", trace: null })
+  return { gameIndex, sent, note: sent ? "sent" : `not delivered within ${DELIVERY_TIMEOUT_MS / 1000} s` }
+}
+
+/** games whose last late export held no lines (read by uploadLateGameLog) */
+const emptyLateExports = new Set<number>()
+/** a game this old whose late export is still empty has lost its lines for good */
+export const EMPTY_LATE_GIVE_UP_MS = 3 * 24 * 60 * 60_000
+
 async function send(request: GameLogRequest): Promise<boolean> {
   return (async () => {
     const [handovers, health] = await Promise.all([
@@ -275,13 +305,24 @@ async function send(request: GameLogRequest): Promise<boolean> {
     ])
     const known = handovers.find((handover) => handover.gameIndex === request.gameIndex)
     const since = known ? Math.min(request.since, known.at) : request.since
-    const { json, filename } = await buildLogsExport(
-      { since, ...(request.until === undefined ? {} : { until: request.until }) },
+    const { json, filename, count } = await buildLogsExport(
+      {
+        since,
+        ...(request.until === undefined ? {} : { until: request.until }),
+        ...(request.stage === "late" ? { excludeCurrentSession: true } : {}),
+      },
       {
         ...(health ? { telemetryHealth: { ...deliveryHealthFields(health.game), session: deliveryHealthFields(health.session) } } : {}),
         gameLogManifest: gameLogManifest(request.gameIndex),
       },
     )
+    // A late copy leaves this session out, so an export with no lines is the
+    // ring unread or empty: nothing of the game to send. Not sent and not
+    // marked, so the next open tries again (the decision reads not-delivered).
+    if (request.stage === "late" && count === 0) {
+      emptyLateExports.add(request.gameIndex)
+      return false
+    }
     return enqueueFullGameLog({
       gameIndex: request.gameIndex,
       stage: request.stage,
@@ -314,22 +355,72 @@ export async function closeExpiredDeliveryHealth(now = Date.now()): Promise<void
  *  first and one at a time. An older game's log stops at the next game's
  *  handover. True when at least one went out. */
 export async function uploadLateGameLog(now = Date.now()): Promise<boolean> {
-  const handovers = await readHandovers()
-  const sent = await readSentGames()
+  // A host-storage read that never answers must not hold the upload (issue 35):
+  // no answer on the handovers means nothing to decide on, no answer on the
+  // sent list keeps every game owed, as the handover sink does.
+  const [handovers, sent] = await Promise.all([
+    withTimeout(readHandovers(), 3_000).then((value) => value ?? []),
+    withTimeout(readSentGames(), 3_000).then((value) => value ?? []),
+  ])
   let any = false
   for (const [position, handover] of handovers.entries()) {
-    if (gameInFlight(handover.gameIndex)) continue
-    if (sent.includes(handover.gameIndex)) continue
+    const decide = (decision: LateDecision): void =>
+      emitGameLogDiagnostic("game-log-late-decision", { "game_log.late_decision": decision, "game.index": handover.gameIndex })
+    if (gameInFlight(handover.gameIndex)) {
+      decide("in-flight")
+      continue
+    }
+    if (sent.includes(handover.gameIndex)) {
+      decide("sent")
+      continue
+    }
     if (hasPendingFullGameLog(handover.gameIndex)) {
+      decide("pending-drained")
       void drainGameLogOutbox(true)
       continue
     }
-    if (!handoverEnded(handover, now)) continue
+    if (!handoverEnded(handover, now)) {
+      decide("not-ended")
+      continue
+    }
     const until = handovers[position + 1]?.at
     // a restart can make the next game's earliest handover older than this
     // one's; an empty window is not worth a send
-    if (until !== undefined && until <= handover.at) continue
-    if (await uploadGameLog({ gameIndex: handover.gameIndex, since: handover.at, ...(until === undefined ? {} : { until }), stage: "late", trace: null })) any = true
+    if (until !== undefined && until <= handover.at) {
+      decide("empty-window")
+      continue
+    }
+    emptyLateExports.delete(handover.gameIndex)
+    const delivered = await uploadGameLog({ gameIndex: handover.gameIndex, since: handover.at, ...(until === undefined ? {} : { until }), stage: "late", trace: null })
+    if (!delivered && emptyLateExports.has(handover.gameIndex) && now - handover.at >= EMPTY_LATE_GIVE_UP_MS) {
+      // the lines are gone (a wiped or released ring): settle the game, so the
+      // ring release, the persisting stop and the health mark stop waiting on it
+      await markGameLogSent(handover.gameIndex).catch(() => {})
+      await markDeliveryHealthLogSent(handover.gameIndex).catch(() => {})
+      decide("empty-export")
+      continue
+    }
+    decide(delivered ? "uploaded" : "not-delivered")
+    if (delivered) any = true
   }
   return any
+}
+
+/** Why a remembered game's late upload did or did not go (issue 35, H3). */
+export type LateDecision = "in-flight" | "sent" | "pending-drained" | "not-ended" | "empty-window" | "uploaded" | "not-delivered" | "empty-export"
+
+/** One event at boot, before the late upload decides: what the outbox holds and
+ *  which games the handover and sent lists remember. It names which of H3's
+ *  causes (lost outbox, a sent mark with no copy, a dropped handover, an empty
+ *  window) a missing log comes from. Game indexes only. */
+export async function reportGameLogBoot(): Promise<void> {
+  const [handovers, sent] = await Promise.all([readHandovers(), readSentGames()])
+  const pending = pendingFullCopySummary()
+  emitGameLogDiagnostic("game-log-outbox-boot", {
+    "game_log.pending_full_parts": pending.parts,
+    "game_log.pending_games": pending.games.join(","),
+    "game_log.pending_stages": pending.stages.join(","),
+    "game_log.handover_games": handovers.map((handover) => handover.gameIndex).join(","),
+    "game_log.sent_games": sent.join(","),
+  })
 }

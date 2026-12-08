@@ -173,7 +173,13 @@ export function stopPersistingLog(sent: readonly number[]): void {
 }
 
 /** The next game's handover (lib/telemetry/game-log.ts): let go of the stored
- *  lines older than `before`. Never rejects. */
+ *  lines older than `before`. The cut is per chunk (a chunk holding any line at
+ *  or after `before` stays whole), so up to one chunk of earlier lines can
+ *  survive it: a chunk is cut by bytes (about 8 KiB), not time, so one
+ *  straddling chunk can cover well over a flush interval, e.g. after an
+ *  unreadable store held lines back.
+ *  The scan also stops at the first chunk that reaches `before`, so older
+ *  chunks written after a backward clock step survive too. Never rejects. */
 export function releasePersistedLogBefore(before: number): Promise<void> {
   return hostPersist.release(before)
 }
@@ -288,12 +294,16 @@ function exportUsername(): Promise<string | null> {
 
 /** Build the export payload (all sessions, or those entries at or after
  *  `since`) as a JSON string. The manual export takes everything; the
- *  end-of-game log (lib/telemetry/game-log.ts) takes the game's own. */
+ *  end-of-game log (lib/telemetry/game-log.ts) takes the game's own.
+ *  `excludeCurrentSession` leaves this page's own memory out, for a late copy of
+ *  an earlier game: the newest game's window has no end, so this fresh page's
+ *  lines (a home page naming the next slot) would otherwise be filed under
+ *  that game. The ring never holds this session's lines in the read either. */
 export async function buildLogsExport(
-  range: { since?: number; until?: number } = {},
+  range: { since?: number; until?: number; excludeCurrentSession?: boolean } = {},
   extra: Record<string, unknown> = {},
 ): Promise<{ json: string; count: number; filename: string }> {
-  const { since, until } = range
+  const { since, until, excludeCurrentSession } = range
   // Worker permission and booking happen before handover, so their own bounded
   // evidence is deliberately not filtered to this app-log window.
   const [earlier, username, worker] = await Promise.all([
@@ -306,7 +316,7 @@ export async function buildLogsExport(
   ])
   // the ring is range-filtered by its read; the memory buffer is filtered here
   const inRange = (entry: StoredEntry) => (since === undefined || entry.ts >= since) && (until === undefined || entry.ts < until)
-  const stored = [...(earlier ?? []), ...memoryEntries.filter(inRange)]
+  const stored = [...(earlier ?? []), ...(excludeCurrentSession ? [] : memoryEntries.filter(inRange))]
   const entries = stored.map(toExportEntry)
   // A startup link can precede `since` or have fallen out of the memory cap.
   // Keep only that bounded identity outside the game window, not pre-game logs.

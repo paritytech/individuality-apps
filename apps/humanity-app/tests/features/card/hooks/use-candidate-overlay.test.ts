@@ -4,17 +4,19 @@
 /**
  * A devicehood person who has just signed up reads as a candidate as soon as
  * the sign-up is at best, or on the wire from Jollity, rather than a
- * finality delay later. Every other state stays the finalized read's.
+ * finality delay later. A candidate reads the game the chain has already
+ * scored the same way. Every other state stays the finalized read's.
  */
 import type { GameRegistration } from "@individuality/shared-records";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { withCandidateOverlay } from "@features/card/hooks/use-candidate-overlay.ts";
+import { useCandidateOverlay, withCandidateOverlay } from "@features/card/hooks/use-candidate-overlay.ts";
 import {
   toHumanityCardResult,
   type HumanityCardReadInputs,
   type RawParticipant,
 } from "@humanity/shared/card/humanity-card-data.ts";
+import type { HumanityCardResult } from "@humanity/shared/card/read-humanity-card.ts";
 
 const record = (phase: GameRegistration["phase"], surface: GameRegistration["surface"] = "chat"): GameRegistration => ({
   gameIndex: 1305,
@@ -98,8 +100,154 @@ describe("withCandidateOverlay", () => {
     expect(result?.kind === "card" && result.state.kind === "candidate" && result.state.score).toBe(5);
   });
 
-  it("never touches a card past devicehood", () => {
-    const candidate = card({ rawParticipant: participant({ score: 4 }) });
-    expect(withCandidateOverlay(candidate, participant({ score: 5 }), SENT)).toBe(candidate);
+  it("never touches a card past candidate", () => {
+    const member = card({
+      rawParticipant: participant({
+        score: 6,
+        reached_personhood: true,
+        has_ever_reached_personhood: true,
+        recognition: { type: "Recognized", value: 1n },
+        last_attended_game: 1305,
+      }),
+      membershipStanding: {
+        source: "personhood-key",
+        personalId: null,
+        ringVrfKey: `0x${"ab".repeat(32)}`,
+        position: { kind: "included", ringIndex: 0, ringPage: 0, ringPosition: 0 },
+        ring: null,
+      },
+    });
+    expect(withCandidateOverlay(member, participant({ score: 7 }), SENT)).toBe(member);
+  });
+
+  it("re-reads a candidate's games from the record at best once the chain has scored the game", () => {
+    // The finalized read still holds the pre-game record (game 1304, score 3
+    // on a streak of 2, threshold 6: one more game), but the game pallet has
+    // already applied the attendance at best (#1096) — last_attended_game 1305,
+    // score 6. The card must follow the newer record, not the finalized one.
+    const finalized = card({
+      rawParticipant: participant({
+        score: 3,
+        streak: { type: "Attended", value: 2 },
+        last_attended_game: 1304,
+      }),
+    });
+    expect(finalized.kind === "card" && finalized.state).toEqual({
+      kind: "candidate",
+      score: 3,
+      personhoodThreshold: 6,
+      gamesRemaining: 1,
+    });
+    const scoredAtBest = participant({
+      score: 6,
+      streak: { type: "Attended", value: 3 },
+      attendance_history: 0b111,
+      reached_personhood: true,
+      has_ever_reached_personhood: true,
+      last_attended_game: 1305,
+    });
+    const result = withCandidateOverlay(finalized, scoredAtBest, null);
+    expect(result?.kind === "card" && result.state).toEqual({
+      kind: "membership-ready",
+      activeWeeks: 3,
+      lastAttendedGame: 1305,
+      attendanceHistory: 0b111,
+      window: 6,
+    });
+  });
+
+  it("keeps a candidate on the finalized record when best holds no newer game", () => {
+    const finalized = card({
+      rawParticipant: participant({
+        score: 3,
+        streak: { type: "Attended", value: 2 },
+        last_attended_game: 1305,
+      }),
+    });
+    const sameGameAtBest = participant({
+      score: 3,
+      streak: { type: "Attended", value: 2 },
+      last_attended_game: 1305,
+    });
+    expect(withCandidateOverlay(finalized, sameGameAtBest, null)).toBe(finalized);
+    // A best-block record for an older game must not roll the card back either.
+    const olderAtBest = participant({ last_attended_game: 1304 });
+    expect(withCandidateOverlay(finalized, olderAtBest, null)).toBe(finalized);
+    expect(withCandidateOverlay(finalized, null, null)).toBe(finalized);
+  });
+});
+
+type BestQuery = {
+  queryKey: readonly unknown[];
+  enabled: boolean;
+};
+
+const hookMocks = vi.hoisted(() => ({
+  queries: [] as BestQuery[],
+}));
+
+vi.mock("@tanstack/react-query", () => ({
+  useQuery: (query: BestQuery) => {
+    hookMocks.queries.push(query);
+    return { data: undefined, error: null, isPending: false };
+  },
+}));
+vi.mock("@features/card/hooks/use-game-registration.ts", () => ({
+  useGameRegistration: () => ({ data: null }),
+}));
+vi.mock("@humanity/shared/chain/client.ts", () => ({
+  getPeopleClient: vi.fn(),
+}));
+vi.mock("react", () => ({
+  useMemo: <T,>(factory: () => T) => factory(),
+}));
+
+function bestQuery(): BestQuery {
+  const query = hookMocks.queries.at(-1);
+  if (query == null) throw new Error("the participant-best query was not created");
+  return query;
+}
+
+afterEach(() => {
+  hookMocks.queries.length = 0;
+});
+
+describe("useCandidateOverlay watching", () => {
+  const asCard = (result: ReturnType<typeof card>): HumanityCardResult =>
+    result as unknown as HumanityCardResult;
+
+  it("polls the participant at best for a candidate, and not for a member", () => {
+    const candidateCard = asCard(
+      card({
+        rawParticipant: participant({ score: 3, streak: { type: "Attended", value: 2 }, last_attended_game: 1304 }),
+      }),
+    );
+    useCandidateOverlay(candidateCard, true);
+    expect(bestQuery()).toMatchObject({
+      queryKey: ["chain", "participant-best", "5Candidate"],
+      enabled: true,
+    });
+
+    hookMocks.queries.length = 0;
+    const memberCard = asCard(
+      card({
+        rawParticipant: participant({
+          score: 6,
+          reached_personhood: true,
+          has_ever_reached_personhood: true,
+          recognition: { type: "Recognized", value: 1n },
+          last_attended_game: 1305,
+        }),
+        membershipStanding: {
+          source: "personhood-key",
+          personalId: null,
+          ringVrfKey: `0x${"ab".repeat(32)}`,
+          position: { kind: "included", ringIndex: 0, ringPage: 0, ringPosition: 0 },
+          ring: null,
+        },
+      }),
+    );
+    useCandidateOverlay(memberCard, true);
+    expect(bestQuery().enabled).toBe(false);
   });
 });

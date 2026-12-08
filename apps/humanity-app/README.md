@@ -258,7 +258,7 @@ this app has to read to see each one.
 | Token | `PAS`, 10 decimals |
 
 Chain types are **generated, never hand-written**, and `@humanity/shared` owns them.
-`packages/humanity-shared/.papi/metadata/people.scale` is committed; `.papi/descriptors/` is generated and
+`packages/humanity-shared/.papi/metadata/paseo.scale` is committed; `.papi/paseo-descriptors/` is generated and
 git-ignored. After a runtime upgrade run `npm run papi:update --workspace @humanity/shared` and
 commit the refreshed metadata — stale descriptors typecheck clean but fail at runtime with
 `Incompatible runtime entry Storage(...)`.
@@ -330,6 +330,74 @@ whoever owns a label there controls what it runs. Hosts read the grants from the
 manifest, so they take effect on the next deploy of each network (on paseo, the release name gets them
 through a Humanity release; its `manifest` scope copies only the grants) and need a host on truapi 0.17
 or newer. Keys are bare labels — never `dim2.paseo`.
+
+#### Grants checks
+
+Jollity's sign-up and its chat worker stop working when `dim2` loses `context` or `storage`, and a
+name's grants can change with no Humanity release. Three checks hold them to
+`HUMANITY_TRUSTED_PRODUCTS`, each list sorted and de-duplicated, and require `context` and `storage`
+for Jollity's label (`JOLLITY_DOTNS_DOMAIN`) even if the variable drops them:
+
+- **Release** (`release.yml`, "Check the staged grants") compares the staged name's grants before
+  anything is written to `<label>.paseo`.
+- **Staging deploy** (`deploy.yml`, "Read back the published grants") reads the paseo name it just
+  published back from the chain. Grants found wrong are read again 45 s later (`--confirm-wrong`),
+  since the RPC node may not have the publish yet, and if they are still wrong the leg fails; a
+  release only takes a commit whose "Humanity paseo staging" leg passed. A CLI that will not install
+  or a read that fails only warns there, since the release checks again.
+- **Every hour** (`humanity-grants.yml`) reads `<label>.paseo` and `<label>next.paseo` in one leg,
+  and the previewnet name `<label>.testnet` in another. Run it by hand from the Actions tab after
+  changing the variable or a grant.
+
+The last two share [`scripts/ci/check-grants.mjs`](../../scripts/ci/check-grants.mjs), which reads
+the manifest with `dotns text view <name> manifest --json` (no key; dotns-cli 1.1.0 at deploy and on
+paseo every hour, 2.0.0 on previewnet) and ends in one of these outcomes. The hourly run reads the
+previewnet name with `--stack` and the stack previewnet publishes, not `--env previewnet`:
+previewnet restarts, and the copy bundled in a CLI release then refuses the new chain ("WRONG
+CHAIN").
+
+| Outcome | Annotation | Exit |
+| :-- | :-- | :-- |
+| The grants are right | `Grants right on <name>` | 0 |
+| The read worked and the grants are wrong or missing | `Grants wrong on <name>` | 1 |
+| The read failed or timed out, so nothing is known | `Could not check the grants of <name>` | 2 |
+| With `--not-deployed-warns`, the name does not exist | `<name> not deployed since the reset` (a warning) | 0 |
+
+Previewnet is reset from time to time, and `<label>.testnet` does not exist again until the next
+Humanity deploy there, so the previewnet leg passes `--not-deployed-warns`. A name that exists with
+wrong or no grants is still wrong there, and on paseo a name that does not exist is wrong.
+
+A failed read never counts as missing grants. Each read is tried 3 times, 90 s each and 15 s apart,
+because a Paseo RPC can take about 20 s to open. To run it yourself:
+
+```sh
+npm install -g @parity/dotns-cli@2.0.0
+HUMANITY_TRUSTED_PRODUCTS="$(gh variable get HUMANITY_TRUSTED_PRODUCTS)" JOLLITY_DOTNS_DOMAIN=dim2 \
+  node scripts/ci/check-grants.mjs --env paseo-v2 peopl.paseo peoplnext.paseo \
+  --not-deployed-warns --stack "$PREVIEWNET_STACK" peopl.testnet
+```
+
+with `PREVIEWNET_STACK` set to the value of the same name in `humanity-grants.yml`.
+
+Each hourly leg goes red on both failures and tells the Sentry cron monitor `humanity-grants`
+through the repo's `SENTRY_DSN` secret, in its own environment (`paseo` or `previewnet`):
+`in_progress` when it starts, then `ok` or `error`. A name not deployed since a reset ends `ok`.
+Sentry keeps a monitor's state per environment, so previewnet never hides a paseo break, and the
+alert rule can be limited to `paseo`. That is Jollity's Sentry project, on purpose: wrong grants break Jollity's sign-up
+and chat worker, so the alert belongs with Jollity's.
+[`scripts/ci/sentry-checkin.mjs`](../../scripts/ci/sentry-checkin.mjs) sends the monitor's schedule
+with each start, so the first run creates the monitor in that project. Sentry opens an issue on
+`error` or a missed hour, but who hears of it is a cron monitor alert a Sentry admin sets on
+`humanity-grants`: a DSN cannot create one.
+
+A check-in only says `ok` or `error`, so a run that ends in `error` also sends
+[`scripts/ci/sentry-grants.mjs`](../../scripts/ci/sentry-grants.mjs)'s error events: one per name
+whose grants are wrong, titled `Grants wrong on <name>: <product> missing <grant>`, with the grants
+expected and found and each product's missing and extra grants, and one per name that could not be
+read, with the read error. Each links the GitHub run and is one Sentry issue per name and outcome,
+however many hours it lasts. The events carry the monitor's slug (`monitor.slug`) and the run's
+trace, which is the trace of its check-ins too, so they show with `humanity-grants`. A check-in
+itself holds no text, so an `ok` run sends nothing but its check-in.
 
 The app icon exists twice, on purpose. `apps/humanity-app/deploy/icon.png` is the **square** one the manifest
 publishes: hosts apply their own platform mask (iOS squircle, Android adaptive), so a pre-rounded

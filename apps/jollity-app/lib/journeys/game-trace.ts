@@ -3,7 +3,7 @@
 
 /**
  * ONE GAME, ONE TRACE: journey.join, journey.game and journey.payoff for this
- * device, kept in module memory across /game, /prize-draw and /chest
+ * device, kept in module memory across /game, /prize-draw and /collectables
  * (client-side navigation keeps it; a reload starts afresh).
  *
  * The session (lib/game-session.ts), the mesh (lib/webrtc/useMesh.ts), the
@@ -38,6 +38,7 @@ import { pairAttrs } from "./rtc-pair"
 import { spsTapAttrs } from "./rtc-sps"
 import { recordSignalRtt, recordStoreCalibration, recordStoreClockEvent, recordSubmitEvent, submitFailureAttrs, recordStoreInterrupted, recordStoreResubscribe } from "./rtc-signal"
 import { recordStall, recoveredVia, stallStartAttrs } from "./rtc-stall"
+import { recordGlareIgnored } from "./rtc-glare"
 import { healAttrs, recordHeal } from "./rtc-heal"
 import { recordGather } from "./rtc-gather"
 import { watchNetwork, type NetChange } from "./net-changes"
@@ -117,6 +118,10 @@ interface Trace {
   reconnects: Map<string, Step>
   /** one open span per peer that is away right now */
   aways: Map<string, Step>
+  /** why each away peer is away (`said` or `timeout`), for its reconnect span's end */
+  awayReasons: Map<string, string>
+  /** TURN servers of the last observation, for a reconnect span closed without one */
+  turnServers: number
   stopIce: (() => void) | null
   /** the network watcher (net-changes.ts): it outlives the join, which ends
    *  before the game does, so it is stopped by the game's end, not the join's */
@@ -132,6 +137,11 @@ interface Trace {
   /** wall ms the payoff journey began: the log-stops-before-payoff invariant's
    *  boundary (lib/invariants.ts) */
   payoffStartedAt: number | null
+  /** the game whose payoff log went at the collectables result: the hand-off
+   *  sends none for it (a second full copy would double the upload) */
+  payoffLogSentFor: number | null
+  /** the game whose settle send is still open: a second result waits for it */
+  payoffLogSendingFor: number | null
   /** the first stamp of each funnel stage each peer reached this mesh, for the
    *  ordering invariant: a stage stamped before the stage that causes it is a
    *  broken funnel (lib/invariants.ts FUNNEL_CAUSAL_PAIRS) */
@@ -139,7 +149,7 @@ interface Trace {
   attestations: Step | null
   attestationsTimer: ReturnType<typeof setTimeout> | null
   draw: Step | null
-  chest: Step | null
+  collectables: Step | null
   stalledStage: string | null
   /** the sign-up's reason for skipping the draws, carried to the payoff */
   signupSkip: string | null
@@ -186,6 +196,8 @@ function fresh(): Trace {
     connectedNow: 0,
     reconnects: new Map(),
     aways: new Map(),
+    awayReasons: new Map(),
+    turnServers: 0,
     stopIce: null,
     stopNet: null,
     round: null,
@@ -196,11 +208,13 @@ function fresh(): Trace {
     landed: null,
     payoffGame: null,
     payoffStartedAt: null,
+    payoffLogSentFor: null,
+    payoffLogSendingFor: null,
     stages: new Map(),
     attestations: null,
     attestationsTimer: null,
     draw: null,
-    chest: null,
+    collectables: null,
     stalledStage: null,
     signupSkip: null,
     unplayableSent: false,
@@ -567,6 +581,9 @@ export function recordMeshEvent(peerId: string, event: RtcEvent): void {
     case "heal_cohort":
       reportHealCohort(event)
       return
+    case "glare_ignored":
+      recordGlareIgnored(event, link)
+      return
     case "link_failed":
       // the event's own `kind` is the mesh's discriminator: linkFailedAttributes reads failKind
       reportLinkFailed(event, link)
@@ -762,6 +779,7 @@ function observePaths(rows: readonly RtcReading[]): void {
 
 export function observeMesh(observation: MeshObservation): void {
   trace.reports = observation.reports
+  trace.turnServers = observation.turnServers
   const join = live(trace.join)
   const game = live(trace.game)
   const pairOf = (id: string) => observation.reports.find((report) => report.id === id)
@@ -781,6 +799,7 @@ export function observeMesh(observation: MeshObservation): void {
       trace.firstLinkAt ??= Date.now()
       trace.reconnects.get(id)?.end({ "rtc.outcome": "reconnected", "rtc.path": path })
       trace.reconnects.delete(id)
+      if (!trace.aways.has(id)) trace.awayReasons.delete(id)
       if (trace.peerFirst && !trace.peerFirst.ended) trace.peerFirst.end({ "rtc.peer": String(rtcPeerIndex(id)) })
     } else if (state === "failed" && trace.peers.has(id)) {
       const path = rtcPath(report?.pair)
@@ -799,6 +818,8 @@ export function observeMesh(observation: MeshObservation): void {
       game.markSad("peer-reconnect")
     }
   }
+  // the roster dropped the peer (a link retired at the round boundary): its reconnect is over
+  for (const id of [...trace.reconnects.keys()]) if (!observation.states.has(id)) endReconnect(id, "retired")
   // a pair that arrived after its peer connected (whatever the peer's state now)
   for (const report of observation.reports) if (report.pair && trace.awaitingPath.has(report.id)) endAwaiting(report.id, report.pair)
   trace.connectedNow = connectedNow
@@ -811,6 +832,24 @@ export function observeMesh(observation: MeshObservation): void {
     }
     if (trace.fullPending && trace.awaitingPath.size === 0) finishJoin(fullOutcome())
   }
+}
+
+/** An open reconnect span ends without the link coming back: `retired` (the
+ *  roster dropped the peer) or `unrecovered` (the mesh closed). It says why the
+ *  far phone was away, if it was, and how many TURN servers this phone had. */
+function endReconnect(id: string, outcome: "retired" | "unrecovered"): void {
+  trace.reconnects.get(id)?.end({
+    "rtc.outcome": outcome,
+    "away.reason": trace.awayReasons.get(id) ?? "none",
+    "rtc.turn_servers": trace.turnServers,
+  })
+  trace.reconnects.delete(id)
+  if (!trace.aways.has(id)) trace.awayReasons.delete(id)
+}
+
+/** the mesh closed (its room did): every reconnect still open is unrecovered */
+export function meshClosed(): void {
+  for (const id of [...trace.reconnects.keys()]) endReconnect(id, "unrecovered")
 }
 
 /** where a join that reached full lands: a late join stays "late" */
@@ -1035,7 +1074,7 @@ function endGame(outcome: "completed" | "abandoned" | "isolated"): void {
   leaveScene("game.round")
   trace.stall = null
   trace.cameraRecover = null
-  trace.reconnects.clear()
+  meshClosed()
   peersBack()
   stopWatchingNetwork()
   game.end(outcome)
@@ -1125,6 +1164,7 @@ export function stallChanged(event: { kind: "connection_stalled" | "connection_r
 export function peerAway(peerId: string, reason: "said" | "timeout"): void {
   const game = live(trace.game)
   if (!game || trace.aways.has(peerId)) return
+  trace.awayReasons.set(peerId, reason)
   trace.aways.set(peerId, game.step("game.peer.away", peerStepAttrs(peerId, { "away.reason": reason })))
 }
 
@@ -1132,12 +1172,16 @@ export function peerAway(peerId: string, reason: "said" | "timeout"): void {
 export function peerBack(peerId: string): void {
   trace.aways.get(peerId)?.end()
   trace.aways.delete(peerId)
+  // an open reconnect span still needs the reason: the mesh clears the away
+  // state as it drops the peer, before the span ends retired
+  if (!trace.reconnects.has(peerId)) trace.awayReasons.delete(peerId)
 }
 
 /** every away period ends: a room closed, or the game did */
 export function peersBack(): void {
   for (const step of trace.aways.values()) step.end()
   trace.aways.clear()
+  trace.awayReasons.clear()
 }
 
 /** lib/camera.ts reopens a camera that had been live */
@@ -1294,7 +1338,7 @@ function beginPayoff(gameIndex: number): void {
   trace.draw = payoff.step("draw.show")
 }
 
-/** the doorway's gameSettled resolved: the chain holds what the chest needs */
+/** the doorway's gameSettled resolved: the chain holds what the collectables screen needs */
 export function gameSettledFor(gameIndex: number): void {
   if (trace.payoffGame !== gameIndex) return
   trace.attestations?.end()
@@ -1323,29 +1367,29 @@ export function drawShown(state: DrawState, check: WheelCheck | null, gameIndex:
   if (firstResult) checkpointGameLog("draw")
 }
 
-export function chestOpened(): void {
+export function collectablesOpened(): void {
   const payoff = live(trace.payoff)
-  if (!payoff || trace.chest) return
+  if (!payoff || trace.collectables) return
   trace.attestations = payoff.step("attestations.ready")
   trace.attestationsTimer = setTimeout(() => {
     trace.attestationsTimer = null
     if (trace.attestations && !trace.attestations.ended)
       reportFailure("attestations-late", { reason: "60s", context: { seconds: "60" } }, live(trace.payoff) ?? undefined)
   }, ATTESTATIONS_LATE_MS)
-  trace.chest = payoff.step("chest.show")
+  trace.collectables = payoff.step("chest.show")
 }
 
-export function chestShown(attrs: Attrs): void {
+export function collectablesShown(attrs: Attrs): void {
   const payoff = live(trace.payoff)
   if (!payoff) return
-  const firstResult = !!trace.chest && !trace.chest.ended
-  trace.chest?.end(attrs)
+  const firstResult = !!trace.collectables && !trace.collectables.ended
+  trace.collectables?.end(attrs)
   payoff.set(attrs)
   if (firstResult) checkpointGameLog("chest")
 }
 
-/** A bounded chest read failed, but a later in-place read opened it. */
-export function chestReadRecovered(elapsedMs: number): void {
+/** A bounded collectables read failed, but a later in-place read opened it. */
+export function collectablesReadRecovered(elapsedMs: number): void {
   recordDistribution("chest.recovery_ms", Math.max(0, elapsedMs), "millisecond", {})
   const payoff = live(trace.payoff)
   if (!payoff) return
@@ -1416,17 +1460,39 @@ function endPayoff(stalledAt: string | null): void {
   clearGameSessionState()
 }
 
-/** the player left the chest for Humanity: the payoff is over, and the
- *  game's log goes */
+/** the collectables screen has its result: the game's payoff log goes now, while
+ *  the page is in front. The hand-off can take the page down before a copy built
+ *  there is on disk (issue 35). */
+export function payoffSettled(): void {
+  const payoff = live(trace.payoff)
+  const game = trace.payoffGame
+  if (!payoff || game === null || trace.payoffLogSentFor === game || trace.payoffLogSendingFor === game) return
+  // the game counts as sent only once the send succeeded: a refused or failed
+  // early send (a report copy still pending, a send in flight) leaves the
+  // hand-off's own send as the fallback
+  trace.payoffLogSendingFor = game
+  void sendGameLog({ gameIndex: game, since: trace.joinedAt, trace: payoff.trace, stage: "payoff" })
+    .then((sent) => {
+      if (sent) trace.payoffLogSentFor = game
+    })
+    .catch(() => undefined)
+    .finally(() => {
+      if (trace.payoffLogSendingFor === game) trace.payoffLogSendingFor = null
+    })
+}
+
+/** the player left the collectables screen for Humanity: the payoff is over, and the
+ *  game's log goes, unless it already went at the result (payoffSettled). A hand-off
+ *  with no result (collectables-skip) still sends it here. */
 export function payoffHandedOff(): void {
   const payoff = live(trace.payoff)
   if (!payoff) return
   endPayoff(trace.stalledStage)
-  if (trace.payoffGame !== null)
+  if (trace.payoffGame !== null && trace.payoffLogSentFor !== trace.payoffGame)
     void sendGameLog({ gameIndex: trace.payoffGame, since: trace.joinedAt, trace: payoff.trace, stage: "payoff" })
 }
 
-/** The player requested a hand-off to Humanity, from the chest.
+/** The player requested a hand-off to Humanity, from the collectables screen.
  *  The payoff has ended by now (payoffHandedOff ends it), so this is its own
  *  short journey in the same trace. The host/browser cannot reliably report
  *  destination arrival, so this records only the synchronous tap/request. */
@@ -1455,7 +1521,7 @@ export function currentSignupSkip(): string | null {
 function openPayoffStage(): string {
   if (trace.attestations && !trace.attestations.ended) return "attestations.ready"
   if (trace.draw && !trace.draw.ended) return "draw.show"
-  if (trace.chest && !trace.chest.ended) return "chest.show"
+  if (trace.collectables && !trace.collectables.ended) return "chest.show"
   return "hand-off"
 }
 

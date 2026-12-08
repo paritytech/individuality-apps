@@ -11,6 +11,7 @@
  */
 import { Link } from "@tanstack/react-router";
 
+import { useWeeklyGameSession } from "@features/card/hooks/weekly-game-session.tsx";
 import { useAirdropPrizePageData } from "@features/prize/hooks/use-airdrop-prize-page.ts";
 import { envConfig } from "@humanity/shared/config/env.ts";
 import { productDomain } from "@humanity/shared/identity/product-domain.ts";
@@ -22,7 +23,7 @@ import { latestPrizeAssetId, usePayoutBalanceWatch } from "./use-payout-balance.
 import { useResourcesAliasProbe } from "./use-resources-alias.ts";
 
 export function DebugPage() {
-  const live = useAirdropPrizePageData(true);
+  const live = useAirdropPrizePageData(true, useWeeklyGameSession());
   usePublishDebugInput({
     network: envConfig.chain.network,
     productDomain: productDomain(),

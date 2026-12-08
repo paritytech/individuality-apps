@@ -14,6 +14,11 @@ export interface NumericMeasurement {
   unit: MeasurementUnit
 }
 
+/** The most defined measurements one transaction may carry; more is refused
+ * whole ("too-many"), so a transaction that can reach it with every optional
+ * value defined must be built to fit. */
+export const MAX_MEASUREMENTS = 10
+
 export type AdaptationMeasurementTransaction = "rtc.send_adaptation.change" | "rtc.send_adaptation.round"
 
 const randomHex = (length: number): string => {
@@ -33,7 +38,7 @@ export function captureMeasurementTransaction(
     )
     const count = Object.keys(finite).length
     if (!Number.isFinite(at.startMs) || !Number.isFinite(at.endMs) || at.endMs < at.startMs || count === 0 || !telemetryLive()) return "skipped"
-    if (count > 10) return "too-many"
+    if (count > MAX_MEASUREMENTS) return "too-many"
     const traceId = randomHex(32)
     const spanId = randomHex(16)
     Sentry.captureEvent({

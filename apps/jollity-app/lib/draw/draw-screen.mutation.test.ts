@@ -4,6 +4,7 @@
 import { describe, expect, it } from "vitest"
 import { drawScreenDraw, type DrawCase } from "../state-machines/draw-screen.definition"
 import {
+  COIN_WAIT_MS,
   drawScreenStep,
   drawScreenView,
   startDrawScreen,
@@ -37,7 +38,7 @@ describe("draw-screen mutation guards", () => {
     expect(start).toEqual({ phase: "new", game: 7, override: undefined, epoch: 0 })
     expect(drawScreenStep(start, { type: "opened", payoffTag: OPENED })).toEqual({
       state: { phase: "loading", game: 7, override: undefined, epoch: 1 },
-      commands: [{ kind: "log", note: { what: "opened", preloaded: "nothing" } }, { kind: "preload-chest" }, { kind: "load-draw", epoch: 1 }],
+      commands: [{ kind: "log", note: { what: "opened", preloaded: "nothing" } }, { kind: "preload-collectables" }, { kind: "load-draw", epoch: 1 }],
     })
   })
 
@@ -47,7 +48,7 @@ describe("draw-screen mutation guards", () => {
       state: { phase: "wheel", game: 7, override: undefined, epoch: 1, answer: shown("won"), stage: "loading", intro: "off", exit: null },
       commands: [
         { kind: "log", note: { what: "opened", preloaded: "ready" } },
-        { kind: "preload-chest" },
+        { kind: "preload-collectables" },
         { kind: "load-draw", epoch: 1 },
         { kind: "log", note: { what: "shows", shown: "the wheel", draw: drawScreenDraw("won") } },
         { kind: "payoff", input: { type: "draw-result" }, tag: OPENED },
@@ -57,7 +58,7 @@ describe("draw-screen mutation guards", () => {
     })
     expect(drawScreenStep(start, { type: "opened", preloaded: { kind: "no-identity" }, payoffTag: OPENED })).toEqual({
       state: { phase: "loading", game: 7, override: undefined, epoch: 1 },
-      commands: [{ kind: "log", note: { what: "opened", preloaded: "no identity" } }, { kind: "preload-chest" }, { kind: "load-draw", epoch: 1 }],
+      commands: [{ kind: "log", note: { what: "opened", preloaded: "no identity" } }, { kind: "preload-collectables" }, { kind: "load-draw", epoch: 1 }],
     })
     expect(drawScreenStep(start, { type: "opened", preloaded: { kind: "none" }, payoffTag: OPENED }).commands.slice(3)).toEqual([
       { kind: "log", note: { what: "no-draw" } },
@@ -116,7 +117,7 @@ describe("draw-screen mutation guards", () => {
     expect(walk([answer("none"), { type: "bypass" }]).commands).toEqual([])
   })
 
-  it("pins a failed read: said so, loading or still drawing, with Continue bypassing to the chest", () => {
+  it("pins a failed read: said so, loading or still drawing, with Continue bypassing to the collectables screen", () => {
     const failed = {
       state: { phase: "failed", game: 7, override: undefined, epoch: 1 },
       commands: [{ kind: "log", note: { what: "shows", shown: "Couldn't load the draw", draw: null } }, { kind: "payoff", input: { type: "draw-error" } }],
@@ -150,6 +151,31 @@ describe("draw-screen mutation guards", () => {
     expect(walk([answer("won"), { type: "stage-ended" }]).commands).toEqual([])
     expect(walk([answer("won"), { type: "stage-done" }]).commands).toEqual([])
     expect(drawScreenStep(mounted.state, { type: "stage-done" }).commands).toEqual([])
+  })
+
+  it("pins the bound: the coin's own while the stage waits for it, the animation's again from when it goes in, and only while the stage is up", () => {
+    const mounted = walk([answer("won"), { type: "stage-mounted", held: false, progressMs: 40_000 }])
+    expect(drawScreenStep(mounted.state, { type: "stage-started", progressMs: 40_000 })).toEqual({
+      state: mounted.state,
+      commands: [
+        { kind: "clear-timer", timer: "progress" },
+        { kind: "arm-timer", timer: "progress", ms: 40_000 },
+      ],
+    })
+    expect(walk([answer("won"), { type: "stage-started", progressMs: 40_000 }]).commands).toEqual([])
+    const offered = drawScreenStep(mounted.state, { type: "stage-ended" }).state
+    expect(drawScreenStep(offered, { type: "stage-started", progressMs: 40_000 }).commands).toEqual([])
+    // waiting at the coin: the wait's own, longer bound, so a coin that can never go in still reaches the fallback
+    expect(drawScreenStep(mounted.state, { type: "stage-waiting" })).toEqual({
+      state: mounted.state,
+      commands: [
+        { kind: "clear-timer", timer: "progress" },
+        { kind: "arm-timer", timer: "progress", ms: COIN_WAIT_MS },
+      ],
+    })
+    const stalled = drawScreenStep(drawScreenStep(mounted.state, { type: "stage-waiting" }).state, { type: "timer", timer: "progress" })
+    expect(stalled.state).toEqual(expect.objectContaining({ stage: "fallback" }))
+    expect(drawScreenStep(offered, { type: "stage-waiting" }).commands).toEqual([])
   })
 
   it("pins the intro: released at 8 s, faded over 0.5 s, and gone", () => {
@@ -288,10 +314,10 @@ describe("draw-screen mutation guards", () => {
     expect(drawScreenView(walk([]).state)).toEqual({ kind: "blank" })
     expect(drawScreenView(walk([{ type: "load-waiting", epoch: 1 }]).state)).toEqual({ kind: "message", message: "waiting" })
     expect(drawScreenView(walk([answer("no-identity")]).state)).toEqual({ kind: "message", message: "no-identity" })
-    expect(drawScreenView(walk([answer("none")]).state)).toEqual({ kind: "blank", label: "Opening the chest" })
+    expect(drawScreenView(walk([answer("none")]).state)).toEqual({ kind: "blank", label: "Opening your collectables" })
     expect(drawScreenView(walk([answer("words-out")]).state)).toEqual({ kind: "words", draw: drawScreenDraw("words-out"), miss: null })
     const spectator = walk([answer("spectator")]).state
-    expect(drawScreenView(spectator)).toEqual({ kind: "wheel", draw: drawScreenDraw("spectator"), miss: null, intro: "up", fallback: false })
+    expect(drawScreenView(spectator)).toEqual({ kind: "wheel", draw: drawScreenDraw("spectator"), miss: null, intro: "up", fallback: false, offered: false })
     expect(drawScreenView(drawScreenStep(spectator, { type: "timer", timer: "intro-auto" }).state)).toMatchObject({ intro: "leaving", fallback: false })
     expect(drawScreenView(drawScreenStep(spectator, { type: "stage-failed", reason: "load" }).state)).toMatchObject({ intro: null, fallback: true })
     expect(drawScreenView(walk([{ type: "unmounted" }]).state)).toEqual({ kind: "blank" })

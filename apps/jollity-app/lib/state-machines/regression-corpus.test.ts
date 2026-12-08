@@ -8,7 +8,7 @@ import type { PlayerId } from "../game-source"
 import { voteForRound } from "../round-vote"
 import type { StoredVotes } from "../game-votes"
 import { payoffHandedOff, reportLanded, resetGameTraceForTests } from "../journeys/game-trace"
-import { createPayoffScreenRunner, executeChestCommands, type ChestCommandHandlers } from "../payoff-screen-runner"
+import { createPayoffScreenRunner, executeCollectablesCommands, type CollectablesCommandHandlers } from "../payoff-screen-runner"
 import { resetPayoffSessionsForTest } from "../payoff-session"
 import { journeysNamed, recorded, resetRecorded } from "../telemetry/testing"
 import type { TurnVotes } from "../game-roster"
@@ -172,37 +172,38 @@ describe("state-machine regression corpus", () => {
       resetGameTraceForTests()
     })
 
-    it("F3: a chest stall remains the final outcome when the hand-off ends the same payoff", () => {
-      const chest = createPayoffScreenRunner(71, "/chest")
-      chest.send({ type: "payoff-stalled", stage: "chest.load" })
-      chest.send({ type: "chest-result" })
-      expect(chest.send({ type: "chest-continue" })).toEqual([
+    it("F3: a collectables screen stall remains the final outcome when the hand-off ends the same payoff", () => {
+      const collectables = createPayoffScreenRunner(71, "/collectables")
+      collectables.send({ type: "payoff-stalled", stage: "chest.load" })
+      collectables.send({ type: "collectables-result" })
+      expect(collectables.send({ type: "collectables-continue" })).toEqual([
         { kind: "end-payoff", outcome: "stalled", cause: "handed-off", sendGameLog: true },
         { kind: "hand-off" },
       ])
     })
 
-    it("F4: a fresh chest session cannot end or log the already-closed payoff journey twice", () => {
+    it("F4: a fresh collectables screen session cannot end or log the already-closed payoff journey twice", () => {
       reportLanded(72)
-      const handlers: ChestCommandHandlers = {
-        chestOpened: () => {},
-        chestShown: () => {},
+      const handlers: CollectablesCommandHandlers = {
+        collectablesOpened: () => {},
+        collectablesShown: () => {},
         payoffStalled: () => {},
+        payoffSettled: () => {},
         payoffEnded: payoffHandedOff,
         handOff: () => {},
-        loadChest: () => {},
+        loadCollectables: () => {},
       }
-      const first = createPayoffScreenRunner(72, "/chest")
-      first.send({ type: "chest-result" })
-      const firstEnd = first.send({ type: "chest-continue" })
+      const first = createPayoffScreenRunner(72, "/collectables")
+      first.send({ type: "collectables-result" })
+      const firstEnd = first.send({ type: "collectables-continue" })
       expect(firstEnd).toHaveLength(2)
-      executeChestCommands(firstEnd, handlers)
+      executeCollectablesCommands(firstEnd, handlers)
 
-      const again = createPayoffScreenRunner(72, "/chest")
-      again.send({ type: "chest-result" })
-      const secondEnd = again.send({ type: "chest-continue" })
+      const again = createPayoffScreenRunner(72, "/collectables")
+      again.send({ type: "collectables-result" })
+      const secondEnd = again.send({ type: "collectables-continue" })
       expect(secondEnd).toHaveLength(2)
-      executeChestCommands(secondEnd, handlers)
+      executeCollectablesCommands(secondEnd, handlers)
 
       expect(journeysNamed("payoff")).toHaveLength(1)
       expect(journeysNamed("payoff")[0]).toMatchObject({ ended: true, outcome: "shown" })
@@ -210,14 +211,14 @@ describe("state-machine regression corpus", () => {
     })
   })
 
-  it("#1199: same-document draw/chest re-entry has a live Continue after the prior payoff ended", () => {
+  it("#1199: same-document draw/collectables re-entry has a live Continue after the prior payoff ended", () => {
     resetPayoffSessionsForTest()
-    const first = createPayoffScreenRunner(73, "/chest")
-    first.send({ type: "chest-result" })
-    first.send({ type: "chest-continue" })
-    const revisit = createPayoffScreenRunner(73, "/chest")
-    revisit.send({ type: "chest-result" })
-    expect(revisit.send({ type: "chest-continue" })).toEqual([
+    const first = createPayoffScreenRunner(73, "/collectables")
+    first.send({ type: "collectables-result" })
+    first.send({ type: "collectables-continue" })
+    const revisit = createPayoffScreenRunner(73, "/collectables")
+    revisit.send({ type: "collectables-result" })
+    expect(revisit.send({ type: "collectables-continue" })).toEqual([
       { kind: "end-payoff", outcome: "shown", cause: "handed-off", sendGameLog: true },
       { kind: "hand-off" },
     ])
@@ -272,19 +273,41 @@ describe("state-machine regression corpus", () => {
     expect(books.turnVotes[1]?.[D]).toBe("notperson")
   })
 
-  it.fails("formal lane-b gap 1 — issue: backward step over T-0; reason: freeze recovery must seal missed turns 0 and 1", () => {
+  it("formal lane-b gap 1 — issue: backward step over T-0; reason: freeze recovery must seal missed turns 0 and 1", () => {
     let books = tick(emptyTurnBooks(), G + 2)
     books = tick(books, G - 5)
     books = tick(books, G + 25)
     expect(books.sealed.has(0) && books.sealed.has(1)).toBe(true)
   })
 
-  it.fails("formal lane-b gap 3 — issue: late-join backward replay; reason: a pre-load turn must remain verdict-free", () => {
+  it("formal lane-b gap 3 — issue: late-join backward replay; reason: a pre-load turn must remain verdict-free", () => {
     let books = tick(emptyTurnBooks(), G + 13, { coldStartedAt: G + 13 })
     books = tick(books, G + 5, { coldStartedAt: G + 13 })
     books = { ...books, videoRoleHistory: markVideoRoleSeen(books.videoRoleHistory, B, 0).history }
     books = tick(books, G + 14, { coldStartedAt: G + 13 })
     expect(books.turnVotes[0] ?? {}).toEqual({})
+  })
+
+  it("archive#1504 — issue: restored firstOpenedTurn floor; reason: a warm page seals from the first turn it opened itself, not the merged stored one", () => {
+    let books: TurnBooks = { ...emptyTurnBooks(), videoRoleHistory: seenFromZero }
+    books = tick(books, G + 57)
+    books = restoreBooks(books, stored({ ...emptyTurnBooks(), autoSeals: { 0: [] }, firstOpenedTurn: 0, videoRoleHistory: seenFromZero }), false).books
+    books = tick(books, G + 50)
+    books = tick(books, G + 80)
+    expect([...books.sealed].sort((a, b) => a - b)).toEqual([0, 4, 5])
+    for (const turn of [1, 2, 3]) expect(books.turnVotes[turn] ?? {}).toEqual({})
+  })
+
+  it("archive#1504 — issue: restored floor via an in-turn backward step; reason: a page that opened turn 4 never seals below it", () => {
+    for (const before of [[G + 57], [G + 57, G + 69]]) {
+      let books: TurnBooks = { ...emptyTurnBooks(), videoRoleHistory: seenFromZero }
+      for (const at of before) books = tick(books, at)
+      books = restoreBooks(books, stored({ ...emptyTurnBooks(), autoSeals: { 0: [] }, firstOpenedTurn: 0, videoRoleHistory: seenFromZero }), false).books
+      books = tick(books, G + 30)
+      books = tick(books, G + 80)
+      expect([...books.sealed].sort((a, b) => a - b), `ticks ${before.join(",")}`).toEqual([0, 4, 5])
+      for (const turn of [1, 2, 3]) expect(books.turnVotes[turn] ?? {}).toEqual({})
+    }
   })
 
   it.fails("formal lane-b gap 4 — issue: prompt-restore ban lag; reason: a stored ban is deliberate and must never enter autoSeals", () => {

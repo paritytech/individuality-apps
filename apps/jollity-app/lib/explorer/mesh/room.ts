@@ -38,8 +38,10 @@
  *   change. On a reload the old Mesh closes first. The old page's bye is not modelled (its
  *   JS often dies first, statementTransport.ts close).
  * - **The heartbeat** (`hb:<side>`, a non-fault label; #1525): what the
- *   transport does every HEARTBEAT_MS (statementTransport.ts heartbeat). It
- *   is offered once 8 s of fake time have passed since that side's last beat
+ *   transport does every REFRESH_MS (statementTransport.ts heartbeat, rule
+ *   9, #244: the hello, and a frame the store no longer holds, go again
+ *   within one refresh). It
+ *   is offered once 16 s of fake time have passed since that side's last beat
  *   (its session start, or its last `hb`), only where the signalling is
  *   quiet (lane frames aside), and only once the peer's transport has taken
  *   a hello of the side's current session, or that session's stored hello
@@ -51,9 +53,10 @@
  *   connected and the description is older than FRESH_DESC_MS (`setLinked`,
  *   rule 6). The re-announce is logged with fate `reannounced`, so no
  *   monitor counts it as a second send.
- * - **Not modelled:** the beat's own loss (a lost beat is a later beat), the
- *   slower hello of a stable side (STABLE_HELLO_MS), PEER_TTL_MS's
- *   onPeerLeft, the candidates' re-flush (the controller sends none),
+ * - **Not modelled:** the beat's own loss (a lost beat is a later beat), a
+ *   failed submit's retry on the transport's next 8 s beat (the model waits
+ *   the slower refresh), the re-announce a peer's hello brings
+ *   (REANNOUNCE_MIN_MS), PEER_TTL_MS's onPeerLeft, the candidates' re-flush (the controller sends none),
  *   SESSION_SILENT_MS, the hello of a closed session (bye), and capture of a
  *   hello. A bundle carrying a hello and a
  *   description is read a microtask apart in the real transport
@@ -343,8 +346,8 @@ type MeshClass = typeof MeshType
 const FAIR_STEPS = 50
 const FAIR_CAP = 150
 
-/** statementTransport.ts HEARTBEAT_MS: a side beats this long after its last beat */
-const HEARTBEAT_MS = 8_000
+/** statement-core REFRESH_MS (rule 9): a side's hello, and a frame the store lost, go again this long after its last beat */
+const REFRESH_MS = 16_000
 /** statementTransport.ts FRESH_DESC_MS: a linked side still re-announces a description this young */
 const FRESH_DESC_MS = 30_000
 /** L1's bound: answerWaitMs 30 s, the stranded re-offer's 30 s more, backoffMaxMs 20 s, and a margin */
@@ -1207,7 +1210,7 @@ class MeshRoom implements Room {
     if (this.heartbeat && signallingQuiet && (ignoreHorizon || Date.now() <= this.horizonMs)) {
       for (const side of ["a", "b"] as const) {
         // before the peer has heard this session, a beat matters only once its stored hello is gone
-        if (Date.now() - this.beatAt[side] >= HEARTBEAT_MS && (this.model.heard(other(side), side) || this.model.helloLost(side))) labels.push(`hb:${side}`)
+        if (Date.now() - this.beatAt[side] >= REFRESH_MS && (this.model.heard(other(side), side) || this.model.helloLost(side))) labels.push(`hb:${side}`)
       }
     }
     for (const side of ["a", "b"] as const) {

@@ -106,7 +106,7 @@ function upcomingView(next: NextGame, nowSeconds: number): WeeklyGameView {
     chip: formatCountdown(next.gameDateSeconds, nowSeconds),
     note:
       opens > nowSeconds
-        ? `Registration opens ${formatGameDate(opens, nowSeconds)}.`
+        ? `Registration opens ${formatGameDate(opens, nowSeconds, "lower")}.`
         : "Registration opens soon.",
   };
 }
@@ -178,7 +178,7 @@ export function resolveWeeklyGameView(
   const registrationOpen =
     phase.label === "registration" && registrationEndsSeconds > nowSeconds;
 
-  if (registered === null) {
+  if (registered === null && !registrationOpen) {
     if (behind) return upcomingView(behind, nowSeconds);
     return { mode: "unknown", value, chip: countdown };
   }

@@ -136,22 +136,36 @@ describe("the supervisor's causes, decided by the peer actor from each sweep", (
       mesh.close()
     })
 
-    it("waits out the backoff after an attempt, then acts", async () => {
+    it("rebuilds a sweep after the ICE restart, not after the backoff (#48)", async () => {
       const { mesh, pc, internals, conn } = await dropped()
       conn().disconnectedAt = now() - 5_000
       internals.supervise()
       expect(pc.restartIce).toHaveBeenCalledTimes(1)
-      // one failure: the next attempt waits twice the base
+      // the restart spent the one try: its rebuild is due 2500 ms after it
       const attempted = internals.runner.state("b")!.lastAttemptAt!
-      vi.advanceTimersByTime(SUPERVISOR_TIMING.backoffBaseMs * 2 - 1)
+      vi.advanceTimersByTime(SUPERVISOR_TIMING.restartRebuildAfterMs - 1)
       internals.supervise()
       expect(pc.restartIce).toHaveBeenCalledTimes(1)
       expect(FakePC.last).toHaveLength(1)
       vi.advanceTimersByTime(1)
-      expect(now() - attempted).toBe(SUPERVISOR_TIMING.backoffBaseMs * 2)
+      expect(now() - attempted).toBe(SUPERVISOR_TIMING.restartRebuildAfterMs)
       internals.supervise()
       expect(pc.restartIce).toHaveBeenCalledTimes(1)
       expect(FakePC.last).toHaveLength(2)
+      mesh.close()
+    })
+
+    it("waits out the backoff after a failed link's first attempt, then acts", async () => {
+      const { mesh, internals } = await dropped("failed")
+      internals.supervise()
+      expect(FakePC.last).toHaveLength(2)
+      // one failure, no restart: the next attempt waits twice the base
+      const attempted = internals.runner.state("b")!.lastAttemptAt!
+      vi.advanceTimersByTime(SUPERVISOR_TIMING.backoffBaseMs * 2 - 1)
+      internals.supervise()
+      expect(FakePC.last).toHaveLength(2)
+      vi.advanceTimersByTime(1)
+      expect(now() - attempted).toBe(SUPERVISOR_TIMING.backoffBaseMs * 2)
       mesh.close()
     })
 

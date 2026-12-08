@@ -27,6 +27,7 @@ export {
   findRingVrfKeyHandle,
   formatHostError,
   HostCallFailedError,
+  hostErrorName,
   fromHex,
   isInsideContainerSync,
   newPaymentId,

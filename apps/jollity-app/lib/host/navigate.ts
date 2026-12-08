@@ -3,6 +3,7 @@
 
 "use client"
 
+import { NOTIFICATION_SETTINGS_URL } from "@individuality/sign-up"
 import { devLog } from "../debug/log-store"
 import { describeError } from "./error-detail"
 
@@ -30,4 +31,21 @@ export async function openLink(url: string): Promise<void> {
     devLog("navigate", `host navigateTo ${url} failed`, { detail: describeError(error) }, "warn")
   }
   if (typeof window !== "undefined") window.location.href = url
+}
+
+/**
+ * Asks the host to open the notification settings the phone keeps for the Polkadot app, and answers whether it did.
+ *
+ * No browser fallback: only the host can open them.
+ */
+export async function openNotificationSettings(): Promise<boolean> {
+  try {
+    const sdk = await import("@parity/product-sdk-host")
+    const result = await sdk.navigateTo(NOTIFICATION_SETTINGS_URL)
+    if (result.ok) return true
+    devLog("navigate", "the host did not open the notification settings", { detail: describeError(result.error) }, "warn")
+  } catch (error) {
+    devLog("navigate", "the host did not open the notification settings", { detail: describeError(error) }, "warn")
+  }
+  return false
 }

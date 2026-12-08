@@ -58,10 +58,11 @@ import {
   ACTION_USERNAME,
   ACTION_STASH,
   ACTION_TURN_ON_CAMERA,
+  ACTION_NOTIFICATION_SETTINGS,
 } from "./actions"
 import * as copy from "./copy"
-import { formatCountdown, formatGameDate, formatGameTime, formatPrize, formatPrizeAmount, prizeUnit } from "./format"
-import { payoff, type GameResults, type GameSlot, type Payoff, type SlotCollectable } from "./game-slot"
+import { formatCountdown, formatGameDate, formatGameTime, formatPrize, formatPrizeAmount, formatSpokenTime, prizeUnit } from "./format"
+import { JOIN_WINDOW_S, payoff, type GameResults, type GameSlot, type Payoff, type SlotCollectable } from "./game-slot"
 import { claimRefusalWords } from "@jollity/protocol"
 import { type ClaimFailure } from "@individuality/prize"
 import { JOIN_LEAD_S } from "@individuality/sign-up/reminder"
@@ -73,6 +74,8 @@ export interface CardUi {
     text: string
     /** The host or the phone refuses the reminders of the game, which draws the bell line in the foot. */
     blocked?: true
+    /** The player refused the notifications, so the bell line takes a tap that opens their settings. */
+    settings?: true
     tone: "fg.secondary" | "fg.warning" | "fg.error"
     /** I'll be there stays greyed out and takes no tap while the notice holds */
     registerOff?: boolean
@@ -253,7 +256,7 @@ export function gameCardNode(slot: GameSlot, ui: CardUi, nowSeconds: number, opt
     case "register": {
       const blocked = ui.notice?.blocked === true
       const off = Boolean(ui.notice?.registerOff)
-      const notice = ui.notice ? registerFoot(ui.notice) : undefined
+      const notice = ui.notice ? registerFoot(ui.notice, ui.busy) : undefined
       const date = options.registerCountdown ? formatCountdown(slot.startAt, nowSeconds) : formatGameTime(slot.startAt)
       // The slide stands in for the label, the time and the button: it says the
       // time on its second line. A blocked or greyed-out sign-up keeps the
@@ -271,8 +274,11 @@ export function gameCardNode(slot: GameSlot, ui: CardUi, nowSeconds: number, opt
           ],
           { gamesLeft: slot.gamesToMembership, counting: slot.counting, foot: notice },
         )
-      // The tap shows Left to join at once, and a sign-up that fails puts Register back with its notice.
-      if (ui.busy && !blocked && !off) return withNotice(leftToJoin(slot.startAt, nowSeconds, { gamesLeft: slot.gamesToMembership, counting: slot.counting }), ui)
+      if (ui.busy && !blocked && !off) {
+        const progress = { gamesLeft: slot.gamesToMembership, counting: slot.counting }
+        const face = slot.startAt - nowSeconds > JOIN_WINDOW_S ? seeYouSoon(slot.startAt, nowSeconds, progress) : leftToJoin(slot.startAt, nowSeconds, progress)
+        return withNotice(face, ui)
+      }
       return partyClock(
         [
           ...heading(copy.NEXT_GAME, date),
@@ -311,7 +317,7 @@ export function gameCardNode(slot: GameSlot, ui: CardUi, nowSeconds: number, opt
 
     case "registered":
       return withNotice(
-        leftToJoin(slot.startAt, nowSeconds, {
+        seeYouSoon(slot.startAt, nowSeconds, {
           gamesLeft: slot.gamesToMembership,
           counting: slot.counting,
           foot: ui.camera === "off" ? cameraFoot(ui.busy) : undefined,
@@ -520,7 +526,7 @@ function newMemberCard(results: GameResults, remaining: Payoff, claim: ClaimUi |
 /**
  * The collectibles a game earned, a tile with the picture of each, and the way to them in the stash.
  *
- * The count comes from the claims and the tiles from the chest, which the
+ * The count comes from the claims and the tiles from the collectables screen, which the
  * worker reads once every claim can be dealt, so the count can stand alone
  * for a while. A game that earned nothing, or whose count is not read yet,
  * gets no box, unless `announce` asks for one anyway, as the new member card
@@ -721,6 +727,10 @@ function leftToJoin(startAt: number, nowSeconds: number, options: Parameters<typ
   return partyClock(heading(copy.LEFT_TO_JOIN, formatCountdown(startAt - JOIN_LEAD_S, nowSeconds)), { ...options, caption: copy.GAMES_LEFT })
 }
 
+function seeYouSoon(startAt: number, nowSeconds: number, options: Parameters<typeof partyClock>[1]): RenderNode {
+  return partyClock(heading(text(copy.SEE_YOU_SOON, { style: "body.large.regular", color: "fg.success" }), formatSpokenTime(startAt, nowSeconds)), options)
+}
+
 function votesRow(votes: { received: number; most: number }): RenderNode {
   const tenthsIn = votes.most > 0 ? Math.min(VOTES_OF, Math.floor((votes.received * VOTES_OF) / votes.most)) : 0
   return row(Array.from({ length: VOTES_OF }, (_, i) => (i < tenthsIn ? voteIn() : voteToCome())))
@@ -801,9 +811,9 @@ function liveNow(): RenderNode {
 function footLine(line: string, ink: ColorToken): RenderNode {
   return text(line, { style: "body.medium.regular", color: ink })
 }
-function registerFoot(notice: NonNullable<CardUi["notice"]>): RenderNode {
+function registerFoot(notice: NonNullable<CardUi["notice"]>, busy: boolean): RenderNode {
   if (!notice.blocked) return footLine(notice.text, notice.tone)
-  return footRow(BELL_OFF, notice.text)
+  return footRow(BELL_OFF, notice.text, notice.settings ? { label: copy.SETTINGS, action: ACTION_NOTIFICATION_SETTINGS, busy } : undefined)
 }
 function cameraFoot(busy: boolean): RenderNode {
   return footRow(CAMERA_OFF, copy.CAMERA_OFF, { label: copy.TURN_ON, action: ACTION_TURN_ON_CAMERA, busy })

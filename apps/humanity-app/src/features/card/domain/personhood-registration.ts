@@ -16,7 +16,8 @@ import type { HumanityCardState } from "@humanity/shared/card/humanity-card-stat
 /** Why the last attempt stopped, kept for the debug panel and the log. */
 export type RegistrationStopKind = "unsupported-host" | "refused" | "failed";
 
-export type PersonhoodRegistrationRecord =
+// The signed nonce is shared with other tabs, including after a finalized failure.
+export type PersonhoodRegistrationRecord = (
   /** Handed to the chain (or about to be): blocks resends. */
   | { status: "sending"; candidate: string; at: number }
   | { status: "sent"; candidate: string; at: number; txHash: string }
@@ -27,7 +28,8 @@ export type PersonhoodRegistrationRecord =
       kind: RegistrationStopKind;
       /** Consecutive stops, which sets the backoff before the next try. */
       attempts: number;
-    };
+    }
+) & { nonce?: number };
 
 /** A sent registration that the card has still not caught up with after
  *  this long has either landed unseen or been dropped: the chain decides. */
@@ -79,6 +81,7 @@ export type RegistrationGate =
   | { kind: "in-flight"; detail: string }
   | { kind: "paused"; detail: string }
   | { kind: "holding"; detail: string }
+  | { kind: "unsupported-host"; detail: string }
   | { kind: "firing"; detail: string };
 
 export interface RegistrationGateInput {
@@ -89,6 +92,7 @@ export interface RegistrationGateInput {
     | { kind: "account-unavailable" }
     | undefined;
   busy: boolean;
+  hasSubmissionLock?: boolean;
   /** In-memory hold for this launch, from outcomes the record does not
    *  keep: a chain that says not ready yet, or a preview deploy (forever). */
   pausedUntil: number;
@@ -113,6 +117,7 @@ export function registrationGate(input: RegistrationGateInput): RegistrationGate
   if (!readyToFinishMembership(card.state)) {
     return { kind: "not-ready", detail: `card is ${describeState(card.state)}; ${who}` };
   }
+  if (input.hasSubmissionLock === false) return { kind: "unsupported-host", detail: "The host has no account submission lock" };
   if (input.busy) return { kind: "in-flight", detail: `a registration is already running; ${who}` };
   const { record } = input;
   if (record != null && input.now < nextAttemptAt(record)) {

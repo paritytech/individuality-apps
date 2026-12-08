@@ -6,7 +6,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest"
 vi.mock("./telemetry", async () => (await import("./telemetry/testing")).fakeTelemetryModule())
 
 import type { PermissionId, PermissionResult } from "./permissions"
-import { runAlone, runPermissionPass } from "./permission-pass"
+import { itemsForPass, runAlone, runPermissionPass } from "./permission-pass"
 import { isMaskSafe, journeysNamed, recorded, resetRecorded } from "./telemetry/testing"
 
 const ITEMS: PermissionId[] = ["camera", "network", "webrtc", "statements"]
@@ -194,5 +194,18 @@ describe("runAlone", () => {
     const run = vi.fn(async () => {})
     await runAlone(flag, run)
     expect(run).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe("itemsForPass", () => {
+  const all: PermissionId[] = ["camera", "network", "webrtc", "statements"]
+
+  it("asks only the camera in an automatic pass before the player has tapped", () => {
+    expect(itemsForPass(all, true, false)).toEqual(["camera"])
+  })
+
+  it("asks every item once the player has tapped, and always in a tap pass", () => {
+    expect(itemsForPass(all, true, true)).toEqual(all)
+    expect(itemsForPass(all, false, false)).toEqual(all)
   })
 })

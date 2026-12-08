@@ -1,7 +1,7 @@
 // Copyright 2026 Parity Technologies (UK) Ltd.
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import { beforeEach, describe, expect, it, vi } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 vi.mock("../telemetry", async () => (await import("../telemetry/testing")).fakeTelemetryModule())
 
@@ -9,6 +9,16 @@ import { recorded, resetRecorded } from "../telemetry/testing"
 import type { RtcSample } from "../webrtc/rtc-stats"
 import { pairAttrs } from "./rtc-pair"
 import { closeRtcRound, flushRtcCoverageSlice, noteLinkSeen, noteLinkStage, observeRtc, openRtcRound, recordResume, rtcCoverageVisibilityChanged, setRtcStandby, startRtcGame } from "./rtc-quality"
+
+/** a sessionStorage stand-in, so a "reload" (startRtcGame + openRtcRound again)
+ *  keeps what the page session before it left in storage */
+const sessionStorageStub = () => {
+  const store = new Map<string, string>()
+  return {
+    getItem: (key: string) => store.get(key) ?? null,
+    setItem: (key: string, value: string) => void store.set(key, value),
+  }
+}
 
 /** one 3 s reading of a link: cumulative counters advance by `step` */
 function sample(n: number, over: { rtt?: number; lostPerStep?: number; cpu?: number; link?: number; freezeStep?: number } = {}): RtcSample {
@@ -236,6 +246,108 @@ describe("the round summary", () => {
     } finally {
       vi.unstubAllGlobals()
     }
+  })
+})
+
+describe("the measured span of a round's readings (archive#829)", () => {
+  it("carries the first and last reading timestamp and the reading count on every per-round point", () => {
+    startRtcGame()
+    openRtcRound(0)
+    for (let n = 0; n <= 4; n++) feed({ alice: sample(n) })
+    closeRtcRound()
+    const span = { "rtc.span_first_ms": "0", "rtc.span_last_ms": "12000", "rtc.span_readings": "5" }
+    expect(metric("rtc.rtt_ms", { stat: "p50" })[0].attrs).toMatchObject(span)
+    expect(metric("rtc.in_fps", { stat: "p50" })[0].attrs).toMatchObject(span)
+    expect(metric("rtc.link")[0].attrs).toMatchObject(span)
+    // every per-round point of the peer carries it, not just the fps ones
+    for (const point of recorded.metrics.filter((p) => p.attrs["rtc.peer"] === "0" && p.attrs.round === "1" && !["rtc.video_ms", "rtc.present_ms"].includes(p.name)))
+      expect(point.attrs).toMatchObject(span)
+  })
+
+  it("names only the stretch a late-opening phone actually measured", () => {
+    startRtcGame()
+    openRtcRound(0)
+    // the page reloaded mid-round: the first reading of this round is at 30 s
+    for (let n = 10; n <= 14; n++) feed({ alice: sample(n) })
+    closeRtcRound()
+    expect(metric("rtc.in_fps", { stat: "p50" })[0].attrs).toMatchObject({
+      "rtc.span_first_ms": "30000",
+      "rtc.span_last_ms": "42000",
+      "rtc.span_readings": "5",
+    })
+  })
+
+  it("starts the span at the reading the first median window opens from", () => {
+    startRtcGame()
+    // a reading just before the round opens: not counted, but the first window's `prev`
+    feed({ alice: sample(0) })
+    openRtcRound(0)
+    for (let n = 1; n <= 3; n++) feed({ alice: sample(n) })
+    closeRtcRound()
+    // the medians cover 0 s to 9 s; the span says so (3 counted readings)
+    expect(metric("rtc.in_fps", { stat: "p50" })[0].attrs).toMatchObject({
+      "rtc.span_first_ms": "0",
+      "rtc.span_last_ms": "9000",
+      "rtc.span_readings": "3",
+    })
+  })
+
+  it("opens the span at the first counted reading when no window opens from the previous one (gap over 6 s, or another link)", () => {
+    startRtcGame()
+    // the previous reading is 9 s before the first counted one: rtcRates counts no window
+    feed({ alice: sample(0) })
+    openRtcRound(0)
+    feed({ alice: sample(4) })
+    feed({ alice: sample(5) })
+    closeRtcRound()
+    expect(metric("rtc.in_fps", { stat: "p50" })[0].attrs).toMatchObject({ "rtc.span_first_ms": "12000", "rtc.span_last_ms": "15000", "rtc.span_readings": "2" })
+    // a rebuilt link (other link number) opens no window either
+    resetRecorded()
+    startRtcGame()
+    feed({ alice: sample(0, { link: 1 }) })
+    openRtcRound(0)
+    feed({ alice: sample(1, { link: 2 }) })
+    feed({ alice: sample(2, { link: 2 }) })
+    closeRtcRound()
+    expect(metric("rtc.in_fps", { stat: "p50" })[0].attrs).toMatchObject({ "rtc.span_first_ms": "3000", "rtc.span_readings": "2" })
+  })
+
+  it("opens the span at the first counted reading when the previous reading is later (the clock stepped back)", () => {
+    startRtcGame()
+    // same link, but the previous reading carries a LATER stamp: gap <= 0, no window
+    feed({ alice: sample(5) })
+    openRtcRound(0)
+    feed({ alice: sample(4) })
+    feed({ alice: sample(5) })
+    closeRtcRound()
+    expect(metric("rtc.in_fps", { stat: "p50" })[0].attrs).toMatchObject({ "rtc.span_first_ms": "12000", "rtc.span_last_ms": "15000", "rtc.span_readings": "2" })
+  })
+
+  it("opens the span at the first counted reading when the previous reading has no timestamp", () => {
+    startRtcGame()
+    // the untimestamped reading is the only `prev` any counted reading has: one counted reading
+    feed({ alice: { ...sample(3), at: undefined } })
+    openRtcRound(0)
+    feed({ alice: sample(4) })
+    closeRtcRound()
+    expect(metric("rtc.in_fps", { stat: "p50" })[0].attrs).toMatchObject({ "rtc.span_first_ms": "12000", "rtc.span_last_ms": "12000", "rtc.span_readings": "1" })
+  })
+
+  it("sends no span for a link the round never measured, and records nothing outside a round", () => {
+    startRtcGame()
+    openRtcRound(0)
+    noteLinkStage("bob", 0, "offer", 400) // no reading ever carried bob
+    feed({ alice: sample(0) })
+    feed({ alice: sample(1) })
+    closeRtcRound()
+    const unmeasured = metric("rtc.link").find((row) => row.attrs["rtc.last_stage"] === "offer")
+    expect(unmeasured?.attrs).not.toHaveProperty("rtc.span_readings")
+    expect(metric("rtc.rtt_ms")[0].attrs["rtc.span_readings"]).toBe("2")
+    // a reading outside any round records nothing, span included
+    resetRecorded()
+    feed({ alice: sample(5) })
+    expect(closeRtcRound()).toBeNull()
+    expect(recorded.metrics).toEqual([])
   })
 })
 
@@ -625,6 +737,9 @@ describe("the link row (codec map)", () => {
   }
   const sdp = { rtx: false, red: true, ulpfec: true, flexfec: false }
   const role = (peer: string) => ({ "rtc.role": "zed" < peer ? "initiator" : "answerer" })
+  const bobConnecting = (first: number, last: number) => {
+    for (let n = first; n <= last; n++) observeRtc([{ id: "bob", conn: "connecting", quality: { link: 1, at: n * 3000 } }])
+  }
 
   it("every round point names the codec of each direction and the implementation kinds; rtc.codec stays the sent one", () => {
     openRtcRound(0)
@@ -671,7 +786,7 @@ describe("the link row (codec map)", () => {
   it("a link that never connected still gets its row, and a clean one a 0 freeze", () => {
     openRtcRound(0)
     noteLinkStage("bob", 0, "offer", 500)
-    for (let n = 0; n <= 3; n++) observeRtc([{ id: "bob", conn: "connecting", quality: { link: 1, at: n * 3000 } }])
+    bobConnecting(0, 3)
     closeRtcRound()
     expect(metric("rtc.link")[0].attrs).toMatchObject({ "rtc.outcome": "not-connected", "rtc.last_stage": "offer", "rtc.seen": "false", "rtc.rtx": "unsupported" })
     expect(metric("rtc.link.ttff_ms")).toHaveLength(0)
@@ -690,8 +805,77 @@ describe("the link row (codec map)", () => {
     openRtcRound(1)
     for (let n = 4; n <= 6; n++) observeRtc([{ id: "alice", conn: "connected", quality: playing(n, 2) }])
     closeRtcRound()
-    // round 2 kept round 1's room: no stamps of its own
+    // round 2 kept the link of round 1: no stamps of its own
     expect(metric("rtc.link", { round: "2" })[0].attrs).toMatchObject({ "rtc.last_stage": "carried", "rtc.rebuilds": "0", "rtc.outcome": "video" })
+  })
+
+  it("a round-2 link that no round ever stamped says none, not carried", () => {
+    // Given
+    openRtcRound(0)
+    bobConnecting(0, 2)
+    closeRtcRound()
+    openRtcRound(1)
+    bobConnecting(3, 5)
+
+    // When
+    closeRtcRound()
+
+    // Then
+    expect(metric("rtc.link", { round: "2" })[0].attrs).toMatchObject({ "rtc.outcome": "not-connected", "rtc.last_stage": "none" })
+  })
+
+  it("a round-2 link says none when only another co-player was stamped in round 1", () => {
+    // Given
+    openRtcRound(0)
+    noteLinkStage("alice", 0, "offer", 400)
+    bobConnecting(0, 2)
+    closeRtcRound()
+    openRtcRound(1)
+    bobConnecting(3, 5)
+
+    // When
+    closeRtcRound()
+
+    // Then
+    const rows = metric("rtc.link", { round: "2" })
+    expect(rows).toHaveLength(1)
+    expect(rows[0].attrs).toMatchObject({ "rtc.outcome": "not-connected", "rtc.last_stage": "none" })
+  })
+
+  it("a round-3 link stamped only in round 1 says carried", () => {
+    // Given
+    openRtcRound(0)
+    noteLinkStage("bob", 0, "offer", 400)
+    bobConnecting(0, 2)
+    closeRtcRound()
+    openRtcRound(1)
+    bobConnecting(3, 5)
+    closeRtcRound()
+    openRtcRound(2)
+    bobConnecting(6, 8)
+
+    // When
+    closeRtcRound()
+
+    // Then
+    expect(metric("rtc.link", { round: "3" })[0].attrs).toMatchObject({ "rtc.outcome": "not-connected", "rtc.last_stage": "carried" })
+  })
+
+  it("a round-2 link stamped while on standby in round 1 says carried", () => {
+    // Given
+    openRtcRound(0)
+    setRtcStandby(["bob"])
+    noteLinkStage("bob", 0, "offer", 400)
+    closeRtcRound()
+    setRtcStandby([])
+    openRtcRound(1)
+    bobConnecting(3, 5)
+
+    // When
+    closeRtcRound()
+
+    // Then
+    expect(metric("rtc.link", { round: "2" })[0].attrs).toMatchObject({ "rtc.outcome": "not-connected", "rtc.last_stage": "carried" })
   })
 
   it("a new game forgets the stamps and who was seen", () => {
@@ -702,12 +886,12 @@ describe("the link row (codec map)", () => {
     openRtcRound(0)
     for (let n = 0; n <= 2; n++) observeRtc([{ id: "alice", conn: "connected", quality: playing(n) }])
     closeRtcRound()
-    expect(metric("rtc.link")[0].attrs).toMatchObject({ "rtc.seen": "false", "rtc.last_stage": "carried" })
+    expect(metric("rtc.link")[0].attrs).toMatchObject({ "rtc.seen": "false", "rtc.last_stage": "none" })
   })
 
   it("gives a link that never produced a stats reading its row too, so every link-round has one (#632)", () => {
     openRtcRound(0, (peer, round) => pairAttrs(5, "zed", peer, round))
-    // bob's room opened and stamped an offer, but no stats report ever carried him
+    // no stats report ever carried bob
     noteLinkStage("bob", 0, "offer", 400)
     // carl was in the report without a quality sample (a getStats that came back empty)
     observeRtc([{ id: "carl", conn: "connecting" }])
@@ -833,5 +1017,108 @@ describe("link time on each path (#944)", () => {
     }
     closeRtcRound()
     expect(metric("rtc.link").map((row) => row.attrs["rtc.relay_protocol"])).toEqual(["tcp"])
+  })
+})
+
+describe("in-app video coverage per peer (#39, phase 1)", () => {
+  beforeEach(() => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date("2026-11-28T12:00:00Z"))
+    vi.stubGlobal("sessionStorage", sessionStorageStub())
+  })
+  afterEach(() => {
+    vi.unstubAllGlobals()
+    vi.useRealTimers()
+  })
+
+  const reading = (n: number): RtcSample => ({ link: 1, at: n * 3000, inbound: { id: "IV", framesDecoded: n * 72, packetsReceived: n * 300 } })
+  const pair = (peer: string, round: number) => pairAttrs(5, "zed", peer, round)
+  const inApp = () => metric("rtc.in_app_s")
+
+  it("sends this client's own in-app seconds per peer for a fully visible round", () => {
+    openRtcRound(0, pair)
+    observeRtc([{ id: "alice", conn: "connected", quality: reading(0) }])
+    vi.advanceTimersByTime(9000)
+    observeRtc([{ id: "alice", conn: "connected", quality: reading(3) }])
+    vi.advanceTimersByTime(3000)
+    closeRtcRound()
+    expect(inApp()).toEqual([
+      expect.objectContaining({ value: 12, unit: "second", attrs: expect.objectContaining({ round: "1", "rtc.peer": "0", "rtc.pair": "g5:r1:99e59b2b1d8e" }) }),
+    ])
+  })
+
+  it("excludes hidden time from the in-app seconds", () => {
+    openRtcRound(0, pair)
+    observeRtc([{ id: "alice", conn: "connected", quality: reading(0) }])
+    vi.advanceTimersByTime(3000)
+    rtcCoverageVisibilityChanged(true)
+    vi.advanceTimersByTime(30_000)
+    rtcCoverageVisibilityChanged(false)
+    vi.advanceTimersByTime(3000)
+    observeRtc([{ id: "alice", conn: "connected", quality: reading(11) }])
+    closeRtcRound()
+    expect(inApp()[0]?.value).toBe(6) // 3 s visible before the hide + 3 s after, never the 30 s hidden
+  })
+
+  it("sends nothing for a round this page session did not see open (a reload counts as unknown)", () => {
+    // a first page session opened and closed round 0: the marker survives
+    openRtcRound(0, pair)
+    observeRtc([{ id: "alice", conn: "connected", quality: reading(0) }])
+    vi.advanceTimersByTime(3000)
+    closeRtcRound()
+    expect(inApp()).toHaveLength(1)
+    // the reloaded page session opens the same round again: unknown, not guessed
+    resetRecorded()
+    startRtcGame()
+    openRtcRound(0, pair)
+    observeRtc([{ id: "alice", conn: "connected", quality: reading(0) }])
+    vi.advanceTimersByTime(3000)
+    closeRtcRound()
+    expect(inApp()).toEqual([])
+  })
+
+  it("credits a peer first seen mid-round only from its first reading on", () => {
+    openRtcRound(0, pair)
+    observeRtc([{ id: "alice", conn: "connected", quality: reading(0) }])
+    vi.advanceTimersByTime(9000)
+    // bob joins the round 9 s in: before his first reading his in-app time is unknown
+    observeRtc([
+      { id: "alice", conn: "connected", quality: reading(3) },
+      { id: "bob", conn: "connected", quality: reading(3) },
+    ])
+    vi.advanceTimersByTime(3000)
+    closeRtcRound()
+    const byPeer = Object.fromEntries(inApp().map((point) => [point.attrs["rtc.peer"], point.value]))
+    expect(byPeer).toEqual({ "0": 12, "1": 3 })
+  })
+
+  it("sends nothing for a co-player absent from this round's report (seeded from the last round)", () => {
+    openRtcRound(0, pair)
+    observeRtc([{ id: "alice", conn: "connected", quality: reading(0) }])
+    vi.advanceTimersByTime(3000)
+    closeRtcRound()
+    resetRecorded()
+    openRtcRound(1, pair)
+    observeRtc([{ id: "bob", conn: "connected", quality: reading(1) }])
+    vi.advanceTimersByTime(3000)
+    closeRtcRound()
+    expect(inApp().map((point) => point.attrs["rtc.peer"])).toEqual(["1"])
+  })
+
+  it("sends a known zero for a present peer when the page was hidden all round", () => {
+    openRtcRound(0, pair)
+    rtcCoverageVisibilityChanged(true)
+    observeRtc([{ id: "alice", conn: "connected", quality: reading(0) }])
+    vi.advanceTimersByTime(3000)
+    closeRtcRound()
+    expect(inApp()).toEqual([expect.objectContaining({ value: 0, unit: "second" })])
+  })
+
+  it("treats a round with an unknown game as unknown", () => {
+    openRtcRound(0, (peer, round) => pairAttrs(null, "zed", peer, round))
+    observeRtc([{ id: "alice", conn: "connected", quality: reading(0) }])
+    vi.advanceTimersByTime(3000)
+    closeRtcRound()
+    expect(inApp()).toEqual([])
   })
 })

@@ -8,7 +8,10 @@
  * (./name-gate.ts) and hands in what only it can reach; the steps are these:
  *
  *   1. nothing more if the playing account's store already holds a note signed
- *      for it by the owner of this username;
+ *      for it by the owner of this username; and nothing more either when that
+ *      note is valid and its root has a name but nobody owns the host's
+ *      username (it moved to one the chain never gave the player): the old
+ *      link stands, as `already-linked` with `name_link.kept` (apps#38);
  *   2. the deposit. Asset Hub's contracts take it in PGAS when the account holds
  *      enough (pallet-revive's `PGasDeposit`, falling back to the native coin),
  *      so an account short of both first asks the host for its PGAS allowance,
@@ -39,6 +42,7 @@ import {
   encodeNote,
   linkMessage,
   NOTE_KEY,
+  type NameLookup,
   peopleNames,
   reviveCall,
   selector,
@@ -80,6 +84,8 @@ export interface NameLink {
   people: PolkadotClient
   /** the playing account's signer, on transaction pipeline 1 (PGAS fees) */
   signer: CommonSignerTxCreator
+  /** Serialize a single playing-account transaction with other product actions. */
+  withSubmission?<T>(send: (signer: CommonSignerTxCreator) => Promise<T>): Promise<T>
   /** The root account that owns `username` signs `message`: its key, and the signature. */
   signAsRoot(username: string, message: Uint8Array): Promise<{ root: Uint8Array; signature: Uint8Array }>
   /** Asks the host for the account's PGAS allowance; the host's answer ("Allocated" when it gave it). */
@@ -94,7 +100,9 @@ export interface NameLink {
    *  `name_link.allowance` (not-needed, allocated, not-allocated) with the
    *  host's own answer in `name_link.allowance_answer`,
    *  `name_link.paid_in` (pgas, native, none), and
-   *  `name_link.nonce_refused` (Stale, Future). */
+   *  `name_link.nonce_refused` (Stale, Future), and
+   *  `name_link.kept` (host-name-unowned: the account's valid link stands
+   *  though nobody owns the host's username; the outcome is `already-linked`). */
   onFacts?(facts: Record<string, string>): void
 }
 
@@ -211,6 +219,20 @@ interface AssetHubLinkApi {
 const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error))
 const units = (amount: bigint) => Number(amount) / 1e10
 
+/** Decide whether the verified note already serves this player, without funding or signing. */
+export async function existingNameLink(now: NameLookup, people: PolkadotClient, username: string) {
+  if (now.name && bareUsername(now.name) === bareUsername(username))
+    return { linked: true, reason: "matched" } as const
+  try {
+    const owner = await usernameOwner(people, username, AT_BEST)
+    if (!owner) return { linked: now.reason === "named", reason: "unowned" } as const
+    const matched = AccountId().dec(owner) === now.root
+    return { linked: matched, reason: matched ? "matched" : "different" } as const
+  } catch (error) {
+    return { linked: now.reason === "named", reason: "owner-read-failed", error } as const
+  }
+}
+
 /** Links the player's username to their playing account, the steps in the module header. Never throws: the outcome says what happened. */
 export async function linkName(link: NameLink): Promise<LinkOutcome> {
   const { log } = link
@@ -267,30 +289,24 @@ export async function linkName(link: NameLink): Promise<LinkOutcome> {
       names.storeOf(link.account),
       balances().catch(() => null),
     ])
-    const sameName = !!now.name && bareUsername(now.name) === bareUsername(link.username)
-    // The username's owner on the People chain, read once. A read that
-    // answered "nobody" is the one sign of an unowned username before the
-    // deposit; a read that failed says nothing, and the link goes on (#1115).
-    // At the best block, as every read here: a username claimed a few blocks
-    // ago is not "nobody".
-    const ownerRead: { owner: Uint8Array | null } | { error: unknown } | null = sameName
-      ? null
-      : await usernameOwner(link.people, link.username, AT_BEST).then(
-          (owner) => ({ owner }),
-          (error: unknown) => ({ error }),
-        )
-    const owner = ownerRead && "owner" in ownerRead ? ownerRead.owner : null
-    const sameRoot = !!owner && !!now.root && AccountId().dec(owner) === now.root
-    const alreadyLinked = sameName || sameRoot
-    facts({ "name_link.lookup_reason": now.reason, "name_link.already_linked": alreadyLinked ? "true" : "false" })
-    if (alreadyLinked) {
-      log(`already linked: ${now.name}`)
+    const existing = await existingNameLink(now, link.people, link.username)
+    facts({ "name_link.lookup_reason": now.reason, "name_link.already_linked": existing.reason === "matched" ? "true" : "false" })
+    const kept = (): LinkOutcome => {
+      log(`kept the existing link: nobody owns ${link.username} on the People chain`)
+      facts({ "name_link.kept": "host-name-unowned" })
       return "already-linked"
     }
-    if (ownerRead && "owner" in ownerRead && !ownerRead.owner) {
-      // no root can sign for it: the allowance and the signature would only be asked for in vain
+    if (existing.reason === "unowned") {
+      if (existing.linked) return kept()
       log("no account owns the username on the People chain", undefined, "warn")
       return "unowned"
+    }
+    if (existing.linked) {
+      if (existing.reason === "owner-read-failed") {
+        log("kept the existing link: the owner read failed", { detail: messageOf(existing.error) })
+        facts({ "name_link.kept": "owner-read-failed" })
+      } else log(`already linked: ${now.name}`)
+      return "already-linked"
     }
 
     await checkpoint()
@@ -335,7 +351,9 @@ export async function linkName(link: NameLink): Promise<LinkOutcome> {
     const answer = await (signing ?? signRoot())
     if ("error" in answer) {
       log("the root did not sign the note", { detail: messageOf(answer.error) }, "warn")
-      return UNOWNED_USERNAME.test(messageOf(answer.error)) ? "unowned" : "not-signed"
+      if (!UNOWNED_USERNAME.test(messageOf(answer.error))) return "not-signed"
+      // the owner read failed before, so only the signature found that nobody owns the name
+      return now.reason === "named" ? kept() : "unowned"
     }
     const { signed } = answer
     if (!verifyLink(link.product, link.account, signed.root, signed.signature)) {
@@ -357,7 +375,8 @@ export async function linkName(link: NameLink): Promise<LinkOutcome> {
       })
       let result: { ok: boolean; block: number }
       try {
-        result = await inBestBlock(tx.createSubmitAndWatch(link.signer))
+        const send = (signer: CommonSignerTxCreator) => inBestBlock(tx.createSubmitAndWatch(signer))
+        result = link.withSubmission ? await link.withSubmission(send) : await send(link.signer)
       } catch (error) {
         const refusal = dispatchErrorName(error)
         if (!isNonceRefusal(refusal)) throw error

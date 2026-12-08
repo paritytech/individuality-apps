@@ -84,7 +84,7 @@ export function DebugRegisterPersonhood({ card }: { card: DebugPageInput["card"]
         record:{" "}
         {owner == null
           ? "no card"
-          : record == null
+          : record === undefined ? "unavailable" : record === null
             ? "none"
             : JSON.stringify(record)}
       </p>

@@ -101,8 +101,8 @@ shows a gate, with `NEXT_PUBLIC_PEOPLE_WS` as a read-only dev override.
 | `/` | The one home screen, descending through time bands: no game → scheduled → register → you're in → starting → waiting room → final minute |
 | `/permissions` | The one-time gate — camera, network, peer connections, game messages |
 | `/game` | 12 turns across 2 rounds. Copy the host, tap tiles to vote, confirm |
-| `/chest` | The reveal: a bubble collects your claims as they land, pops, and your collectables scatter across the frame wrapped in glass shells you break by hand. Broken-open pieces pin to the top of the frame; tapping a pin opens the hologram picker over it. The collection picked there is kept in host storage, so the next visit deals the same item. Continue hands you over to your Humanity card |
-| `/prize-draw` | The prize draw: the wheel replays the chain's draw and lands on its winners. A won prize is claimed by itself |
+| `/collectables` | The reveal: the bubble (carried in from the draw when you held there) finds your claims as they land, pops, and your collectables float in the frame wrapped in glass shells you break by hand. Broken-open pieces float up to the top; tapping one opens the hologram picker over it. Once every piece is open, the scene gives way to a grid of their cards. The collection picked there is kept in host storage, so the next visit deals the same item. Dragging the Pocket's cover across puts them away, and the screen hands you over to your Humanity card by itself |
+| `/prize-draw` | The prize draw: the wheel replays the chain's draw and lands on its winners, and its timeline takes you back to any point of the spin. A won prize is claimed by itself. Your contacts among the entrants (the host's `contacts.usernames`) are marked in a colour each and visited before the spin. Holding anywhere gathers the draw into the collectables' bubble and carries it on to `/collectables` |
 
 ### Architecture
 
@@ -112,15 +112,15 @@ Two doorways, and everything else is downstream of them:
 
 - **`lib/game-source.ts`** — the one doorway to chain state, over the
   `GameEngine` that `lib/engine.ts` (the only module that value-imports
-  `@jollity/game-chain`) builds. Views (`GameStatus`, `ChestView`,
+  `@jollity/game-chain`) builds. Views (`GameStatus`, `CollectablesView`,
   `PrizeDrawView`) in, no papi out.
 - **`lib/host/*`** + `lib/permissions.ts` — the host's capabilities: the
   permissioned name (`requestLogin` → `getUserId`), navigation between
   products, device and remote permissions.
 
 Screens read one view value and render it. Animation logic is framework-free
-and lives in `lib/` (`chest-scene/engine.ts`, `draw/wheel/*`, `coin3d/*`,
-`wrapping/*`, `game-session.ts`); components are hosts that pass params and
+and lives in `lib/` (`collectables-scene/engine.ts`, `draw/wheel/*`, `draw/hold/*`,
+`pocket/*`, `coin3d/*`, `wrapping/*`, `game-session.ts`); components are hosts that pass params and
 forward gestures. The full rules, and the two working guides — UI vs. the
 game — are in [AGENTS.md](AGENTS.md).
 
@@ -173,7 +173,8 @@ must agree, so set all three from one name:
 | Export | Kind | What it does |
 |---|---|---|
 | `statementTransport(options)` | function | Builds a `CreateTransport`: WebRTC signalling over the statement store — one desc statement per negotiation generation, coalesced+debounced candidate slot, generation gating, 2-slot submit backpressure, heartbeat presence + TTL, opt-in ECDH/deflate sealing |
-| `StatementTransportOptions` | interface | `resolveStore`, `namespace`, `labelPrefix?` (default `"rtc"`; `"jollity:rtc-v2"` interoperates with builds that use the v2 label), `encrypt?`, `log?` |
+| `StatementTransportOptions` | interface | `resolveStore`, `namespace`, `labelPrefix?` (default `"rtc"`), `bundle?` (`true`: one statement per phone; `"per-peer"`: one per co-player), `deflateBundles?`, `keys?`, `signerOf?`, `log?` |
+| `JOLLITY_WIRE` | const | The app's wire (`jollity:rtc-v6`, one statement per co-player, deflated), shared with the load-test bots |
 | `CreateTransport` / `SignalTransport` / `SignalHandlers` / `TransportConfig` | types | The transport seam a WebRTC mesh consumes (`send`, `close`, `stats`; roster + signal callbacks) |
 | `SignalStats` | interface | Health snapshot: submits ok/failed, frames sent/recv, inflight, sign timeouts, last error |
 | `RtcPayload` / `isRtcPayload` | type / guard | The opaque SDP/ICE envelope relayed between peers |

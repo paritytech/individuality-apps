@@ -24,7 +24,27 @@ const stepWithTick = (state: PeerActorState, event: PeerActorEvent, facts: Parti
   return stepPeerActor(withTimes(state, times), { ...clock, snapshot })
 }
 
-export type ActorMutation = (state: PeerActorState, event: PeerActorEvent) => ReturnType<typeof stepPeerActor>
+/**
+ * What the world's actor must hold before a probe's edge for its witness to
+ * be reached (#172's restart backoff). These five probes only rewrite the
+ * times a sweep reads, so on a world that never restarted they still change
+ * the key and issue the same commands: the search counts one as killed only
+ * where the actor is in the witness's state AND the commands differ. Added by
+ * this explorer, not in peer.definition.ts: each witness there sets the state up.
+ */
+const restartedStillDown = (actor: PeerActorState): boolean =>
+  actor.disconnectedAt !== null && actor.lastAttemptAt !== null && actor.disconnectedAt <= actor.lastAttemptAt && actor.lastAttemptAt === actor.restartAt
+export const ACTOR_REQUIRES: Readonly<Record<string, (actor: PeerActorState) => boolean>> = {
+  "wait the full backoff after a restart that did not connect": restartedStillDown,
+  "rebuild one millisecond before the restart's deadline": restartedStillDown,
+  "wait one more millisecond at the restart's deadline": restartedStillDown,
+  "shorten the backoff of a link that went down again": (actor) =>
+    actor.lastAttemptAt !== null && actor.lastAttemptAt === actor.restartAt && actor.disconnectedAt !== null && actor.disconnectedAt > actor.lastAttemptAt,
+  "cut a network change's restart to the early rebuild": (actor) =>
+    actor.restartAt !== null && actor.lastAttemptAt !== null && actor.restartAt !== actor.lastAttemptAt,
+}
+
+export type ActorMutation =(state: PeerActorState, event: PeerActorEvent) => ReturnType<typeof stepPeerActor>
 
 const probe = (mutation: string, witness: PeerEventKey, mutate: ActorMutation) => ({ mutation, witness, mutate })
 
@@ -49,6 +69,16 @@ export const ACTOR_MUTATIONS = [
     const result = stepPeerActor(state, event)
     return { ...result, state: { ...result.state, budgets: { ...result.state.budgets, unseenHeals: 0 } } }
   }),
+  // #1523: the unseen budget is per episode — it refills when the peer sees us
+  probe("never refill the unseen budget when the peer sees us again", "unseen-refill", (state, event) =>
+    stepPeerActor(state, { ...event, peerSeesUs: undefined } as PeerActorEvent)),
+  probe("restart ICE for an unseen peer while our offer is unanswered", "unseen-offer-pending", (state, event) =>
+    stepPeerActor(state, { ...event, haveLocalOffer: undefined } as PeerActorEvent)),
+  // Overlaps "unseen-offer-pending": both strip haveLocalOffer from a stats-observed
+  // event, so a world that kills one kills the other, and this kill alone does not
+  // show the explorer reaches a stall with our offer unanswered (recoveryDue/stallAfter set).
+  probe("restart ICE for a stall while our offer is unanswered", "stall-offer-pending", (state, event) =>
+    stepPeerActor(state, { ...event, haveLocalOffer: undefined } as PeerActorEvent)),
   probe("keep away failure budget across session change", "peer-session-changed", (state, event) => {
     const result = stepPeerActor(state, event)
     return { ...result, state: { ...result.state, budgets: { ...result.state.budgets, failCount: state.budgets.failCount } } }
@@ -193,6 +223,16 @@ export const ACTOR_MUTATIONS = [
     stepPeerActor(withTimes({ ...state, lastAttemptAt: null }), event)),
   probe("wait one more millisecond of backoff", "tick-backoff-over", (state, event) =>
     stepPeerActor(withTimes({ ...state, lastAttemptAt: (state.lastAttemptAt ?? 0) + 1 }), event)),
+  probe("wait the full backoff after a restart that did not connect", "tick-restart-rebuild-jitter", (state, event) =>
+    stepPeerActor(withTimes({ ...state, disconnectedAt: null }), event)),
+  probe("rebuild one millisecond before the restart's deadline", "tick-restart-rebuild-early", (state, event) =>
+    stepPeerActor(withTimes({ ...state, lastAttemptAt: (state.lastAttemptAt ?? 0) - 2 }), event)),
+  probe("wait one more millisecond at the restart's deadline", "tick-restart-rebuild-exact", (state, event) =>
+    stepPeerActor(withTimes({ ...state, lastAttemptAt: (state.lastAttemptAt ?? 0) + 1 }), event)),
+  probe("shorten the backoff of a link that went down again", "tick-down-again-backoff", (state, event) =>
+    stepPeerActor(withTimes({ ...state, disconnectedAt: 90_000 }), event)),
+  probe("cut a network change's restart to the early rebuild", "tick-network-restart-backoff", (state, event) =>
+    stepPeerActor(withTimes({ ...state, restartAt: state.lastAttemptAt }), event)),
   probe("double the backoff past twenty seconds", "tick-backoff-cap", (state, event) =>
     stepPeerActor(withTimes({ ...state, lastAttemptAt: (state.lastAttemptAt ?? 0) + 1 }), event)),
   probe("heal a peer who said it left", "tick-said", (state, event) =>

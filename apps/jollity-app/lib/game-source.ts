@@ -34,7 +34,7 @@
 import { AccountId } from "polkadot-api"
 import type { CommonSignerTxCreator } from "@polkadot-api/signers-common"
 import type { ProductAccount, TruApi } from "@parity/product-sdk-host"
-// Every Game pallet read and write goes through the GameEngine. The chest is the
+// Every Game pallet read and write goes through the GameEngine. The collectables screen is the
 // exception: lib/scarcity.ts reads the People + Asset Hub pair lib/engine.ts builds.
 import { groupSeats } from "@parity/product-sdk-individuality"
 import type { GameTimingInfo } from "@jollity/game-chain"
@@ -56,9 +56,9 @@ import {
 import { registrationRetryDelay, type GameRegistrationCapabilities, type Seat } from "@parity/product-sdk-individuality"
 import { claimWithRetry } from "@individuality/prize"
 import type { RegistrationPhase } from "@individuality/shared-records"
-import { statementTransport, type CreateTransport, type ResolveStore } from "@jollity/statement-core"
+import { JOLLITY_WIRE, statementTransport, type CreateTransport, type ResolveStore } from "@jollity/statement-core"
 import { resolveDevEngine, resolveHostEngine, resolveScarcityChain, withExtrinsicLogging } from "./engine"
-import { readChestPinned, type ChestItem, type ChestView } from "./scarcity"
+import { readCollectablesPinned, type CollectablesItem, type CollectablesView } from "./scarcity"
 import type { DrawPhase, PrizeDrawView } from "./draw/prize-draw"
 import { rememberDrawMiss } from "./draw/draw-miss"
 import {
@@ -89,6 +89,7 @@ import { storeClock, storeClockBase } from "./store-clock"
 import { storeCalibrator, type Calibrate } from "./store-calibration"
 import { deviceNowMs, sharedDeviceClock, type DeviceClock } from "./device-clock"
 import { setClockSnapshot } from "./debug/clock"
+import { registerClockWatchFault } from "./telemetry/clock-fault"
 import {
   advance,
   betterSample,
@@ -124,6 +125,7 @@ import {
   type Funds,
   type RegistrationWindow,
   type ReminderBlock,
+  type ReminderRefusal,
   type SignUpJourney,
   type SignupPhase,
 } from "@individuality/sign-up"
@@ -162,6 +164,9 @@ type PhaseDurations = PalletPhaseDurations
 
 // fallback phase durations, used only when the chain read fails
 const FALLBACK_PHASES: PhaseDurations = { registration: 300, shuffle: 60, post_shuffle_margin: 30 }
+
+/** The block of a sign-up whose reminder the host failed over the prompt the player refused. */
+const REFUSAL_BLOCKS: Record<ReminderRefusal, ReminderBlock> = { alarms: "alarms-off", notifications: "reminders-off", calendar: "calendar-off" }
 
 /** What the root page needs to know, derived from Game.Game + GameSchedules. */
 export type GameStatus =
@@ -223,6 +228,8 @@ export type GameStatus =
     }
   /** results are being processed / the game is being torn down */
   | { kind: "processing" }
+  /** The chain is cancelling the slot game, and the next game is the first of the queue. */
+  | { kind: "cancelled"; gameAt: number; nextGameAt?: number }
 
 /**
  * WHO A PLAYER IS, for the whole app. The chain reshuffles indices every
@@ -281,8 +288,8 @@ export interface LiveGameView {
   reportSent: boolean | undefined
 }
 
-/** what a chest read before the settle needs of the votes on the player */
-interface ChestVotes {
+/** what a collectables read before the settle needs of the votes on the player */
+interface CollectablesVotes {
   /** the votes in so far fail the player, whatever comes */
   failed: boolean
   votesToCome: number
@@ -375,31 +382,31 @@ export interface GameSource {
    *  pallet's error name when the chain refuses it. */
   claimPrize?: (gameIndex: number, airdropIndex: number) => Promise<void>
   /**
-   * What the chest shows: the claims of the player for one game (default: their
+   * What the collectables screen shows: the claims of the player for one game (default: their
    * last attended), resolved to collectables with loadable artwork. Null when
    * there is no player identity to read for. A game still in reporting answers
    * with the claims that have arrived, `settling`; `afterSettle` waits for the
    * settle and its credits instead.
    */
-  chestView: (options?: {
+  collectablesView: (options?: {
     player?: string
     gameIndex?: number
     signal?: AbortSignal
     afterSettle?: boolean
     /** keep reading while votes are out, for the read that follows a `voting` answer */
     holdWhileVoting?: boolean
-  }) => Promise<ChestView | null>
+  }) => Promise<CollectablesView | null>
   /**
-   * The claims that come into a chest opened before its game settled, as they
+   * The claims that come into a collectables screen opened before its game settled, as they
    * come: read again whenever the player's row moves (a vote for them landed)
    * until the game settles, and each claim not in `shown` handed to `onItems`
    * once. Resolves once the game has settled; rejects on `signal`.
    */
-  watchChest?: (options: {
+  watchCollectables?: (options: {
     player?: string
     gameIndex: number
     shown: readonly string[]
-    onItems: (items: ChestItem[]) => void
+    onItems: (items: CollectablesItem[]) => void
     signal: AbortSignal
   }) => Promise<void>
   /**
@@ -445,7 +452,7 @@ function drawPhase(status: string): DrawPhase {
   return "waiting"
 }
 
-export type { ChestChoice, ChestItem, ChestView } from "./scarcity"
+export type { CollectablesChoice, CollectablesItem, CollectablesView } from "./scarcity"
 
 /** How early a registered player may enter the waiting room (T−5:00). A
  *  product choice, not a chain rule; the camera warm-up starts later
@@ -474,6 +481,8 @@ export type Read<T> = T | typeof NOT_READ
  * the queue, but it needs the player's registration: every status about it
  * says whether the player is in it, and a "not read" taken for "no" showed a
  * registered player "You missed this one" before the read landed (#1108).
+ * A game being cancelled needs the queue too, since its screen names the next
+ * game.
  */
 export function statusGate(
   game: Read<PalletGame | undefined>,
@@ -482,7 +491,7 @@ export function statusGate(
   now: number,
 ): { game: PalletGame | undefined; nextScheduleAt: number | undefined; registered: boolean } | null {
   if (game === NOT_READ) return null
-  const queue = showsQueue(game, now)
+  const queue = namesQueue(game, now)
   if (queue && nextScheduleAt === NOT_READ) return null
   if (!queue && registered === NOT_READ) return null
   return {
@@ -543,6 +552,16 @@ function playEndsAt(game: PalletGame): number {
 /** the slot has nothing left for the player to join, so the home shows the queue */
 function showsQueue(game: PalletGame | undefined, now: number): boolean {
   return !game || (game.state.type === "Reporting" && now >= playEndsAt(game))
+}
+
+/** The home names the next game in the queue, after the slot game or in its place. */
+function namesQueue(game: PalletGame | undefined, now: number): boolean {
+  return showsQueue(game, now) || game?.state.type === "Cancelling"
+}
+
+/** The chain is ending the slot game, so its next answer is another game or an empty slot. */
+function inTeardown(game: PalletGame | undefined): boolean {
+  return game?.state.type === "PlayerProcess" || game?.state.type === "Cancelling"
 }
 
 function deriveStatus(options: {
@@ -613,6 +632,8 @@ function deriveStatus(options: {
         rounds: game.rounds,
         maxGroupSize: game.max_group_size,
       }
+    case "Cancelling":
+      return { kind: "cancelled", gameAt, ...(nextScheduleAt !== undefined ? { nextGameAt: nextScheduleAt } : {}) }
     default:
       return { kind: "processing" }
   }
@@ -652,8 +673,8 @@ async function warnOnForeignProduct(truApi: TruApi): Promise<void> {
   console.warn(`[game-source] served as ${mismatch.servedAs}, signing as ${mismatch.signsAs}`)
 }
 
-/** the chest's look for one player and one game: the same on every device */
-export function chestSeed(account: string, gameIndex: number | null): string {
+/** the collectables screen's look for one player and one game: the same on every device */
+export function collectablesSeed(account: string, gameIndex: number | null): string {
   return `${account}:${gameIndex ?? "all"}`
 }
 
@@ -1006,6 +1027,7 @@ export function makeSource(
   let clockWatchRetry: ReturnType<typeof setTimeout> | undefined
   let staleClockRecoveryRetry: ReturnType<typeof setTimeout> | undefined
   let stopClockWatch: Unsubscribe = () => {}
+  let unregisterClockWatchFault: Unsubscribe = () => {}
   let clockWatchGeneration = 0
   let clockWatchStartedAtMs = device.nowMs()
   let clockWatchRetryMs = CLOCK_WATCH_RETRY_MIN_MS
@@ -1018,6 +1040,8 @@ export function makeSource(
   const subscribeClock = () => {
     clearTimeout(clockWatchRetry)
     clockWatchRetry = undefined
+    unregisterClockWatchFault()
+    unregisterClockWatchFault = () => {}
     stopClockWatch()
     stopClockWatch = () => {}
     const generation = ++clockWatchGeneration
@@ -1042,6 +1066,8 @@ export function makeSource(
       if (!active || generation !== clockWatchGeneration) return
       active = false
       clockWatchNeedsRecoveryAnchor = true
+      unregisterClockWatchFault()
+      unregisterClockWatchFault = () => {}
       const retryMs = clockWatchRetryMs
       clockWatchRetryMs = Math.min(clockWatchRetryMs * 2, CLOCK_WATCH_RETRY_MAX_MS)
       warnThrottled(
@@ -1059,6 +1085,14 @@ export function makeSource(
       const stop = engine.watchNow(anchored, failed)
       if (active && generation === clockWatchGeneration) {
         stopClockWatch = stop
+        // the live E2E's clock-watch-fault proof fails this watch once
+        // (telemetry/clock-fault.ts); every other build has none of it
+        if (process.env.NEXT_PUBLIC_E2E_HARNESS === "1" || process.env.NODE_ENV === "development") {
+          unregisterClockWatchFault = registerClockWatchFault(() => {
+            failed(new Error("E2E forced clock subscription failure"))
+            return true
+          })
+        }
       } else stop()
     } catch (error) {
       failed(error)
@@ -1506,7 +1540,7 @@ export function makeSource(
     try {
       const game = await engine.game()
       if (!game) return
-      const outcome = await holdGameReminder(game.game_date, reminderStartMs(game.game_date), reminderAskRecord)
+      const outcome = (await holdGameReminder(game.game_date, reminderStartMs(game.game_date), reminderAskRecord))?.outcome
       if (outcome) {
         devLog("signup", `the host reminder of game ${game.index} answered ${outcome}`, undefined, outcome === "held" || outcome === "asking" || outcome === "unsupported" ? "info" : "warn")
       }
@@ -1528,13 +1562,16 @@ export function makeSource(
    */
   const reminderBlock = async (game: RegistrationWindow | undefined): Promise<ReminderBlock | null> => {
     if (!game) return null
-    const outcome = await reminderForSignup(game.gamePlayTime, reminderStartMs(game.gamePlayTime), reminderAskRecord)
+    const answer = await reminderForSignup(game.gamePlayTime, reminderStartMs(game.gamePlayTime), reminderAskRecord)
+    const outcome = answer?.outcome ?? null
+    const refused = answer?.refused
     // Once the reminder time has passed there is no useful alarm to hold, but
     // registration may still be open. Let the sign-up proceed; late join owns
     // the case where kickoff itself has already passed.
     if (outcome === null || outcome === "held" || outcome === "unsupported" || outcome === "unrecorded" || outcome === "starts-in-past") return null
-    const [block, reason]: [ReminderBlock, string] =
-      outcome === "denied" ? ["reminders-off", "reminders-denied"] : ["alarm-required", `ask-${outcome}`]
+    const [block, reason]: [ReminderBlock, string] = refused
+      ? [REFUSAL_BLOCKS[refused], `refused-${refused}`]
+      : ["alarm-required", outcome === "denied" ? "reminders-denied" : `ask-${outcome}`]
     recordCount("register.blocked", 1, { reason, surface: "app" })
     devLog("signup", `the sign-up waits for the game reminder, which the host answered ${outcome}`, undefined, "warn")
     return block
@@ -1605,9 +1642,9 @@ export function makeSource(
   const gameSettled = settle.settled
 
   /**
-   * What wakes a chest read before the settle: the player's own row, which a
+   * What wakes a collectables read before the settle: the player's own row, which a
    * co-player's Person vote moves in the block that awards its credit
-   * (pallet-game `report`). Its first row is the one the chest is read at.
+   * (pallet-game `report`). Its first row is the one the collectables screen is read at.
    */
   const playerRowMoves =
     (who: string) =>
@@ -1631,7 +1668,7 @@ export function makeSource(
    * weight co-players can still cast on them, 0 once every vote is in. Null
    * while the row holds no verdict for that game.
    */
-  const watchChestVotes = (who: string, gameIndex: number, cb: (votes: ChestVotes | null) => void): (() => void) => {
+  const watchCollectablesVotes = (who: string, gameIndex: number, cb: (votes: CollectablesVotes | null) => void): (() => void) => {
     let game: GameSlot | undefined
     let row: AttendanceRow | undefined
     let gameRead = false
@@ -1677,9 +1714,9 @@ export function makeSource(
   }
 
   /**
-   * The chest of a game still in reporting, once anything has arrived in it
+   * The collectables screen of a game still in reporting, once anything has arrived in it
    * (@individuality/game-outcome, before-settle.ts), or once the votes on the
-   * player say what an empty chest means: read as it stands, again until
+   * player say what an empty collectables screen means: read as it stands, again until
    * then. Claims open it `settling`. With none, it opens `voting` while
    * co-players can still vote (unless `holdWhileVoting`), and with the
    * verdict once every vote is in and none recognised the player. `view` is
@@ -1687,21 +1724,21 @@ export function makeSource(
    * read: the caller then reads it as a settled game, with `last`, the last
    * votes seen in reporting.
    */
-  const chestBeforeSettle = async (
+  const collectablesBeforeSettle = async (
     who: string,
     gameIndex: number,
     settles: Promise<void>,
     signal?: AbortSignal,
     holdWhileVoting?: boolean,
-  ): Promise<{ view: ChestView | null; last: ChestVotes | null }> => {
+  ): Promise<{ view: CollectablesView | null; last: CollectablesVotes | null }> => {
     const chain = await resolveScarcityChain()
     if (!chain) return { view: null, last: null }
-    let votes: ChestVotes | null = null
-    let last: ChestVotes | null = null
+    let votes: CollectablesVotes | null = null
+    let last: CollectablesVotes | null = null
     let wake: (() => void) | null = null
     let stopVotes = () => {}
     try {
-      stopVotes = watchChestVotes(who, gameIndex, (next) => {
+      stopVotes = watchCollectablesVotes(who, gameIndex, (next) => {
         votes = next
         if (next) last = next
         wake?.()
@@ -1709,8 +1746,8 @@ export function makeSource(
     } catch (error) {
       devLog("chest", "the votes watch failed", { gameIndex, detail: describeError(error) }, "warn")
     }
-    type Read = Omit<ChestView, "seed">
-    const decided: { value: { votes: ChestVotes; final: boolean } | null } = { value: null }
+    type Read = Omit<CollectablesView, "seed">
+    const decided: { value: { votes: CollectablesVotes; final: boolean } | null } = { value: null }
     const arrived = (view: Read) => {
       if (view.items.length > 0) return true
       if (!votes || view.pending !== 0 || view.partial === true) return false
@@ -1723,7 +1760,7 @@ export function makeSource(
     try {
       found = await readBeforeSettle({
         // the newest game, so a claim whose award block has no root yet is its own
-        read: () => withTimeout(readChestPinned(chain, who, gameIndex, { latestGame: true }), READ_ATTEMPT_MS),
+        read: () => withTimeout(readCollectablesPinned(chain, who, gameIndex, { latestGame: true }), READ_ATTEMPT_MS),
         arrived,
         settles,
         watch: (changed, failed) => {
@@ -1741,7 +1778,7 @@ export function makeSource(
     }
     if (!found) return { view: null, last }
     const { value: view, attempt: read } = found
-    const seed = chestSeed(who, gameIndex)
+    const seed = collectablesSeed(who, gameIndex)
     const decision = decided.value
     if (view.items.length === 0 && decision) {
       const counted = decision.votes
@@ -1761,16 +1798,16 @@ export function makeSource(
   }
 
   /**
-   * A chest opened before the settle, kept up to date until it (the source's
-   * `watchChest`), each read woken by the player's row (playerRowMoves). A
-   * claim already shown is not previewed again (readChest `except`), so a read
+   * A collectables screen opened before the settle, kept up to date until it (the source's
+   * `watchCollectables`), each read woken by the player's row (playerRowMoves). A
+   * claim already shown is not previewed again (readCollectables `except`), so a read
    * with nothing new is one claims query.
    */
-  const watchChest = async (options: {
+  const watchCollectables = async (options: {
     player?: string
     gameIndex: number
     shown: readonly string[]
-    onItems: (items: ChestItem[]) => void
+    onItems: (items: CollectablesItem[]) => void
     signal: AbortSignal
   }): Promise<void> => {
     const who = options.player ?? player
@@ -1790,7 +1827,7 @@ export function makeSource(
       )
       await readUntilSettle({
         read: () =>
-          withTimeout(readChestPinned(chain, who, gameIndex, { latestGame: true, except: shown }), READ_ATTEMPT_MS),
+          withTimeout(readCollectablesPinned(chain, who, gameIndex, { latestGame: true, except: shown }), READ_ATTEMPT_MS),
         watch: playerRowMoves(who),
         onWatchError: logPlayerWatchError(gameIndex),
         onRead: (view, read) => {
@@ -1812,19 +1849,19 @@ export function makeSource(
     }
   }
 
-  const chestView = async (options?: {
+  const collectablesView = async (options?: {
     player?: string
     gameIndex?: number
     signal?: AbortSignal
     /** Read only once the game has settled, for the credits the settle adds. */
     afterSettle?: boolean
     holdWhileVoting?: boolean
-  }): Promise<ChestView | null> => {
+  }): Promise<CollectablesView | null> => {
     const who = options?.player ?? player
     if (!who) return null
     const requested: number | null = options?.gameIndex ?? null
     let gameIndex = requested
-    let lastVotes: ChestVotes | null = null
+    let lastVotes: CollectablesVotes | null = null
     try {
       // A game still in reporting opens on the claims that have arrived. With
       // none yet, the settle is waited for: the pallet writes
@@ -1835,7 +1872,7 @@ export function makeSource(
         const forward = () => watch.abort(options?.signal?.reason)
         options?.signal?.addEventListener("abort", forward, { once: true })
         let settles = whenGameSettles(requested, watch.signal)
-        // awaited below; this keeps a watch the early chest stops from surfacing as unhandled
+        // awaited below; this keeps a watch the early collectables screen stops from surfacing as unhandled
         settles.catch(() => {})
         try {
           if (!options?.afterSettle) {
@@ -1846,7 +1883,7 @@ export function makeSource(
                 () => true,
                 () => false,
               )
-              const early = await chestBeforeSettle(who, requested, settles, options?.signal, options?.holdWhileVoting)
+              const early = await collectablesBeforeSettle(who, requested, settles, options?.signal, options?.holdWhileVoting)
               if (early.view) return early.view
               lastVotes = early.last ?? lastVotes
               if (!options?.holdWhileVoting || (await settled)) break
@@ -1859,7 +1896,7 @@ export function makeSource(
           await settles
         } finally {
           options?.signal?.removeEventListener("abort", forward)
-          // stops the watch an early chest leaves running; a no-op once it settled
+          // stops the watch an early collectables screen leaves running; a no-op once it settled
           watch.abort()
         }
       }
@@ -1869,22 +1906,22 @@ export function makeSource(
           // older game would hide them behind a false "you earned nothing".
           const lastAttended = (await engine.participant(who))?.last_attended_game ?? null
           gameIndex = requested ?? lastAttended
-          const seed = chestSeed(who, gameIndex)
+          const seed = collectablesSeed(who, gameIndex)
           const chain = await resolveScarcityChain()
           if (!chain) {
-            console.warn(`[chest] no Asset Hub to read game ${gameIndex} from`)
+            console.warn(`[collectables screen] no Asset Hub to read game ${gameIndex} from`)
             return { gameIndex, seed, items: [], unprovable: 0, pending: 0, claimed: 0, failed: "no Asset Hub" }
           }
-          const read = await readChestPinned(chain, who, gameIndex, {
+          const read = await readCollectablesPinned(chain, who, gameIndex, {
             latestGame: gameIndex !== null && gameIndex === lastAttended,
           })
           const attended = gameIndex !== null && gameIndex === lastAttended
-          // only an empty chest needs the fact of the report, and a failed read is "not known"
+          // only an empty collectables screen needs the fact of the report, and a failed read is "not known"
           const row =
             !attended && read.items.length === 0
               ? await engine.player(who).catch(unknownOnFailure(PLAYER_ROW_READ_FAILED))
               : undefined
-          // the settle resets the row, so a chest open across it keeps the votes reporting closed on
+          // the settle resets the row, so a collectables open across it keeps the votes reporting closed on
           const empty = read.items.length === 0 && read.pending === 0 && read.claimed === 0 && read.unprovable === 0 && read.partial !== true
           if (empty && !attended && lastVotes?.reported === true && !lastVotes.atClose && !lastVotes.recognised)
             return { ...read, seed, attended, reportSent: true, verdict: "failed" as const }
@@ -1896,8 +1933,8 @@ export function makeSource(
       if (options?.signal?.aborted) throw readAbortReason(options.signal)
       const failed = describeError(error)
       devLog("chest", "chest read failed", { gameIndex, detail: failed }, "warn")
-      console.warn(`[chest] read failed for game ${gameIndex}: ${failed}`)
-      return { gameIndex, seed: chestSeed(who, gameIndex), items: [], unprovable: 0, pending: 0, claimed: 0, failed }
+      console.warn(`[collectables screen] read failed for game ${gameIndex}: ${failed}`)
+      return { gameIndex, seed: collectablesSeed(who, gameIndex), items: [], unprovable: 0, pending: 0, claimed: 0, failed }
     }
   }
 
@@ -2013,8 +2050,8 @@ export function makeSource(
     submitReport,
     probeChainHealth,
     claimPrize,
-    chestView,
-    watchChest,
+    collectablesView,
+    watchCollectables,
     prizeDrawView,
     gameSettled,
     watchAttendance: player ? (gameIndex, cb) => attendance.watch(player, gameIndex, cb) : undefined,
@@ -2111,10 +2148,15 @@ export function makeSource(
       // once a value lands. The status can be unknown AGAIN later (the slot
       // empties while the queue was never read), so every path that leaves
       // it pending re-arms it from idle (#583): `rearmFirstReads`. The
-      // player's read is one of them once a game is known (#1108).
+      // player read is one of them once a game is known. So is a
+      // game in teardown: it is about to be replaced, and a silent watch
+      // would otherwise leave the home on it.
       const playerPending = () => slot() !== undefined && registeredNow() === NOT_READ
       const firstReadsPending = () =>
-        game === NOT_READ || (showsQueue(slot(), nowSeconds()) && nextScheduleAt === NOT_READ) || playerPending()
+        game === NOT_READ ||
+        (showsQueue(slot(), nowSeconds()) && nextScheduleAt === NOT_READ) ||
+        playerPending() ||
+        inTeardown(slot())
       let firstReadTimer: ReturnType<typeof setTimeout> | undefined
       let firstReadAttempt = 0
       let scheduleRetrying = false
@@ -2133,10 +2175,11 @@ export function makeSource(
       // one body for the timer and the block tick
       const rereadPending = () => {
         if (pendingRegistration) readFinalizedRegistration()
-        else if (!slot()) readGame()
-        // a game past its last turn holds the slot for its report window, and
-        // an admin can add a game to the queue at any time in it
-        const queueStale = slot() !== undefined && showsQueue(slot(), nowSeconds())
+        else if (!slot() || inTeardown(slot())) readGame()
+        // a game past its last turn holds the slot for its report window and a
+        // cancelled one until it clears. An admin can add a game to the queue
+        // at any time in either.
+        const queueStale = slot() !== undefined && namesQueue(slot(), nowSeconds())
         if ((nextScheduleAt === NOT_READ || queueStale) && !scheduleRetrying) {
           scheduleRetrying = true
           void readSchedules().finally(() => {
@@ -2720,18 +2763,18 @@ async function resolveSource(): Promise<GameSource | null> {
           // co-player's topic; without this a forged hello or bye cut that
           // co-player off from the room
           signerOf: signerOfPlayer(AccountId().enc),
-          // ONE STATEMENT PER PHONE in a room for the whole game (statement-core,
-          // rule 7): each phone links to every co-player of every round during
-          // the pre-game countdown. Each phone's statement goes under its own topic, and a phone
-          // listens to its co-players' alone (rule 8, #1959: one topic for the
-          // whole game sent every phone every statement, which a 300-player
-          // game could not carry). A new label, so a v4 build, which posts and
-          // listens on the game's one topic, never meets this one
-          labelPrefix: "jollity:rtc-v5",
-          bundle: true,
-          // a bundle with offers in it goes deflated (~45% smaller for 10
-          // co-players); a hello alone stays plain. v5 builds read both
-          deflateBundles: true,
+          // THE WIRE (statement-core JOLLITY_WIRE, shared with the load-test
+          // bots): ONE STATEMENT PER CO-PLAYER in a room for the whole game
+          // (rule 7b, #244). Each phone links to every co-player of every round
+          // during the pre-game countdown; the frames for one co-player (our
+          // hello, the desc, the candidates) go under that co-player's inbox
+          // alone, so nobody downloads what is not theirs, and the hello goes
+          // under our own topic, which our co-players listen to (rule 8, #1959).
+          // v5 put every co-player's frames in one statement each of them
+          // downloaded: at 1,500 players that was most of what the RPC nodes
+          // sent. A new label, so a v5 build, which never reads its inbox,
+          // never meets this one
+          ...JOLLITY_WIRE,
           // END TO END (statement-core, header): every offer and candidate is
           // sealed to the co-player's identifier on chain with this player's
           // registered secret, and nothing directed goes in the clear (since

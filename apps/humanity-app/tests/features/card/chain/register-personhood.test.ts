@@ -1,11 +1,20 @@
+// @vitest-environment jsdom
 // Copyright 2026 Parity Technologies (UK) Ltd.
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { signAtTip } from "./weekly-signer-fixture.ts";
+import { Subject } from "rxjs";
+import type { TxEvent } from "polkadot-api";
+import { attemptPersonhoodRegistration } from "@features/card/hooks/use-auto-register-personhood.ts";
+import { readPersonhoodRegistration } from "@features/card/storage/personhood-registration-store.ts";
+import { clearMutationJournal, mutationJournal } from "@features/debug/debug-mutation-journal.ts";
+import { locks } from "node:worker_threads";
 import type * as Individuality from "@humanity/shared/chain/individuality.ts";
 import type * as TransactionSubmission from "@humanity/shared/chain/transaction-submission.ts";
 
 const mocks = vi.hoisted(() => ({
+  info: vi.fn(),
   getAccountsProvider: vi.fn(),
   readRegistrationEligibility: vi.fn(),
   isPersonhoodProduct: vi.fn(() => true),
@@ -16,6 +25,13 @@ const mocks = vi.hoisted(() => ({
 vi.mock("@humanity/shared/chain/host-api.ts", async (importOriginal) => ({
   ...(await importOriginal<object>()),
   getAccountsProvider: mocks.getAccountsProvider,
+}));
+vi.mock("@humanity/shared/chain/client.ts", () => ({
+  getPeopleClient: async () => promotionArgs,
+}));
+vi.mock("@humanity/shared/identity/game-account.ts", () => ({
+  GAME_ACCOUNT_INDEX: 1,
+  resolveGameAccount: async () => promotionArgs.candidate,
 }));
 vi.mock("@humanity/shared/identity/product-domain.ts", () => ({
   isPersonhoodProduct: mocks.isPersonhoodProduct,
@@ -32,8 +48,9 @@ vi.mock("@humanity/shared/chain/transaction-submission.ts", async (importOrigina
   watchTransactionSubmission: mocks.watchTransactionSubmission,
 }));
 vi.mock("@humanity/shared/logging/logger.ts", () => ({
-  loggerFor: () => ({ error: vi.fn(), info: vi.fn(), warning: vi.fn(), debug: vi.fn() }),
+  loggerFor: () => ({ error: vi.fn(), info: mocks.info, warning: vi.fn(), debug: vi.fn() }),
 }));
+
 
 import {
   REGISTER_REFUSED_MESSAGE,
@@ -48,7 +65,7 @@ const GENESIS = `0x${"33".repeat(32)}`;
 const network = { peopleChain: { genesisHash: GENESIS } } as unknown as NetworkConfig;
 /** Alice: any valid SS58 address works as the candidate. */
 const CANDIDATE = "5GrwvaEF5zXb26Fz9rcQpDWS57CtERHpNehXCPcNoHGKutQY";
-const CANDIDATE_SIGNER = { publicKey: new Uint8Array(32), signBytes: vi.fn(), signTx: vi.fn() };
+const CANDIDATE_SIGNER = Object.assign(vi.fn(async () => new Uint8Array()), { publicKey: new Uint8Array(32), signBytes: vi.fn() });
 const MEMBER_KEY = new Uint8Array(32).fill(0xab);
 const PROOF = new Uint8Array(64).fill(0xcd);
 const HANDLE = { dotNsIdentifier: "peopl.paseo", derivationIndex: { tag: "Index", value: 0 } };
@@ -69,24 +86,33 @@ const peopleKey = () => ({
 });
 
 const register = vi.fn(() => TX);
-const api = { tx: { Score: { register } } };
+const finalizedBlock = vi.fn(async () => ({ hash: "finalized", number: 102 }));
+const accountNonce = vi.fn(async (_account: string, _options: { at: string }) => 7);
+const api = { apis: { AccountNonceApi: { account_nonce: accountNonce } }, tx: { Score: { register } } };
 const listRingVrfKeys = vi.fn();
 const registerRingVrfKey = vi.fn();
 const ringVrfSign = vi.fn();
 const provider = { listRingVrfKeys, registerRingVrfKey, ringVrfSign };
 
-const run = () =>
-  registerPersonhood({
-    api,
-    client: {},
-    network,
-    candidate: { address: CANDIDATE, signer: CANDIDATE_SIGNER },
-  } as unknown as Parameters<
-    typeof registerPersonhood
-  >[0]);
+const promotionArgs = {
+  api,
+  client: { getFinalizedBlock: finalizedBlock },
+  network,
+  candidate: { address: CANDIDATE, signer: CANDIDATE_SIGNER },
+} as unknown as Parameters<typeof registerPersonhood>[0];
+
+const run = (onStage?: (stage: string) => void, onBroadcast?: (hash: string) => void) =>
+  registerPersonhood({ ...promotionArgs, onStage, onBroadcast });
+
+afterEach(() => vi.useRealTimers());
 
 beforeEach(() => {
+  Object.defineProperty(navigator, "locks", { configurable: true, value: locks });
+  localStorage.clear();
+  clearMutationJournal();
   vi.clearAllMocks();
+  finalizedBlock.mockResolvedValue({ hash: "finalized", number: 102 });
+  accountNonce.mockReset().mockResolvedValue(7);
   mocks.isPersonhoodProduct.mockReturnValue(true);
   mocks.getAccountsProvider.mockResolvedValue(provider);
   mocks.readRegistrationEligibility.mockResolvedValue({
@@ -124,6 +150,86 @@ describe("registerPersonhood", () => {
       { wrapped: CANDIDATE_SIGNER },
     ]);
     expect(registerRingVrfKey).not.toHaveBeenCalled();
+  });
+
+  async function broadcastPromotion() {
+    const events = new Subject<TxEvent>();
+    const watching = Promise.withResolvers<void>();
+    const { watchTransactionSubmission } = await vi.importActual<typeof TransactionSubmission>(
+      "@humanity/shared/chain/transaction-submission.ts",
+    );
+    mocks.watchTransactionSubmission.mockImplementationOnce(async (_tx, signer, options, watch) => {
+      await signAtTip(signer.wrapped, 101, async () => 7);
+      const result = watchTransactionSubmission({ createSubmitAndWatch: () => events }, signer, options, watch);
+      watching.resolve();
+      return result;
+    });
+    const promotion = attemptPersonhoodRegistration(CANDIDATE, { source: "auto" });
+    await watching.promise;
+    const txHash = "0xfeed";
+    events.next({ type: "broadcasted", txHash });
+    const include = () => events.next({
+      type: "inBestBlock", txHash, ok: true, events: [], block: { hash: "0xbeef", number: 42, index: 0 },
+    });
+    return { promotion, events, include, txHash };
+  }
+
+  it("releases the account on best-block inclusion before finality", async () => {
+    const { promotion, events, include } = await broadcastPromotion();
+    const acquired = vi.fn();
+    const next = locks.request("humanity.game-account-submit." + CANDIDATE, acquired);
+    try {
+      expect((await locks.query()).pending?.map((lock) => lock.name)).toContain("humanity.game-account-submit." + CANDIDATE);
+      expect(mocks.info).toHaveBeenCalledWith(expect.any(String), { submissionSecondsLeft: expect.any(Number) });
+      include();
+      await vi.waitFor(() => expect(acquired).toHaveBeenCalledOnce());
+    } finally {
+      events.complete();
+      await Promise.all([promotion, next]);
+    }
+  });
+
+  it("keeps only a sent receipt when a promotion disappears from the best chain", async () => {
+    const { promotion, events, include, txHash } = await broadcastPromotion();
+    try {
+      include();
+      events.next({ type: "notInBestBlock", txHash });
+      await vi.waitFor(() => expect(mutationJournal().map((entry) => entry.outcome)).toEqual(["submitted", "unknown"]));
+      expect(readPersonhoodRegistration(CANDIDATE)).toMatchObject({ status: "sent", txHash });
+      await expect(promotion).resolves.toMatchObject({ kind: "registered", confirmed: false, txHash });
+    } finally {
+      events.complete();
+      await promotion;
+    }
+  });
+
+  it("hands the signed promotion nonce to the next tab in the membership receipt", async () => {
+    const { promotion, events, include, txHash } = await broadcastPromotion();
+    include();
+    await promotion;
+    events.complete();
+    expect(readPersonhoodRegistration(CANDIDATE)).toMatchObject({ status: "sent", txHash, nonce: 7 });
+  });
+
+  it.each(["removed", "finalized"])("holds a failed best-block dispatch until its outcome is known: %s", async (outcome) => {
+    const { promotion, events, txHash } = await broadcastPromotion();
+    const failure = { txHash, ok: false as const, dispatchError: { type: "Other", value: undefined }, events: [], block: { hash: "0xbeef", number: 42, index: 0 } };
+    try {
+      events.next({ ...failure, type: "inBestBlock" });
+      await promotion;
+      expect(readPersonhoodRegistration(CANDIDATE)).toMatchObject({ status: "sent", txHash });
+      expect(mutationJournal().at(-1)?.outcome).toBe("unknown");
+      if (outcome === "removed") {
+        events.next({ type: "notInBestBlock", txHash });
+        vi.spyOn(Date, "now").mockReturnValue(Date.now() + 11_000);
+        await expect(attemptPersonhoodRegistration(CANDIDATE, { source: "auto" })).resolves.toMatchObject({ kind: "not-ready" });
+        expect(readPersonhoodRegistration(CANDIDATE)).toMatchObject({ status: "sent", txHash });
+      } else {
+        events.next({ ...failure, type: "finalized" });
+        await vi.waitFor(() => expect(readPersonhoodRegistration(CANDIDATE)).toMatchObject({ status: "stopped", kind: "failed", nonce: 7 }));
+        expect(mutationJournal().at(-1)?.outcome).toBe("failed");
+      }
+    } finally { events.complete(); vi.restoreAllMocks(); }
   });
 
   it("asks the chain first, and sends nothing for a candidate it has nothing to register for", async () => {
@@ -194,13 +300,18 @@ describe("registerPersonhood", () => {
     expect(mocks.getAccountsProvider).not.toHaveBeenCalled();
   });
 
-  it("returns an unconfirmed registration when finality is not seen", async () => {
-    mocks.watchTransactionSubmission.mockResolvedValue({
-      status: "unknown",
-      txHash: "0xbeef",
-      detail: "timeout",
+  it("hands the broadcast hash to the receipt store before returning an unconfirmed promotion", async () => {
+    const broadcast = Promise.withResolvers<string>();
+    const disconnected = Promise.withResolvers<void>();
+    mocks.watchTransactionSubmission.mockImplementationOnce(async (_tx, _signer, _options, watch) => {
+      watch.onBroadcast("0xbeef");
+      await disconnected.promise;
+      return { status: "unknown", txHash: "0xbeef", detail: "timeout" };
     });
-    await expect(run()).resolves.toMatchObject({ kind: "registered", confirmed: false });
+    const promotion = run(undefined, broadcast.resolve);
+    expect(await broadcast.promise).toBe("0xbeef");
+    disconnected.resolve();
+    await expect(promotion).resolves.toMatchObject({ kind: "registered", confirmed: false, txHash: "0xbeef" });
   });
 
   it("fails on a signature of the wrong width rather than spending the allowance", async () => {

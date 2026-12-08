@@ -58,22 +58,92 @@ describe("what a command carries for Mesh's log lines and heal records (design B
     expect(yielded.commands.map((command) => [command.kind, command.attempt])).toEqual([["yield-responder", 4], ["replace-connection", 4]])
   })
 
-  it("carries a stall's heal count, the rebuild's taken before the fresh connection zeroes it", () => {
+  it("carries a stall's heal count: one ICE restart, then the rebuild (#1523 F5)", () => {
     const first = stall(flowing(), 1, 1_000)
     expect(first.commands).toEqual([expect.objectContaining({ kind: "restart-ice", cause: "media-stall", heal: 1 })])
     const second = stall(first.state, 2, 2_000)
-    expect(second.commands).toEqual([expect.objectContaining({ kind: "restart-ice", cause: "media-stall", heal: 2 })])
-    const third = stall(second.state, 3, 3_000)
-    expect(third.commands).toEqual([expect.objectContaining({ kind: "replace-connection", cause: "media-stall", heal: 3, attempt: 1, at: 3_000 })])
-    expect(third.state.budgets.stallHeals).toBe(0)
+    expect(second.commands).toEqual([expect.objectContaining({ kind: "replace-connection", cause: "media-stall", heal: 2, attempt: 1, at: 2_000 })])
+    expect(second.state.budgets.stallHeals).toBe(0)
   })
 
-  it("carries the unseen heal's count, the peer's", () => {
+  it("skips the stall's ICE restart while our lane offer is unanswered and rebuilds at once (#1523)", () => {
+    const pending = stepPeerActor(flowing(), event({ type: "stats-observed", readSequence: 1, framesDecoded: 815, browserConnectionState: "connected", recoveryDue: true, stallAfter: 1, haveLocalOffer: true, now: 1_000 }))
+    expect(pending.commands).toEqual([expect.objectContaining({ kind: "replace-connection", cause: "media-stall", heal: 1, attempt: 1, at: 1_000 })])
+    expect(pending.commands.some((command) => command.kind === "restart-ice")).toBe(false)
+  })
+
+  it("carries the unseen heal's count, one ICE restart only (#1523 F5)", () => {
     const unseen = (state: PeerActorState, readSequence: number) =>
       stepPeerActor(state, event({ type: "stats-observed", readSequence, framesDecoded: 815 + readSequence, browserConnectionState: "connected", peerCannotSeeUs: true, now: 1_000 * readSequence }))
     const first = unseen(flowing(), 1)
     expect(first.commands).toEqual([expect.objectContaining({ kind: "restart-ice", cause: "peer-no-video", heal: 1 })])
-    expect(unseen(first.state, 2).commands).toEqual([expect.objectContaining({ kind: "restart-ice", cause: "peer-no-video", heal: 2 })])
+    const second = unseen(first.state, 2)
+    expect(second.commands).toEqual([])
+    expect(second.state.budgets.unseenHeals).toBe(1)
+  })
+
+  it("refills the unseen budget once the peer sees our video again, so a later episode gets its one restart (#1523)", () => {
+    const unseen = (state: PeerActorState, readSequence: number) =>
+      stepPeerActor(state, event({ type: "stats-observed", readSequence, framesDecoded: 815 + readSequence, browserConnectionState: "connected", peerCannotSeeUs: true, now: 1_000 * readSequence }))
+    const seesUs = (state: PeerActorState, readSequence: number) =>
+      stepPeerActor(state, event({ type: "stats-observed", readSequence, framesDecoded: 815 + readSequence, browserConnectionState: "connected", peerSeesUs: true, now: 1_000 * readSequence }))
+    // the one unseen restart of the episode is spent early
+    const first = unseen(flowing(), 1)
+    expect(first.commands).toEqual([expect.objectContaining({ kind: "restart-ice", cause: "peer-no-video", heal: 1 })])
+    expect(first.state.budgets.unseenHeals).toBe(1)
+    // the peer reports it can see our video again: the budget refills
+    const seen = seesUs(first.state, 2)
+    expect(seen.commands).toEqual([])
+    expect(seen.state.budgets.unseenHeals).toBe(0)
+    // a later, separate unseen episode gets its one restart
+    const later = unseen(seen.state, 3)
+    expect(later.commands).toEqual([expect.objectContaining({ kind: "restart-ice", cause: "peer-no-video", heal: 1 })])
+    expect(later.state.budgets.unseenHeals).toBe(1)
+  })
+
+  it("never restarts ICE for an unseen peer while our lane offer is unanswered, and a refill then waits for the answer (#1523 F5)", () => {
+    const sweep = (state: PeerActorState, readSequence: number, extra: { peerCannotSeeUs?: boolean; peerSeesUs?: boolean; haveLocalOffer?: boolean }) =>
+      stepPeerActor(state, event({ type: "stats-observed", readSequence, framesDecoded: 815 + readSequence, browserConnectionState: "connected", now: 1_000 * readSequence, ...extra }))
+    // budget unspent, offer pending: no restart, budget kept
+    const pending = sweep(flowing(), 1, { peerCannotSeeUs: true, haveLocalOffer: true })
+    expect(pending.commands).toEqual([])
+    expect(pending.state.budgets.unseenHeals).toBe(0)
+    const first = sweep(pending.state, 2, { peerCannotSeeUs: true })
+    expect(first.commands).toEqual([expect.objectContaining({ kind: "restart-ice", cause: "peer-no-video", heal: 1 })])
+    // the peer sees us while our restart's offer is still pending: refill, no restart
+    const seen = sweep(first.state, 3, { peerSeesUs: true, haveLocalOffer: true })
+    expect(seen.commands).toEqual([])
+    expect(seen.state.budgets.unseenHeals).toBe(0)
+    // a new episode while that offer is still pending: nothing back to back
+    const again = sweep(seen.state, 4, { peerCannotSeeUs: true, haveLocalOffer: true })
+    expect(again.commands).toEqual([])
+    expect(again.state.budgets.unseenHeals).toBe(0)
+    // the offer answered: the new episode gets its restart
+    const answered = sweep(again.state, 5, { peerCannotSeeUs: true })
+    expect(answered.commands).toEqual([expect.objectContaining({ kind: "restart-ice", cause: "peer-no-video", heal: 1 })])
+  })
+
+  it("does not refill the unseen budget on a held sweep, nor on a round change (#1523)", () => {
+    const unseen = stepPeerActor(flowing(), event({ type: "stats-observed", readSequence: 1, framesDecoded: 816, browserConnectionState: "connected", peerCannotSeeUs: true, now: 1_000 }))
+    expect(unseen.state.budgets.unseenHeals).toBe(1)
+    const held = stepPeerActor(unseen.state, event({ type: "stats-observed", readSequence: 2, framesDecoded: 816, browserConnectionState: "disconnected", peerSeesUs: true, now: 2_000 }))
+    expect(held.state.budgets.unseenHeals).toBe(1)
+    const round = stepPeerActor(held.state, event({ type: "round-changed", roundGeneration: 2, now: 3_000 }))
+    expect(round.state.budgets.unseenHeals).toBe(1)
+  })
+
+  it("gives two unseen reports in one episode only one restart (#1523)", () => {
+    const unseen = (state: PeerActorState, readSequence: number) =>
+      stepPeerActor(state, event({ type: "stats-observed", readSequence, framesDecoded: 815 + readSequence, browserConnectionState: "connected", peerCannotSeeUs: true, now: 1_000 * readSequence }))
+    const first = unseen(flowing(), 1)
+    expect(first.commands).toEqual([expect.objectContaining({ kind: "restart-ice", cause: "peer-no-video", heal: 1 })])
+    // no peerSeesUs between them: still the same episode
+    const second = unseen(first.state, 2)
+    expect(second.commands).toEqual([])
+    expect(second.state.budgets.unseenHeals).toBe(1)
+    const third = unseen(second.state, 3)
+    expect(third.commands).toEqual([])
+    expect(third.state.budgets.unseenHeals).toBe(1)
   })
 })
 
@@ -170,6 +240,15 @@ describe("pure WebRTC peer actor", () => {
     const lane = stepPeerActor(away, event({ type: "glare-observed", remoteCarriesVideo: false, polite: false, lane: true }))
     expect(lane.state).toMatchObject({ away: "timeout", stallSamples: 0, budgets: { failCount: 3 } })
     expect(lane.commands.map((command) => command.kind)).toEqual(["ignore-offer"])
+  })
+
+  it("an ignore-offer names the wire of the glare that caused it, so Mesh never reads which wire spoke last", () => {
+    const away = initial({ link: "connecting", away: "timeout", budgets: { failCount: 3 } as PeerActorState["budgets"] })
+    const wire = (lane: boolean, polite: boolean) =>
+      stepPeerActor(away, event({ type: "glare-observed", remoteCarriesVideo: false, polite, lane })).commands
+    expect(wire(false, false)).toEqual([expect.objectContaining({ kind: "ignore-offer", lane: false })])
+    expect(wire(true, false)).toEqual([expect.objectContaining({ kind: "ignore-offer", lane: true })])
+    expect(wire(false, true)).toEqual([expect.objectContaining({ kind: "ignore-offer", lane: false })])
   })
 
   it("a held sweep between two frozen ones restarts the stall count, so the sweep after it does not restart ICE (game 1521)", () => {
@@ -342,7 +421,7 @@ describe("pure WebRTC peer actor", () => {
       link: "connecting",
       framesSeen: 4,
       framesReadSequence: 1,
-      budgets: { stallHeals: 2 } as PeerActorState["budgets"],
+      budgets: { stallHeals: 1 } as PeerActorState["budgets"],
     })
     const secondStall = stepPeerActor(recovering, event({
       type: "stats-observed",
@@ -595,9 +674,9 @@ describe("pure WebRTC peer actor", () => {
   })
 
   it("retains peer budgets while resetting round budgets", () => {
-    const before = initial({ roundGeneration: 1, budgets: { unseenHeals: 2, failCount: 3, noVideoRebuilds: 1, negotiationImmediate: 1, negotiationUnseen: 1, glareRebuilds: 1 } as PeerActorState["budgets"] })
+    const before = initial({ roundGeneration: 1, budgets: { unseenHeals: 1, failCount: 3, noVideoRebuilds: 1, negotiationImmediate: 1, negotiationUnseen: 1, glareRebuilds: 1 } as PeerActorState["budgets"] })
     const result = stepPeerActor(before, event({ type: "round-changed", roundGeneration: 2 }))
-    expect(result.state.budgets).toMatchObject({ unseenHeals: 2, failCount: 3, noVideoRebuilds: 0, negotiationImmediate: 0, negotiationUnseen: 0, glareRebuilds: 0 })
+    expect(result.state.budgets).toMatchObject({ unseenHeals: 1, failCount: 3, noVideoRebuilds: 0, negotiationImmediate: 0, negotiationUnseen: 0, glareRebuilds: 0 })
   })
 
   describe("the answer to a remote offer (3b step 2)", () => {
@@ -1106,5 +1185,74 @@ describe("frozen video on a live link (#1917)", () => {
       const nextRound = stepPeerActor(state, event({ type: "round-changed", roundGeneration: 1 }, state.connectionEpoch)).state
       expect(nextRound.budgets.frozenRebuilds).toBe(0)
     })
+  })
+})
+
+describe("#48: a failed ICE restart is followed by a rebuild at the next sweep, not after the 6 s backoff", () => {
+  const down = (now: number) => ({ ...tickFacts({ browserConnectionState: "disconnected", disconnectedAt: 95_000, downAt: 95_000, laneOpen: true, lastSignalAt: now - 1_000 }), now })
+  /** the supervisor's one ICE restart, at Mesh's clock 100 000 */
+  const restarted = () => {
+    const step = sweep(initial({ everConnected: true, lastSignalAt: 99_000, laneOpen: true }), clockAt(down(100_000)))
+    expect(step.commands).toEqual([expect.objectContaining({ kind: "restart-ice", cause: "soft-disconnect" })])
+    return step.state
+  }
+  const kinds = (step: { commands: readonly PeerActorCommand[] }) => step.commands.map((command) => command.kind === "replace-connection" ? `replace-connection:${command.cause}` : command.kind)
+
+  it("rebuilds on a sweep that lands 2998 ms after the restart (a jittered 3 s timer)", () => {
+    expect(kinds(sweep(restarted(), clockAt(down(102_998))))).toEqual(["replace-connection:soft-disconnect"])
+  })
+
+  it("rebuilds on the sweep exactly at the deadline, 2500 ms after the restart", () => {
+    expect(kinds(sweep(restarted(), clockAt(down(102_500))))).toEqual(["replace-connection:soft-disconnect"])
+  })
+
+  it("waits when a sweep lands before the deadline, 2499 ms after the restart", () => {
+    expect(kinds(sweep(restarted(), clockAt(down(102_499))))).toEqual([])
+  })
+
+  it("keeps a restart that heals: connected before the deadline, the next sweep rebuilds nothing", () => {
+    const healed = stepPeerActor(restarted(), event({ type: "connection-observed", state: "connected", now: 101_000 }))
+    const next = sweep(healed.state, clockAt({ ...tickFacts({ browserConnectionState: "connected", disconnectedAt: 0, downAt: 0, laneOpen: true }), now: 102_998 }))
+    expect(kinds(next)).toEqual([])
+  })
+
+  it("keeps the backoff of a network change's ICE restart that lands after the supervisor's own (review of #172)", () => {
+    const afterSupervisor = restarted() // supervisor restart at 100 000, failCount 1
+    const network = stepPeerActor(afterSupervisor, event({ type: "network-changed", now: 101_500 }))
+    expect(network.commands.map((command) => command.kind)).toEqual(["restart-ice"])
+    // 2998 ms after the network change's restart: still inside its 6 s backoff
+    const acts = (now: number) => kinds(sweep(network.state, clockAt(down(now)))).filter((kind) => kind !== "mark-away")
+    expect(acts(104_498)).toEqual([])
+    expect(acts(107_500)).toEqual(["replace-connection:soft-disconnect"])
+  })
+
+  it("still waits backoffMs(2) = 12 s after the rebuild, and backoffMs(1) after a first attempt that was no restart", () => {
+    const rebuilt = sweep(restarted(), clockAt(down(102_998)))
+    expect(kinds(rebuilt)).toEqual(["replace-connection:soft-disconnect"])
+    expect(rebuilt.state.budgets.failCount).toBe(2)
+    // the rebuild replaced the connection (no disconnectedAt); the new one fails, with the old attempt time kept
+    const failedAgain = (now: number) => ({ ...tickFacts({ browserConnectionState: "failed", disconnectedAt: 0, downAt: now - 1_000, laneOpen: true, lastSignalAt: now - 1_000 }), now })
+    const settled = (failCount: number, lastAttemptAt: number) => initial({ everConnected: true, lastSignalAt: 99_000, laneOpen: true, lastAttemptAt, budgets: { failCount } as PeerActorState["budgets"] })
+    expect(kinds(sweep(settled(2, rebuilt.state.lastAttemptAt!), clockAt(failedAgain(114_997))))).toEqual([])
+    expect(kinds(sweep(settled(2, rebuilt.state.lastAttemptAt!), clockAt(failedAgain(114_998))))).toEqual(["replace-connection:failed"])
+    // a first attempt that was no restart (the link was never disconnected on this connection) keeps the 6 s backoff
+    expect(kinds(sweep(settled(1, 100_000), clockAt(failedAgain(102_998))))).toEqual([])
+    expect(kinds(sweep(settled(1, 100_000), clockAt(failedAgain(106_000))))).toEqual(["replace-connection:failed"])
+  })
+})
+
+describe("#48: a disconnected link gets its ICE restart after a 2000 ms grace", () => {
+  const down = (disconnectedAt: number) => ({ ...tickFacts({ browserConnectionState: "disconnected", disconnectedAt, downAt: disconnectedAt, laneOpen: true }), now: 100_000 })
+  const kinds = (step: { commands: readonly PeerActorCommand[] }) => step.commands.map((command) => command.kind)
+  const start = () => initial({ everConnected: true, lastSignalAt: 99_000, laneOpen: true })
+
+  it("arms graceBy at disconnectedAt + 2000 + 1", () => {
+    const step = sweep(start(), clockAt(down(98_000)))
+    expect(step.state.deadlines.graceBy).toBe(98_000 + 2_000 + 1)
+  })
+
+  it("leaves a link down for 2000 ms alone, and restarts one down for 2001 ms", () => {
+    expect(kinds(sweep(start(), clockAt(down(98_000))))).toEqual([])
+    expect(kinds(sweep(start(), clockAt(down(97_999))))).toEqual(["restart-ice"])
   })
 })

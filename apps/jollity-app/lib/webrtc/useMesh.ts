@@ -54,9 +54,10 @@ import { pageHidden } from "../telemetry/util"
 import { observeCameraOutbound } from "../camera-diagnostics"
 import { setHealthSnapshot } from "../health/snapshot"
 import { deviceNowMs } from "../device-clock"
-import { meshOpened, observeMesh, observeRtcReport, peerAway, peerBack, peersBack, recordMeshEvent, setRtcStandby, stallChanged } from "../journeys/game-trace"
+import { meshOpened, observeMesh, observeRtcReport, peerAway, meshClosed, peerBack, peersBack, recordMeshEvent, setRtcStandby, stallChanged } from "../journeys/game-trace"
 import { createSpsTap, noteSessionTap, sessionSpsTap, sessionTapTag, spsTapEngine, untappedEvent, type SpsTap, type SpsTapEngine } from "./sps-tap"
 import { setSpsTapTag } from "../telemetry"
+import { configFromEnvironment } from "../telemetry/init"
 import { effectsHealthSnapshot } from "../telemetry/smoothness"
 import { watchPageActivity, watchPageHidden } from "../page-lifecycle"
 import { SendAdaptationDriver } from "./send-adaptation-driver"
@@ -481,6 +482,7 @@ export function useMesh({ roomKey, selfId, peers, standby, createTransport, self
     let stopTurnServers: (() => void) | undefined
     let transport: SignalTransport | undefined
     let cancelled = false
+    let unregisterMeshFaults: (() => void) | undefined
     const abort = new AbortController()
     roomOpenAtRef.current = performance.now()
     // THE SPS TAP (#629), for a sampled session: started now, so its worker
@@ -507,6 +509,14 @@ export function useMesh({ roomKey, selfId, peers, standby, createTransport, self
       : undefined
 
     void (async () => {
+      // the live E2E fault personas' seams (mesh-e2e.ts): only a development
+      // or previewnet build (NEXT_PUBLIC_E2E_HARNESS) has the module at all,
+      // and only a test-tagged page's mesh gets them. A page without the tag
+      // (a real player) never fetches the module, so the room never waits on it.
+      // Loaded alongside the camera and ICE, so it costs a bot's room nothing.
+      const e2ePromise = (process.env.NEXT_PUBLIC_E2E_HARNESS === "1" || process.env.NODE_ENV === "development") && (configFromEnvironment({ allowHarnessOnly: true })?.testTag ?? "") !== ""
+        ? import("./mesh-e2e").then((seams) => (seams.meshFaultsEnabled() ? new seams.MeshE2E() : undefined)).catch(() => undefined)
+        : undefined
       // ICE servers (Google STUN + TURN creds from
       // /api/v1/turn/issue-with-proof, see ice.ts), fetched IN PARALLEL with the camera
       // prompt so they cost no extra time on the path to the first offer
@@ -530,6 +540,8 @@ export function useMesh({ roomKey, selfId, peers, standby, createTransport, self
 
       const iceServers = await icePromise
       if (cancelled) return // cleanup already stopped the local tracks
+      const e2e = await e2ePromise
+      if (cancelled) return
       observeLegacyDecision({
         kind: "setup",
         at: performance.now(),
@@ -611,8 +623,8 @@ export function useMesh({ roomKey, selfId, peers, standby, createTransport, self
         {
           // the link's steps, gathering, heals and round trips go to the trace alone (lib/webrtc/rtc-events.ts)
           onRtcEvent: recordMeshEvent,
-          initialVideoRung: adaptation.rung(),
-          onVideoRungResult: (result) => adaptation.videoRungResult(result),
+          initialVideoRung: adaptation.targetRung(),
+          onVideoRungResult: (result) => adaptation.videoRungResult(result, mesh),
           onActiveVideoSendersChanged: (count) => void adaptation.activeSendersChanged(count),
           // the waiting room's dots: a link added, heard from, up, down, moved or gone
           onLinkChange: () => {
@@ -636,6 +648,7 @@ export function useMesh({ roomKey, selfId, peers, standby, createTransport, self
           decisionRoom: roomKey,
           decisionRoomEpoch: lifecycleGeneration,
           ...(tapVideo ? { tapVideo } : {}),
+          ...(e2e ? { e2e } : {}),
           // who sees whom (link-view.ts): the room in one order on every phone, and ours on the hello
           members: [...peersRef.current, selfId],
           onOwnView: (row) => transport?.setView?.(row),
@@ -661,6 +674,7 @@ export function useMesh({ roomKey, selfId, peers, standby, createTransport, self
       mesh.setRound(roundRef.current)
       adaptation.attachMesh(mesh)
       meshRef.current = mesh
+      unregisterMeshFaults = e2e?.register()
       // opened on STUN only (the TURN fetch outlived its 8 s): take the relays
       // when they land, so the links that need one can still get it
       if (turnServersRef.current === 0) {
@@ -742,6 +756,7 @@ export function useMesh({ roomKey, selfId, peers, standby, createTransport, self
       clearInterval(clockPing)
       transport?.close()
       if (mesh) adaptation.detachMesh(mesh)
+      unregisterMeshFaults?.()
       stopTurnServers?.()
       mesh?.close()
       spsTap?.close() // after the mesh: its connections no longer feed the worker
@@ -758,6 +773,7 @@ export function useMesh({ roomKey, selfId, peers, standby, createTransport, self
       setSaidAway(new Set())
       awayReasonRef.current = new Map()
       setPeerReturnEpoch(0)
+      meshClosed() // an open reconnect span ends unrecovered, before the away reasons go
       peersBack() // a closed room ends its away spans
       // A room is one game. Its gestures are filed by the sender's round, and
       // belong to nothing after it.

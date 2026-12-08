@@ -38,8 +38,13 @@ import { chainVerdict, classifyHostFailure } from "@individuality/people-chain"
 
 /** what the screen shows of a sign-up under way */
 export type ActionableRetryReason = "host-chain" | "network" | "name-unowned"
-/** Why the reminder gate held a sign-up back, which the next tap asks the host again about. */
-export type ReminderBlock = "alarm-required" | "reminders-off"
+/**
+ * Why the reminder gate held a sign-up back, which the next tap asks the host again about.
+ *
+ * `alarms-off`, `reminders-off` and `calendar-off` say the host named the alarms, the notifications
+ * or the calendar as refused. `alarm-required` is any other failed or denied answer, which names no prompt.
+ */
+export type ReminderBlock = "alarm-required" | "reminders-off" | "alarms-off" | "calendar-off"
 /**
  * `chat` is a sign-up the chat card has on its way, which the app only shows.
  *
@@ -61,6 +66,9 @@ export type RetryReason =
   | "host-chain"
   | "host-interrupted"
   | "network"
+  /** this tap's earlier sign-up is still on the wire, not yet included or
+   *  dropped: wait for it to land or be dropped, never sign a second one (#82) */
+  | "wire-pending"
   | "other"
 
 /** how long the sign-up has to take before the screen says so */
