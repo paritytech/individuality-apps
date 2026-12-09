@@ -24,6 +24,7 @@ import { readPocketFaceOverride } from "@humanity/shared/pocket/pocket-face-over
 import { readPocketFaceHint, sameFace, writePocketFaceHint } from "@humanity/shared/pocket/pocket-face-hint.ts";
 import { progressShare } from "@humanity/shared/card/progress-stripe.ts";
 import { readLastFill, writeLastFill } from "@humanity/shared/pocket/pocket-last-fill.ts";
+import { readPocketProfile, samePocketProfile } from "@humanity/shared/pocket/pocket-profile.ts";
 import { getPocketManager } from "@humanity/shared/chain/host-api.ts";
 import { DEBUG_PANEL } from "@humanity/shared/config/debug-panel.ts";
 import { POCKET_CARD_ID } from "@humanity/shared/pocket/pocket-card-link.ts";
@@ -47,7 +48,8 @@ const REFRESH_INTERVAL_MS = 60_000;
 
 /**
  * How often a card on screen looks for what the app wrote for it: the face of
- * the app's latest card read (`pocket-face-hint.ts`), and in a debug build a
+ * the app's latest card read (`pocket-face-hint.ts`), the display name and
+ * avatar the person set (`pocket-profile.ts`), and in a debug build a
  * standing the debug panel simulated.
  *
  * Product storage has no change notification, so a card on screen polls it: a
@@ -191,6 +193,8 @@ export function createPocketCardRenderer(deps: PocketCardDeps): PocketCardRender
           return true;
         };
         let override: PocketFaceState | null = DEBUG_PANEL ? await readPocketFaceOverride() : null;
+        // Not part of any read: it is drawn over whichever face is current.
+        let profile = await readPocketProfile();
         // The share the card shows now, and the frame timer easing it towards the standing's.
         let storedFill = (await readLastFill()) ?? 0;
         let shownFill = storedFill;
@@ -209,7 +213,12 @@ export function createPocketCardRenderer(deps: PocketCardDeps): PocketCardRender
         const paint = () => {
           // A read that lands after the card left draws nothing.
           if (released) return;
-          const current = override == null ? face : { ...face, state: override };
+          const current: PocketFace = {
+            ...face,
+            ...(profile.displayName == null ? {} : { displayName: profile.displayName }),
+            ...(profile.avatarCid == null ? {} : { avatarCid: profile.avatarCid }),
+            ...(override == null ? {} : { state: override }),
+          };
           clearTimeout(tween);
           const state = current.state;
           const token = ++painted;
@@ -304,6 +313,16 @@ export function createPocketCardRenderer(deps: PocketCardDeps): PocketCardRender
             })
             .catch((error: unknown) => {
               logger.warn("pocket card hint read failed: {error}", { error: String(error) });
+            });
+          readPocketProfile()
+            .then((next) => {
+              if (released || samePocketProfile(next, profile)) return;
+              profile = next;
+              logger.info("pocket card drawing a changed name or photo");
+              paint();
+            })
+            .catch((error: unknown) => {
+              logger.warn("pocket card profile read failed: {error}", { error: String(error) });
             });
           if (!DEBUG_PANEL) return;
           readPocketFaceOverride()

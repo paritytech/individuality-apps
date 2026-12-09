@@ -259,3 +259,132 @@ body.reduced .route-card { transition: none; }
 body.reduced button.route-card:active { transform: none; }
 
 .membership-note { text-align: center; }
+
+/* ---------- QR: floating button + the code under the card ---------- */
+.qr-fab {
+  position: fixed; z-index: 20;
+  right: calc(16px + env(safe-area-inset-right));
+  bottom: calc(20px + env(safe-area-inset-bottom));
+  display: grid; place-items: center; width: 42px; height: 42px; padding: 0; border-radius: 50%;
+  color: #f4f4f5; cursor: pointer; isolation: isolate;
+  background: #0b0c0f;
+  /* A black disc with a thin ring; the ring catches light top-left and
+     bottom-right and fades out between, as the sketch has it. */
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.5);
+  transition: transform 0.15s ease;
+}
+.qr-fab::before {
+  content: ""; position: absolute; inset: 0; border-radius: 50%; padding: 0.75px; pointer-events: none;
+  background: conic-gradient(from 135deg,
+    rgba(255, 255, 255, 0.55) 0deg, rgba(255, 255, 255, 0.05) 70deg, rgba(255, 255, 255, 0.05) 110deg,
+    rgba(255, 255, 255, 0.55) 180deg, rgba(255, 255, 255, 0.05) 250deg, rgba(255, 255, 255, 0.05) 290deg,
+    rgba(255, 255, 255, 0.55) 360deg);
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor; mask-composite: exclude;
+}
+.qr-fab .icn { width: 20px; height: 20px; }
+.qr-fab:active { transform: scale(0.94); }
+.qr-sheet-head { position: relative; display: flex; justify-content: center; align-items: center; min-height: 36px; }
+.qr-sheet-name { font: 600 16px/1.2 var(--font-body); outline: none; }
+.qr-sheet-copy {
+  display: grid; place-items: center; padding: 0; border: 0; cursor: pointer;
+}
+
+/* ---------- photo and display name ---------- */
+/* The entry once something is set: a line, not a block. It is no longer the
+   next thing to do, so it borrows no container and no tile. */
+.profile-line {
+  display: flex; align-items: center; gap: 12px; width: 100%;
+  padding: 6px 16px; background: transparent; border: 0; text-align: left;
+  color: var(--fg-secondary); font: 500 14px var(--font-body); cursor: pointer;
+}
+.member-home-col > .card-wrap + .profile-line { margin-top: -9px; }
+.member-home-col:has(> .profile-line:first-child) { padding-top: env(safe-area-inset-top); }
+.member-home-col > .profile-line:first-child { padding-top: 4px; }
+/* Before anything is set the entry is a thing to do: the dollar block's
+   look (border, silver disc), plus a halo so it reads as the next step. */
+.member-home-col .route-card.is-setup {
+  box-shadow:
+    0 0 22px 0 color-mix(in srgb, var(--fg-primary) 20%, transparent),
+    0 0 6px 0 color-mix(in srgb, var(--fg-primary) 14%, transparent);
+}
+.profile-line-text { flex: 1; }
+
+/* The editor's photo: the disc with a pen badge, the picker behind it. */
+.profile-photo { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 4px 0 2px; }
+.profile-photo-disc {
+  position: relative; width: 96px; height: 96px; border-radius: 50%; overflow: visible;
+  padding: 0; border: 0; background: var(--surface-nested); color: var(--fg-tertiary);
+  display: grid; place-items: center; font: 500 36px var(--font-body); cursor: pointer;
+}
+.profile-photo-disc.is-empty { background: transparent; border: 1.5px dashed var(--fg-tertiary); }
+.profile-photo-disc img { width: 100%; height: 100%; object-fit: cover; border-radius: 50%; display: block; }
+.profile-photo-badge {
+  position: absolute; right: -2px; bottom: -2px; width: 30px; height: 30px; border-radius: 50%;
+  display: grid; place-items: center; background: var(--fg-primary); color: var(--surface-main);
+  box-shadow: 0 0 0 3px var(--surface-container);
+}
+.profile-photo-actions { display: flex; gap: 14px; }
+.profile-link {
+  padding: 2px 4px; border: 0; background: transparent; cursor: pointer;
+  color: var(--fg-primary); font: 600 13px var(--font-body);
+}
+.profile-link.is-quiet { color: var(--fg-secondary); font-weight: 500; text-decoration: none; }
+/* Cancel and Save share a row: under the host's card the editor has little
+   height, and the form must fit without its last button falling off. */
+.profile-actions { display: flex; gap: 10px; }
+.profile-status { text-align: center; }
+.profile-status.is-error { color: var(--fg-primary); }
+.profile-photo-disc:disabled, .profile-link:disabled { opacity: 0.55; cursor: default; }
+.profile-actions .cta-pill { flex: 1; min-width: 0; }
+/* The editor lays over the home rather than replacing it, so the home keeps
+   its state and does not replay its arrival when the editor closes. */
+.profile-overlay { position: fixed; inset: 0; z-index: 40; display: flex; flex-direction: column; background: var(--surface-main); }
+/* The one screen that may scroll: the keyboard takes half of it. */
+.profile-overlay .body-col { overflow-y: auto; }
+
+/* ---------- the code in full-screen mode ---------- */
+/* The blocks step aside and the code takes their room, as a screen of its
+   own under the card: the name, the copy control, the code on an inset,
+   and Close. Nothing is dimmed; it is not a modal. */
+.qr-stage {
+  flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 14px;
+  padding: 18px 16px 16px; border-radius: 24px; background: var(--surface-container);
+  animation: stageIn 0.45s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+.qr-stage .qr-sheet-head { min-height: 44px; }
+.qr-stage .qr-sheet-name { font: 600 17px/1.2 var(--font-body); }
+.qr-stage .qr-sheet-copy {
+  position: absolute; right: 0; top: 50%; transform: translateY(-50%);
+  width: 42px; height: 42px; border-radius: 50%; color: #f4f4f5; background: #0b0c0f;
+  isolation: isolate;
+}
+.qr-stage .qr-sheet-copy::before {
+  content: ""; position: absolute; inset: 0; border-radius: 50%; padding: 0.75px; pointer-events: none;
+  background: conic-gradient(from 135deg,
+    rgba(255, 255, 255, 0.55) 0deg, rgba(255, 255, 255, 0.05) 70deg, rgba(255, 255, 255, 0.05) 110deg,
+    rgba(255, 255, 255, 0.55) 180deg, rgba(255, 255, 255, 0.05) 250deg, rgba(255, 255, 255, 0.05) 290deg,
+    rgba(255, 255, 255, 0.55) 360deg);
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor; mask-composite: exclude;
+}
+/* The code fills whatever height is left and never asks for more: the svg
+   is laid over the inset, so its own square cannot push Close off screen. */
+.qr-stage-code {
+  flex: 1; min-height: 120px; position: relative;
+  border-radius: 16px; background: var(--surface-nested);
+}
+.qr-stage-code svg { position: absolute; inset: 16px; width: calc(100% - 32px); height: calc(100% - 32px); }
+.qr-stage-close { flex: none; }
+.member-home-col[data-qr-stage] .card-wrap { flex: none; }
+/* The column's blocks keep their own size (`.body-col > *`); the code is the
+   one that takes whatever is left. */
+.member-home-col > .qr-stage { flex: 1; min-height: 0; }
+@keyframes stageIn { from { opacity: 0; transform: translateY(24px); } }
+/* The profile editor arrives the same way: the card holds, the form rises. */
+.profile-form { animation: stageIn 0.45s cubic-bezier(0.22, 1, 0.36, 1) both; }
+@media (prefers-reduced-motion: reduce) { .qr-stage, .profile-form { animation: none; } }
+body.reduced .qr-stage, body.reduced .profile-form { animation: none; }
+

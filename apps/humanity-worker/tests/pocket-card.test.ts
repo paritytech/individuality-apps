@@ -14,6 +14,13 @@ const host = vi.hoisted(() => ({
   draw: null as Draw | null,
   lastFill: null as number | null,
   hint: null as null | { face: unknown; readAt: number },
+  profile: { displayName: null as string | null, avatarCid: null as string | null },
+}));
+
+// The name and photo the person set in the app, as the product's storage would hold them.
+vi.mock("@humanity/shared/pocket/pocket-profile.ts", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@humanity/shared/pocket/pocket-profile.ts")>()),
+  readPocketProfile: () => Promise.resolve({ ...host.profile }),
 }));
 
 vi.mock("@humanity/shared/chain/host-api.ts", () => ({
@@ -153,6 +160,54 @@ describe("pocket card stripe fill", () => {
 
     expect(sent).toHaveLength(1);
     expect(sent[0]?.fill).toBeUndefined();
+  });
+});
+
+describe("pocket card draws the name and photo the person set", () => {
+  const member: PocketFace = { name: "ada.01", state: { kind: "member", weeks: 3 } };
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    host.draw = null;
+    host.lastFill = null;
+    host.hint = null;
+    host.profile = { displayName: null, avatarCid: null };
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    host.profile = { displayName: null, avatarCid: null };
+  });
+
+  async function onScreen(): Promise<PocketFace[]> {
+    await createPocketCardRenderer({ resolveFace: () => Promise.resolve({ face: member, floor: false }) }).start();
+    const sent: PocketFace[] = [];
+    if (host.draw == null) throw new Error("the card was never registered");
+    await host.draw((next) => sent.push(next as PocketFace));
+    return sent;
+  }
+
+  it("draws them on the first face when they are already set", async () => {
+    host.profile = { displayName: "Ada", avatarCid: "bafkphoto" };
+    const sent = await onScreen();
+    expect(sent[0]).toMatchObject({ name: "ada.01", displayName: "Ada", avatarCid: "bafkphoto" });
+  });
+
+  it("redraws within the poll when the app saves a change, and keeps it across the card's own reads", async () => {
+    const sent = await onScreen();
+    expect(sent[0]?.displayName).toBeUndefined();
+
+    host.profile = { displayName: "Ada", avatarCid: null };
+    await vi.advanceTimersByTimeAsync(2_100);
+    expect(sent.at(-1)).toMatchObject({ name: "ada.01", displayName: "Ada" });
+    const drawn = sent.length;
+
+    // The minute's chain read produces the same face: nothing new is sent, and the name stays.
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(sent).toHaveLength(drawn);
+
+    host.profile = { displayName: null, avatarCid: null };
+    await vi.advanceTimersByTimeAsync(2_100);
+    expect(sent.at(-1)?.displayName).toBeUndefined();
   });
 });
 

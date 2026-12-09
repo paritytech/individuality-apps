@@ -323,6 +323,35 @@ function chat(): Promise<ChatManager> {
   return callHost("chat.manager", () => orThrow(chatManager!, "chat manager"))
 }
 
+/**
+ * The host makes room ids since truapi 0.33. The worker keeps naming a room
+ * with its own string, and every call to the host goes out with the id that
+ * `createRoom` answered for it.
+ */
+const hostRooms = new Map<string, Promise<string>>()
+const ownRoomNames = new Map<string, string>()
+
+/** The id the host made for a room of this worker. Rejects for a room that is not registered. */
+function hostRoomId(room: string): Promise<string> {
+  return hostRooms.get(room) ?? Promise.reject(new Error(`The room ${room} is not registered.`))
+}
+
+/** The worker's own name for a room the host names by id. */
+const ownRoomName = (hostId: string) => ownRoomNames.get(hostId) ?? hostId
+
+async function registerRoom(room: string, name: string, icon: string): Promise<ChatRoomRegistrationStatus> {
+  const registration = callHost("chat.registerRoom", async () =>
+    // The host stores the messages, as it did before rooms had a configuration.
+    (await chat()).registerRoom({ roomIdSource: room, name, icon, config: { productSource: false, reactionDetails: false, reportSeen: false } }),
+  )
+  const hostId = registration.then(({ roomId }) => roomId)
+  hostId.catch(() => undefined)
+  hostRooms.set(room, hostId)
+  const { status, roomId } = await registration
+  ownRoomNames.set(roomId, room)
+  return status
+}
+
 let lastPost: Promise<unknown> = Promise.resolve()
 
 /** One post at a time, in request order: the intro, game cards, Daily Dollar and Membership flows post on their own clocks. */
@@ -370,7 +399,9 @@ async function setRoomFooter(roomId: string, footer: RoomFooter): Promise<RoomFo
   try {
     const truApi = await getTruApi()
     if (!truApi) return "unsupported"
-    const result = await truApi.chat.setRoomFooter({ roomId, footer: wireFooter(footer) })
+    const hostId = await hostRoomId(roomId).catch(() => null)
+    if (hostId === null) return "unknown-room"
+    const result = await truApi.chat.setRoomFooter({ roomId: hostId, footer: wireFooter(footer) })
     return result.isOk() ? "set" : roomFooterFailure(result.error)
   } catch {
     return "failed"
@@ -471,7 +502,7 @@ type PressRouter = ReturnType<typeof pressRouter>
 function roomFooterRenderer(handler: RenderHandler, presses: PressRouter): ContextRenderHandler {
   return ({ context, payload }, send) => {
     const { roomId, messageType } = (context as unknown as { value: RoomFooterContext }).value
-    return handler({ messageId: footerMessageId(roomId), messageType, payload: fromHex(payload) }, send, (listener) =>
+    return handler({ messageId: footerMessageId(ownRoomName(roomId)), messageType, payload: fromHex(payload) }, send, (listener) =>
       presses.onFooter(footerKey(roomId, messageType), listener),
     )
   }
@@ -720,20 +751,18 @@ export function createWorkerHost(): WorkerHost {
       async registerBot(botId, name, icon) {
         return callHost("chat.registerBot", async () => (await chat()).registerBot({ botId, name, icon }))
       },
-      async registerRoom(roomId, name, icon) {
-        return callHost("chat.registerRoom", async () => (await chat()).registerRoom({ roomId, name, icon }))
-      },
+      registerRoom,
       postMessage(roomId, messageType, payload, alt) {
         return enqueuePost(() =>
           callHost("chat.postMessage", async () => {
-            await (await chat()).sendMessage(roomId, { tag: "Custom", value: { messageType, payload: toHex(payload) } }, { alt: hostSafeAlt(alt) })
+            await (await chat()).sendMessage(await hostRoomId(roomId), { tag: "Custom", value: { messageType, payload: toHex(payload) } }, { alt: hostSafeAlt(alt) })
           }),
         )
       },
       postText(roomId, text) {
         return enqueuePost(() =>
           callHost("chat.postText", async () => {
-            await (await chat()).sendMessage(roomId, { tag: "Text", value: { text } })
+            await (await chat()).sendMessage(await hostRoomId(roomId), { tag: "Text", value: { text } })
           }),
         )
       },

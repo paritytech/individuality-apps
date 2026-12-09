@@ -21,7 +21,6 @@ export type {
   ColorToken,
   ContentAlignment,
   Dimensions,
-  Effect,
   HorizontalAlignment,
   ImageFit,
   ImageSource,

@@ -45,6 +45,7 @@ export {
   type NotificationManager,
   type PaymentManager,
   type PaymentTopUpSource,
+  type PreimageManager,
   type ProductAccount,
   type ProductProofContext,
   type PushNotificationInput,
@@ -123,3 +124,13 @@ export const getThemeProvider: typeof sdk.getThemeProvider = () =>
   traceHostCall("host.getThemeProvider", () => sdk.getThemeProvider()).then((theme) =>
     traced("theme", theme),
   );
+
+/** Bulletin preimages through the host: where a profile avatar's bytes are
+ *  stored and looked up, never through a gateway. Null outside a host. */
+export const getPreimageManager: typeof sdk.getPreimageManager = () =>
+  traceHostCall("host.getPreimageManager", () => sdk.getPreimageManager()).then((preimages) =>
+    traced("preimage", preimages),
+  );
+
+export const requestResourceAllocation: typeof sdk.requestResourceAllocation = (...args) =>
+  traceHostCall("host.requestResourceAllocation", () => sdk.requestResourceAllocation(...args), args);

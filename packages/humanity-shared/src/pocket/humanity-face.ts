@@ -45,6 +45,7 @@
  */
 import {
   archive,
+  bulletin,
   background,
   border,
   box,
@@ -82,6 +83,17 @@ export type PocketFaceState =
 export interface PocketFace {
   /** The DotNS username when there is one, otherwise a shortened address. */
   name: string;
+  /**
+   * The name the person chose to go by (`pocket-profile.ts`). When set it
+   * takes the name's line and the username takes the status word's line
+   * under it: a card that carries a chosen name prints no status word.
+   */
+  displayName?: string;
+  /**
+   * The Bulletin CID of the person's published avatar. When set the photo
+   * takes the Polkadot mark's place in the top-left corner.
+   */
+  avatarCid?: string;
   state: PocketFaceState;
   /**
    * The share of a candidate's stripe to draw, 0 to 1, when it is not the
@@ -426,6 +438,13 @@ function qrGlyph(material: Material): RendererNode {
   });
 }
 
+function avatar(cid: string, material: Material): RendererNode {
+  return image(bulletin(cid), {
+    fit: "Cover",
+    modifiers: [width(MARK_WIDTH), height(MARK_WIDTH), ...(material.faded ? [opacity(alphaOf(0.6))] : [])],
+  });
+}
+
 /**
  * `.idcard-top`: the mark, then the name and the status word in capitals,
  * 16/12 from the corner, the words roughly centred on the mark.
@@ -436,16 +455,26 @@ function qrGlyph(material: Material): RendererNode {
  * fixed size, Android outside it), and no Row or Column (iOS adds its own gap
  * between their children). The face tests pin all three.
  */
-function identity(name: string, state: PocketFaceState, material: Material): RendererNode {
-  const status = box([inkText(faceStatusLabel(state).toUpperCase(), "BodySmallRegular", material.ink2)], {
+function identity(
+  { name, displayName, avatarCid }: Pick<PocketFace, "name" | "displayName" | "avatarCid">,
+  state: PocketFaceState,
+  material: Material,
+): RendererNode {
+  // Two lines either way: the name over the status word, or, once the person
+  // has chosen a name, that name over the username and no status word.
+  const named = displayName != null && displayName !== "" && displayName !== name;
+  const second = named ? name : faceStatusLabel(state).toUpperCase();
+  const under = box([inkText(second, "BodySmallRegular", material.ink2)], {
     modifiers: [paddingEach({ top: NAME_LINE, end: 0, bottom: 0, start: 0 })],
     contentAlignment: "TopStart",
   });
-  const words = box([inkText(name, "TitleMediumRegular", material.ink), status], {
+  const words = box([inkText(named ? displayName : name, "TitleMediumRegular", material.ink), under], {
     modifiers: [paddingEach({ top: WORDS_TOP, end: 0, bottom: 0, start: MARK_WIDTH + MARK_GAP })],
     contentAlignment: "TopStart",
   });
-  return box([mark(material), words], { contentAlignment: "TopStart" });
+  return box([avatarCid == null ? mark(material) : avatar(avatarCid, material), words], {
+    contentAlignment: "TopStart",
+  });
 }
 
 /**
@@ -539,7 +568,7 @@ function edge({ ink, width: size }: NonNullable<Material["edge"]>): RendererNode
   });
 }
 
-export function humanityFace({ name, state, fill }: PocketFace): RendererNode {
+export function humanityFace({ name, displayName, avatarCid, state, fill }: PocketFace): RendererNode {
   const material = materialOf(state);
   const candidate = state.kind === "candidate" ? state : null;
   const standing = candidate == null ? 0 : progressShare(candidate.score, candidate.threshold);
@@ -550,7 +579,7 @@ export function humanityFace({ name, state, fill }: PocketFace): RendererNode {
       ...(material.tints ?? []).map(tint),
       ...hairlines(),
       layer(wordmark(material, candidate != null), "BottomStart"),
-      layer(identity(name, state, material), "TopStart", [paddingEach({ top: TOP, end: EDGE, bottom: 0, start: EDGE })]),
+      layer(identity({ name, displayName, avatarCid }, state, material), "TopStart", [paddingEach({ top: TOP, end: EDGE, bottom: 0, start: EDGE })]),
       layer(qrGlyph(material), "TopEnd", [
         paddingEach({ top: material.ribbon === undefined ? QR_INSET : QR_UNDER_RIBBON, end: QR_INSET, bottom: 0, start: 0 }),
       ]),

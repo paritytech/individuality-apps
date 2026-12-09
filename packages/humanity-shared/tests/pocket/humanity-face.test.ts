@@ -55,6 +55,34 @@ describe("humanityFace", () => {
     });
   }
 
+  it("prints a display name over the username in place of the status word, and draws the photo in the mark's place", () => {
+    for (const [label, state] of Object.entries(STATES)) {
+      const plain = JSON.stringify(humanityFace({ name: "alice.01", state }));
+      const face = humanityFace({ name: "alice.01", displayName: "Alice Martin", avatarCid: "bafkphoto", state });
+      const verdict = validateFace(JSON.stringify(face, null, 2), { host: androidLimits });
+      expect(verdict.errors, label).toEqual([]);
+      expect(verdict.warnings, label).toEqual([]);
+
+      const texts = (json: string) => [...json.matchAll(/\{"tag":"String","value":\{"text":"([^"]*)"\}\}/g)].map((m) => m[1]);
+      const json = JSON.stringify(face);
+      // The identity's two lines; a ribbon or a stripe may print words of its own after them.
+      expect(texts(json).slice(0, 2), label).toEqual(["Alice Martin", "alice.01"]);
+      expect(texts(plain)[0], label).toBe("alice.01");
+      // The status word is the plain face's second line, and is gone from the named one.
+      const status = texts(plain)[1]!;
+      expect(texts(json).slice(0, 2), label).not.toContain(status);
+      expect(images(face).map((i) => i.path), label).toContain("bulletin:bafkphoto");
+      expect(images(face).map((i) => i.path), label).not.toContain("pocket/card-mark.webp");
+    }
+  });
+
+  it("draws a display name that only repeats the username as the username alone", () => {
+    const state = STATES["member-silver"]!;
+    expect(JSON.stringify(humanityFace({ name: "alice", displayName: "alice", state }))).toBe(
+      JSON.stringify(humanityFace({ name: "alice", state })),
+    );
+  });
+
   it("stays ASCII, since the host reads worker JS as Latin-1", () => {
     for (const state of Object.values(STATES)) {
       const json = JSON.stringify(humanityFace({ name: "alice.01", state }));
