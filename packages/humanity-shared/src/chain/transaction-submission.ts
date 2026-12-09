@@ -38,17 +38,11 @@ export class TransactionPoolRejection extends Error {
   }
 }
 
-/** A terminal transaction status is evidence. A dropped connection or a
- * best-block removal alone leaves the landing unknown. */
 function poolRejected(error: unknown): boolean {
-  if (error instanceof InvalidTxError) return true;
-  // substrate-client receives a null transaction_v1_broadcast handle when
-  // the node refused to start broadcasting.
-  if (error instanceof Error && error.message === "Max # of broadcasted transactions has been reached") return true;
-  if (typeof error !== "object" || error === null) return false;
-  const status = "type" in error ? error.type : "event" in error ? error.event : undefined;
-  return status === "Dropped" || status === "Usurped" || status === "Invalid" ||
-    status === "dropped" || status === "usurped" || status === "invalid";
+  // @polkadot-api/substrate-client 0.7.0, dist/transaction/transaction.js:
+  // a null broadcast handle produces this untyped error before broadcasting.
+  return error instanceof InvalidTxError ||
+    (error instanceof Error && error.message === "Max # of broadcasted transactions has been reached");
 }
 
 /**

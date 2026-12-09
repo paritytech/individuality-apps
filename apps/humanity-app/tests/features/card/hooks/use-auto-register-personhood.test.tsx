@@ -268,7 +268,7 @@ describe("useAutoRegisterPersonhood", () => {
     const remount = renderHook(() => useAutoRegisterPersonhood(ready(), true), { wrapper });
     await act(() => vi.advanceTimersByTimeAsync(60_000));
     expect(mocks.registerPersonhood).toHaveBeenCalledTimes(2);
-    expect(remount.result.current).toContain("Reopen Humanity");
+    expect(remount.result.current).toContain("Reload Humanity");
     remount.unmount();
     resetAutoRegisterPersonhoodForTests();
     renderHook(() => useAutoRegisterPersonhood(ready(), true), { wrapper });

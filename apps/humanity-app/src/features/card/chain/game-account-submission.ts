@@ -13,6 +13,10 @@ interface SubmissionDeadline {
   closeAt(time: number): void;
 }
 
+export function gameAccountLockName(account: string): string {
+  return "humanity.game-account-submit." + account;
+}
+
 /** Bound the wait for the account, the work under its lock and unanswered host calls. */
 export async function withGameAccountSubmission<T>(
   account: string, submit: (signal: AbortSignal, deadline: SubmissionDeadline) => Promise<T>, parent?: AbortSignal,
@@ -44,7 +48,7 @@ export async function withGameAccountSubmission<T>(
   armTimer();
   try {
     deadline.check();
-    return await navigator.locks.request("humanity.game-account-submit." + account, { signal }, async () => {
+    return await navigator.locks.request(gameAccountLockName(account), { signal }, async () => {
       deadline.check();
       if (weekly) {
         deadline.submissionEndsAt = Date.now() + SUBMISSION_TIMEOUT_MS;

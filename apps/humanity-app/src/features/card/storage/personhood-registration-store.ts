@@ -42,6 +42,7 @@ export function readPersonhoodRegistration(owner: string): PersonhoodRegistratio
       (record.status === "stopped"
         ? (record.candidate !== null && typeof record.candidate !== "string") ||
           typeof record.attempts !== "number" || !Number.isInteger(record.attempts) || record.attempts < 1 ||
+          (record.notIncluded !== undefined && (record.notIncluded !== true || record.kind !== "failed")) ||
           (record.kind !== "failed" && record.kind !== "refused" && record.kind !== "unsupported-host")
         : typeof record.candidate !== "string" || record.candidate.length === 0) ||
       (record.nonce !== undefined &&

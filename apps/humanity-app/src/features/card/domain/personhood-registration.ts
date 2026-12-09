@@ -26,6 +26,8 @@ export type PersonhoodRegistrationRecord = (
       candidate: string | null;
       at: number;
       kind: RegistrationStopKind;
+      /** The signed nonce was never consumed by this attempt; use the short retry. */
+      notIncluded?: true;
       /** Consecutive stops, which sets the backoff before the next try. */
       attempts: number;
     }
@@ -52,7 +54,7 @@ export function stopBackoffMs(attempts: number): number {
 export function nextAttemptAt(record: PersonhoodRegistrationRecord | null): number {
   if (record == null) return 0;
   return record.status === "stopped"
-    ? record.at + stopBackoffMs(record.kind === "failed" ? 1 : record.attempts)
+    ? record.at + stopBackoffMs(record.notIncluded ? 1 : record.attempts)
     : record.at + SENT_SETTLE_MS;
 }
 

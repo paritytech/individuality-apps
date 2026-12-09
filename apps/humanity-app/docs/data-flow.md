@@ -107,9 +107,21 @@ One Web Lock per game account serializes membership promotion, manual and
 automatic weekly sign-up, seat binding and each transaction that links the seat
 name. Membership releases the lock when its transaction is included in a best
 block. A provisional dispatch failure or lost response keeps the sent receipt.
-A definitive pool rejection replaces it with a failed attempt and releases that
-attempt’s nonce. A finalized dispatch failure retains its consumed nonce.
-The home retries a failure after ten seconds, once per visit.
+A PAPI validity rejection or the node refusing a broadcast handle at capacity
+releases only this attempt’s nonce. A local dropped or usurped status keeps
+the receipt. After a retraction, a definitive rejection queues a hash-checked
+receipt update under the same account lock, even while weekly sign-up holds it.
+
+Each owner gets at most two automatic attempts per app load, including
+successful and unconfirmed sends, refusals, failures and an unresolved game
+account. A chain or game that is not ready pauses for a minute without spending
+an attempt. A preview that cannot register stays paused. A definitive pool
+rejection or a failed game read before broadcast can retry after ten seconds.
+A finalized dispatch failure keeps the consumed nonce. Its retry delay, like
+other ordinary stops, grows with consecutive stops through 10, 30, 60, 120 and
+then 300 seconds. The receipt carries that delay across reloads. An unresolved
+account or unexpected exception pauses for ten seconds, subject to any longer
+receipt hold. A sent or in-flight receipt holds for ten minutes.
 
 Promotion re-reads the finalized game, its phase deadline and the candidate’s
 seat before signing the membership proof, at the account signer and before

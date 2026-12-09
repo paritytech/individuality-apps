@@ -57,7 +57,7 @@ import { loggerFor } from "@humanity/shared/logging/logger.ts";
 import { membershipRootPending } from "@humanity/shared/card/username-claim.ts";
 import { runFlow, type FlowRun } from "@humanity/shared/telemetry/flow.ts";
 
-import { withGameAccountSubmission } from "../chain/game-account-submission.ts";
+import { gameAccountLockName, withGameAccountSubmission } from "../chain/game-account-submission.ts";
 
 const logger = loggerFor("card", "register-personhood");
 
@@ -67,6 +67,8 @@ const SCORE_REGISTER = "Score.register";
 export const REGISTER_PERSONHOOD_MUTATION_KEY = ["card", "register-personhood"] as const;
 
 export const FINISHING_MEMBERSHIP_NOTE = "Finishing your membership…";
+const RETRY_MEMBERSHIP_NOTE = "We’ll try your membership again shortly.";
+const RELOAD_MEMBERSHIP_NOTE = "Reload Humanity to try your membership again.";
 const PREPARING_MEMBERSHIP_NOTE = "Preparing your membership…";
 /** The score has recognised the person and their key is queued for the
  *  Membership ring, which the chain only rebuilds once the game's reporting
@@ -111,6 +113,7 @@ function stoppedAfter(
   candidate: string | null,
   kind: RegistrationStopKind,
   nonce: number | undefined,
+  notIncluded?: true,
 ): PersonhoodRegistrationRecord {
   return {
     status: "stopped",
@@ -118,6 +121,7 @@ function stoppedAfter(
     at: Date.now(),
     kind,
     nonce,
+    notIncluded,
     attempts: previous?.status === "stopped" ? previous.attempts + 1 : 1,
   };
 }
@@ -210,12 +214,15 @@ async function runAttempt(
       const settleReceipt = (txHash: string, result: "finalized" | "failed" | "not-included", detail = txHash) => {
         // Finality can arrive in the same event burst as inclusion. Apply it
         // after the lock holder saves the sent receipt, only to this hash.
-        void withGameAccountSubmission(candidate.address, async () => {
+        // Only this synchronous receipt update is queued. A weekly submission
+        // ahead of it may use the entire signing budget before releasing the lock.
+        void navigator.locks.request(gameAccountLockName(candidate.address), () => {
           const receipt = readPersonhoodRegistration(owner);
           if (receipt?.status !== "sent" || receipt.txHash !== txHash) return;
           if (result !== "finalized") {
+            const notIncluded = result === "not-included" ? true : undefined;
             writePersonhoodRegistration(owner, stoppedAfter(previous, candidate.address, "failed",
-              result === "not-included" ? previousNonce : receipt.nonce));
+              notIncluded ? previousNonce : receipt.nonce, notIncluded));
           }
           recordMutation(SCORE_REGISTER, result === "finalized" ? "finalized" : "failed", detail);
         }).catch((error: unknown) => logger.warning("could not record membership finality: {detail}", { detail: describeError(error) }));
@@ -272,14 +279,16 @@ async function runAttempt(
           else writePersonhoodRegistration(owner, previous);
           recordMutation(SCORE_REGISTER, "rejected", `${outcome.kind}: ${outcome.detail}`);
           break;
-        default:
-          writePersonhoodRegistration(owner, stoppedAfter(previous, candidate.address, outcome.kind,
-            outcome.kind === "failed" && !outcome.notIncluded ? nonce ?? previousNonce : previousNonce));
+        default: {
+          const notIncluded = outcome.kind === "failed" ? outcome.notIncluded : undefined;
+          const retainedNonce = outcome.kind === "failed" && !notIncluded ? nonce ?? previousNonce : previousNonce;
+          writePersonhoodRegistration(owner, stoppedAfter(previous, candidate.address, outcome.kind, retainedNonce, notIncluded));
           recordMutation(
             SCORE_REGISTER,
             outcome.kind === "failed" ? "failed" : "rejected",
             `${outcome.kind}: ${outcome.detail}`,
           );
+        }
       }
       return finish(outcome);
     });
@@ -390,7 +399,7 @@ export function useAutoRegisterPersonhood(
   if (resolved.membershipStanding?.position.kind === "onboarding") return WAITING_FOR_RING_NOTE;
   if (gate.kind === "unsupported-host") return "Open Humanity in a supported wallet to finish your membership.";
   if (!busy && owner && record?.status === "stopped") {
-    return (attemptsThisVisit.get(owner) ?? 0) >= MAX_AUTO_ATTEMPTS ? "Reopen Humanity to try your membership again." : "We’ll try your membership again shortly.";
+    return (attemptsThisVisit.get(owner) ?? 0) >= MAX_AUTO_ATTEMPTS ? RELOAD_MEMBERSHIP_NOTE : RETRY_MEMBERSHIP_NOTE;
   }
   return busy || record != null ? FINISHING_MEMBERSHIP_NOTE : null;
 }

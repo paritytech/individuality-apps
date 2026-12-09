@@ -68,6 +68,7 @@ const logger = loggerFor("card", "register-personhood");
 
 /** Per host registry call; a dropped call must not hang the button. */
 const HOST_TIMEOUT_MS = 10_000;
+const GAME_READ_TIMEOUT_MS = 10_000;
 /** The signature may wait on the person approving it in the wallet. */
 const SIGN_TIMEOUT_MS = 60_000;
 const SIGNING_TIMEOUT_MS = 60_000;
@@ -172,6 +173,12 @@ async function listPeopleKey(
   );
 }
 
+class GameReadFailed extends Error {
+  constructor(cause: unknown) {
+    super(`Could not check the current game: ${describeError(cause)}`, { cause });
+  }
+}
+
 class GameChanging extends Error {
   constructor() {
     super("The current game is changing. Membership will be checked again shortly.");
@@ -185,7 +192,7 @@ async function readSigningGame(
 ): Promise<number | null> {
   const read = await withTimeout(readCurrentGame(chain, {
     players: [{ tag: "Account", accountAddress: candidate }], signal,
-  }), HOST_TIMEOUT_MS, "the current game did not answer");
+  }), GAME_READ_TIMEOUT_MS, "the current game did not answer");
   signal.throwIfAborted();
   if (!read.ok) throw read.error;
   if (read.value.tag === "BetweenGames") return null;
@@ -301,7 +308,11 @@ export async function registerPersonhood({
 
     let initialGame: number | null | undefined;
     const checkGame = async () => {
-      const game = await readSigningGame(chain, candidate.address, signal);
+      const game = await readSigningGame(chain, candidate.address, signal).catch((error: unknown) => {
+        signal.throwIfAborted();
+        if (error instanceof GameChanging) throw error;
+        throw new GameReadFailed(error);
+      });
       if (initialGame !== undefined && game !== initialGame) throw new GameChanging();
       initialGame = game;
     };
@@ -392,6 +403,7 @@ export async function registerPersonhood({
     // The watch wraps exceptions from the real account signer.
     const cause = error instanceof TransactionSubmissionError ? error.cause : error;
     if (cause instanceof GameChanging) return { kind: "not-ready", detail: cause.message };
+    if (cause instanceof GameReadFailed) return { ...stop("failed", cause.message), notIncluded: true };
     if (error instanceof TransactionPoolRejection) return { ...stop("failed", error.detail), notIncluded: true };
     if (error instanceof TransactionSubmissionError) {
       return stop(error.code === "signing" ? "refused" : "failed", error.detail);

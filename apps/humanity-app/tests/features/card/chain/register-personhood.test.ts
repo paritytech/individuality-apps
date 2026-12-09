@@ -4,10 +4,10 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { signAtTip } from "./weekly-signer-fixture.ts";
-import { Subject } from "rxjs";
+import { from, Subject } from "rxjs";
 import { InvalidTxError, type TxEvent } from "polkadot-api";
 import { attemptPersonhoodRegistration } from "@features/card/hooks/use-auto-register-personhood.ts";
-import { readPersonhoodRegistration } from "@features/card/storage/personhood-registration-store.ts";
+import { readPersonhoodRegistration, writePersonhoodRegistration } from "@features/card/storage/personhood-registration-store.ts";
 import { clearMutationJournal, mutationJournal } from "@features/debug/debug-mutation-journal.ts";
 import { locks } from "node:worker_threads";
 import type * as Individuality from "@humanity/shared/chain/individuality.ts";
@@ -187,6 +187,28 @@ describe("registerPersonhood", () => {
     expect(readPersonhoodRegistration(CANDIDATE)).toBeNull();
   });
 
+  it.each(["before approval", "after approval"])("records a failed game read %s as a retryable error", async (stage) => {
+    mocks.readCurrentGame.mockResolvedValueOnce(runningGame(120));
+    if (stage === "after approval") mocks.readCurrentGame.mockResolvedValueOnce(runningGame(120));
+    mocks.readCurrentGame.mockResolvedValue({ ok: false, error: new Error("game RPC unavailable") });
+    const { watchTransactionSubmission } = await vi.importActual<typeof TransactionSubmission>(
+      "@humanity/shared/chain/transaction-submission.ts",
+    );
+    mocks.watchTransactionSubmission.mockImplementationOnce((_tx, signer, options, watch) =>
+      watchTransactionSubmission({
+        createSubmitAndWatch: () => from(signAtTip(signer.wrapped, 101, async () => 7).then((): TxEvent => ({
+          type: "broadcasted", txHash: "0xfeed",
+        }))),
+      }, signer, options, watch),
+    );
+    await expect(attemptPersonhoodRegistration(CANDIDATE, { source: "auto" }))
+      .resolves.toMatchObject({ kind: "failed", detail: expect.stringContaining("game RPC unavailable") });
+    expect(CANDIDATE_SIGNER).toHaveBeenCalledTimes(stage === "before approval" ? 0 : 1);
+    expect(mutationJournal().at(-1)?.outcome).toBe("failed");
+    expect(readPersonhoodRegistration(CANDIDATE)).toMatchObject({ status: "stopped", notIncluded: true });
+    expect(readPersonhoodRegistration(CANDIDATE)?.nonce).toBeUndefined();
+  });
+
   async function broadcastPromotion() {
     const events = new Subject<TxEvent>();
     const watching = Promise.withResolvers<void>();
@@ -212,7 +234,6 @@ describe("registerPersonhood", () => {
   it.each([
     ...["Stale", "Future", "BadProof", "Payment"].map((type) =>
       [type, new InvalidTxError({ type: "Invalid", value: { type } })] as const),
-    ["Dropped", { type: "Dropped" }], ["Usurped", { type: "Usurped", value: "0xother" }],
     ["broadcast capacity", new Error("Max # of broadcasted transactions has been reached")],
   ] as const)("replaces the broadcast receipt with a failure after %s", async (_label, error) => {
     const { promotion, events } = await broadcastPromotion();
@@ -222,6 +243,22 @@ describe("registerPersonhood", () => {
     expect(readPersonhoodRegistration(CANDIDATE)).toMatchObject({ status: "stopped", kind: "failed" });
     expect(readPersonhoodRegistration(CANDIDATE)?.nonce).toBeUndefined();
     expect(mutationJournal().at(-1)?.outcome).toBe("failed");
+  });
+
+  it("retries a definitive rejection after ten seconds even with earlier failures", async () => {
+    writePersonhoodRegistration(CANDIDATE, {
+      status: "stopped", kind: "failed", attempts: 3, candidate: CANDIDATE, at: Date.now() - 600_000, nonce: 6,
+    });
+    const { promotion, events } = await broadcastPromotion();
+    events.error(new InvalidTxError({ type: "Invalid", value: { type: "Stale" } }));
+    await promotion;
+    const stored = readPersonhoodRegistration(CANDIDATE);
+    expect(stored).toMatchObject({ status: "stopped", notIncluded: true, attempts: 4, nonce: 6 });
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(stored!.at + 9_999);
+    await expect(attemptPersonhoodRegistration(CANDIDATE, { source: "auto" })).resolves.toMatchObject({ kind: "not-ready" });
+    vi.setSystemTime(stored!.at + 10_000);
+    await expect(attemptPersonhoodRegistration(CANDIDATE, { source: "auto" })).resolves.toMatchObject({ kind: "registered" });
   });
 
   it("treats a pre-broadcast validity rejection as failed", async () => {
@@ -238,9 +275,12 @@ describe("registerPersonhood", () => {
     expect(readPersonhoodRegistration(CANDIDATE)).toMatchObject({ status: "stopped", kind: "failed" });
   });
 
-  it("keeps the receipt when only the connection dropped", async () => {
+  it.each([
+    ["disconnected", new Error("subscription dropped")], ["dropped", { type: "Dropped" }],
+    ["usurped", { event: "usurped", value: "0xother" }], ["untyped invalid", { type: "Invalid" }],
+  ] as const)("keeps the receipt and nonce for an uncertain report: %s", async (_label, error) => {
     const { promotion, events, txHash } = await broadcastPromotion();
-    events.error(new Error("subscription dropped"));
+    events.error(error);
     await expect(promotion).resolves.toMatchObject({ kind: "registered", confirmed: false });
     expect(readPersonhoodRegistration(CANDIDATE)).toMatchObject({ status: "sent", txHash, nonce: 7 });
   });
@@ -254,6 +294,53 @@ describe("registerPersonhood", () => {
     events.error(new InvalidTxError({ type: "Invalid", value: { type: "Stale" } }));
     await vi.waitFor(() => expect(readPersonhoodRegistration(CANDIDATE)?.status).toBe("stopped"));
     expect(readPersonhoodRegistration(CANDIDATE)?.nonce).toBeUndefined();
+  });
+
+  it("settles a retracted promotion after a weekly submission held the lock for two minutes", async () => {
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+    const { promotion, events, include, txHash } = await broadcastPromotion();
+    include();
+    await promotion;
+    const lockName = "humanity.game-account-submit." + CANDIDATE;
+    const acquired = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    const weekly = locks.request(lockName, () => { acquired.resolve(); return release.promise; });
+    try {
+      await acquired.promise;
+      events.next({ type: "notInBestBlock", txHash });
+      events.error(new InvalidTxError({ type: "Invalid", value: { type: "Stale" } }));
+      await vi.advanceTimersByTimeAsync(120_001);
+      expect(readPersonhoodRegistration(CANDIDATE)?.status).toBe("sent");
+    } finally {
+      release.resolve();
+      await weekly;
+    }
+    await locks.request(lockName, () => {});
+    expect(readPersonhoodRegistration(CANDIDATE)).toMatchObject({ status: "stopped", kind: "failed" });
+    expect(readPersonhoodRegistration(CANDIDATE)?.nonce).toBeUndefined();
+  });
+
+  it.each(["direct finality", "after inclusion"])("keeps the growing dispatch-failure backoff across reloads: %s", async (path) => {
+    writePersonhoodRegistration(CANDIDATE, {
+      status: "stopped", kind: "failed", attempts: 1, candidate: CANDIDATE, at: Date.now() - 60_000, nonce: 6,
+    });
+    const { promotion, events, txHash } = await broadcastPromotion();
+    const failure = { txHash, ok: false as const, dispatchError: { type: "Other", value: undefined }, events: [], block: { hash: "0xbeef", number: 42, index: 0 } };
+    if (path === "after inclusion") {
+      events.next({ ...failure, type: "inBestBlock" });
+      await promotion;
+    }
+    events.next({ ...failure, type: "finalized" });
+    await promotion;
+    await locks.request("humanity.game-account-submit." + CANDIDATE, () => {});
+    const stored = readPersonhoodRegistration(CANDIDATE);
+    expect(stored).toMatchObject({ status: "stopped", kind: "failed", attempts: 2, nonce: 7 });
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(stored!.at + 29_999);
+    await expect(attemptPersonhoodRegistration(CANDIDATE, { source: "auto" })).resolves.toMatchObject({ kind: "not-ready" });
+    expect(mocks.watchTransactionSubmission).toHaveBeenCalledOnce();
+    vi.setSystemTime(stored!.at + 30_000);
+    await expect(attemptPersonhoodRegistration(CANDIDATE, { source: "auto" })).resolves.toMatchObject({ kind: "registered" });
   });
 
   it("releases the account on best-block inclusion before finality", async () => {
