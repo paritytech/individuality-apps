@@ -1,0 +1,58 @@
+# Copyright 2026 Parity Technologies (UK) Ltd.
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+name: Humanity weekly registration on a local fork
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '17 2 * * *'
+  pull_request:
+    paths:
+      - 'packages/humanity-shared/**'
+      - 'packages/individuality-sign-up/**'
+      - 'apps/humanity-app/src/app/router/layouts.tsx'
+      - 'apps/humanity-app/src/features/card/chain/*registration*'
+      - 'apps/humanity-app/src/features/card/chain/*sign-up*'
+      - 'apps/humanity-app/src/features/card/chain/register-person-proof.ts'
+      - 'apps/humanity-app/src/features/card/chain/weekly-ticket-proof.ts'
+      - 'apps/humanity-app/src/features/card/chain/current-game-data.ts'
+      - 'apps/humanity-app/src/features/card/chain/communication-key.ts'
+      - 'apps/humanity-app/src/features/card/chain/game-account-submission.ts'
+      - 'apps/humanity-app/src/features/card/chain/promotion-nonce.ts'
+      - 'apps/humanity-app/src/features/card/chain/register-personhood.ts'
+      - 'apps/humanity-app/src/features/card/chain/seat-name-link.ts'
+      - 'apps/humanity-app/src/features/card/hooks/*register*'
+      - 'apps/humanity-app/src/features/card/hooks/*registration*'
+      - 'apps/humanity-app/src/features/card/hooks/*weekly*'
+      - 'apps/humanity-app/src/features/card/hooks/use-humanity-card.ts'
+      - 'apps/humanity-app/src/features/card/hooks/use-current-game.ts'
+      - 'apps/humanity-app/src/features/card/hooks/use-game-account.ts'
+      - 'apps/humanity-app/src/features/card/domain/current-game.ts'
+      - 'apps/humanity-app/src/features/card/domain/game-schedule.ts'
+      - 'apps/humanity-app/src/features/card/domain/personhood-registration.ts'
+      - 'apps/humanity-app/src/features/card/domain/sign-up-words.ts'
+      - 'apps/humanity-app/src/features/card/domain/weekly-game-view.ts'
+      - 'apps/humanity-app/src/features/card/components/MemberHomeScreen.tsx'
+      - 'apps/humanity-app/src/features/card/components/WeeklyGameBlock.tsx'
+      - 'apps/humanity-app/src/features/card/storage/personhood-registration-store.ts'
+permissions:
+  contents: read
+concurrency:
+  group: humanity-weekly-registration-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  first-game:
+    name: First-game registration across tabs
+    if: github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository
+    uses: ./.github/workflows/humanity-registration-fork-run.yml
+    with:
+      lane: first-game
+      runner: ${{ vars.HUMANITY_LAB_RUNNER || 'ubuntu-24.04' }}
+  two-games:
+    name: Two players attend and renew with a draw
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    uses: ./.github/workflows/humanity-registration-fork-run.yml
+    with:
+      lane: two-games
+      runner: ${{ vars.HUMANITY_LAB_RUNNER || 'ubuntu-24.04' }}

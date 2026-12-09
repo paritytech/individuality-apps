@@ -1,0 +1,4 @@
+{
+  "productName": "peopl.paseo",
+  "trustedProducts": { "dim2": ["context", "storage"] }
+}
