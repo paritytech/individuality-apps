@@ -12,7 +12,7 @@
  * Never twice at once: none while one is in flight, and none while the
  * per-person record says one is on its way
  * (`personhood-registration-store.ts`) — that survives a reload. A stop is
- * retried by itself for as long as the app is open, after a short capped
+ * retried once per visit after a short
  * backoff (`personhood-registration.ts`), and the chain is re-read before
  * anything is sent (`registerPersonhood`). The home only ever says the
  * membership is being finished; why an attempt stopped goes to the log and
@@ -43,6 +43,7 @@ import {
   clearPersonhoodRegistration,
   readPersonhoodRegistration,
   writePersonhoodRegistration,
+  subscribePersonhoodRegistration,
 } from "@features/card/storage/personhood-registration-store.ts";
 import { recordMutation } from "@features/debug/debug-mutation-journal.ts";
 import type { HumanityCardResult } from "@humanity/shared/card/read-humanity-card.ts";
@@ -81,12 +82,15 @@ const NOT_READY_PAUSE_MS = 60_000;
  *  two mounted pages acting on one "firing" render never both send, then
  *  settled by the outcome. Module state, so it outlives a remount. */
 const pausedUntil = new Map<string, number>();
+const attemptsThisVisit = new Map<string, number>();
+const MAX_AUTO_ATTEMPTS = 2;
 /** The last gate decision logged, so the log gets one line per change of
  *  inputs rather than one per render. Module state for the same reason. */
 let lastGateLogged = "";
 
 export function resetAutoRegisterPersonhoodForTests(): void {
   pausedUntil.clear();
+  attemptsThisVisit.clear();
   lastGateLogged = "";
 }
 
@@ -203,6 +207,19 @@ async function runAttempt(
       const { api, client, network } = await getPeopleClient();
       signal.throwIfAborted();
       let nonce: number | undefined;
+      const settleReceipt = (txHash: string, result: "finalized" | "failed" | "not-included", detail = txHash) => {
+        // Finality can arrive in the same event burst as inclusion. Apply it
+        // after the lock holder saves the sent receipt, only to this hash.
+        void withGameAccountSubmission(candidate.address, async () => {
+          const receipt = readPersonhoodRegistration(owner);
+          if (receipt?.status !== "sent" || receipt.txHash !== txHash) return;
+          if (result !== "finalized") {
+            writePersonhoodRegistration(owner, stoppedAfter(previous, candidate.address, "failed",
+              result === "not-included" ? previousNonce : receipt.nonce));
+          }
+          recordMutation(SCORE_REGISTER, result === "finalized" ? "finalized" : "failed", detail);
+        }).catch((error: unknown) => logger.warning("could not record membership finality: {detail}", { detail: describeError(error) }));
+      };
       const outcome = await registerPersonhood({
         signal,
         api,
@@ -222,16 +239,8 @@ async function runAttempt(
         onBroadcast: (txHash) => writePersonhoodRegistration(owner, {
           status: "sent", candidate: candidate.address, at: Date.now(), txHash, nonce,
         }),
-        onFinalized: ({ txHash, ok }) => {
-          // Finality can arrive in the same event burst as inclusion. Apply it
-          // after the lock holder saves the sent receipt, only to this hash.
-          void withGameAccountSubmission(candidate.address, async () => {
-            const receipt = readPersonhoodRegistration(owner);
-            if (receipt?.status !== "sent" || receipt.txHash !== txHash) return;
-            if (!ok) writePersonhoodRegistration(owner, stoppedAfter(previous, candidate.address, "failed", receipt.nonce));
-            recordMutation(SCORE_REGISTER, ok ? "finalized" : "failed", txHash);
-          }).catch((error: unknown) => logger.warning("could not record membership finality: {detail}", { detail: describeError(error) }));
-        },
+        onFinalized: ({ txHash, ok }) => settleReceipt(txHash, ok ? "finalized" : "failed"),
+        onPoolRejectionAfterInclusion: (txHash, detail) => settleReceipt(txHash, "not-included", detail),
         onStage: (stage) => {
           recordRegistrationStage(stage);
           // The panel reads the whole line; the span only its stable head
@@ -265,7 +274,7 @@ async function runAttempt(
           break;
         default:
           writePersonhoodRegistration(owner, stoppedAfter(previous, candidate.address, outcome.kind,
-            outcome.kind === "failed" ? nonce ?? previousNonce : previousNonce));
+            outcome.kind === "failed" && !outcome.notIncluded ? nonce ?? previousNonce : previousNonce));
           recordMutation(
             SCORE_REGISTER,
             outcome.kind === "failed" ? "failed" : "rejected",
@@ -284,7 +293,7 @@ async function runAttempt(
 
 /**
  * Fire the registration for a card that has cleared the threshold, retry it
- * until it lands, and say where it stands: `null` when there is nothing to
+ * once per visit after a stop, and say where it stands: `null` when there is nothing to
  * say, else the one quiet line the home shows under the card. `live` is
  * false on demo and fixture pages, which never send anything.
  */
@@ -303,10 +312,20 @@ export function useAutoRegisterPersonhood(
     // the observer that started it.
     mutationFn: async ({ owner, playAccount }) => {
       const outcome = await attemptPersonhoodRegistration(owner, { source: "auto", playAccount });
-      if (outcome.kind === "threw" || outcome.kind === "no-candidate") pausedUntil.set(owner, Date.now() + stopBackoffMs(1));
-      else if (outcome.kind === "not-ready") pausedUntil.set(owner, Date.now() + NOT_READY_PAUSE_MS);
-      // A preview deploy never may send: keep the forever hold.
-      else if (outcome.kind !== "not-personhood-product") pausedUntil.delete(owner);
+      if (outcome.kind === "not-ready") {
+        // A preflight check sent nothing. Re-read once the card or game advances.
+        pausedUntil.set(owner, Date.now() + NOT_READY_PAUSE_MS);
+      } else if (outcome.kind !== "not-personhood-product") {
+        const attempts = (attemptsThisVisit.get(owner) ?? 0) + 1;
+        attemptsThisVisit.set(owner, attempts);
+        if (attempts >= MAX_AUTO_ATTEMPTS) {
+          pausedUntil.set(owner, Infinity);
+        } else if (outcome.kind === "threw" || outcome.kind === "no-candidate") {
+          pausedUntil.set(owner, Date.now() + stopBackoffMs(1));
+        } else {
+          pausedUntil.delete(owner);
+        }
+      }
       return outcome;
     },
     onSuccess: (outcome) => {
@@ -325,6 +344,7 @@ export function useAutoRegisterPersonhood(
   // predate `playerIdentities`, and the gate must never throw over a field
   // it only logs.
   const playAccount = resolved?.playerIdentities?.accountAddress ?? "";
+  useEffect(() => owner == null ? undefined : subscribePersonhoodRegistration(owner, wake), [owner]);
   const record = owner == null ? null : readPersonhoodRegistration(owner);
   const paused = owner == null ? 0 : (pausedUntil.get(owner) ?? 0);
   const gate = registrationGate({
@@ -369,5 +389,8 @@ export function useAutoRegisterPersonhood(
   if (resolved == null || !readyToFinishMembership(resolved.state)) return null;
   if (resolved.membershipStanding?.position.kind === "onboarding") return WAITING_FOR_RING_NOTE;
   if (gate.kind === "unsupported-host") return "Open Humanity in a supported wallet to finish your membership.";
+  if (!busy && owner && record?.status === "stopped") {
+    return (attemptsThisVisit.get(owner) ?? 0) >= MAX_AUTO_ATTEMPTS ? "Reopen Humanity to try your membership again." : "We’ll try your membership again shortly.";
+  }
   return busy || record != null ? FINISHING_MEMBERSHIP_NOTE : null;
 }

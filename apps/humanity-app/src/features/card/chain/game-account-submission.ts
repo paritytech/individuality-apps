@@ -4,6 +4,7 @@
 import type { CommonSignerTxCreator } from "@polkadot-api/signers-common";
 import type { TxChainDefinition, TxPayloadV1 } from "@polkadot-api/tx-creator";
 
+export const SIGNING_MARGIN_MS = 30_000;
 const SUBMISSION_TIMEOUT_MS = 120_000;
 
 interface SubmissionDeadline {

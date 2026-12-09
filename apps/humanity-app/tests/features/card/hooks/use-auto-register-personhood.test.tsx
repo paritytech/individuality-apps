@@ -237,7 +237,7 @@ describe("useAutoRegisterPersonhood", () => {
     expect(result.current).toBeNull();
   });
 
-  it("retries a stop by itself in the same launch, and only says it is finishing", async () => {
+  it("shows a short retry note and retries a failed attempt in the same visit", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true, toFake: ["setTimeout", "clearTimeout", "Date"] });
     mocks.registerPersonhood
       .mockResolvedValueOnce({ kind: "failed", reason: "f", detail: "RPC error: subscription dropped" })
@@ -246,7 +246,7 @@ describe("useAutoRegisterPersonhood", () => {
     await waitFor(() =>
       expect(readPersonhoodRegistration(OWNER)).toMatchObject({ status: "stopped", attempts: 1 }),
     );
-    expect(result.current).toBe(FINISHING_MEMBERSHIP_NOTE);
+    await waitFor(() => expect(result.current).toContain("again shortly"));
     expect(mocks.registerPersonhood).toHaveBeenCalledTimes(1);
 
     await act(() => vi.advanceTimersByTimeAsync(stopBackoffMs(1)));
@@ -255,6 +255,24 @@ describe("useAutoRegisterPersonhood", () => {
     );
     expect(mocks.registerPersonhood).toHaveBeenCalledTimes(2);
     expect(result.current).toBe(FINISHING_MEMBERSHIP_NOTE);
+  });
+
+  it("stops after one automatic retry across remounts until a fresh visit", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    mocks.registerPersonhood.mockResolvedValue({ kind: "failed", notIncluded: true, detail: "Invalid.Stale" });
+    const first = renderHook(() => useAutoRegisterPersonhood(ready(), true), { wrapper });
+    await waitFor(() => expect(readPersonhoodRegistration(OWNER)).toMatchObject({ attempts: 1 }));
+    await act(() => vi.advanceTimersByTimeAsync(10_000));
+    await waitFor(() => expect(readPersonhoodRegistration(OWNER)).toMatchObject({ attempts: 2 }));
+    first.unmount();
+    const remount = renderHook(() => useAutoRegisterPersonhood(ready(), true), { wrapper });
+    await act(() => vi.advanceTimersByTimeAsync(60_000));
+    expect(mocks.registerPersonhood).toHaveBeenCalledTimes(2);
+    expect(remount.result.current).toContain("Reopen Humanity");
+    remount.unmount();
+    resetAutoRegisterPersonhoodForTests();
+    renderHook(() => useAutoRegisterPersonhood(ready(), true), { wrapper });
+    await waitFor(() => expect(mocks.registerPersonhood).toHaveBeenCalledTimes(3));
   });
 
   it("holds a stop for its backoff, then retries it without a relaunch", async () => {
@@ -270,7 +288,7 @@ describe("useAutoRegisterPersonhood", () => {
     const hook = renderHook(() => useAutoRegisterPersonhood(ready(), true), { wrapper });
     await Promise.resolve();
     expect(mocks.registerPersonhood).not.toHaveBeenCalled();
-    expect(hook.result.current).toBe(FINISHING_MEMBERSHIP_NOTE);
+    expect(hook.result.current).toContain("again shortly");
 
     now.mockReturnValue(at + stopBackoffMs(1));
     mocks.registerPersonhood.mockResolvedValue({ kind: "refused", reason: "r", detail: "d" });

@@ -56,12 +56,28 @@ export function readPersonhoodRegistration(owner: string): PersonhoodRegistratio
   }
 }
 
+/** A provisional receipt can settle after the initiating mutation returned.
+ * A local write and a write from another tab must both wake the retry timer. */
+export function subscribePersonhoodRegistration(owner: string, changed: () => void): () => void {
+  const key = PREFIX + owner;
+  const storageChanged = (event: StorageEvent) => {
+    if (event.key === key || event.key === null) changed();
+  };
+  window.addEventListener(key, changed);
+  window.addEventListener("storage", storageChanged);
+  return () => {
+    window.removeEventListener(key, changed);
+    window.removeEventListener("storage", storageChanged);
+  };
+}
+
 export function writePersonhoodRegistration(
   owner: string,
   record: PersonhoodRegistrationRecord,
 ): boolean {
   try {
     window.localStorage.setItem(PREFIX + owner, JSON.stringify({ version: VERSION, record }));
+    window.dispatchEvent(new Event(PREFIX + owner));
     return true;
   } catch (error: unknown) {
     logger.warning("could not remember the registration: {error}", { error });
@@ -72,6 +88,7 @@ export function writePersonhoodRegistration(
 export function clearPersonhoodRegistration(owner: string): void {
   try {
     window.localStorage.removeItem(PREFIX + owner);
+    window.dispatchEvent(new Event(PREFIX + owner));
   } catch (error: unknown) {
     logger.warning("could not forget the registration: {error}", { error });
   }

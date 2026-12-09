@@ -36,8 +36,7 @@ export type PersonhoodRegistrationRecord = (
 export const SENT_SETTLE_MS = 10 * 60_000;
 
 /** Wait after the n-th consecutive stop (1-based), capped at the last: a
- *  stop is retried for as long as the app is open, so a dropped host or RPC
- *  connection heals by itself. */
+ *  fresh visit can resume after a host refusal. */
 const STOP_BACKOFF_MS = [10_000, 30_000, 60_000, 2 * 60_000, 5 * 60_000];
 
 export function stopBackoffMs(attempts: number): number {
@@ -53,7 +52,7 @@ export function stopBackoffMs(attempts: number): number {
 export function nextAttemptAt(record: PersonhoodRegistrationRecord | null): number {
   if (record == null) return 0;
   return record.status === "stopped"
-    ? record.at + stopBackoffMs(record.attempts)
+    ? record.at + stopBackoffMs(record.kind === "failed" ? 1 : record.attempts)
     : record.at + SENT_SETTLE_MS;
 }
 

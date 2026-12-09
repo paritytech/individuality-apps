@@ -106,8 +106,17 @@ manual flow can also prepare a free or deposit seat.
 One Web Lock per game account serializes membership promotion, manual and
 automatic weekly sign-up, seat binding and each transaction that links the seat
 name. Membership releases the lock when its transaction is included in a best
-block. A failed dispatch there also keeps the sent receipt. Only a finalized
-dispatch failure permits the shorter retry backoff. The membership receipt
+block. A provisional dispatch failure or lost response keeps the sent receipt.
+A definitive pool rejection replaces it with a failed attempt and releases that
+attempt’s nonce. A finalized dispatch failure retains its consumed nonce.
+The home retries a failure after ten seconds, once per visit.
+
+Promotion re-reads the finalized game, its phase deadline and the candidate’s
+seat before signing the membership proof, at the account signer and before
+releasing the signed transaction. It defers across a game change, during
+processing or cancellation, within 30 seconds of a phase boundary, or when
+reporting can close on the candidate’s last report. Between games, an eligible
+candidate can register immediately. The membership receipt
 carries the signed account nonce. A returning player whose signer still sees
 that nonce or an older one gets Register before any approval request or weekly reservation.
 Weekly sign-up can wait up to two minutes for the lock, then has two minutes

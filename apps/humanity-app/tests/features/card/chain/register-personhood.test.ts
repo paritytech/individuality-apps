@@ -5,7 +5,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { signAtTip } from "./weekly-signer-fixture.ts";
 import { Subject } from "rxjs";
-import type { TxEvent } from "polkadot-api";
+import { InvalidTxError, type TxEvent } from "polkadot-api";
 import { attemptPersonhoodRegistration } from "@features/card/hooks/use-auto-register-personhood.ts";
 import { readPersonhoodRegistration } from "@features/card/storage/personhood-registration-store.ts";
 import { clearMutationJournal, mutationJournal } from "@features/debug/debug-mutation-journal.ts";
@@ -17,6 +17,7 @@ const mocks = vi.hoisted(() => ({
   info: vi.fn(),
   getAccountsProvider: vi.fn(),
   readRegistrationEligibility: vi.fn(),
+  readCurrentGame: vi.fn(),
   isPersonhoodProduct: vi.fn(() => true),
   watchTransactionSubmission: vi.fn(),
   withScoreParticipant: vi.fn((signer: unknown) => ({ wrapped: signer })),
@@ -42,6 +43,7 @@ vi.mock("@humanity/shared/chain/individuality.ts", async (importOriginal) => ({
   individualityChain: (_client: unknown, api: unknown) => ({ individuality: api }),
   withScoreParticipant: mocks.withScoreParticipant,
   readRegistrationEligibility: mocks.readRegistrationEligibility,
+  readCurrentGame: mocks.readCurrentGame,
 }));
 vi.mock("@humanity/shared/chain/transaction-submission.ts", async (importOriginal) => ({
   ...(await importOriginal<typeof TransactionSubmission>()),
@@ -115,6 +117,7 @@ beforeEach(() => {
   accountNonce.mockReset().mockResolvedValue(7);
   mocks.isPersonhoodProduct.mockReturnValue(true);
   mocks.getAccountsProvider.mockResolvedValue(provider);
+  mocks.readCurrentGame.mockReset().mockResolvedValue({ ok: true, value: { tag: "BetweenGames" } });
   mocks.readRegistrationEligibility.mockResolvedValue({
     ok: true,
     value: { participant: {}, personhoodThreshold: 6, readyToRegister: true },
@@ -144,12 +147,44 @@ describe("registerPersonhood", () => {
     expect(register).toHaveBeenCalledWith({
       key: [`0x${"ab".repeat(32)}`, `0x${"cd".repeat(64)}`],
     });
-    expect(mocks.withScoreParticipant).toHaveBeenCalledWith(CANDIDATE_SIGNER);
-    expect(mocks.watchTransactionSubmission.mock.calls[0]?.slice(0, 2)).toEqual([
-      TX,
-      { wrapped: CANDIDATE_SIGNER },
-    ]);
+    const guardedSigner = mocks.withScoreParticipant.mock.calls[0]?.[0];
+    expect(guardedSigner).toEqual(expect.objectContaining({ publicKey: CANDIDATE_SIGNER.publicKey }));
+    expect(mocks.watchTransactionSubmission.mock.calls[0]?.slice(0, 2)).toEqual([TX, { wrapped: guardedSigner }]);
     expect(registerRingVrfKey).not.toHaveBeenCalled();
+  });
+
+  const runningGame = (secondsLeft: number, pendingAttendance = 3, index = 407) => ({
+    ok: true, value: {
+      tag: "Running", registration: { tag: "Registered" },
+      game: { index, phase: "Reporting", nextDeadline: Date.now() / 1000 + secondsLeft, pendingAttendance },
+    },
+  });
+
+  it.each([[6, 3], [30, 3], [120, 1]])("defers before either signature with %i seconds and %i reports left", async (seconds, pending) => {
+    mocks.readCurrentGame.mockResolvedValue(runningGame(seconds, pending));
+    await expect(attemptPersonhoodRegistration(CANDIDATE, { source: "auto" })).resolves.toMatchObject({ kind: "not-ready" });
+    expect(ringVrfSign).not.toHaveBeenCalled();
+    expect(CANDIDATE_SIGNER).not.toHaveBeenCalled();
+    expect(readPersonhoodRegistration(CANDIDATE)).toBeNull();
+    expect(mocks.readCurrentGame.mock.calls[0]?.[1].players).toEqual([{ tag: "Account", accountAddress: CANDIDATE }]);
+  });
+
+  it("allows a registered candidate with time left in the game", async () => {
+    mocks.readCurrentGame.mockResolvedValue(runningGame(120));
+    await expect(run()).resolves.toMatchObject({ kind: "registered", confirmed: true });
+  });
+
+  it.each(["before approval", "before broadcast"])("checks the game again %s", async (stage) => {
+    mocks.readCurrentGame.mockResolvedValueOnce(runningGame(120));
+    if (stage === "before broadcast") mocks.readCurrentGame.mockResolvedValueOnce(runningGame(120));
+    mocks.readCurrentGame.mockResolvedValue(runningGame(6));
+    mocks.watchTransactionSubmission.mockImplementationOnce(async (_tx, signer) => {
+      await signAtTip(signer.wrapped, 101, async () => 7);
+      return { status: "finalized", txHash: "0xfeed" };
+    });
+    await expect(attemptPersonhoodRegistration(CANDIDATE, { source: "auto" })).resolves.toMatchObject({ kind: "not-ready" });
+    expect(CANDIDATE_SIGNER).toHaveBeenCalledTimes(stage === "before approval" ? 0 : 1);
+    expect(readPersonhoodRegistration(CANDIDATE)).toBeNull();
   });
 
   async function broadcastPromotion() {
@@ -173,6 +208,53 @@ describe("registerPersonhood", () => {
     });
     return { promotion, events, include, txHash };
   }
+
+  it.each([
+    ...["Stale", "Future", "BadProof", "Payment"].map((type) =>
+      [type, new InvalidTxError({ type: "Invalid", value: { type } })] as const),
+    ["Dropped", { type: "Dropped" }], ["Usurped", { type: "Usurped", value: "0xother" }],
+    ["broadcast capacity", new Error("Max # of broadcasted transactions has been reached")],
+  ] as const)("replaces the broadcast receipt with a failure after %s", async (_label, error) => {
+    const { promotion, events } = await broadcastPromotion();
+    expect(readPersonhoodRegistration(CANDIDATE)).toMatchObject({ status: "sent", nonce: 7 });
+    events.error(error);
+    await expect(promotion).resolves.toMatchObject({ kind: "failed" });
+    expect(readPersonhoodRegistration(CANDIDATE)).toMatchObject({ status: "stopped", kind: "failed" });
+    expect(readPersonhoodRegistration(CANDIDATE)?.nonce).toBeUndefined();
+    expect(mutationJournal().at(-1)?.outcome).toBe("failed");
+  });
+
+  it("treats a pre-broadcast validity rejection as failed", async () => {
+    const { watchTransactionSubmission } = await vi.importActual<typeof TransactionSubmission>(
+      "@humanity/shared/chain/transaction-submission.ts",
+    );
+    mocks.watchTransactionSubmission.mockImplementationOnce((_tx, signer, options, watch) => {
+      const events = new Subject<TxEvent>();
+      const result = watchTransactionSubmission({ createSubmitAndWatch: () => events }, signer, options, watch);
+      events.error(new InvalidTxError({ type: "Invalid", value: { type: "Stale" } }));
+      return result;
+    });
+    await expect(attemptPersonhoodRegistration(CANDIDATE, { source: "auto" })).resolves.toMatchObject({ kind: "failed" });
+    expect(readPersonhoodRegistration(CANDIDATE)).toMatchObject({ status: "stopped", kind: "failed" });
+  });
+
+  it("keeps the receipt when only the connection dropped", async () => {
+    const { promotion, events, txHash } = await broadcastPromotion();
+    events.error(new Error("subscription dropped"));
+    await expect(promotion).resolves.toMatchObject({ kind: "registered", confirmed: false });
+    expect(readPersonhoodRegistration(CANDIDATE)).toMatchObject({ status: "sent", txHash, nonce: 7 });
+  });
+
+  it("releases a retracted inclusion only after the terminal pool rejection", async () => {
+    const { promotion, events, include, txHash } = await broadcastPromotion();
+    include();
+    await promotion;
+    events.next({ type: "notInBestBlock", txHash });
+    expect(readPersonhoodRegistration(CANDIDATE)?.status).toBe("sent");
+    events.error(new InvalidTxError({ type: "Invalid", value: { type: "Stale" } }));
+    await vi.waitFor(() => expect(readPersonhoodRegistration(CANDIDATE)?.status).toBe("stopped"));
+    expect(readPersonhoodRegistration(CANDIDATE)?.nonce).toBeUndefined();
+  });
 
   it("releases the account on best-block inclusion before finality", async () => {
     const { promotion, events, include } = await broadcastPromotion();

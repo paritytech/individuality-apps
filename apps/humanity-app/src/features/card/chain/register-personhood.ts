@@ -33,6 +33,7 @@ import {
 import {
   individualityChain,
   membershipRingLocation,
+  readCurrentGame,
   readRegistrationEligibility,
   registerMessage,
   registerPersonhoodTx,
@@ -44,6 +45,7 @@ import { ringIdentifier } from "@humanity/shared/chain/ring-membership.ts";
 import {
   submissionDetail,
   TransactionSubmissionError,
+  TransactionPoolRejection,
   watchTransactionSubmission,
 } from "@humanity/shared/chain/transaction-submission.ts";
 import type { GameAccount } from "@humanity/shared/identity/game-account.ts";
@@ -60,7 +62,7 @@ import { loggerFor } from "@humanity/shared/logging/logger.ts";
 import { withTimeout } from "@humanity/shared/utils/with-timeout.ts";
 
 import { signedAccountNonce } from "./promotion-nonce.ts";
-import { guardedAccountSigner } from "./game-account-submission.ts";
+import { SIGNING_MARGIN_MS, guardedAccountSigner } from "./game-account-submission.ts";
 
 const logger = loggerFor("card", "register-personhood");
 
@@ -99,6 +101,7 @@ export interface RegisterPersonhoodArgs {
   onStage?: (stage: string) => void;
   onSigning?: (nonce: number) => void;
   onFinalized?: (result: { txHash: string; ok: boolean }) => void;
+  onPoolRejectionAfterInclusion?: (txHash: string, detail: string) => void;
   onBroadcast?: (txHash: string) => void;
 }
 
@@ -115,11 +118,11 @@ export type RegisterPersonhoodOutcome =
   | { kind: "not-personhood-product"; reason: string; detail: string }
   /** The host or the person declined a key, signature or transaction. */
   | { kind: "refused"; reason: string; detail: string }
-  | { kind: "failed"; reason: string; detail: string };
+  | { kind: "failed"; reason: string; detail: string; notIncluded?: true };
 
 type Stop = Exclude<RegisterPersonhoodOutcome, { kind: "registered" | "not-ready" }>;
 
-function stop(kind: Stop["kind"], detail: string): Stop {
+function stop<Kind extends Stop["kind"]>(kind: Kind, detail: string) {
   const reason =
     kind === "unsupported-host"
       ? REGISTER_UNSUPPORTED_MESSAGE
@@ -169,6 +172,35 @@ async function listPeopleKey(
   );
 }
 
+class GameChanging extends Error {
+  constructor() {
+    super("The current game is changing. Membership will be checked again shortly.");
+  }
+}
+
+/** Eligibility is independent of weekly sign-up. A candidate can promote
+ * between games. During a game, the seat and deadline share a finalized block. */
+async function readSigningGame(
+  chain: ReturnType<typeof individualityChain<PeopleApi, PolkadotClient>>, candidate: string, signal: AbortSignal,
+): Promise<number | null> {
+  const read = await withTimeout(readCurrentGame(chain, {
+    players: [{ tag: "Account", accountAddress: candidate }], signal,
+  }), HOST_TIMEOUT_MS, "the current game did not answer");
+  signal.throwIfAborted();
+  if (!read.ok) throw read.error;
+  if (read.value.tag === "BetweenGames") return null;
+  const { game, registration } = read.value;
+  if (registration.tag === "Unknown" || registration.tag === "Unchecked") {
+    throw new Error("Could not check the candidate's game seat");
+  }
+  // Reporting can also end early when the last attendance is resolved.
+  const lastReport = game.phase === "Reporting" && (game.pendingAttendance === 0 ||
+    (game.pendingAttendance === 1 && registration.tag === "Registered"));
+  if (lastReport || game.nextDeadline == null || !Number.isFinite(game.nextDeadline) ||
+      game.nextDeadline * 1000 <= Date.now() + SIGNING_MARGIN_MS) throw new GameChanging();
+  return game.index;
+}
+
 /**
  * Mint (or reuse) our full person key, sign the candidate's register message
  * with it, and send `Score.register` from the candidate account.
@@ -178,7 +210,8 @@ export async function registerPersonhood({
   client,
   network,
   candidate,
-  signal,
+  signal = new AbortController().signal,
+  onPoolRejectionAfterInclusion,
   onStage,
   onSigning,
   onFinalized,
@@ -226,13 +259,13 @@ export async function registerPersonhood({
     });
 
     onStage?.("list-key: listing the people ring-VRF key");
-    signal?.throwIfAborted();
+    signal.throwIfAborted();
     let listing = await listPeopleKey(provider, network);
     if (listing.kind === "unsupported") return stop("unsupported-host", listing.detail);
     if (listing.kind === "refused") return stop("refused", listing.detail);
     if (listing.key == null) {
       onStage?.("register-key: minting the people key (index 0)");
-      signal?.throwIfAborted();
+      signal.throwIfAborted();
       const minted = await withTimeout(
         registerPersonhoodRingKey(provider, network, "people"),
         HOST_TIMEOUT_MS,
@@ -266,6 +299,14 @@ export async function registerPersonhood({
     }
     const memberKey = key.publicKey;
 
+    let initialGame: number | null | undefined;
+    const checkGame = async () => {
+      const game = await readSigningGame(chain, candidate.address, signal);
+      if (initialGame !== undefined && game !== initialGame) throw new GameChanging();
+      initialGame = game;
+    };
+    await checkGame();
+
     const message = registerMessage(candidate.address);
     onStage?.("sign: ringVrfSign over registerMessage(candidate)");
     logger.info("stage sign: ringVrfSign over {bytes} message bytes for {candidate}", {
@@ -276,7 +317,7 @@ export async function registerPersonhood({
       | { kind: "signed"; signature: Uint8Array }
       | { kind: "unsupported"; detail: string }
       | { kind: "refused"; detail: string };
-    signal?.throwIfAborted();
+    signal.throwIfAborted();
     const signed = await withTimeout(
       provider.ringVrfSign(key.handle, message).match<Signed>(
         (signature) => ({ kind: "signed", signature }),
@@ -306,10 +347,11 @@ export async function registerPersonhood({
       "stage submit: Score.register from {candidate} with member key {memberKey}",
       { candidate: candidate.address, memberKey: toHex(memberKey) },
     );
-    signal?.throwIfAborted();
-    const signer = signal
-      ? guardedAccountSigner(candidate.signer, signal, (payload) => onSigning?.(signedAccountNonce(payload)))
-      : candidate.signer;
+    signal.throwIfAborted();
+    const signer = guardedAccountSigner(candidate.signer, signal, async (payload) => {
+      await checkGame();
+      onSigning?.(signedAccountNonce(payload));
+    }, checkGame);
     const submission = await watchTransactionSubmission(
       tx,
       withScoreParticipant(signer),
@@ -317,6 +359,7 @@ export async function registerPersonhood({
       {
         settleOn: "bestBlock",
         provisionalDispatchFailure: true,
+        poolRejection: { message: REGISTER_FAILURE_MESSAGE, afterInclusion: onPoolRejectionAfterInclusion },
         onFinalized,
         signingTimeoutMs: SIGNING_TIMEOUT_MS,
         finalityTimeoutMs: FINALITY_TIMEOUT_MS,
@@ -345,7 +388,11 @@ export async function registerPersonhood({
       candidate: candidate.address,
     };
   } catch (error) {
-    signal?.throwIfAborted();
+    signal.throwIfAborted();
+    // The watch wraps exceptions from the real account signer.
+    const cause = error instanceof TransactionSubmissionError ? error.cause : error;
+    if (cause instanceof GameChanging) return { kind: "not-ready", detail: cause.message };
+    if (error instanceof TransactionPoolRejection) return { ...stop("failed", error.detail), notIncluded: true };
     if (error instanceof TransactionSubmissionError) {
       return stop(error.code === "signing" ? "refused" : "failed", error.detail);
     }

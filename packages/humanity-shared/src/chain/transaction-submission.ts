@@ -1,7 +1,7 @@
 // Copyright 2026 Parity Technologies (UK) Ltd.
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import type { TxEvent } from "polkadot-api";
+import { InvalidTxError, type TxEvent } from "polkadot-api";
 
 import {
   describeError,
@@ -27,6 +27,29 @@ export interface WatchTransaction<TSigner> {
 }
 
 export type TransactionSubmissionErrorCode = "finalized-error" | "signing";
+
+export class TransactionPoolRejection extends Error {
+  readonly code = "not-included";
+  readonly detail: string;
+
+  constructor(message: string, cause: unknown) {
+    super(message, { cause });
+    this.detail = describeError(cause);
+  }
+}
+
+/** A terminal transaction status is evidence. A dropped connection or a
+ * best-block removal alone leaves the landing unknown. */
+function poolRejected(error: unknown): boolean {
+  if (error instanceof InvalidTxError) return true;
+  // substrate-client receives a null transaction_v1_broadcast handle when
+  // the node refused to start broadcasting.
+  if (error instanceof Error && error.message === "Max # of broadcasted transactions has been reached") return true;
+  if (typeof error !== "object" || error === null) return false;
+  const status = "type" in error ? error.type : "event" in error ? error.event : undefined;
+  return status === "Dropped" || status === "Usurped" || status === "Invalid" ||
+    status === "dropped" || status === "usurped" || status === "invalid";
+}
 
 /**
  * Submission failure carrying two independent strings.
@@ -89,6 +112,9 @@ export interface WatchTransactionSubmissionOptions<
   signingFailureMessage: string;
   /** Safe copy for a transaction that failed on chain. */
   finalityFailureMessage: string;
+  /** Opt in to a distinct failure for a definitive pool rejection. If a
+   * provisional inclusion already resolved, deliver the later rejection by hash. */
+  poolRejection?: { message: string; afterInclusion?: (txHash: string, detail: string) => void };
   /** Milliseconds before rejecting when no broadcast is observed. */
   signingTimeoutMs?: number;
   /** Milliseconds after broadcast before resolving `unknown`. */
@@ -177,6 +203,7 @@ export async function watchTransactionSubmission<
   let settled = false;
   /** Inclusion already resolved; still watching for `onFinalized`. */
   let following = false;
+  let retracted = false;
   let broadcast = false;
   let observedTxHash = "";
   let signingTimer: ReturnType<typeof setTimeout> | undefined;
@@ -220,7 +247,7 @@ export async function watchTransactionSubmission<
     );
     resolve(decision);
   };
-  const rejectOnce = (error: TransactionSubmissionError) => {
+  const rejectOnce = (error: TransactionSubmissionError | TransactionPoolRejection) => {
     if (settled) return;
     settled = true;
     cleanup();
@@ -238,6 +265,20 @@ export async function watchTransactionSubmission<
     );
   const resolveUnknown = (detail: string) =>
     settleOnce({ status: "unknown", txHash: observedTxHash, detail });
+  const watchError = (error: unknown) => {
+    const detail = describeError(error);
+    const rejection = options.poolRejection;
+    if (rejection && poolRejected(error)) {
+      if (following) {
+        stopFollowing();
+        if (retracted) rejection.afterInclusion?.(observedTxHash, detail);
+      } else {
+        rejectOnce(new TransactionPoolRejection(rejection.message, error));
+      }
+    } else if (following) stopFollowing();
+    else if (broadcast) resolveUnknown(detail);
+    else failPreBroadcast(detail, error);
+  };
   const settleIncluded = (
     status: "finalized" | "included",
     event: { txHash: string; ok: boolean; events?: readonly unknown[]; dispatchError?: unknown },
@@ -285,6 +326,8 @@ export async function watchTransactionSubmission<
     subscription = tx.createSubmitAndWatch(signer, txOptions).subscribe({
       next(event) {
         if (following) {
+          if (event.type === "notInBestBlock") retracted = true;
+          if (event.type === "inBestBlock") retracted = false;
           if (event.type === "finalized") {
             stopFollowing();
             onFinalized?.({ txHash: event.txHash, ok: event.ok });
@@ -313,11 +356,7 @@ export async function watchTransactionSubmission<
         }
         settleIncluded("finalized", event);
       },
-      error(error) {
-        if (following) stopFollowing();
-        else if (broadcast) resolveUnknown(describeError(error));
-        else failPreBroadcast(describeError(error), error);
-      },
+      error: watchError,
       complete() {
         if (following) {
           stopFollowing();
@@ -334,9 +373,7 @@ export async function watchTransactionSubmission<
     });
     if (settled && !following) subscription.unsubscribe();
   } catch (error) {
-    if (following) stopFollowing();
-    else if (broadcast) resolveUnknown(describeError(error));
-    else failPreBroadcast(describeError(error), error);
+    watchError(error);
   }
 
   return settle;
