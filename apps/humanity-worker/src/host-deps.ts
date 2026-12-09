@@ -29,7 +29,9 @@ import { pocketFaceOf } from "@humanity/shared/pocket/pocket-face-state.ts";
 import { loggerFor } from "@humanity/shared/logging/logger.ts";
 import { withTimeout } from "@humanity/shared/utils/with-timeout.ts";
 import { setIdentityContext } from "@humanity/shared/telemetry/app-context.ts";
+import { getTruApi } from "@humanity/shared/chain/host-api.ts";
 
+import { createCardArt } from "./card-art.ts";
 import type { PocketCardDeps } from "./pocket-card.ts";
 
 const logger = loggerFor("worker", "host-deps");
@@ -134,5 +136,18 @@ export function createPocketCardDeps(): PocketCardDeps {
       // A failed read draws the floor only while nothing better is shown.
       return { face: { name, state }, floor: card.failed };
     },
+    materials: { supported: hostDrawsMaterials, art: createCardArt() },
   };
+}
+
+/**
+ * Whether the host draws materials of format version 1. A host built before
+ * materials cannot read the question and answers with an error, which is a
+ * no, as is no host at all.
+ */
+async function hostDrawsMaterials(): Promise<boolean> {
+  const truApi = await getTruApi();
+  if (truApi == null) return false;
+  const answer = await truApi.system.featureSupported({ tag: "Materials", value: { formatVersion: 1, features: [] } });
+  return answer.isOk() && answer.value.supported;
 }
