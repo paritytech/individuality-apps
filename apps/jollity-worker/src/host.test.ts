@@ -111,12 +111,15 @@ function sdkCardActions(actionSubscribe: ActionSubscribe) {
   }
 }
 
+/** The id the fake host makes for the room the worker names "jollity". */
+const HOST_ROOM = "0xhostroom"
+
 function fakeChatManager(actionSubscribe?: ActionSubscribe) {
   let handler: ((request: unknown) => { subscribe(observer: { next?(node: unknown): void }): { unsubscribe(): void } }) | undefined
   const unregister = vi.fn()
   const cardActions = actionSubscribe && sdkCardActions(actionSubscribe)
   return {
-    registerRoom: vi.fn().mockResolvedValue("New"),
+    registerRoom: vi.fn().mockResolvedValue({ status: "New", roomId: HOST_ROOM }),
     registerBot: vi.fn().mockResolvedValue("New"),
     sendMessage: vi.fn().mockResolvedValue({ messageId: "m1" }),
     subscribeChatList: vi.fn(),
@@ -155,7 +158,7 @@ function latestSubscriberActions() {
   return { actionSubscribe, stopActions, end, complete, press: (action: RendererPress) => subscriber?.next(action) }
 }
 
-async function hostWithFakeChat() {
+async function hostWithFakeChat({ registered = true } = {}) {
   const sdk = await import("@parity/product-sdk-host")
   const manager = fakeChatManager()
   const { actionSubscribe, stopActions, end, complete, press } = latestSubscriberActions()
@@ -163,14 +166,19 @@ async function hostWithFakeChat() {
   vi.mocked(sdk.getRendererManager).mockResolvedValue(null as never)
   vi.mocked(sdk.getTruApi).mockResolvedValue({ renderer: { actionSubscribe } } as never)
   const { createWorkerHost } = await import("./host")
-  return { manager, actionSubscribe, stopActions, end, complete, press, host: createWorkerHost() }
+  const host = createWorkerHost()
+  if (registered) await host.chat.registerRoom("jollity", "Polkadot", "icon")
+  return { manager, actionSubscribe, stopActions, end, complete, press, host }
 }
 
 async function footerAnswer(chat: Record<string, unknown> | null, footer: RoomFooter = "Empty") {
   const sdk = await import("@parity/product-sdk-host")
   vi.mocked(sdk.getTruApi).mockResolvedValue((chat ? { chat } : null) as never)
+  vi.mocked(sdk.getChatManager).mockResolvedValue(fakeChatManager() as never)
   const { createWorkerHost } = await import("./host")
-  return createWorkerHost().chat.setRoomFooter("jollity", footer)
+  const host = createWorkerHost()
+  await host.chat.registerRoom("jollity", "Polkadot", "icon")
+  return host.chat.setRoomFooter("jollity", footer)
 }
 
 const answered = (error?: unknown) => Promise.resolve({ isOk: () => error === undefined, error })
@@ -206,15 +214,17 @@ async function hostWithFooterRenderer() {
   vi.mocked(sdk.getRendererManager).mockResolvedValue(renderer as never)
   vi.mocked(sdk.getTruApi).mockResolvedValue({ renderer: { actionSubscribe } } as never)
   const { createWorkerHost } = await import("./host")
+  const host = createWorkerHost()
+  await host.chat.registerRoom("jollity", "Polkadot", "icon")
   return {
-    host: createWorkerHost(),
+    host,
     manager,
     renderer,
     unregister,
     stopActions,
     actionSubscribe,
     draw: (send: (node: unknown) => void = () => {}) =>
-      draw!({ context: { tag: "ChatRoomFooter", value: { roomId: "jollity", messageType: "jollity.gamecard" } }, payload: "0x0102" }, send),
+      draw!({ context: { tag: "ChatRoomFooter", value: { roomId: HOST_ROOM, messageType: "jollity.gamecard" } }, payload: "0x0102" }, send),
     press,
   }
 }
@@ -250,7 +260,7 @@ describe("card rendering works", () => {
     manager.render({ messageId: "m1", messageType: "jollity.gamecard", payload: Uint8Array.of(1), subscribeActions }).subscribe({ next })
     press({ context: { tag: "ChatMessage", value: { messageId: "m1" } }, actionId: "jollity.register", payload: "0x01" })
     press({ context: { tag: "ChatMessage", value: { messageId: "m2" } }, actionId: "jollity.register", payload: "0x" })
-    press({ context: { tag: "ChatRoomFooter", value: { roomId: "jollity", messageType: "jollity.gamecard" } }, actionId: "jollity.register", payload: "0x" })
+    press({ context: { tag: "ChatRoomFooter", value: { roomId: HOST_ROOM, messageType: "jollity.gamecard" } }, actionId: "jollity.register", payload: "0x" })
 
     // Then
     expect(drawn).toEqual({ messageId: "m1", messageType: "jollity.gamecard", payload: Uint8Array.of(1) })
@@ -459,7 +469,7 @@ describe("card rendering fails", () => {
     manager.render({ messageId: "m2", messageType: "jollity.gamecard", payload: Uint8Array.of(2) }).subscribe({})
 
     // When
-    press(footerPress({ roomId: "jollity", messageType: "jollity.gamecard" }))
+    press(footerPress({ roomId: HOST_ROOM, messageType: "jollity.gamecard" }))
     press({ context: { tag: "ChatMessage", value: { messageId: "m2" } }, actionId: "jollity.stash", payload: "0x" })
 
     // Then
@@ -534,6 +544,59 @@ describe("card rendering fails", () => {
   })
 })
 
+describe("room registration works", () => {
+  it("names the room to the host with the worker's own string, asks the host to store the messages, and answers the status", async () => {
+    // Given
+    const { manager, host } = await hostWithFakeChat({ registered: false })
+
+    // When
+    const status = await host.chat.registerRoom("jollity", "Polkadot", "icon")
+
+    // Then
+    expect(manager.registerRoom).toHaveBeenCalledWith({
+      roomIdSource: "jollity",
+      name: "Polkadot",
+      icon: "icon",
+      config: { productSource: false, reactionDetails: false, reportSeen: false },
+    })
+    expect(status).toBe("New")
+  })
+
+  it("holds a post made while the host is still answering, and sends it to the id the host made", async () => {
+    // Given
+    const { manager, host } = await hostWithFakeChat({ registered: false })
+    let answer!: (result: { status: string; roomId: string }) => void
+    manager.registerRoom.mockReturnValue(new Promise((resolve) => (answer = resolve)))
+
+    // When
+    const registering = host.chat.registerRoom("jollity", "Polkadot", "icon")
+    const posted = host.chat.postText("jollity", "rule 1")
+    answer({ status: "Exists", roomId: HOST_ROOM })
+    await Promise.all([registering, posted])
+
+    // Then
+    expect(manager.sendMessage).toHaveBeenCalledWith(HOST_ROOM, { tag: "Text", value: { text: "rule 1" } })
+  })
+})
+
+describe("room registration fails", () => {
+  it("sends nothing to a room the host did not register, and names it unknown to the footer", async () => {
+    // Given
+    const { manager, host } = await hostWithFakeChat({ registered: false })
+    manager.registerRoom.mockRejectedValue(new Error("refused"))
+    await host.chat.registerRoom("jollity", "Polkadot", "icon").catch(() => undefined)
+
+    // When
+    const posted = await host.chat.postText("jollity", "rule 1").catch((error: Error) => error.message)
+    const footer = await host.chat.setRoomFooter("jollity", "Empty")
+
+    // Then
+    expect(posted).toContain("refused")
+    expect(manager.sendMessage).not.toHaveBeenCalled()
+    expect(footer).toBe("unknown-room")
+  })
+})
+
 describe("card posting works", () => {
   it("posts a card as a Custom message with a hex payload and its alt", async () => {
     // Given
@@ -544,7 +607,7 @@ describe("card posting works", () => {
 
     // Then
     expect(manager.sendMessage).toHaveBeenCalledWith(
-      "jollity",
+      HOST_ROOM,
       { tag: "Custom", value: { messageType: "jollity.gamecard", payload: "0xab01" } },
       { alt: cardCopy.GAME_CARD_ALT },
     )
@@ -640,7 +703,7 @@ describe("alt text the host accepts", () => {
 })
 
 describe("the room footer works", () => {
-  it.each(["Empty", "TextInput"] as const)("asks truapi for the %s footer of the room by its plain name", async (footer) => {
+  it.each(["Empty", "TextInput"] as const)("asks truapi for the %s footer of the room by the id the host made", async (footer) => {
     // Given
     const setRoomFooter = installedSetRoomFooter()
 
@@ -649,7 +712,7 @@ describe("the room footer works", () => {
 
     // Then
     expect(setRoomFooter).toHaveBeenCalledTimes(1)
-    expect(setRoomFooter).toHaveBeenCalledWith({ roomId: "jollity", footer })
+    expect(setRoomFooter).toHaveBeenCalledWith({ roomId: HOST_ROOM, footer })
     expect(outcome).toBe("set")
   })
 
@@ -663,7 +726,7 @@ describe("the room footer works", () => {
     // Then
     expect(setRoomFooter).toHaveBeenCalledTimes(1)
     expect(setRoomFooter).toHaveBeenCalledWith({
-      roomId: "jollity",
+      roomId: HOST_ROOM,
       footer: { tag: "Card", value: { messageType: "jollity.gamecard", payload: "0x0102" } },
     })
     expect(outcome).toBe("set")
@@ -684,11 +747,11 @@ describe("the room footer works", () => {
 
     // When
     draw(next)
-    press(footerPress({ roomId: "jollity", messageType: "jollity.gamecard" }, "0x01"))
-    press(footerPress({ roomId: "jollity", messageType: "jollity.other" }))
+    press(footerPress({ roomId: HOST_ROOM, messageType: "jollity.gamecard" }, "0x01"))
+    press(footerPress({ roomId: HOST_ROOM, messageType: "jollity.other" }))
     press(footerPress({ roomId: "elsewhere", messageType: "jollity.gamecard" }))
-    press({ context: { tag: "ChatMessage", value: { roomId: "jollity", messageType: "jollity.gamecard" } }, actionId: "jollity.register", payload: "0x" })
-    press({ context: { tag: "Other", value: { roomId: "jollity", messageType: "jollity.gamecard" } }, actionId: "jollity.register", payload: "0x" })
+    press({ context: { tag: "ChatMessage", value: { roomId: HOST_ROOM, messageType: "jollity.gamecard" } }, actionId: "jollity.register", payload: "0x" })
+    press({ context: { tag: "Other", value: { roomId: HOST_ROOM, messageType: "jollity.gamecard" } }, actionId: "jollity.register", payload: "0x" })
 
     // Then
     expect(renderer.draw).toHaveBeenCalledWith("ChatRoomFooter", expect.any(Function))
@@ -709,7 +772,7 @@ describe("the room footer works", () => {
     // When
     draw()
     draw()
-    press(footerPress({ roomId: "jollity", messageType: "jollity.gamecard" }))
+    press(footerPress({ roomId: HOST_ROOM, messageType: "jollity.gamecard" }))
 
     // Then
     expect(listeners[0]).not.toHaveBeenCalled()
@@ -728,7 +791,7 @@ describe("the room footer works", () => {
 
     // When
     tearEarlierDown?.()
-    press(footerPress({ roomId: "jollity", messageType: "jollity.gamecard" }))
+    press(footerPress({ roomId: HOST_ROOM, messageType: "jollity.gamecard" }))
 
     // Then
     expect(listeners[0]).not.toHaveBeenCalled()
@@ -745,7 +808,7 @@ describe("the room footer works", () => {
     // When
     draw()
     manager.render({ messageId: "m1", messageType: "jollity.gamecard", payload: Uint8Array.of(1) }).subscribe({})
-    press({ context: { tag: "ChatRoomFooter", value: { roomId: "jollity", messageType: "jollity.gamecard" } }, actionId: "jollity.stash", payload: "0x" })
+    press({ context: { tag: "ChatRoomFooter", value: { roomId: HOST_ROOM, messageType: "jollity.gamecard" } }, actionId: "jollity.stash", payload: "0x" })
 
     // Then
     expect(listeners["footer:jollity"]).toHaveBeenCalledWith("jollity.stash", undefined)
@@ -782,7 +845,7 @@ describe("the room footer works", () => {
     // When
     const teardown = draw()
     teardown?.()
-    press(footerPress({ roomId: "jollity", messageType: "jollity.gamecard" }))
+    press(footerPress({ roomId: HOST_ROOM, messageType: "jollity.gamecard" }))
     press({ context: { tag: "ChatMessage", value: { messageId: "m1" } }, actionId: "jollity.stash", payload: "0x" })
 
     // Then
