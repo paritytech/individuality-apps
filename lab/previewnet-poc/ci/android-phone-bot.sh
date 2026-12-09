@@ -8,6 +8,10 @@
 #   android-phone-bot.sh rehearsal <apk>                 Jollity's permissions and a read of its page; any time of day
 #   android-phone-bot.sh game <apk> <play time>          the same person signs up for the game that plays at that time
 #                                                        (Unix seconds, from ci/plan-game.mts) and plays it
+#   android-phone-bot.sh notified <apk> <play time>      as game, but after the sign-up she leaves Jollity, the phone
+#                                                        sleeps on its home screen, and the game's reminder brings her
+#                                                        back (ci/notified-join.mts): green when she is in the game 30 s
+#                                                        before the start (Reinhard, 9 December 2026)
 #
 # (A game on a phone is over about three minutes after it begins: Paseo game 364.)
 # The emulator is the one the workflow booted (ANDROID_SERIAL, default emulator-5554). Run from the repository root.
@@ -31,7 +35,9 @@ export PREVIEWNET_POC_PICTURES=off PRODUCT_LAB_RECORDINGS=off
 export PRODUCT_LAB_STEP_TIMEOUT_MINUTES=45
 unset PRODUCT_LAB_RECORDINGS_VIDEO
 
-mode="${1:?rehearsal or game}"; apk="${2:?path of the APK}"; play_time="${3:-}"
+mode="${1:?rehearsal, game or notified}"; apk="${2:?path of the APK}"; play_time="${3:-}"
+# The notified scenario is a game run whose lab is split around the phone's sleep (see the game below).
+notified=0; if [[ "$mode" == notified ]]; then notified=1; mode=game; fi
 serial="${ANDROID_SERIAL:-emulator-5554}"
 out="${OUT:-artifacts/phone-bot}"; mkdir -p "$out"
 # Pictures are counted from here on and deleted in $out only: on a machine that is not a throwaway runner the lab's
@@ -246,9 +252,32 @@ if [[ "$mode" == game ]]; then
       app_pid="$(adb -s "$serial" shell pidof "$package" 2>/dev/null | tr -d '\r' || true)"
       adb -s "$serial" logcat -v threadtime > "$device_log" 2>/dev/null & logcat_pid=$!
       start_signup_film
-      run_lab game "${features[@]}" || status=$?
-      stop_signup_film
-      if grep -qE '✗ .*registers for the game' "$out/lab-game.log" 2>/dev/null; then signup_evidence; else drop_signup_film; fi
+      if (( notified )); then
+        # Three parts, because the app may replace Jollity's page while the phone sleeps and product-lab's page follows
+        # one page only: the sign-up lab; the phone asleep until the game's reminder, its tap and the verdict
+        # (notified-join.mts, outside product-lab); then a lab that takes Jollity as the tap left it and plays. Her game
+        # account goes from the first lab to the last in a file that stays on the runner.
+        account_file="${RUNNER_TEMP:-$(mktemp -d)}/notified-account.txt"; rm -f "$account_file"
+        PREVIEWNET_POC_ACCOUNT_OUT="$account_file" run_lab signup lab/previewnet-poc/phone-sign-up.feature || status=$?
+        stop_signup_film
+        if grep -qE '✗ .*registers for the game' "$out/lab-signup.log" 2>/dev/null; then signup_evidence; else drop_signup_film; fi
+        if (( status == 0 )); then
+          say "she leaves Jollity; the phone sleeps until the game calls her"
+          node --import tsx lab/previewnet-poc/ci/notified-join.mts "$serial" "$package" dim2.paseo "$play_time" "$out/notified.json" 2>&1 | tee "$out/notified.log" || status=$?
+          # A page that gave up on the host stays so (Previewnet, 9 December 2026): the play lab could do nothing with
+          # it. The verdict is taken; a person would now close the app and open it again, so the game is still played.
+          if grep -q '"hostOnlyMs"' "$out/notified.json" 2>/dev/null && ! grep -q '"inGameMs"' "$out/notified.json"; then
+            say "Jollity's page found no host after the tap: closing the app and opening Jollity again for the play lab"
+            adb -s "$serial" shell am force-stop "$package"; sleep 2
+            adb -s "$serial" shell am start -W -a android.intent.action.VIEW -d 'polkadotapp://dim2.paseo' -p "$package" > /dev/null 2>&1 || true
+          fi
+          PREVIEWNET_POC_ACCOUNT_IN="$account_file" run_lab game lab/previewnet-poc/phone-notified-play.feature || status=$?
+        fi
+      else
+        run_lab game "${features[@]}" || status=$?
+        stop_signup_film
+        if grep -qE '✗ .*registers for the game' "$out/lab-game.log" 2>/dev/null; then signup_evidence; else drop_signup_film; fi
+      fi
       (( status == 0 )) || device_state
       kill "$logcat_pid" 2>/dev/null || true
       keep_game_log

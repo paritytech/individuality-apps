@@ -18,6 +18,9 @@ run-name: >-
 #                       (web and desktop come after it)
 #   network   paseo-next-v2 or previewnet
 #   mode      game        signs up for one game, plays it, and reads the report from the People chain
+#             notified    android only: as game, but after the sign-up the phone sleeps on its home screen until the
+#                         game's reminder calls her; green when she is in the game 30 s before the start
+#                         (ci/notified-join.mts)
 #             rehearsal   opens Jollity, gives it its permissions and reads its page; any time of day
 #
 # What runs today, and what the plan job refuses with its reason:
@@ -65,7 +68,7 @@ on:
       mode:
         description: What to run
         type: choice
-        options: [game, rehearsal]
+        options: [game, notified, rehearsal]
         default: rehearsal
       play_time:
         description: "game: the game's play time in Unix seconds; empty picks the first game at least lead_seconds away"
@@ -127,7 +130,8 @@ jobs:
         run: |
           refuse() { echo "::error title=No $HOST bot on $NETWORK ($MODE)::$1"; exit 1; }
           [[ "$NETWORK" == paseo-next-v2 || "$NETWORK" == previewnet ]] || refuse "Unknown network '$NETWORK'."
-          [[ "$MODE" == game || "$MODE" == rehearsal ]] || refuse "Unknown mode '$MODE'."
+          [[ "$MODE" == game || "$MODE" == notified || "$MODE" == rehearsal ]] || refuse "Unknown mode '$MODE'."
+          [[ "$MODE" != notified || "$HOST" == android ]] || refuse "The notified scenario (the phone asleep until the game's reminder) is built for Android only."
           [[ -z "$PLAY_TIME" || "$PLAY_TIME" =~ ^[0-9]{9,11}$ ]] || refuse "play_time is Unix seconds, got '$PLAY_TIME'."
           [[ "$LEAD" =~ ^[0-9]{1,5}$ ]] || refuse "lead_seconds is a number of seconds, got '$LEAD'."
           [[ -z "$APP_TAG" || "$APP_TAG" =~ ^(android|simulator)-[0-9]{8}-[0-9]{4}-[0-9a-f]{7,40}$ ]] || refuse "app_tag is a prerelease tag such as android-20261123-2248-97a6675, got '$APP_TAG'."
@@ -144,16 +148,16 @@ jobs:
           [[ -z "$PRODUCT" ]] || refuse "Opening another published name (product) is not built yet: no host has opened a pull request's preview so far."
           echo "A $HOST bot on $NETWORK, mode $MODE."
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
-        if: inputs.mode == 'game' && inputs.play_time == ''
+        if: inputs.mode != 'rehearsal' && inputs.play_time == ''
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
-        if: inputs.mode == 'game' && inputs.play_time == ''
+        if: inputs.mode != 'rehearsal' && inputs.play_time == ''
         with:
           node-version-file: .nvmrc
       - run: npm ci
-        if: inputs.mode == 'game' && inputs.play_time == ''
+        if: inputs.mode != 'rehearsal' && inputs.play_time == ''
       - name: Pick the game
         id: game
-        if: inputs.mode == 'game' && inputs.play_time == ''
+        if: inputs.mode != 'rehearsal' && inputs.play_time == ''
         run: node --import tsx lab/previewnet-poc/ci/plan-game.mts "$NETWORK" "$LEAD"
       # A game dispatched early (the scheduler dispatches 40 to 150 minutes ahead, since GitHub starts a scheduled run
       # up to 20 minutes late) waits here, on this small runner, and not on a Mac or an emulator runner. The phone job
@@ -163,7 +167,7 @@ jobs:
       # half hours away, which would outlast the job, and one too close or past for the phone job's setup (about 8
       # minutes) and its script (at least 12 before the game).
       - name: Wait until the bot is due
-        if: inputs.mode == 'game' && inputs.play_time != ''
+        if: inputs.mode != 'rehearsal' && inputs.play_time != ''
         env:
           DUE_SECONDS: ${{ vars.JOLLITY_BOT_DUE_SECONDS || '2100' }}
           WAIT_LIMIT_MINUTES: 330

@@ -10,7 +10,7 @@
 //
 // The second has not run yet (20 November 2026): it is written to what product-lab's phone pages offer (locators and
 // scripts that close over nothing) and to be tried on the first phone.
-import { mkdirSync, mkdtempSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { AfterAll } from '@cucumber/cucumber';
 import { PapiChainAccess } from '@parity/product-lab/chain-papi';
@@ -67,11 +67,20 @@ export function playerOf(actor: { id: string; name: string }): Player {
     // The lab holds no key of hers: the account is the one her own Jollity shows on its home. It is read once and
     // kept: after a game the page is on the prize draw or the chest, where no home names it (Paseo game 364, 23
     // November 2026: the phone bot's report was on chain and the step that looks for it could not ask whose).
+    // A lab that starts after her sign-up in another lab (the notified scenario: android-phone-bot.sh) may find her page
+    // in the game's waiting room or on /game already, where no home names it: the sign-up lab hands it over in a file
+    // (PREVIEWNET_POC_ACCOUNT_OUT, then PREVIEWNET_POC_ACCOUNT_IN; one person per phone run, kept off the upload).
     async account() {
       const known = accounts.get(actor.id); if (known) return known;
+      const handed = process.env.PREVIEWNET_POC_ACCOUNT_IN;
+      if (handed && existsSync(handed)) {
+        const kept = readFileSync(handed, 'utf8').trim();
+        if (kept) { accounts.set(actor.id, kept); return kept; }
+      }
       const shown = await page().getByTestId('home').getAttribute('data-account');
       if (!shown) throw Error(`${actor.name}'s Jollity names no game account on its home`);
       accounts.set(actor.id, shown);
+      if (process.env.PREVIEWNET_POC_ACCOUNT_OUT) writeFileSync(process.env.PREVIEWNET_POC_ACCOUNT_OUT, `${shown}\n`, { mode: 0o600 });
       return shown;
     },
     // On a phone the page is the app's webview, which cannot image itself: product-lab images the device's screen.
