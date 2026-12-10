@@ -29,9 +29,12 @@
 // dump, the stylus tip, another app's "isn't responding" dialog, the tip that hides the tabs, the network check
 // before the app starts, and the identity backend's word that the name is assigned.
 import { execFile } from 'node:child_process';
-import { appendFileSync } from 'node:fs';
+import { randomBytes } from 'node:crypto';
+import { appendFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
-import { FIRST_TRY_MS, deadlineAfterRestart, stallAction } from './onboard-rules.ts';
+import { phraseHash } from './ci/redact-rules.ts';
+import { FIRST_TRY_MS, deadlineAfterRestart, loggedTexts, phraseMove, phraseShown, stallAction, withoutPhrase } from './onboard-rules.ts';
 
 type Node = { text: string; id: string; rawId: string; enabled: boolean; x: number; y: number };
 
@@ -48,7 +51,10 @@ const letters = (count: number) => Array.from({ length: count }, () => String.fr
 let base = given ?? `jolci${letters(6)}`;
 if (!/^[a-z]{6,}$/.test(base)) { console.error(`The username base must be six or more lowercase letters, got ${JSON.stringify(base)}`); process.exit(2); }
 
-const say = (line: string) => console.log(`[onboard ${serial}] ${line}`);
+// Her recovery phrase, as the app showed it once (onboard-rules.ts): held here to give back to the app's check. Once
+// it is held, no word of it leaves this script, in any line it prints.
+let phrase: string[] | undefined;
+const say = (line: string) => console.log(`[onboard ${serial}] ${phrase ? withoutPhrase(line, phrase) : line}`);
 const adb = (args: string[], timeoutMs = 30_000) => new Promise<string>((resolve, reject) =>
   execFile('adb', ['-s', serial, ...args], { timeout: timeoutMs, maxBuffer: 16 * 1024 * 1024 }, (error, out, err) => error ? reject(Error(`adb ${args.slice(0, 4).join(' ')}: ${String(err || error.message).trim().slice(0, 300)}`)) : resolve(out)));
 const shell = (command: string, timeoutMs?: number) => adb(['shell', command], timeoutMs);
@@ -70,6 +76,15 @@ async function screen(): Promise<Node[]> {
   return nodes;
 }
 const tap = (node: Node) => shell(`input tap ${node.x} ${node.y}`);
+
+/** What the upload's redaction checks the run's files against (ci/redact-rules.ts, phraseStretches): her words' SHA-256
+ *  under a salt of this run's, on the runner and outside the uploaded folder. Nothing is written outside a CI job. */
+function keepPhraseCheck(words: readonly string[]) {
+  const path = process.env.PREVIEWNET_POC_PHRASE_CHECK ?? (process.env.RUNNER_TEMP ? join(process.env.RUNNER_TEMP, 'onboard-phrase-check.json') : '');
+  if (!path) return;
+  const salt = randomBytes(16).toString('hex');
+  writeFileSync(path, JSON.stringify({ salt, hashes: words.map(word => phraseHash(salt, word)) }), { mode: 0o600 });
+}
 
 /** The app's package: one Polkadot app is installed on a device this script is for. */
 async function appPackage() {
@@ -138,7 +153,8 @@ async function onboard() {
     const focus = await shell('dumpsys window | grep mCurrentFocus').catch(() => '');
     if (focus.includes('com.google.android.gms')) { say("Google's sign-in sheet: back"); await shell('input keyevent 4'); await delay(2_000); if ((await shell('dumpsys window | grep mCurrentFocus').catch(() => '')).includes('com.google.android.gms')) { await shell('input keyevent 3'); await delay(1_000); await launch(); } await delay(2_000); continue; }
     const nodes = await screen(), words = (text: string) => nodes.find(node => node.text === text), has = (part: string) => nodes.find(node => node.text.includes(part));
-    const seen = nodes.map(node => node.text).filter(Boolean).slice(0, 12).join(' | ');
+    const texts = nodes.map(node => node.text);
+    const seen = loggedTexts(texts.filter(Boolean)).slice(0, 12).join(' | ');
     if (seen && seen !== last) { say(`screen: ${(last = seen).slice(0, 220)}`); sameSince = Date.now(); }
     if (username && words('Chats')) { say('the app is on its tabs'); return { app, username }; }
     // A hang after the claim (game 407: "Creating new account" for eight minutes while the backend had the name
@@ -191,7 +207,25 @@ async function onboard() {
       }
       await delay(1_500); continue;
     }
-    // After the username: the notification sheet, a verification gate where a build shows one, the welcome.
+    // After the username, the recovery phrase (onboard-rules.ts): the words, not a passkey; read once, then given back.
+    const wordsOption = words("I'll use a 12-word recovery phrase");
+    if (wordsOption) { say('account recovery: the 12 words, not a passkey'); await tap(wordsOption); await delay(2_000); continue; }
+    const written = words("I've written them down"), shown = phraseShown(texts);
+    if (written && shown) {
+      phrase = shown; keepPhraseCheck(shown);
+      say('recovery phrase: read its 12 words (kept out of this log)'); await tap(written); await delay(2_000); continue;
+    }
+    if (words('Recovery phrase') && has(' of 12 placed')) {
+      if (!phrase) throw Error("The app asks for the recovery phrase back, but this script never saw it shown (a restart in between?)");
+      const move = phraseMove(texts, phrase);
+      const target = move.kind === 'put back' ? nodes.find(node => new RegExp(`^${move.slot} [a-z]+$`).test(node.text))
+        : move.kind === 'place' ? nodes.find(node => node.text === move.word) : move.kind === 'done' ? words('Continue') : undefined;
+      if (move.kind === 'put back') say(`recovery phrase: slot ${move.slot} holds a word out of order: put back`);
+      if (target) await tap(target);
+      // The words below close up after each tap: the next tap reads them afresh.
+      await delay(1_500); continue;
+    }
+    // Then the notification sheet, a verification gate where a build shows one, the welcome.
     const allow = words('Allow');
     if (has('send you notifications') && allow) { await tap(allow); await delay(1_500); continue; }
     const on = words('(Debug) Skip verification') ?? has('Start using the Polkadot App');
@@ -214,6 +248,7 @@ try {
   if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, `username=${username}\npackage=${app}\n`);
   console.log(username);
 } catch (error) {
-  console.error(`[onboard ${serial}] failed: ${error instanceof Error ? error.message : String(error)}`);
+  const message = error instanceof Error ? error.message : String(error);
+  console.error(`[onboard ${serial}] failed: ${phrase ? withoutPhrase(message, phrase) : message}`);
   process.exit(1);
 }

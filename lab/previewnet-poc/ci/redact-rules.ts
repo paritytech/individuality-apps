@@ -3,6 +3,8 @@
 
 // The redaction's rules (redact-players.mts), pure so that they are tested apart.
 
+import { createHash } from 'node:crypto';
+
 /** An SS58 account of Paseo's and Previewnet's chains (generic prefix 42): `5` and 47 base58 characters. */
 const ACCOUNT = /(?<![1-9A-HJ-NP-Za-km-z])5[1-9A-HJ-NP-Za-km-z]{47}(?![1-9A-HJ-NP-Za-km-z])/g;
 /** Where the lab names its own people: `"name":"Pat","account":"5…"`, also with escaped quotes inside JSON strings. */
@@ -19,6 +21,34 @@ const decode = (value: string): string | null => {
     return text.includes('�') || Buffer.from(text, 'utf8').toString('base64').replace(/=+$/, '') !== value.replace(/=+$/, '') ? null : text;
   } catch { return null; }
 };
+
+/**
+ * The check that her recovery phrase reached none of a run's files (onboard-android.mts reads it off the app's screen,
+ * nightly of 9 Dec 2026 on). The onboarding leaves on the runner, outside the uploaded folder, the words' SHA-256 under
+ * a salt of the run's; this finds a stretch of any text, base64 attachments included, where four or more of her words
+ * stand within twelve words of each other: the phrase's screens printed, whole or in part. Her words are common English
+ * ones, so a single word or two in a long log are not counted.
+ */
+export type PhraseCheck = { salt: string; hashes: string[] };
+export const phraseHash = (salt: string, word: string) => createHash('sha256').update(`${salt}:${word.toLowerCase()}`).digest('hex');
+const PHRASE_WINDOW = 12, PHRASE_WORDS = 4;
+
+export function phraseStretches(text: string, check: PhraseCheck): number {
+  const hashes = new Set(check.hashes);
+  const count = (plain: string) => {
+    const tokens = plain.match(/[A-Za-z]+/g) ?? [];
+    const own = tokens.map(token => token.length >= 3 && token.length <= 8 && hashes.has(phraseHash(check.salt, token)) ? token.toLowerCase() : '');
+    let stretches = 0;
+    for (let start = 0; start < own.length; start++) {
+      if (!own[start]) continue;
+      if (new Set(own.slice(start, start + PHRASE_WINDOW).filter(Boolean)).size >= PHRASE_WORDS) { stretches++; start += PHRASE_WINDOW - 1; }
+    }
+    return stretches;
+  };
+  let found = count(text);
+  for (const match of text.matchAll(BASE64)) { const decoded = decode(match[1]!); if (decoded) found += count(decoded); }
+  return found;
+}
 
 /** The accounts of the bot's own people in a run's texts, base64 attachments included, and those given. */
 export function keptAccounts(texts: readonly string[], given: readonly string[] = []): Set<string> {

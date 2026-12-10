@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { describe, expect, it } from 'vitest';
-import { keptAccounts, redactText } from '../previewnet-poc/ci/redact-rules.ts';
+import { keptAccounts, phraseHash, phraseStretches, redactText } from '../previewnet-poc/ci/redact-rules.ts';
 
 // Accounts of the iOS group in Paseo game 388: the GitHub bot (its own) and a co-player.
 const OWN = '5FpYsjuwLXcHya47uLHT2CE6jKTZS2YQJscB8D13rnUT7WYA', OTHER = '5EPbBwJhY4AccuDK2fMzSJm1Re24HDHb1FSdQeQnRTZNKSv2';
@@ -45,5 +45,37 @@ describe("a bot run's files before they are uploaded", () => {
     const picture = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0xff, 0xfe, 0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0x0e, 0x0f, 0x10, 0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17]).toString('base64');
     expect(redactText(`{"png":"${picture}"}`, new Set(), alias).count).toBe(0);
     expect(redactText(`${OTHER}x`, new Set(), alias).count).toBe(0);
+  });
+});
+
+// A made-up phrase: a real one never goes into a test. Its words are as common as a real phrase's.
+const PHRASE = ['apple', 'brick', 'cloud', 'delta', 'ember', 'fable', 'glass', 'harbor', 'ivory', 'jungle', 'kettle', 'lemon'];
+const check = { salt: 'test-salt', hashes: PHRASE.map(word => phraseHash('test-salt', word)) };
+
+describe('her recovery phrase in a run\'s files', () => {
+  it('finds the phrase screen printed as the onboarding saw it', () => {
+    const screen = `[onboard emulator-5554] screen: Recovery phrase | Your 12 words | ${PHRASE.map((word, index) => `${index + 1} ${word}`).join(' | ')}`;
+    expect(phraseStretches(screen, check)).toBeGreaterThan(0);
+  });
+
+  it('finds the check\'s shuffled words, and a part of the phrase only four words long', () => {
+    expect(phraseStretches('Which word comes first? | 0 of 12 placed | kettle | apple | ivory | cloud | 12 words to go', check)).toBe(1);
+    expect(phraseStretches('"text":"Brick Delta Fable Harbor"', check)).toBe(1);
+  });
+
+  it('finds it inside a report\'s base64 attachment', () => {
+    expect(phraseStretches(`{"data":"${b64(`a page dump: ${PHRASE.slice(4, 9).join(' ')} and more`)}"}`, check)).toBe(1);
+  });
+
+  it('does not count three of her words together, nor her words spread through a long log (control)', () => {
+    expect(phraseStretches('apple and brick and cloud', check)).toBe(0);
+    const log = PHRASE.map(word => `${word} ${'other words in between '.repeat(3)}`).join('\n');
+    expect(phraseStretches(log, check)).toBe(0);
+  });
+
+  it('does not count the onboarding\'s masked screens, nor a phrase of another run (control)', () => {
+    expect(phraseStretches('Recovery phrase | Your 12 words | 1 ▒ | 2 ▒ | 3 ▒ | 4 ▒ | 5 ▒', check)).toBe(0);
+    const other = { salt: 'another-salt', hashes: PHRASE.map(word => phraseHash('another-salt', `${word}s`)) };
+    expect(phraseStretches(PHRASE.join(' '), other)).toBe(0);
   });
 });
