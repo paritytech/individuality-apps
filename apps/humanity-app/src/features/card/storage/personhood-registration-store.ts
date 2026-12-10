@@ -42,7 +42,6 @@ export function readPersonhoodRegistration(owner: string): PersonhoodRegistratio
       (record.status === "stopped"
         ? (record.candidate !== null && typeof record.candidate !== "string") ||
           typeof record.attempts !== "number" || !Number.isInteger(record.attempts) || record.attempts < 1 ||
-          (record.notIncluded !== undefined && (record.notIncluded !== true || record.kind !== "failed")) ||
           (record.kind !== "failed" && record.kind !== "refused" && record.kind !== "unsupported-host")
         : typeof record.candidate !== "string" || record.candidate.length === 0) ||
       (record.nonce !== undefined &&
@@ -50,6 +49,11 @@ export function readPersonhoodRegistration(owner: string): PersonhoodRegistratio
       (record.status === "sent" && typeof record.txHash !== "string")
     ) {
       return undefined;
+    }
+    // Optional hints: a malformed one is dropped, never the whole receipt.
+    if (record.status === "stopped") {
+      if (record.notIncluded !== true || record.kind !== "failed") delete record.notIncluded;
+      if (record.retrySoon !== true || record.notIncluded !== true) delete record.retrySoon;
     }
     return record as PersonhoodRegistrationRecord;
   } catch {

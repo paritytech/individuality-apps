@@ -102,7 +102,7 @@ export interface RegisterPersonhoodArgs {
   onStage?: (stage: string) => void;
   onSigning?: (nonce: number) => void;
   onFinalized?: (result: { txHash: string; ok: boolean }) => void;
-  onPoolRejectionAfterInclusion?: (txHash: string, detail: string) => void;
+  onPoolRejectionAfterInclusion?: (txHash: string, rejection: TransactionPoolRejection) => void;
   onBroadcast?: (txHash: string) => void;
 }
 
@@ -113,15 +113,32 @@ export type RegisterPersonhoodOutcome =
   /** Re-read before sending: the chain has nothing to register for this
    *  candidate (already recognised, suspended, or below the threshold). */
   | { kind: "not-ready"; detail: string }
+  /** Nothing was signed: the game is about to change phase (or is between
+   *  phases), so the attempt waits for the chain to move on. */
+  | { kind: "deferred"; detail: string }
   /** The host has no ring-VRF registry or signer (native iOS today). */
   | { kind: "unsupported-host"; reason: string; detail: string }
   /** This deploy is not `peopl` (a preview under another label): it must never mint the key. */
   | { kind: "not-personhood-product"; reason: string; detail: string }
   /** The host or the person declined a key, signature or transaction. */
   | { kind: "refused"; reason: string; detail: string }
-  | { kind: "failed"; reason: string; detail: string; notIncluded?: true };
+  | {
+      kind: "failed";
+      reason: string;
+      detail: string;
+      /** Nothing consumed the signed nonce: the next attempt may reuse it. */
+      notIncluded?: true;
+      /** A fresh attempt soon can succeed (a stale nonce, a full pool, a
+       *  failed read), so the caller skips its growing backoff. */
+      retrySoon?: true;
+    };
 
-type Stop = Exclude<RegisterPersonhoodOutcome, { kind: "registered" | "not-ready" }>;
+type Stop = Exclude<RegisterPersonhoodOutcome, { kind: "registered" | "not-ready" | "deferred" }>;
+
+/** A stop that never reached the chain and is worth trying again shortly. */
+function notIncluded(detail: string, retrySoon: boolean): RegisterPersonhoodOutcome {
+  return { ...stop("failed", detail), notIncluded: true, ...(retrySoon ? { retrySoon: true as const } : {}) };
+}
 
 function stop<Kind extends Stop["kind"]>(kind: Kind, detail: string) {
   const reason =
@@ -249,7 +266,7 @@ export async function registerPersonhood({
       registrant: { tag: "Account", accountAddress: candidate.address },
     });
     if (!eligibility.ok) {
-      return stop("failed", `eligibility read failed: ${describeError(eligibility.error)}`);
+      return notIncluded(`eligibility read failed: ${describeError(eligibility.error)}`, true);
     }
     if (!eligibility.value.readyToRegister) {
       const participant = eligibility.value.participant;
@@ -264,6 +281,21 @@ export async function registerPersonhood({
     logger.info("stage eligibility: ready to register at threshold {threshold}", {
       threshold: eligibility.value.personhoodThreshold,
     });
+
+    // Checked before the host is asked for anything, so a deferral costs
+    // only chain reads, and again at signing (the guarded signer below).
+    let initialGame: number | null | undefined;
+    const checkGame = async () => {
+      const game = await readSigningGame(chain, candidate.address, signal).catch((error: unknown) => {
+        signal.throwIfAborted();
+        if (error instanceof GameChanging) throw error;
+        throw new GameReadFailed(error);
+      });
+      if (initialGame !== undefined && game !== initialGame) throw new GameChanging();
+      initialGame = game;
+    };
+    onStage?.("game: reading the current game phase");
+    await checkGame();
 
     onStage?.("list-key: listing the people ring-VRF key");
     signal.throwIfAborted();
@@ -306,17 +338,6 @@ export async function registerPersonhood({
     }
     const memberKey = key.publicKey;
 
-    let initialGame: number | null | undefined;
-    const checkGame = async () => {
-      const game = await readSigningGame(chain, candidate.address, signal).catch((error: unknown) => {
-        signal.throwIfAborted();
-        if (error instanceof GameChanging) throw error;
-        throw new GameReadFailed(error);
-      });
-      if (initialGame !== undefined && game !== initialGame) throw new GameChanging();
-      initialGame = game;
-    };
-    await checkGame();
 
     const message = registerMessage(candidate.address);
     onStage?.("sign: ringVrfSign over registerMessage(candidate)");
@@ -377,7 +398,7 @@ export async function registerPersonhood({
         signingFailureMessage: REGISTER_REFUSED_MESSAGE,
         finalityFailureMessage: FINALITY_FAILURE_MESSAGE,
         onBroadcast: (txHash) => {
-          if (signal?.aborted) return;
+          if (signal.aborted) return;
           onBroadcast?.(txHash);
           onStage?.(`broadcast Score.register ${txHash}; waiting for inclusion`);
           logger.info("Score.register broadcast: {txHash}", { txHash });
@@ -402,9 +423,9 @@ export async function registerPersonhood({
     signal.throwIfAborted();
     // The watch wraps exceptions from the real account signer.
     const cause = error instanceof TransactionSubmissionError ? error.cause : error;
-    if (cause instanceof GameChanging) return { kind: "not-ready", detail: cause.message };
-    if (cause instanceof GameReadFailed) return { ...stop("failed", cause.message), notIncluded: true };
-    if (error instanceof TransactionPoolRejection) return { ...stop("failed", error.detail), notIncluded: true };
+    if (cause instanceof GameChanging) return { kind: "deferred", detail: cause.message };
+    if (cause instanceof GameReadFailed) return notIncluded(cause.message, true);
+    if (error instanceof TransactionPoolRejection) return notIncluded(`${error.reason}: ${error.detail}`, error.retryable);
     if (error instanceof TransactionSubmissionError) {
       return stop(error.code === "signing" ? "refused" : "failed", error.detail);
     }

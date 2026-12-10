@@ -28,21 +28,49 @@ export interface WatchTransaction<TSigner> {
 
 export type TransactionSubmissionErrorCode = "finalized-error" | "signing";
 
+/**
+ * `@polkadot-api/substrate-client` (transitive, 0.7.0) raises this untyped
+ * error when the node returns no broadcast handle, before anything is sent.
+ * Matched by message, so `tests/chain/papi-contract.test.ts` checks the
+ * installed package still says it.
+ */
+export const BROADCAST_CAPACITY_MESSAGE = "Max # of broadcasted transactions has been reached";
+
+/** Validity errors a fresh signature can clear: the nonce or the era moved on. */
+const RETRYABLE_INVALID = new Set(["Stale", "Future", "AncientBirthBlock"]);
+
+/** The pool will not include this transaction (definitive, not "unknown"). */
 export class TransactionPoolRejection extends Error {
+  override readonly name = "TransactionPoolRejection";
   readonly code = "not-included";
   readonly detail: string;
+  /** The validity kind, e.g. `Invalid.Stale`, or `broadcast-capacity`. */
+  readonly reason: string;
+  /** A re-sign soon can succeed (stale or future nonce, old era, a full pool).
+   *  Other kinds (`Invalid.Payment`, `Invalid.BadProof`, `Unknown.*`, …) need
+   *  the caller's growing backoff. */
+  readonly retryable: boolean;
 
   constructor(message: string, cause: unknown) {
     super(message, { cause });
     this.detail = describeError(cause);
+    this.reason = poolRejectionReason(cause);
+    this.retryable = this.reason === "broadcast-capacity" ||
+      (this.reason.startsWith("Invalid.") && RETRYABLE_INVALID.has(this.reason.slice("Invalid.".length)));
   }
 }
 
+function poolRejectionReason(error: unknown): string {
+  if (!(error instanceof InvalidTxError)) return "broadcast-capacity";
+  const validity = (error as { error?: unknown }).error as { type?: unknown; value?: { type?: unknown } } | undefined;
+  const outer = typeof validity?.type === "string" ? validity.type : "unknown";
+  const inner = typeof validity?.value?.type === "string" ? validity.value.type : "unknown";
+  return `${outer}.${inner}`;
+}
+
 function poolRejected(error: unknown): boolean {
-  // @polkadot-api/substrate-client 0.7.0, dist/transaction/transaction.js:
-  // a null broadcast handle produces this untyped error before broadcasting.
   return error instanceof InvalidTxError ||
-    (error instanceof Error && error.message === "Max # of broadcasted transactions has been reached");
+    (error instanceof Error && error.message === BROADCAST_CAPACITY_MESSAGE);
 }
 
 /**
@@ -108,7 +136,7 @@ export interface WatchTransactionSubmissionOptions<
   finalityFailureMessage: string;
   /** Opt in to a distinct failure for a definitive pool rejection. If a
    * provisional inclusion already resolved, deliver the later rejection by hash. */
-  poolRejection?: { message: string; afterInclusion?: (txHash: string, detail: string) => void };
+  poolRejection?: { message: string; afterInclusion?: (txHash: string, rejection: TransactionPoolRejection) => void };
   /** Milliseconds before rejecting when no broadcast is observed. */
   signingTimeoutMs?: number;
   /** Milliseconds after broadcast before resolving `unknown`. */
@@ -265,7 +293,7 @@ export async function watchTransactionSubmission<
     if (rejection && poolRejected(error)) {
       if (following) {
         stopFollowing();
-        if (retracted) rejection.afterInclusion?.(observedTxHash, detail);
+        if (retracted) rejection.afterInclusion?.(observedTxHash, new TransactionPoolRejection(rejection.message, error));
       } else {
         rejectOnce(new TransactionPoolRejection(rejection.message, error));
       }

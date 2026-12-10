@@ -112,19 +112,32 @@ releases only this attempt’s nonce. A local dropped or usurped status keeps
 the receipt. After a retraction, a definitive rejection queues a hash-checked
 receipt update under the same account lock, even while weekly sign-up holds it.
 
-Each owner gets at most two automatic attempts per app load, including
-successful and unconfirmed sends, refusals, failures and an unresolved game
-account. A chain or game that is not ready pauses for a minute without spending
-an attempt. A preview that cannot register stays paused. A definitive pool
-rejection or a failed game read before broadcast can retry after ten seconds.
-A finalized dispatch failure keeps the consumed nonce. Its retry delay, like
+Each owner gets at most two automatic attempts per foreground session: each
+time Humanity comes back into view, not each page load, since the host keeps
+the page alive between opens. An attempt counts when it reaches the host or the
+chain: a successful or unconfirmed send, a refusal, a failure or an unsupported
+host. Once both are spent the card asks the person to reopen Humanity; a host
+that cannot register is told to use a supported wallet instead. A chain that is
+not ready pauses for a minute, and a game about to change phase for 30 seconds,
+without spending an attempt; the card keeps saying the membership is being
+finished while the game defers it. A preview that cannot register stays
+paused. An unresolved account or an exception before anything is asked spends
+no attempt either and backs off 10, 30, 60, 120, then 300 seconds within the
+session, subject to any longer receipt hold.
+
+A pool rejection that a fresh signature can clear (a stale or future nonce, an
+old era, or a full broadcast pool) and a failed eligibility or game read retry
+after ten seconds. Every other rejection (a bad proof, payment, a custom or
+unknown validity error) still releases the nonce but keeps the growing delay. A
+finalized dispatch failure keeps the consumed nonce. Its retry delay, like
 other ordinary stops, grows with consecutive stops through 10, 30, 60, 120 and
-then 300 seconds. The receipt carries that delay across reloads. An unresolved
-account or unexpected exception pauses for ten seconds, subject to any longer
-receipt hold. A sent or in-flight receipt holds for ten minutes.
+then 300 seconds. The receipt carries that delay across reloads. A sent or
+in-flight receipt holds for ten minutes. A receipt this build cannot read is
+replaced by such a hold, so it never blocks registration for good; a malformed
+retry hint on a readable receipt is dropped, not the receipt.
 
 Promotion re-reads the finalized game, its phase deadline and the candidate’s
-seat before signing the membership proof, at the account signer and before
+seat before asking the host for the membership key, at the account signer and before
 releasing the signed transaction. It defers across a game change, during
 processing or cancellation, within 30 seconds of a phase boundary, or when
 reporting can close on the candidate’s last report. Between games, an eligible

@@ -9,6 +9,7 @@ import { InvalidTxError, type TxEvent } from "polkadot-api";
 import { attemptPersonhoodRegistration } from "@features/card/hooks/use-auto-register-personhood.ts";
 import { readPersonhoodRegistration, writePersonhoodRegistration } from "@features/card/storage/personhood-registration-store.ts";
 import { clearMutationJournal, mutationJournal } from "@features/debug/debug-mutation-journal.ts";
+import { stopBackoffMs } from "@features/card/domain/personhood-registration.ts";
 import { locks } from "node:worker_threads";
 import type * as Individuality from "@humanity/shared/chain/individuality.ts";
 import type * as TransactionSubmission from "@humanity/shared/chain/transaction-submission.ts";
@@ -162,7 +163,10 @@ describe("registerPersonhood", () => {
 
   it.each([[6, 3], [30, 3], [120, 1]])("defers before either signature with %i seconds and %i reports left", async (seconds, pending) => {
     mocks.readCurrentGame.mockResolvedValue(runningGame(seconds, pending));
-    await expect(attemptPersonhoodRegistration(CANDIDATE, { source: "auto" })).resolves.toMatchObject({ kind: "not-ready" });
+    await expect(attemptPersonhoodRegistration(CANDIDATE, { source: "auto" })).resolves.toMatchObject({ kind: "deferred" });
+    // Read before the host is asked for anything: a deferral costs chain reads only.
+    expect(listRingVrfKeys).not.toHaveBeenCalled();
+    expect(registerRingVrfKey).not.toHaveBeenCalled();
     expect(ringVrfSign).not.toHaveBeenCalled();
     expect(CANDIDATE_SIGNER).not.toHaveBeenCalled();
     expect(readPersonhoodRegistration(CANDIDATE)).toBeNull();
@@ -182,7 +186,7 @@ describe("registerPersonhood", () => {
       await signAtTip(signer.wrapped, 101, async () => 7);
       return { status: "finalized", txHash: "0xfeed" };
     });
-    await expect(attemptPersonhoodRegistration(CANDIDATE, { source: "auto" })).resolves.toMatchObject({ kind: "not-ready" });
+    await expect(attemptPersonhoodRegistration(CANDIDATE, { source: "auto" })).resolves.toMatchObject({ kind: "deferred" });
     expect(CANDIDATE_SIGNER).toHaveBeenCalledTimes(stage === "before approval" ? 0 : 1);
     expect(readPersonhoodRegistration(CANDIDATE)).toBeNull();
   });
@@ -205,8 +209,26 @@ describe("registerPersonhood", () => {
       .resolves.toMatchObject({ kind: "failed", detail: expect.stringContaining("game RPC unavailable") });
     expect(CANDIDATE_SIGNER).toHaveBeenCalledTimes(stage === "before approval" ? 0 : 1);
     expect(mutationJournal().at(-1)?.outcome).toBe("failed");
-    expect(readPersonhoodRegistration(CANDIDATE)).toMatchObject({ status: "stopped", notIncluded: true });
+    expect(readPersonhoodRegistration(CANDIDATE)).toMatchObject({ status: "stopped", notIncluded: true, retrySoon: true });
     expect(readPersonhoodRegistration(CANDIDATE)?.nonce).toBeUndefined();
+  });
+
+  it("defers when the game moves on at signing, through the real watcher's wrapped signer error", async () => {
+    mocks.readCurrentGame.mockResolvedValueOnce(runningGame(120));
+    mocks.readCurrentGame.mockResolvedValue(runningGame(120, 3, 408));
+    const { watchTransactionSubmission } = await vi.importActual<typeof TransactionSubmission>(
+      "@humanity/shared/chain/transaction-submission.ts",
+    );
+    mocks.watchTransactionSubmission.mockImplementationOnce((_tx, signer, options, watch) =>
+      watchTransactionSubmission({
+        createSubmitAndWatch: () => from(signAtTip(signer.wrapped, 101, async () => 7).then((): TxEvent => ({
+          type: "broadcasted", txHash: "0xfeed",
+        }))),
+      }, signer, options, watch),
+    );
+    await expect(attemptPersonhoodRegistration(CANDIDATE, { source: "auto" })).resolves.toMatchObject({ kind: "deferred" });
+    expect(CANDIDATE_SIGNER).not.toHaveBeenCalled();
+    expect(readPersonhoodRegistration(CANDIDATE)).toBeNull();
   });
 
   async function broadcastPromotion() {
@@ -240,9 +262,30 @@ describe("registerPersonhood", () => {
     expect(readPersonhoodRegistration(CANDIDATE)).toMatchObject({ status: "sent", nonce: 7 });
     events.error(error);
     await expect(promotion).resolves.toMatchObject({ kind: "failed" });
-    expect(readPersonhoodRegistration(CANDIDATE)).toMatchObject({ status: "stopped", kind: "failed" });
+    expect(readPersonhoodRegistration(CANDIDATE)).toMatchObject({ status: "stopped", kind: "failed", notIncluded: true });
+    // Only a rejection a fresh signature can clear skips the growing backoff.
+    const stored = readPersonhoodRegistration(CANDIDATE);
+    expect(stored?.status === "stopped" ? stored.retrySoon : "not stopped")
+      .toBe(_label === "BadProof" || _label === "Payment" ? undefined : true);
     expect(readPersonhoodRegistration(CANDIDATE)?.nonce).toBeUndefined();
     expect(mutationJournal().at(-1)?.outcome).toBe("failed");
+  });
+
+  it("keeps the growing backoff for a rejection a re-sign cannot clear", async () => {
+    writePersonhoodRegistration(CANDIDATE, {
+      status: "stopped", kind: "failed", attempts: 3, candidate: CANDIDATE, at: Date.now() - 600_000, nonce: 6,
+    });
+    const { promotion, events } = await broadcastPromotion();
+    events.error(new InvalidTxError({ type: "Invalid", value: { type: "BadProof" } }));
+    await promotion;
+    const stored = readPersonhoodRegistration(CANDIDATE);
+    expect(stored).toMatchObject({ status: "stopped", notIncluded: true, attempts: 4, nonce: 6 });
+    expect(stored).not.toHaveProperty("retrySoon");
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(stored!.at + stopBackoffMs(4) - 1);
+    await expect(attemptPersonhoodRegistration(CANDIDATE, { source: "auto" })).resolves.toMatchObject({ kind: "not-ready" });
+    vi.setSystemTime(stored!.at + stopBackoffMs(4));
+    await expect(attemptPersonhoodRegistration(CANDIDATE, { source: "auto" })).resolves.toMatchObject({ kind: "registered" });
   });
 
   it("retries a definitive rejection after ten seconds even with earlier failures", async () => {
@@ -417,7 +460,8 @@ describe("registerPersonhood", () => {
 
   it("does not send blind when the eligibility read fails", async () => {
     mocks.readRegistrationEligibility.mockResolvedValue({ ok: false, error: new Error("rpc") });
-    await expect(run()).resolves.toMatchObject({ kind: "failed" });
+    // Nothing was signed: retried soon, like a failed game read.
+    await expect(run()).resolves.toMatchObject({ kind: "failed", notIncluded: true, retrySoon: true });
     expect(mocks.watchTransactionSubmission).not.toHaveBeenCalled();
   });
 

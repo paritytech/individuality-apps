@@ -26,8 +26,13 @@ export type PersonhoodRegistrationRecord = (
       candidate: string | null;
       at: number;
       kind: RegistrationStopKind;
-      /** The signed nonce was never consumed by this attempt; use the short retry. */
+      /** The signed nonce was never consumed by this attempt: the next one may
+       *  reuse it. Only on a `failed` stop. */
       notIncluded?: true;
+      /** A fresh attempt soon can succeed (a stale nonce, a full pool, a
+       *  failed read): the next try waits the first backoff step, not the
+       *  growing one. Only with `notIncluded`. */
+      retrySoon?: true;
       /** Consecutive stops, which sets the backoff before the next try. */
       attempts: number;
     }
@@ -37,8 +42,9 @@ export type PersonhoodRegistrationRecord = (
  *  this long has either landed unseen or been dropped: the chain decides. */
 export const SENT_SETTLE_MS = 10 * 60_000;
 
-/** Wait after the n-th consecutive stop (1-based), capped at the last: a
- *  fresh visit can resume after a host refusal. */
+/** Wait after the n-th consecutive stop (1-based), capped at the last. The
+ *  hook also caps the automatic attempts per foreground session, so a stop
+ *  that keeps recurring waits for the person's next open. */
 const STOP_BACKOFF_MS = [10_000, 30_000, 60_000, 2 * 60_000, 5 * 60_000];
 
 export function stopBackoffMs(attempts: number): number {
@@ -54,7 +60,7 @@ export function stopBackoffMs(attempts: number): number {
 export function nextAttemptAt(record: PersonhoodRegistrationRecord | null): number {
   if (record == null) return 0;
   return record.status === "stopped"
-    ? record.at + stopBackoffMs(record.notIncluded ? 1 : record.attempts)
+    ? record.at + stopBackoffMs(record.retrySoon ? 1 : record.attempts)
     : record.at + SENT_SETTLE_MS;
 }
 
@@ -97,6 +103,9 @@ export interface RegistrationGateInput {
   /** In-memory hold for this launch, from outcomes the record does not
    *  keep: a chain that says not ready yet, or a preview deploy (forever). */
   pausedUntil: number;
+  /** The automatic attempts of this foreground session are spent: wait for
+   *  the person's next open. */
+  attemptsSpent?: boolean;
   record: PersonhoodRegistrationRecord | null;
   now: number;
 }
@@ -129,6 +138,9 @@ export function registrationGate(input: RegistrationGateInput): RegistrationGate
         `last attempt ${why} at ${new Date(record.at).toISOString()}; ` +
         `next try after ${new Date(nextAttemptAt(record)).toISOString()}; ${who}`,
     };
+  }
+  if (input.attemptsSpent) {
+    return { kind: "paused", detail: `automatic attempts spent until the next open; ${who}` };
   }
   if (input.now < input.pausedUntil) {
     const until = Number.isFinite(input.pausedUntil)
