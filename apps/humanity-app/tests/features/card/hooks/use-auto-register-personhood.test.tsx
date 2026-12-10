@@ -35,6 +35,7 @@ vi.mock("@humanity/shared/chain/client.ts", () => ({
 }));
 vi.mock("@features/debug/debug-mutation-journal.ts", () => ({ recordMutation: vi.fn() }));
 
+import { recordMutation } from "@features/debug/debug-mutation-journal.ts";
 import {
   attemptPersonhoodRegistration,
   FINISHING_MEMBERSHIP_NOTE,
@@ -330,8 +331,10 @@ describe("useAutoRegisterPersonhood", () => {
     mocks.registerPersonhood
       .mockResolvedValueOnce({ kind: "failed", reason: "f", detail: "dispatch failed" })
       .mockResolvedValue({ kind: "registered", confirmed: true, txHash: "0x5", candidate: CANDIDATE });
-    renderHook(() => useAutoRegisterPersonhood(ready(), true), { wrapper });
+    const { result } = renderHook(() => useAutoRegisterPersonhood(ready(), true), { wrapper });
     await waitFor(() => expect(mocks.resolveGameAccount).toHaveBeenCalledTimes(1));
+    // No receipt, but the card still says the membership will be tried again.
+    await waitFor(() => expect(result.current).toBe(RETRY_MEMBERSHIP_NOTE));
     await act(() => vi.advanceTimersByTimeAsync(stopBackoffMs(1)));
     await waitFor(() => expect(mocks.resolveGameAccount).toHaveBeenCalledTimes(2));
     // The second quiet stop waits the second step, not the first.
@@ -373,26 +376,139 @@ describe("useAutoRegisterPersonhood", () => {
     expect(result.current).toBe(UNSUPPORTED_HOST_MEMBERSHIP_NOTE);
   });
 
-  it("keeps a steady note while the game defers the registration, and spends no attempt on it", async () => {
+  it("keeps a steady note while the game defers, backs off over deferrals, and spends no attempt", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
+    const deferred = { kind: "deferred", detail: "The current game is changing." };
     mocks.registerPersonhood
-      .mockResolvedValueOnce({ kind: "deferred", detail: "The current game is changing." })
-      .mockResolvedValueOnce({ kind: "deferred", detail: "The current game is changing." })
-      .mockResolvedValueOnce({ kind: "deferred", detail: "The current game is changing." })
+      .mockResolvedValueOnce(deferred)
+      .mockResolvedValueOnce(deferred)
+      .mockResolvedValueOnce(deferred)
       .mockResolvedValueOnce({ kind: "failed", reason: "f", detail: "dispatch failed" })
+      .mockResolvedValueOnce(deferred)
       .mockResolvedValue({ kind: "registered", confirmed: true, txHash: "0x7", candidate: CANDIDATE });
     const { result } = renderHook(() => useAutoRegisterPersonhood(ready(), true), { wrapper });
     await waitFor(() => expect(mocks.registerPersonhood).toHaveBeenCalledTimes(1));
-    await waitFor(() => expect(result.current).toBe(FINISHING_MEMBERSHIP_NOTE));
+    await waitFor(() => expect(result.current).toBe(WAITING_FOR_RING_NOTE));
     expect(readPersonhoodRegistration(OWNER)).toBeNull();
-    for (const calls of [2, 3, 4]) {
-      await act(() => vi.advanceTimersByTimeAsync(30_000));
+    // 30 s, then 60 s, then 120 s between consecutive deferrals.
+    for (const [pause, calls] of [[30_000, 2], [60_000, 3], [120_000, 4]] as const) {
+      await act(() => vi.advanceTimersByTimeAsync(pause - 1_000));
+      expect(mocks.registerPersonhood).toHaveBeenCalledTimes(calls - 1);
+      await act(() => vi.advanceTimersByTimeAsync(1_000));
       await waitFor(() => expect(mocks.registerPersonhood).toHaveBeenCalledTimes(calls));
-      if (calls < 4) expect(result.current).toBe(FINISHING_MEMBERSHIP_NOTE);
+      if (calls < 4) expect(result.current).toBe(WAITING_FOR_RING_NOTE);
     }
-    // Three deferrals later the failure still has its retry in this session.
+    // Three deferrals spent nothing: the failure still gets its retry, and the
+    // note says so rather than that the game is still in the way.
+    await waitFor(() => expect(result.current).toBe(RETRY_MEMBERSHIP_NOTE));
     await act(() => vi.advanceTimersByTimeAsync(stopBackoffMs(1)));
     await waitFor(() => expect(mocks.registerPersonhood).toHaveBeenCalledTimes(5));
+    // The deferral count started over after the failure: back to 30 s.
+    await act(() => vi.advanceTimersByTimeAsync(30_000));
+    await waitFor(() => expect(mocks.registerPersonhood).toHaveBeenCalledTimes(6));
+  });
+
+  it("never spends the budget on failed chain reads, and says it will try again", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    mocks.registerPersonhood
+      .mockResolvedValueOnce({ kind: "read-failed", detail: "eligibility read failed: rpc" })
+      .mockResolvedValueOnce({ kind: "read-failed", detail: "eligibility read failed: rpc" })
+      .mockResolvedValueOnce({ kind: "read-failed", detail: "eligibility read failed: rpc" })
+      .mockResolvedValue({ kind: "registered", confirmed: true, txHash: "0x8", candidate: CANDIDATE });
+    const { result } = renderHook(() => useAutoRegisterPersonhood(ready(), true), { wrapper });
+    await waitFor(() => expect(mocks.registerPersonhood).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(result.current).toBe(RETRY_MEMBERSHIP_NOTE));
+    for (const [step, calls] of [[1, 2], [2, 3], [3, 4]] as const) {
+      await act(() => vi.advanceTimersByTimeAsync(stopBackoffMs(step)));
+      await waitFor(() => expect(mocks.registerPersonhood).toHaveBeenCalledTimes(calls));
+      expect(result.current).not.toBe(REOPEN_MEMBERSHIP_NOTE);
+    }
+    await waitFor(() => expect(readPersonhoodRegistration(OWNER)).toMatchObject({ status: "sent", txHash: "0x8" }));
+  });
+
+  it("starts the quiet backoff over after an attempt that reached the chain", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const readFailed = { kind: "read-failed", detail: "rpc" };
+    mocks.registerPersonhood
+      .mockResolvedValueOnce(readFailed)
+      .mockResolvedValueOnce(readFailed)
+      .mockResolvedValueOnce({ kind: "failed", reason: "f", detail: "Invalid.Stale", notIncluded: true, retrySoon: true })
+      .mockResolvedValueOnce(readFailed)
+      .mockResolvedValue({ kind: "registered", confirmed: true, txHash: "0x9", candidate: CANDIDATE });
+    renderHook(() => useAutoRegisterPersonhood(ready(), true), { wrapper });
+    await waitFor(() => expect(mocks.registerPersonhood).toHaveBeenCalledTimes(1));
+    await act(() => vi.advanceTimersByTimeAsync(stopBackoffMs(1)));
+    await waitFor(() => expect(mocks.registerPersonhood).toHaveBeenCalledTimes(2));
+    await act(() => vi.advanceTimersByTimeAsync(stopBackoffMs(2)));
+    await waitFor(() => expect(mocks.registerPersonhood).toHaveBeenCalledTimes(3));
+    await act(() => vi.advanceTimersByTimeAsync(stopBackoffMs(1)));
+    await waitFor(() => expect(mocks.registerPersonhood).toHaveBeenCalledTimes(4));
+    // One quiet stop since the counted attempt: the first step, not the third.
+    await act(() => vi.advanceTimersByTimeAsync(stopBackoffMs(1)));
+    await waitFor(() => expect(mocks.registerPersonhood).toHaveBeenCalledTimes(5));
+  });
+
+  it("clears the in-flight hold when an attempt itself throws, so it retries after the backoff", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    // The journal throwing inside the attempt's own error path rejects the whole attempt.
+    vi.mocked(recordMutation).mockImplementationOnce(() => { throw new Error("journal full"); });
+    vi.mocked(recordMutation).mockImplementationOnce(() => { throw new Error("journal full"); });
+    mocks.registerPersonhood.mockResolvedValue({ kind: "registered", confirmed: true, txHash: "0xc", candidate: CANDIDATE });
+    mocks.resolveGameAccount.mockReset()
+      .mockResolvedValueOnce(null)
+      .mockResolvedValue({ address: CANDIDATE, signer: {} });
+    const { result } = renderHook(() => useAutoRegisterPersonhood(ready(), true), { wrapper });
+    await waitFor(() => expect(mocks.resolveGameAccount).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(result.current).toBe(RETRY_MEMBERSHIP_NOTE));
+    await act(() => vi.advanceTimersByTimeAsync(stopBackoffMs(1)));
+    await waitFor(() => expect(readPersonhoodRegistration(OWNER)).toMatchObject({ status: "sent", txHash: "0xc" }));
+  });
+
+  it("charges an attempt that straddles a reopen to the session it started in", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const first = Promise.withResolvers<unknown>();
+    mocks.registerPersonhood
+      .mockResolvedValueOnce({ kind: "failed", reason: "f", detail: "Invalid.Stale", notIncluded: true, retrySoon: true })
+      .mockImplementationOnce(() => first.promise)
+      .mockResolvedValueOnce({ kind: "failed", reason: "f", detail: "Invalid.Stale", notIncluded: true, retrySoon: true })
+      .mockResolvedValue({ kind: "registered", confirmed: true, txHash: "0xd", candidate: CANDIDATE });
+    const { result } = renderHook(() => useAutoRegisterPersonhood(ready(), true), { wrapper });
+    await waitFor(() => expect(readPersonhoodRegistration(OWNER)).toMatchObject({ attempts: 1 }));
+    await act(() => vi.advanceTimersByTimeAsync(stopBackoffMs(1)));
+    await waitFor(() => expect(mocks.registerPersonhood).toHaveBeenCalledTimes(2));
+    // The second attempt is still running when the person comes back.
+    await reopen();
+    await act(async () => first.resolve({ kind: "failed", reason: "f", detail: "Invalid.Stale", notIncluded: true, retrySoon: true }));
+    await waitFor(() => expect(readPersonhoodRegistration(OWNER)).toMatchObject({ attempts: 2 }));
+    // The new session still has both of its attempts.
+    expect(result.current).toBe(RETRY_MEMBERSHIP_NOTE);
+    await act(() => vi.advanceTimersByTimeAsync(stopBackoffMs(1)));
+    await waitFor(() => expect(mocks.registerPersonhood).toHaveBeenCalledTimes(3));
+    await act(() => vi.advanceTimersByTimeAsync(stopBackoffMs(1)));
+    await waitFor(() => expect(readPersonhoodRegistration(OWNER)).toMatchObject({ status: "sent", txHash: "0xd" }));
+    expect(mocks.registerPersonhood).toHaveBeenCalledTimes(4);
+  });
+
+  it("does not spin re-renders once the session's attempts are spent after a quiet stop", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    mocks.resolveGameAccount.mockReset()
+      .mockResolvedValueOnce(null)
+      .mockResolvedValue({ address: CANDIDATE, signer: {} });
+    mocks.registerPersonhood.mockResolvedValue({ kind: "failed", reason: "f", detail: "Invalid.Stale", notIncluded: true, retrySoon: true });
+    let renders = 0;
+    const { result } = renderHook(() => { renders += 1; return useAutoRegisterPersonhood(ready(), true); }, { wrapper });
+    await act(() => vi.advanceTimersByTimeAsync(stopBackoffMs(1)));
+    await waitFor(() => expect(mocks.registerPersonhood).toHaveBeenCalledTimes(1));
+    await act(() => vi.advanceTimersByTimeAsync(stopBackoffMs(1)));
+    await waitFor(() => expect(mocks.registerPersonhood).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(result.current).toBe(REOPEN_MEMBERSHIP_NOTE));
+    await act(() => vi.advanceTimersByTimeAsync(stopBackoffMs(1)));
+    const settled = renders;
+    // One act per step: each flushes the effects, so a zero-delay wake loop
+    // would show up as at least one render per step.
+    for (let step = 0; step < 30; step += 1) await act(() => vi.advanceTimersByTimeAsync(60_000));
+    expect(renders - settled).toBeLessThanOrEqual(1);
+    expect(mocks.registerPersonhood).toHaveBeenCalledTimes(2);
   });
 
   it("wakes and retries when a provisional receipt is withdrawn after the attempt returned", async () => {

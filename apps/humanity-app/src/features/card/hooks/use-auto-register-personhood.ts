@@ -79,12 +79,16 @@ const PREPARING_MEMBERSHIP_NOTE = "Preparing your membership…";
  *  Membership ring, which the chain only rebuilds once the game's reporting
  *  has ended: nothing this app sends shortens that wait. */
 export const WAITING_FOR_RING_NOTE = "Finishing your membership, this can take a while…";
+/** The game is processing or about to change phase: also a wait nothing
+ *  this app sends shortens. */
+const WAITING_FOR_GAME_NOTE = WAITING_FOR_RING_NOTE;
 
 /** A chain that says not ready while the card says ready waits this long
  *  for the card to catch up before asking again. */
 const NOT_READY_PAUSE_MS = 60_000;
-/** The game was about to change phase: read it again once it has. */
-const DEFERRED_PAUSE_MS = 30_000;
+/** The game was about to change phase: read it again once it has, backing
+ *  off over consecutive deferrals, since processing has no deadline. */
+const DEFERRED_PAUSE_MS = [30_000, 60_000, 120_000, 300_000];
 
 /** Per-owner hold for this launch (the gate's `pausedUntil`), for outcomes
  *  the record does not keep. Set to forever the moment an attempt fires, so
@@ -102,20 +106,28 @@ interface VisitBudget {
   session: number;
   /** Outcomes that reached the host or the chain (sent, failed, refused…). */
   attempts: number;
-  /** Consecutive stops before anything was asked (no account, a throw):
-   *  never spend the budget, but back off growing within the session. */
+  /** Consecutive stops that signed nothing (no account, a failed chain
+   *  read, an exception, including a lock timeout): never spend the budget,
+   *  but back off growing within the session. */
   quietStops: number;
   quietUntil: number;
-  /** The last attempt waited for the game to change phase. */
-  deferred: boolean;
+  /** Consecutive attempts that waited for the game to change phase. */
+  deferrals: number;
 }
 const visits = new Map<string, VisitBudget>();
+
+/** A stop that signed nothing: back off growing, spend no attempt. */
+function quietStop(visit: VisitBudget, owner: string): void {
+  visit.quietStops += 1;
+  visit.quietUntil = Date.now() + stopBackoffMs(visit.quietStops);
+  pausedUntil.delete(owner);
+}
 
 /** This session's budget for `owner`; a new session starts from zero. */
 function visitFor(owner: string, session = getForegroundSession().id): VisitBudget {
   const known = visits.get(owner);
   if (known?.session === session) return known;
-  const fresh: VisitBudget = { session, attempts: 0, quietStops: 0, quietUntil: 0, deferred: false };
+  const fresh: VisitBudget = { session, attempts: 0, quietStops: 0, quietUntil: 0, deferrals: 0 };
   visits.set(owner, fresh);
   return fresh;
 }
@@ -323,10 +335,16 @@ async function runAttempt(
           break;
         case "not-ready":
         case "deferred":
+        case "read-failed":
         case "not-personhood-product":
-          // Nothing was sent: whatever stood before this attempt still stands.
-          if (previous == null) clearPersonhoodRegistration(owner);
-          else writePersonhoodRegistration(owner, previous);
+          // Nothing was sent: whatever stood before this attempt still stands,
+          // except a settled hold that never signed (no nonce, e.g. one that
+          // replaced an unreadable receipt) once the chain has nothing to
+          // register: kept, it would block the weekly renewal for good.
+          if (previous == null ||
+              (outcome.kind === "not-ready" && previous.status === "sending" && previous.nonce === undefined)) {
+            clearPersonhoodRegistration(owner);
+          } else writePersonhoodRegistration(owner, previous);
           recordMutation(SCORE_REGISTER, "rejected", `${outcome.kind}: ${outcome.detail}`);
           break;
         default: {
@@ -371,31 +389,42 @@ export function useAutoRegisterPersonhood(
     // The hold is settled here, not in `onSuccess`: the attempt can outlive
     // the observer that started it.
     mutationFn: async ({ owner, playAccount }) => {
-      // Charged to the session the attempt started in: one that straddles a
-      // reopen leaves the new session's budget whole.
-      const visit = visitFor(owner);
-      const outcome = await attemptPersonhoodRegistration(owner, { source: "auto", playAccount });
-      visit.deferred = outcome.kind === "deferred";
+      // Attempts are charged to the session the attempt started in, so one
+      // that straddles a reopen leaves the new session's budget whole. What
+      // the card says next (a deferral, a quiet stop) goes to the session now
+      // on screen.
+      const started = visitFor(owner);
+      let outcome: AttemptOutcome;
+      try {
+        outcome = await attemptPersonhoodRegistration(owner, { source: "auto", playAccount });
+      } catch (error) {
+        // Never leave the in-flight hold behind: it would outlive every reopen.
+        quietStop(visitFor(owner), owner);
+        throw error;
+      }
+      const current = visitFor(owner);
+      if (outcome.kind !== "deferred") current.deferrals = 0;
       switch (outcome.kind) {
         case "not-ready":
           // A preflight check sent nothing. Re-read once the card advances.
           pausedUntil.set(owner, Date.now() + NOT_READY_PAUSE_MS);
           break;
         case "deferred":
-          pausedUntil.set(owner, Date.now() + DEFERRED_PAUSE_MS);
+          current.deferrals += 1;
+          pausedUntil.set(owner, Date.now() +
+            DEFERRED_PAUSE_MS[Math.min(current.deferrals, DEFERRED_PAUSE_MS.length) - 1]!);
           break;
         case "not-personhood-product":
           // A preview deploy never may send: keep the forever hold.
           break;
         case "threw":
         case "no-candidate":
-          visit.quietStops += 1;
-          visit.quietUntil = Date.now() + stopBackoffMs(visit.quietStops);
-          pausedUntil.delete(owner);
+        case "read-failed":
+          quietStop(current, owner);
           break;
         default:
-          visit.attempts += 1;
-          visit.quietStops = 0;
+          started.attempts += 1;
+          current.quietStops = 0;
           pausedUntil.delete(owner);
       }
       return outcome;
@@ -476,7 +505,9 @@ export function useAutoRegisterPersonhood(
   // Spent: nothing more happens this session, whatever the record says,
   // unless a send is still settling (holding on `sending`/`sent`).
   if (spent && (gate.kind === "paused" || record?.status === "stopped")) return REOPEN_MEMBERSHIP_NOTE;
-  if (visit?.deferred) return FINISHING_MEMBERSHIP_NOTE;
+  if ((visit?.deferrals ?? 0) > 0) return WAITING_FOR_GAME_NOTE;
   if (record?.status === "stopped") return RETRY_MEMBERSHIP_NOTE;
-  return record != null ? FINISHING_MEMBERSHIP_NOTE : null;
+  if (record != null) return FINISHING_MEMBERSHIP_NOTE;
+  // A quiet stop left no receipt: it is retried by itself within the session.
+  return (visit?.quietStops ?? 0) > 0 ? RETRY_MEMBERSHIP_NOTE : null;
 }

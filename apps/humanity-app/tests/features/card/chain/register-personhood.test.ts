@@ -328,6 +328,19 @@ describe("registerPersonhood", () => {
     expect(readPersonhoodRegistration(CANDIDATE)).toMatchObject({ status: "sent", txHash, nonce: 7 });
   });
 
+  it.each([["Stale", true], ["BadProof", undefined]] as const)(
+    "settles a retracted inclusion rejected as %s with the matching retry hint", async (type, retrySoon) => {
+      const { promotion, events, include, txHash } = await broadcastPromotion();
+      include();
+      await promotion;
+      events.next({ type: "notInBestBlock", txHash });
+      events.error(new InvalidTxError({ type: "Invalid", value: { type } }));
+      await vi.waitFor(() => expect(readPersonhoodRegistration(CANDIDATE)?.status).toBe("stopped"));
+      const stored = readPersonhoodRegistration(CANDIDATE);
+      expect(stored).toMatchObject({ kind: "failed", notIncluded: true });
+      expect(stored?.status === "stopped" ? stored.retrySoon : "not stopped").toBe(retrySoon);
+    });
+
   it("releases a retracted inclusion only after the terminal pool rejection", async () => {
     const { promotion, events, include, txHash } = await broadcastPromotion();
     include();
@@ -460,9 +473,41 @@ describe("registerPersonhood", () => {
 
   it("does not send blind when the eligibility read fails", async () => {
     mocks.readRegistrationEligibility.mockResolvedValue({ ok: false, error: new Error("rpc") });
-    // Nothing was signed: retried soon, like a failed game read.
-    await expect(run()).resolves.toMatchObject({ kind: "failed", notIncluded: true, retrySoon: true });
+    // Nothing was asked or signed: a quiet stop, not a spent attempt.
+    await expect(run()).resolves.toEqual({ kind: "read-failed", detail: expect.stringContaining("rpc") });
+    expect(listRingVrfKeys).not.toHaveBeenCalled();
     expect(mocks.watchTransactionSubmission).not.toHaveBeenCalled();
+  });
+
+  it("reports a failed game read before the host is asked as a read failure and keeps the receipt", async () => {
+    writePersonhoodRegistration(CANDIDATE, {
+      status: "stopped", kind: "failed", attempts: 2, candidate: CANDIDATE, at: Date.now() - 600_000, nonce: 6,
+    });
+    const before = readPersonhoodRegistration(CANDIDATE);
+    mocks.readCurrentGame.mockResolvedValue({ ok: false, error: new Error("game RPC unavailable") });
+    await expect(attemptPersonhoodRegistration(CANDIDATE, { source: "auto" }))
+      .resolves.toMatchObject({ kind: "read-failed", detail: expect.stringContaining("game RPC unavailable") });
+    expect(listRingVrfKeys).not.toHaveBeenCalled();
+    expect(readPersonhoodRegistration(CANDIDATE)).toEqual(before);
+  });
+
+  it("clears an expired hold that never signed once the chain has nothing to register", async () => {
+    writePersonhoodRegistration(CANDIDATE, { status: "sending", candidate: CANDIDATE, at: Date.now() - 600_001 });
+    mocks.readRegistrationEligibility.mockResolvedValue({
+      ok: true, value: { participant: {}, personhoodThreshold: 6, readyToRegister: false },
+    });
+    await expect(attemptPersonhoodRegistration(CANDIDATE, { source: "auto" })).resolves.toMatchObject({ kind: "not-ready" });
+    expect(readPersonhoodRegistration(CANDIDATE)).toBeNull();
+  });
+
+  it("keeps an expired hold that carries a signed nonce when the chain has nothing to register", async () => {
+    const hold = { status: "sending" as const, candidate: CANDIDATE, at: Date.now() - 600_001, nonce: 7 };
+    writePersonhoodRegistration(CANDIDATE, hold);
+    mocks.readRegistrationEligibility.mockResolvedValue({
+      ok: true, value: { participant: {}, personhoodThreshold: 6, readyToRegister: false },
+    });
+    await attemptPersonhoodRegistration(CANDIDATE, { source: "auto" });
+    expect(readPersonhoodRegistration(CANDIDATE)).toEqual(hold);
   });
 
   it("mints the people key at index 0 when the host holds none, then uses it", async () => {

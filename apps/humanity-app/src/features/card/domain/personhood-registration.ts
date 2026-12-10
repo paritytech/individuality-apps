@@ -131,7 +131,10 @@ export function registrationGate(input: RegistrationGateInput): RegistrationGate
   if (input.busy) return { kind: "in-flight", detail: `a registration is already running; ${who}` };
   const { record } = input;
   if (record != null && input.now < nextAttemptAt(record)) {
-    const why = record.status === "stopped" ? `stopped (${record.kind}, ${record.attempts}x)` : record.status;
+    const why = record.status === "stopped"
+      ? `stopped (${record.kind}, ${record.attempts}x${record.notIncluded ? ", not included" : ""}` +
+        `${record.retrySoon ? ", retry soon" : ""})`
+      : record.status;
     return {
       kind: "holding",
       detail:
