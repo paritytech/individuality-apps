@@ -1,7 +1,7 @@
 // Copyright 2026 Parity Technologies (UK) Ltd.
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import type { TxEvent } from "polkadot-api";
+import { InvalidTxError, type TxEvent } from "polkadot-api";
 
 import {
   describeError,
@@ -27,6 +27,51 @@ export interface WatchTransaction<TSigner> {
 }
 
 export type TransactionSubmissionErrorCode = "finalized-error" | "signing";
+
+/**
+ * `@polkadot-api/substrate-client` (transitive, 0.7.0) raises this untyped
+ * error when the node returns no broadcast handle, before anything is sent.
+ * Matched by message, so `tests/chain/papi-contract.test.ts` checks the
+ * installed package still says it.
+ */
+export const BROADCAST_CAPACITY_MESSAGE = "Max # of broadcasted transactions has been reached";
+
+/** Validity errors a fresh signature can clear: the nonce or the era moved on. */
+const RETRYABLE_INVALID = new Set(["Stale", "Future", "AncientBirthBlock"]);
+
+/** The pool will not include this transaction (definitive, not "unknown"). */
+export class TransactionPoolRejection extends Error {
+  override readonly name = "TransactionPoolRejection";
+  readonly code = "not-included";
+  readonly detail: string;
+  /** The validity kind, e.g. `Invalid.Stale`, or `broadcast-capacity`. */
+  readonly reason: string;
+  /** A re-sign soon can succeed (stale or future nonce, old era, a full pool).
+   *  Other kinds (`Invalid.Payment`, `Invalid.BadProof`, `Unknown.*`, …) need
+   *  the caller's growing backoff. */
+  readonly retryable: boolean;
+
+  constructor(message: string, cause: unknown) {
+    super(message, { cause });
+    this.detail = describeError(cause);
+    this.reason = poolRejectionReason(cause);
+    this.retryable = this.reason === "broadcast-capacity" ||
+      (this.reason.startsWith("Invalid.") && RETRYABLE_INVALID.has(this.reason.slice("Invalid.".length)));
+  }
+}
+
+function poolRejectionReason(error: unknown): string {
+  if (!(error instanceof InvalidTxError)) return "broadcast-capacity";
+  const validity = (error as { error?: unknown }).error as { type?: unknown; value?: { type?: unknown } } | undefined;
+  const outer = typeof validity?.type === "string" ? validity.type : "unknown";
+  const inner = typeof validity?.value?.type === "string" ? validity.value.type : "unknown";
+  return `${outer}.${inner}`;
+}
+
+function poolRejected(error: unknown): boolean {
+  return error instanceof InvalidTxError ||
+    (error instanceof Error && error.message === BROADCAST_CAPACITY_MESSAGE);
+}
 
 /**
  * Submission failure carrying two independent strings.
@@ -89,6 +134,9 @@ export interface WatchTransactionSubmissionOptions<
   signingFailureMessage: string;
   /** Safe copy for a transaction that failed on chain. */
   finalityFailureMessage: string;
+  /** Opt in to a distinct failure for a definitive pool rejection. If a
+   * provisional inclusion already resolved, deliver the later rejection by hash. */
+  poolRejection?: { message: string; afterInclusion?: (txHash: string, rejection: TransactionPoolRejection) => void };
   /** Milliseconds before rejecting when no broadcast is observed. */
   signingTimeoutMs?: number;
   /** Milliseconds after broadcast before resolving `unknown`. */
@@ -177,6 +225,7 @@ export async function watchTransactionSubmission<
   let settled = false;
   /** Inclusion already resolved; still watching for `onFinalized`. */
   let following = false;
+  let retracted = false;
   let broadcast = false;
   let observedTxHash = "";
   let signingTimer: ReturnType<typeof setTimeout> | undefined;
@@ -220,7 +269,7 @@ export async function watchTransactionSubmission<
     );
     resolve(decision);
   };
-  const rejectOnce = (error: TransactionSubmissionError) => {
+  const rejectOnce = (error: TransactionSubmissionError | TransactionPoolRejection) => {
     if (settled) return;
     settled = true;
     cleanup();
@@ -238,6 +287,20 @@ export async function watchTransactionSubmission<
     );
   const resolveUnknown = (detail: string) =>
     settleOnce({ status: "unknown", txHash: observedTxHash, detail });
+  const watchError = (error: unknown) => {
+    const detail = describeError(error);
+    const rejection = options.poolRejection;
+    if (rejection && poolRejected(error)) {
+      if (following) {
+        stopFollowing();
+        if (retracted) rejection.afterInclusion?.(observedTxHash, new TransactionPoolRejection(rejection.message, error));
+      } else {
+        rejectOnce(new TransactionPoolRejection(rejection.message, error));
+      }
+    } else if (following) stopFollowing();
+    else if (broadcast) resolveUnknown(detail);
+    else failPreBroadcast(detail, error);
+  };
   const settleIncluded = (
     status: "finalized" | "included",
     event: { txHash: string; ok: boolean; events?: readonly unknown[]; dispatchError?: unknown },
@@ -285,6 +348,8 @@ export async function watchTransactionSubmission<
     subscription = tx.createSubmitAndWatch(signer, txOptions).subscribe({
       next(event) {
         if (following) {
+          if (event.type === "notInBestBlock") retracted = true;
+          if (event.type === "inBestBlock") retracted = false;
           if (event.type === "finalized") {
             stopFollowing();
             onFinalized?.({ txHash: event.txHash, ok: event.ok });
@@ -313,11 +378,7 @@ export async function watchTransactionSubmission<
         }
         settleIncluded("finalized", event);
       },
-      error(error) {
-        if (following) stopFollowing();
-        else if (broadcast) resolveUnknown(describeError(error));
-        else failPreBroadcast(describeError(error), error);
-      },
+      error: watchError,
       complete() {
         if (following) {
           stopFollowing();
@@ -334,9 +395,7 @@ export async function watchTransactionSubmission<
     });
     if (settled && !following) subscription.unsubscribe();
   } catch (error) {
-    if (following) stopFollowing();
-    else if (broadcast) resolveUnknown(describeError(error));
-    else failPreBroadcast(describeError(error), error);
+    watchError(error);
   }
 
   return settle;

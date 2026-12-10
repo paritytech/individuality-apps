@@ -4,12 +4,17 @@
 import type { CommonSignerTxCreator } from "@polkadot-api/signers-common";
 import type { TxChainDefinition, TxPayloadV1 } from "@polkadot-api/tx-creator";
 
+export const SIGNING_MARGIN_MS = 30_000;
 const SUBMISSION_TIMEOUT_MS = 120_000;
 
 interface SubmissionDeadline {
   submissionEndsAt: number;
   check(): void;
   closeAt(time: number): void;
+}
+
+export function gameAccountLockName(account: string): string {
+  return "humanity.game-account-submit." + account;
 }
 
 /** Bound the wait for the account, the work under its lock and unanswered host calls. */
@@ -43,7 +48,7 @@ export async function withGameAccountSubmission<T>(
   armTimer();
   try {
     deadline.check();
-    return await navigator.locks.request("humanity.game-account-submit." + account, { signal }, async () => {
+    return await navigator.locks.request(gameAccountLockName(account), { signal }, async () => {
       deadline.check();
       if (weekly) {
         deadline.submissionEndsAt = Date.now() + SUBMISSION_TIMEOUT_MS;

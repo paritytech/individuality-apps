@@ -3,9 +3,11 @@
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import type { TxEvent } from "polkadot-api";
+import { InvalidTxError, type TxEvent } from "polkadot-api";
 
 import {
+  BROADCAST_CAPACITY_MESSAGE,
+  TransactionPoolRejection,
   TransactionSubmissionError,
   submissionDetail,
   watchTransactionSubmission,
@@ -72,6 +74,65 @@ afterEach(() => {
 });
 
 describe("watchTransactionSubmission", () => {
+  it("keeps validity errors after broadcast unknown for callers using the default policy", async () => {
+    const fake = fakeTransaction();
+    const settled = watchTransactionSubmission(fake.tx, SIGNER, {}, OPTIONS);
+    fake.next(BROADCASTED);
+    fake.fail(new InvalidTxError({ type: "Invalid", value: { type: "Stale" } }));
+    await expect(settled).resolves.toMatchObject({ status: "unknown", txHash: TX_HASH });
+  });
+
+  it("keeps a pre-broadcast validity error a signing failure for callers that do not opt in", async () => {
+    const cause = new InvalidTxError({ type: "Invalid", value: { type: "Stale" } });
+    const fake = fakeTransaction();
+    const settled = watchTransactionSubmission(fake.tx, SIGNER, {}, OPTIONS).catch((error: unknown) => error);
+    fake.fail(cause);
+    const error = submissionError(await settled);
+    expect(error).not.toBeInstanceOf(TransactionPoolRejection);
+    expect(error).toMatchObject({ code: "signing", message: SIGNING_FAILURE, cause });
+  });
+
+  it.each([
+    ["Invalid.Stale", new InvalidTxError({ type: "Invalid", value: { type: "Stale" } }), true],
+    ["Invalid.Future", new InvalidTxError({ type: "Invalid", value: { type: "Future" } }), true],
+    ["Invalid.AncientBirthBlock", new InvalidTxError({ type: "Invalid", value: { type: "AncientBirthBlock" } }), true],
+    ["broadcast-capacity", new Error(BROADCAST_CAPACITY_MESSAGE), true],
+    ["Invalid.Payment", new InvalidTxError({ type: "Invalid", value: { type: "Payment" } }), false],
+    ["Invalid.BadProof", new InvalidTxError({ type: "Invalid", value: { type: "BadProof" } }), false],
+    ["Invalid.Custom", new InvalidTxError({ type: "Invalid", value: { type: "Custom", value: 3 } }), false],
+    ["Unknown.CannotLookup", new InvalidTxError({ type: "Unknown", value: { type: "CannotLookup" } }), false],
+  ] as const)("names a pre-broadcast rejection %s and whether a re-sign soon can clear it", async (reason, cause, retryable) => {
+    const fake = fakeTransaction();
+    const settled = watchTransactionSubmission(fake.tx, SIGNER, {}, {
+      ...OPTIONS, poolRejection: { message: FINALITY_FAILURE },
+    }).catch((error: unknown) => error);
+    fake.fail(cause);
+    const error = await settled;
+    expect(error).toBeInstanceOf(TransactionPoolRejection);
+    expect(error).toMatchObject({ name: "TransactionPoolRejection", code: "not-included", reason, retryable, cause });
+  });
+
+  it("keeps an untyped invalid status unknown even when the caller opts in", async () => {
+    const fake = fakeTransaction();
+    const settled = watchTransactionSubmission(fake.tx, SIGNER, {}, {
+      ...OPTIONS, poolRejection: { message: FINALITY_FAILURE },
+    });
+    fake.next(BROADCASTED);
+    fake.fail({ type: "Invalid", value: { type: "Stale" } });
+    await expect(settled).resolves.toMatchObject({ status: "unknown", txHash: TX_HASH });
+  });
+
+  it("reports a definitive rejection when subscribe throws synchronously after broadcast", async () => {
+    const cause = new InvalidTxError({ type: "Invalid", value: { type: "Payment" } });
+    const fake = fakeTransaction((observer) => {
+      observer.next?.(BROADCASTED);
+      throw cause;
+    });
+    await expect(watchTransactionSubmission(fake.tx, SIGNER, {}, {
+      ...OPTIONS, poolRejection: { message: FINALITY_FAILURE },
+    })).rejects.toMatchObject({ code: "not-included", message: FINALITY_FAILURE, cause });
+  });
+
   it("keeps the safe copy as the message and the whole cause chain as the detail", async () => {
     const fake = fakeTransaction();
     const settled = watchTransactionSubmission(fake.tx, SIGNER, {}, OPTIONS).catch(
@@ -234,6 +295,28 @@ describe("watchTransactionSubmission", () => {
       events: [],
       block: BLOCK,
     };
+
+    it.each(["still included", "retracted", "included again"])("applies a late pool rejection only after retraction: %s", async (state) => {
+      const afterInclusion = vi.fn();
+      const fake = fakeTransaction();
+      const settled = watchTransactionSubmission(fake.tx, SIGNER, {}, {
+        ...OPTIONS, settleOn: "bestBlock", onFinalized: vi.fn(),
+        poolRejection: { message: FINALITY_FAILURE, afterInclusion },
+      });
+      fake.next(BROADCASTED);
+      fake.next(INCLUDED);
+      await expect(settled).resolves.toMatchObject({ status: "included" });
+      if (state !== "still included") fake.next({ type: "notInBestBlock", txHash: TX_HASH });
+      if (state === "included again") fake.next(INCLUDED);
+      fake.fail(new InvalidTxError({ type: "Invalid", value: { type: "Stale" } }));
+      if (state === "retracted") {
+        expect(afterInclusion).toHaveBeenCalledWith(TX_HASH, expect.objectContaining({
+          name: "TransactionPoolRejection", reason: "Invalid.Stale", retryable: true, detail: expect.stringContaining("Stale"),
+        }));
+      }
+      else expect(afterInclusion).not.toHaveBeenCalled();
+      expect(fake.unsubscribe).toHaveBeenCalledOnce();
+    });
 
     it("ignores best-block inclusion and settles on finality by default", async () => {
       const fake = fakeTransaction();
