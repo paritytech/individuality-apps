@@ -126,7 +126,30 @@ export type JoinFacts = {
   inGameMs?: number;
   /** When the page was first seen on "Open Jollity in the Polkadot app", if it was. */
   hostOnlyMs?: number;
+  /** When the watch ended at the line because the page still said so (watchEnds). */
+  stoppedAtLineMs?: number;
 };
+
+/** How long after the start the watch waits for the page to take her in, to tell how late she was. */
+export const WATCH_AFTER_START_MS = 90_000;
+/** How long the page must have said "Open Jollity in the Polkadot app" before the watch ends on it. */
+export const HOST_ONLY_FOR_MS = 10_000;
+
+/**
+ * Why the watch after the tap ends now, or undefined while it goes on. It ends when she is in the game, and
+ * WATCH_AFTER_START_MS after the start. It also ends at the line (GREEN_LEAD_MS before the start) when the page in front
+ * says "Open Jollity in the Polkadot app" at this check and has said it for HOST_ONLY_FOR_MS. The verdict is red
+ * whatever comes after the line. Such a page never came back by itself: on Previewnet, 9 December 2026, it stayed
+ * through T+5 min; in Paseo game 416 it stayed to T+90 s. A person would now close the app and open it again while the
+ * game can still be joined, and that is what android-phone-bot.sh does next. Watching to T+90 s left its play lab to
+ * start at T+95 s, when the game was all but over.
+ */
+export function watchEnds(facts: JoinFacts, page: PageState | undefined, nowMs: number): 'in the game' | 'no host at the line' | 'time' | undefined {
+  if (facts.inGameMs !== undefined) return 'in the game';
+  if (nowMs >= facts.playMs + WATCH_AFTER_START_MS) return 'time';
+  if (page?.hostOnly && facts.hostOnlyMs !== undefined && nowMs - facts.hostOnlyMs >= HOST_ONLY_FOR_MS && nowMs >= facts.playMs - GREEN_LEAD_MS) return 'no host at the line';
+  return undefined;
+}
 
 /**
  * `reasons` make it red; `notes` never do. No game alarm is a note: an app without the game service calls her with the
@@ -146,9 +169,11 @@ export function judgeJoin(facts: JoinFacts): JoinVerdict {
   if (facts.shownMs === undefined) reasons.push('no notice called her to the game');
   if (facts.inGameMs === undefined) {
     if (facts.shownMs !== undefined) {
-      reasons.push(facts.hostOnlyMs !== undefined
-        ? 'the page the tap brought up said "Open Jollity in the Polkadot app" and never took her into the game'
-        : 'the tap never took her into the game');
+      reasons.push(facts.stoppedAtLineMs !== undefined
+        ? `the page the tap brought up said "Open Jollity in the Polkadot app" and still did ${GREEN_LEAD_MS / 1000} s before the start, where the watch ended so that the game can still be played`
+        : facts.hostOnlyMs !== undefined
+          ? 'the page the tap brought up said "Open Jollity in the Polkadot app" and never took her into the game'
+          : 'the tap never took her into the game');
     }
     return { green: false, reasons, notes, ...(noticeLateSeconds !== undefined ? { noticeLateSeconds } : {}) };
   }

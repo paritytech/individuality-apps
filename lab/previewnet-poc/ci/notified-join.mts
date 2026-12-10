@@ -17,7 +17,7 @@
 import { execFile } from 'node:child_process';
 import { appendFileSync, writeFileSync } from 'node:fs';
 import { setTimeout as delay } from 'node:timers/promises';
-import { callsToGame, gameReminder, heldAlarms, inTheGame, judgeJoin, shownNotices, type JoinFacts, type PageState, type ShownNotice } from './notified-rules.ts';
+import { callsToGame, gameReminder, heldAlarms, inTheGame, judgeJoin, shownNotices, watchEnds, type JoinFacts, type PageState, type ShownNotice } from './notified-rules.ts';
 
 const [serial, pkg, product, playText, outFile] = process.argv.slice(2);
 if (!serial || !pkg || !product || !/^\d{9,11}$/.test(playText ?? '') || !outFile) {
@@ -27,8 +27,8 @@ if (!serial || !pkg || !product || !/^\d{9,11}$/.test(playText ?? '') || !outFil
 const playMs = Number(playText) * 1000;
 /** A person's pause between the phone lighting up and her tap. */
 const TAP_AFTER_MS = 3_000;
-/** How long a call to the game may take to show, and how long after it the page may take to bring her in. */
-const NOTICE_UNTIL_MS = playMs + 60_000, GAME_UNTIL_MS = playMs + 90_000;
+/** How long a call to the game may take to show. How long the page may take to bring her in is watchEnds's. */
+const NOTICE_UNTIL_MS = playMs + 60_000;
 const doze = process.env.NOTIFIED_DOZE !== 'off';
 
 const timeline: { at: string; what: string }[] = [];
@@ -162,7 +162,7 @@ try {
     if (target) { await tap(target); facts.tappedMs = Date.now(); say(`tapped "${call.title}"`); } else say(`"${call.title}" was not on the opened shade: no tap`);
     await wake();
 
-    while (facts.tappedMs !== undefined && facts.inGameMs === undefined && Date.now() < GAME_UNTIL_MS) {
+    while (facts.tappedMs !== undefined) {
       const inFront = await front();
       seen.landing ??= inFront;
       const pages = inFront === pkg ? await jollityPages() : [];
@@ -170,12 +170,15 @@ try {
       if (page) {
         if (!seen.firstPage) { seen.firstPage = page; say(`Jollity's page: ${page.path}, opened with ${page.openedWith?.replace(/^https?:\/\/[^/]+/, '') ?? '?'} at ${page.loadedAt.slice(11, 19)}Z`); }
         if (page.hostOnly && facts.hostOnlyMs === undefined) { facts.hostOnlyMs = Date.now(); say('the page says "Open Jollity in the Polkadot app"'); }
-        if (inTheGame(page)) { facts.inGameMs = Date.now(); seen.inGamePage = page; say(`in the game: ${page.path}${page.home ? `, home ${page.home.state}` : ''}${page.stage ? `, stage ${page.stage}` : ''}`); break; }
+        if (inTheGame(page)) { facts.inGameMs = Date.now(); seen.inGamePage = page; say(`in the game: ${page.path}${page.home ? `, home ${page.home.state}` : ''}${page.stage ? `, stage ${page.stage}` : ''}`); }
       } else if (inFront === pkg && !seen.chatJoin) {
         // Not on Jollity's page: the app's own screen (the chat). A person presses its Join there.
         const join = (await screen()).find(node => /^join( game| now)?$/i.test(node.text || node.desc));
         if (join) { await tap(join); seen.chatJoin = new Date().toISOString(); say(`pressed "${join.text || join.desc}" on the app's own screen`); }
       }
+      const end = watchEnds(facts, page, Date.now());
+      if (end === 'no host at the line') { facts.stoppedAtLineMs = Date.now(); say('the page still says "Open Jollity in the Polkadot app" at the line: the watch ends, so that the game can still be played'); }
+      if (end) break;
       await delay(1_000);
     }
   } else say('no call to the game came');

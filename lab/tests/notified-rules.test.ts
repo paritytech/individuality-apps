@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { describe, expect, it } from 'vitest';
-import { callsToGame, gameReminder, GREEN_LEAD_MS, heldAlarms, inTheGame, judgeJoin, shownNotices, windowMs, type HeldAlarm, type PageState } from '../previewnet-poc/ci/notified-rules.ts';
+import { callsToGame, gameReminder, GREEN_LEAD_MS, heldAlarms, HOST_ONLY_FOR_MS, inTheGame, judgeJoin, shownNotices, WATCH_AFTER_START_MS, watchEnds, windowMs, type HeldAlarm, type JoinFacts, type PageState } from '../previewnet-poc/ci/notified-rules.ts';
 
 const PKG = 'io.parity.polkadotapp.debug';
 // Previewnet game 928 played 9 December 2026 at 15:40:00 UTC; the app's game alarm was due at 15:39:00.
@@ -118,6 +118,11 @@ describe('the verdict', () => {
     expect(stuck.reasons[0]).toMatch(/Open Jollity in the Polkadot app/);
     expect(judgeJoin({ playMs: PLAY, reminder }).reasons).toEqual(['no notice called her to the game']);
   });
+  it('says where the watch ended when it ended at the line on the page that found no host', () => {
+    const stopped = judgeJoin({ playMs: PLAY, reminder, shownMs: ALARM + 600, tappedMs: ALARM + 8_000, hostOnlyMs: ALARM + 9_700, stoppedAtLineMs: PLAY - GREEN_LEAD_MS });
+    expect(stopped.green).toBe(false);
+    expect(stopped.reasons).toEqual(['the page the tap brought up said "Open Jollity in the Polkadot app" and still did 30 s before the start, where the watch ended so that the game can still be played']);
+  });
   it('notes an inexact alarm and a missing one without turning red for it', () => {
     const inexact = judgeJoin({ playMs: PLAY, reminder: { ...reminder, windowMs: 45_000 }, shownMs: ALARM + 2_000, inGameMs: PLAY - 40_000 });
     expect(inexact.green).toBe(true);
@@ -125,5 +130,45 @@ describe('the verdict', () => {
     const chat = judgeJoin({ playMs: PLAY, shownMs: PLAY - 300_000, inGameMs: PLAY - 200_000 });
     expect(chat).toMatchObject({ green: true, reasons: [] });
     expect(chat.notes[0]).toMatch(/no game alarm/);
+  });
+});
+
+describe('the watch after the tap', () => {
+  // Paseo game 416, 10 December 2026, 14:00:00 UTC: tapped 13:59:07.9, the page on "Open Jollity in the Polkadot app"
+  // from 13:59:09.6 to the end of the watch at 14:01:30, which left the play lab to start at 14:01:35.
+  const PLAY_416 = 1796911200_000, TAPPED = 1796911147_922, HOST_ONLY = 1796911149_622;
+  const stuck: PageState = { path: '/', home: { state: 'loading', registered: 'false', source: null }, stage: null, hostOnly: true };
+  const live: PageState = { ...stuck, hostOnly: false };
+  /** The loop of notified-join.mts, one check a second from the tap: when and why it ends. */
+  function watch(facts: JoinFacts, pageAt: (nowMs: number) => PageState | undefined): { atMs: number; why: string } {
+    for (let nowMs = facts.tappedMs!; ; nowMs += 1_000) {
+      const why = watchEnds(facts, pageAt(nowMs), nowMs);
+      if (why) return { atMs: nowMs, why };
+    }
+  }
+
+  it('ends at the line on the page that found no host, not 90 s after the start (game 416)', () => {
+    const end = watch({ playMs: PLAY_416, tappedMs: TAPPED, hostOnlyMs: HOST_ONLY }, () => stuck);
+    expect(end.why).toBe('no host at the line');
+    expect(end.atMs).toBeGreaterThanOrEqual(PLAY_416 - GREEN_LEAD_MS);
+    expect(end.atMs).toBeLessThan(PLAY_416 - GREEN_LEAD_MS + 1_000);
+  });
+  it('gives a page that has only just said so its ten seconds, even past the line', () => {
+    const lateTap = PLAY_416 - 20_000;
+    const end = watch({ playMs: PLAY_416, tappedMs: lateTap, hostOnlyMs: lateTap + 2_000 }, () => stuck);
+    expect(end).toEqual({ atMs: lateTap + 2_000 + HOST_ONLY_FOR_MS, why: 'no host at the line' });
+  });
+  it('goes on watching a page that came back to its host, to 90 s after the start', () => {
+    const end = watch({ playMs: PLAY_416, tappedMs: TAPPED, hostOnlyMs: HOST_ONLY }, nowMs => nowMs < PLAY_416 - 40_000 ? stuck : live);
+    expect(end).toEqual({ atMs: expect.any(Number), why: 'time' });
+    expect(end.atMs).toBeGreaterThanOrEqual(PLAY_416 + WATCH_AFTER_START_MS);
+  });
+  it('goes on watching a page with its host, and while no page of Jollity is in front', () => {
+    expect(watchEnds({ playMs: PLAY_416, tappedMs: TAPPED }, live, PLAY_416 - 5_000)).toBeUndefined();
+    expect(watchEnds({ playMs: PLAY_416, tappedMs: TAPPED, hostOnlyMs: HOST_ONLY }, undefined, PLAY_416)).toBeUndefined();
+    expect(watchEnds({ playMs: PLAY_416, tappedMs: TAPPED, hostOnlyMs: HOST_ONLY }, stuck, PLAY_416 - GREEN_LEAD_MS - 1)).toBeUndefined();
+  });
+  it('ends when she is in the game', () => {
+    expect(watchEnds({ playMs: PLAY_416, tappedMs: TAPPED, inGameMs: PLAY_416 - 50_000 }, live, PLAY_416 - 50_000)).toBe('in the game');
   });
 });
