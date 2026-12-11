@@ -18,10 +18,10 @@
  * state of a claim and the collections offered for it describe one chain
  * state.
  *
- * Items carry no name of their own. Every item of a collection is named after
- * the collection, and what tells a hare from an allosaurus is the `archetype`
- * attribute. So the archetype is the display name of an item, and the
- * collection name is the label it is offered under.
+ * An item is titled as Collectibles titles it (`itemTitle`): its own name,
+ * else its `archetype`, else its collection's name, so a player finds the
+ * piece there under the name shown here. The collection name is the label
+ * an item is offered under.
  *
  * The hash of a claim picks the collection it is shown in from the approved
  * claimable collections in ascending id, as the Stash does, so the collectables screen and
@@ -39,6 +39,7 @@ import type {
   NftsCreditsChain,
 } from "@parity/product-sdk-nfts"
 import { localNetwork, networkName } from "@jollity/protocol"
+import { itemTitle } from "./names"
 import { defaultCollectionFor } from "./picks"
 import { effectiveRarities, rarerThanCommonest, rarityName } from "./rarity"
 
@@ -138,10 +139,6 @@ export interface ReadCollectablesOptions {
   except?: ReadonlySet<string>
 }
 
-function titleCase(fragment: string): string {
-  return fragment.replace(/[-_]+/g, " ").trim().replace(/\b\w/g, (c) => c.toUpperCase())
-}
-
 type ItemTable = Map<string, CollectionItem>
 
 /** A dropped block is retried whole by `readCollectablesPinned`, so it is never swallowed as a part. */
@@ -212,14 +209,15 @@ async function choiceOf(
   const collection = collections.find((c) => c.id === preview.collection)
   const item = items.get(`${preview.collection}:${preview.outcome.item}`)
   const label = collection?.name ?? preview.outcome.name ?? `Collection ${preview.collection}`
-  const archetype = item?.attributes?.archetype
+  // the preview inherits the collection's name as the item read does, so it stands in for an item the table is missing
+  const titled = item ?? { name: preview.outcome.name, attributes: null }
   const manifest = item?.attributes?.manifest
   const rarities = effectiveRarities(item?.attributes?.rarities)
   const tier = rarityName(item?.rarity ?? preview.outcome.rarity, rarities)
   return {
     collectionId: preview.collection,
     collection: label,
-    name: archetype ? titleCase(archetype) : label,
+    name: itemTitle(titled, collection?.name ?? null) ?? label,
     tier,
     rarity: rarerThanCommonest(tier, rarities) ? "rare" : "common",
     image: manifest ? await loadArt(manifest) : "",

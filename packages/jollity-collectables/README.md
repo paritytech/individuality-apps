@@ -20,6 +20,9 @@ read.
   `parseCollectablesPicks`, `collectionFor`, `defaultCollectionFor`, `indexFor`,
   `collectablesValue`, `normalizeCreditHash`, `storedJSON`).
 - `with-picks.ts`: `withPicks`, `canChangePick`.
+- `names.ts`: `itemTitle`, `humanizeArchetype`, `TitledItem`: an item's
+  title as Scarcity's Collectibles gives it (its own name, else its
+  archetype, else its collection's name).
 - `rarity.ts`: `DEFAULT_RARITIES`, `parseRarities`, `rarityName`,
   `compareRarities`, `effectiveRarities`, `rarerThanCommonest`, `Tier`.
 - `manifest.ts`: `manifestPicture`, `ManifestAsset`.

@@ -132,7 +132,7 @@ with d.frag("par", "[ the collectables feed: the first read ]") as f:
         d.call("app", "host", "previewClaim(chain, { credit: claim.hash, collections, at })")
         d.ret("host", "app", "{ previews: [{ collection, outcome: { item, rarity } }, ...] }")
         with d.frag("loop", "[ per preview ]"):
-            d.selfcall("app", "items.get(`${collection}:${item}`); name = titleCase(archetype)")
+            d.selfcall("app", "items.get(`${collection}:${item}`); name = itemTitle(item, collection.name)")
             d.call("app", "host", "getVerifiedArtwork({ hex, text: manifest }, { source })")
             d.ret("host", "app", "{ tag: Verified, bytes }")
             d.selfcall("app", "manifestPicture(manifest): the thumbnail, else the base image")
