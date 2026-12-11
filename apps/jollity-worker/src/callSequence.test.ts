@@ -8272,9 +8272,34 @@ describe("the worker's telemetry is sent", () => {
     // Then
     const shown = metrics(events, "chat.card.shown")
     expect(shown).toHaveLength(1)
-    expect(shown[0]!.tags).toMatchObject({ game: "7", slot: expect.any(String) })
+    expect(shown[0]!.tags).toMatchObject({ game: "7", slot: expect.any(String), kickoff: "after-5m", registered: "false" })
     expect(metrics(events, "chat.nav").map((event) => event.tags)).toEqual([expect.objectContaining({ target: "stash", ok: "true" })])
     expect(transactions(events, "chat.card.first_draw_ms")[0]!.measurements?.["chat.card.first_draw_ms"]?.value).toEqual(expect.any(Number))
+  })
+
+  it("records the card state and the seconds to kickoff when the player taps into the game", async () => {
+    // Given
+    const events = await capture()
+    const host = welcomedHost()
+    const gamePlayTime = nowSeconds() + 600
+    host.store.set("jollity.wg.games", [{ index: 9, gamePlayTime }])
+    const handler = await renderHandler(host)
+    let press: ActionListener | undefined
+    handler({ messageId: "m4", messageType: "jollity.gamecard", payload: encPayload({ gamePlayTime }) }, vi.fn(), (listener) => {
+      press = listener
+      return () => {}
+    })
+    await flush()
+
+    // When
+    press!("jollity.open", undefined)
+    await flush()
+
+    // Then
+    const tapped = metrics(events, "chat.card.play_tapped")
+    expect(tapped).toHaveLength(1)
+    expect(tapped[0]!.tags).toMatchObject({ game: "9", slot: expect.any(String), kickoff: "10m-1m" })
+    expect(metrics(events, "chat.card.shown")).toHaveLength(1)
   })
 
   it("sends the error text when the host cannot navigate", async () => {

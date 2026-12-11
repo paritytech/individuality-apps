@@ -11,7 +11,7 @@ vi.mock("../host/storage", () => ({
 }))
 
 import { resetTelemetryForTests, startTelemetryWith } from "./init"
-import { cameraNoFrames, cameraTrail, chainHealthRecord, flushMetrics, pageResourceSample, previousSessionEnd, recordDistribution, reminderAskRecord, reportWorkerHeartbeat, setGameIndex, setLowPowerTags, setPlayer, setSpsTapTag, signupBroadcast, storageSlowRecord, pageLifecycleRecord, hostRetryRecord } from "./index"
+import { resetChainHealthStreakForTests, cameraNoFrames, cameraTrail, chainHealthRecord, flushMetrics, pageResourceSample, previousSessionEnd, recordDistribution, reminderAskRecord, reportWorkerHeartbeat, setGameIndex, setLowPowerTags, setPlayer, setSpsTapTag, signupBroadcast, storageSlowRecord, pageLifecycleRecord, hostRetryRecord } from "./index"
 import { clearDevLog, getDevLogEntries } from "../debug/log-store"
 import { retrySafeHostRead } from "../host/safe-call"
 import { recordingTransport, testConfig } from "./test-transport"
@@ -21,6 +21,7 @@ import { noteHostChannelLost, resetSessionRecordForTests, setSessionProbe, start
 beforeEach(async () => {
   stored.clear()
   await resetTelemetryForTests()
+  resetChainHealthStreakForTests()
   setPlayer(null, null)
   setLowPowerTags({ lowpower: false, reason: "none", probe: "none" })
   resetSessionRecordForTests()
@@ -652,6 +653,53 @@ describe("the player and the game", () => {
     chainHealthRecord({ where: "waiting", outcome: "healthy", latencyMs: 12 })
     await Sentry.flush(1000)
     expect(sink.items("event")).toHaveLength(0)
+  })
+
+  it("logs one recovered event when a healthy probe follows failed ones", async () => {
+    const sink = recordingTransport()
+    startTelemetryWith(testConfig({ makeTransport: sink.factory }))
+    chainHealthRecord({ where: "open", outcome: "host-chain-lost", latencyMs: 4, errorClass: "cannot-get-current-block", error: "x" })
+    chainHealthRecord({ where: "waiting", outcome: "unknown", latencyMs: 5000, errorClass: "timeout", error: "y" })
+    chainHealthRecord({ where: "waiting", outcome: "healthy", latencyMs: 9, registered: true })
+    chainHealthRecord({ where: "waiting", outcome: "healthy", latencyMs: 9, registered: true })
+    await Sentry.flush(1000)
+    const recovered = logRecords(sink).map(attributeValues).filter((a) => a["chain.health.outcome"] === "recovered")
+    expect(recovered).toHaveLength(1)
+    expect(recovered[0]).toMatchObject({
+      "chain.health.where": "waiting",
+      "chain.health.failed_probes": 2,
+      "chain.health.first_error_class": "cannot-get-current-block",
+      "chain.health.registered": true,
+    })
+    expect(recovered[0]["chain.health.stall_ms"]).toBeGreaterThanOrEqual(0)
+    expect(typeof recovered[0]["chain.health.stall_ms"]).toBe("number")
+  })
+
+  it("measures the stall on the wall clock, which keeps running while the phone sleeps", async () => {
+    const sink = recordingTransport()
+    startTelemetryWith(testConfig({ makeTransport: sink.factory }))
+    const wall = vi.spyOn(Date, "now").mockReturnValue(1_000_000)
+    const mono = vi.spyOn(performance, "now").mockReturnValue(500)
+    try {
+      chainHealthRecord({ where: "waiting", outcome: "host-chain-lost", latencyMs: 4, errorClass: "follow-unknown", error: "x" })
+      wall.mockReturnValue(1_090_000) // 90 s later; performance.now stays frozen, as during sleep
+      chainHealthRecord({ where: "waiting", outcome: "healthy", latencyMs: 9 })
+    } finally {
+      wall.mockRestore()
+      mono.mockRestore()
+    }
+    await Sentry.flush(1000)
+    const recovered = logRecords(sink).map(attributeValues).filter((a) => a["chain.health.outcome"] === "recovered")
+    expect(recovered).toHaveLength(1)
+    expect(recovered[0]["chain.health.stall_ms"]).toBe(90_000)
+  })
+
+  it("logs no recovered event for a healthy probe with no failure before it", async () => {
+    const sink = recordingTransport()
+    startTelemetryWith(testConfig({ makeTransport: sink.factory }))
+    chainHealthRecord({ where: "waiting", outcome: "healthy", latencyMs: 9 })
+    await Sentry.flush(1000)
+    expect(logRecords(sink)).toHaveLength(0)
   })
 
   it("is a no-op without a client", () => {
