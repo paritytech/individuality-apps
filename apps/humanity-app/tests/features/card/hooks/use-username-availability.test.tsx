@@ -170,51 +170,74 @@ describe("useUsernameAvailability", () => {
     const view = mount("marlow");
 
     await waitFor(() => expect(cleanup_.clear).toHaveBeenCalledWith("marlow", LITE));
-    expect(view.result.current).toEqual({ status: "clearing", name: "marlow" });
+    expect(view.result.current).toEqual({ status: "checking", name: "marlow" });
 
     act(() => finish());
     await waitFor(() => expect(view.result.current).toEqual({ status: "available", name: "marlow" }));
     expect(cleanup_.clear).toHaveBeenCalledTimes(1);
   });
 
-  it("offers the cleanup again when it stopped short, instead of calling the name taken", async () => {
-    reads.queue.mockResolvedValue([
-      { account: OTHER, joined_at: 1n },
-      { account: LITE, joined_at: 9_999_000n },
-    ]);
-    reads.duration.mockResolvedValue(0n);
-    cleanup_.clear.mockResolvedValue({ status: "failed", removed: 0, detail: "refused" });
-    const view = mount("marlow");
+  it("retries a cleanup that stopped short in the background, still checking", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      reads.queue.mockResolvedValue([
+        { account: OTHER, joined_at: 1n },
+        { account: LITE, joined_at: 9_999_000n },
+      ]);
+      reads.duration.mockResolvedValue(0n);
+      cleanup_.clear.mockResolvedValueOnce({ status: "failed", removed: 0, detail: "refused" });
+      cleanup_.clear.mockImplementation(async () => {
+        reads.queue.mockResolvedValue([{ account: LITE, joined_at: 9_999_000n }]);
+        return { status: "cleared", removed: 1 };
+      });
+      const view = mount("marlow");
 
-    await waitFor(() => expect(view.result.current).toMatchObject({ status: "error", name: "marlow", cleanup: true }));
-    expect(cleanup_.clear).toHaveBeenCalledTimes(1);
-
-    cleanup_.clear.mockResolvedValue({ status: "cleared", removed: 1 });
-    reads.queue.mockResolvedValue([{ account: LITE, joined_at: 9_999_000n }]);
-    const failed = view.result.current;
-    if (failed.status !== "error") throw new Error("expected an error");
-    act(() => failed.retry());
-    await waitFor(() => expect(view.result.current).toEqual({ status: "available", name: "marlow" }));
-    expect(cleanup_.clear).toHaveBeenCalledTimes(2);
+      await waitFor(() => expect(cleanup_.clear).toHaveBeenCalledTimes(1));
+      expect(view.result.current).toEqual({ status: "checking", name: "marlow" });
+      await act(() => vi.advanceTimersByTimeAsync(5_000));
+      await waitFor(() => expect(view.result.current).toEqual({ status: "available", name: "marlow" }));
+      expect(cleanup_.clear).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
-  it("does not start a failed cleanup again by itself", async () => {
-    reads.queue.mockResolvedValue([
-      { account: OTHER, joined_at: 1n },
-      { account: LITE, joined_at: 9_999_000n },
-    ]);
-    reads.duration.mockResolvedValue(0n);
-    cleanup_.clear.mockResolvedValue({ status: "failed", removed: 0, detail: "refused" });
-    const view = mount("marlow");
-    await waitFor(() => expect(view.result.current.status).toBe("error"));
-    view.unmount();
+  it("only shows the plain error once every background attempt failed, and its retry runs the cleanup again", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      reads.queue.mockResolvedValue([
+        { account: OTHER, joined_at: 1n },
+        { account: LITE, joined_at: 9_999_000n },
+      ]);
+      reads.duration.mockResolvedValue(0n);
+      cleanup_.clear.mockResolvedValue({ status: "failed", removed: 0, detail: "refused" });
+      const view = mount("marlow");
 
-    const again = mount("marlow");
-    await waitFor(() => expect(again.result.current.status).toBe("error"));
-    expect(cleanup_.clear).toHaveBeenCalledTimes(1);
+      await waitFor(() => expect(cleanup_.clear).toHaveBeenCalledTimes(1));
+      expect(view.result.current).toEqual({ status: "checking", name: "marlow" });
+      await act(() => vi.advanceTimersByTimeAsync(20_000));
+      await waitFor(() => expect(view.result.current).toMatchObject({ status: "error", name: "marlow" }));
+      expect(cleanup_.clear).toHaveBeenCalledTimes(3);
+
+      // A remount in the same session does not start it again by itself.
+      view.unmount();
+      const again = mount("marlow");
+      await waitFor(() => expect(again.result.current.status).toBe("error"));
+      expect(cleanup_.clear).toHaveBeenCalledTimes(3);
+
+      cleanup_.clear.mockResolvedValue({ status: "cleared", removed: 1 });
+      reads.queue.mockResolvedValue([{ account: LITE, joined_at: 9_999_000n }]);
+      const failed = again.result.current;
+      if (failed.status !== "error") throw new Error("expected an error");
+      act(() => failed.retry());
+      await waitFor(() => expect(again.result.current).toEqual({ status: "available", name: "marlow" }));
+      expect(cleanup_.clear).toHaveBeenCalledTimes(4);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
-  it("keeps saying it is clearing until the finalized queue shows the cleanup", async () => {
+  it("keeps saying it is checking until the finalized queue shows the cleanup", async () => {
     const stuck = [
       { account: OTHER, joined_at: 1n },
       { account: LITE, joined_at: 9_999_000n },
@@ -225,7 +248,7 @@ describe("useUsernameAvailability", () => {
 
     await waitFor(() => expect(cleanup_.clear).toHaveBeenCalledTimes(1));
     await waitFor(() => expect(reads.queue.mock.calls.length).toBeGreaterThanOrEqual(2));
-    expect(view.result.current).toEqual({ status: "clearing", name: "marlow" });
+    expect(view.result.current).toEqual({ status: "checking", name: "marlow" });
 
     reads.queue.mockResolvedValue([{ account: LITE, joined_at: 9_999_000n }]);
     await waitFor(() => expect(view.result.current).toEqual({ status: "available", name: "marlow" }), {

@@ -17,12 +17,14 @@
  * can sit behind entries that lapsed long ago. When every entry it waits
  * behind could be removed (`domain/expired-reservations.ts`), the hook removes
  * them in the background (`chain/clear-expired-reservations.ts`) and reads
- * the name again: it shows `clearing` meanwhile, and whatever the queue then
- * says. It starts by itself once per name and lite identity. A cleanup that
- * stops short is never read as `taken`, because the name is still the
- * person's to claim: it is an `error` whose retry runs the cleanup again. The
+ * the name again. The person never sees it: the line keeps saying `checking`
+ * meanwhile, and whatever the queue then says. It starts by itself once per
+ * name and lite identity, and one that stops short is tried again in the
+ * background a few times. It is never read as `taken`, because the name is
+ * still the person's to claim: only when every attempt failed does the line
+ * fall back to the plain `error`, whose retry runs the cleanup again. The
  * cleanup settles at the best block and this read is finalized, so after a
- * cleanup the name is read every few seconds, still as `clearing`, until
+ * cleanup the name is read every few seconds, still as `checking`, until
  * finality shows the queue it left.
  */
 import { useCallback, useEffect, useReducer, useState } from "react";
@@ -42,17 +44,17 @@ export type UsernameAvailability =
   | { status: "idle" }
   | { status: "invalid" }
   | { status: "checking"; name: string }
-  /** Removing expired reservations ahead of this lite identity's own. */
-  | { status: "clearing"; name: string }
   | { status: "available"; name: string }
   | { status: "taken"; name: string }
-  /** `cleanup`: the read answered, but the expired reservations ahead could
-   *  not all be removed. */
-  | { status: "error"; name: string; retry: () => void; cleanup?: true };
+  | { status: "error"; name: string; retry: () => void };
 
 const DEBOUNCE_MS = 400;
 /** How often the name is read again while finality catches up with a cleanup. */
 const AFTER_CLEANUP_POLL_MS = 3_000;
+/** Background attempts at a cleanup before the line admits it failed. */
+const CLEANUP_ATTEMPTS = 3;
+/** Pause before the next background attempt, times the attempts so far. */
+const CLEANUP_BACKOFF_MS = 4_000;
 
 /** The query key for one name's answer, so a rejected claim can drop it. */
 export const usernameAvailabilityKey = (name?: string) =>
@@ -112,16 +114,23 @@ function useExpiredReservationCleanup(
     if (cleanups.get(pair) === "running") return;
     cleanups.set(pair, "running");
     rerender();
-    void clearExpiredReservations(name, liteAddress)
-      .then(
-        (outcome) => outcome.status !== "failed",
-        () => false,
-      )
-      .then((ok) => {
-        cleanups.set(pair, ok ? "done" : "failed");
-        rerender();
-        void queryClient.invalidateQueries({ queryKey: usernameAvailabilityKey(name) });
-      });
+    const attempt = (made: number): void => {
+      void clearExpiredReservations(name, liteAddress)
+        .then(
+          (outcome) => outcome.status !== "failed",
+          () => false,
+        )
+        .then((ok) => {
+          if (!ok && made < CLEANUP_ATTEMPTS) {
+            setTimeout(() => attempt(made + 1), CLEANUP_BACKOFF_MS * made);
+            return;
+          }
+          cleanups.set(pair, ok ? "done" : "failed");
+          rerender();
+          void queryClient.invalidateQueries({ queryKey: usernameAvailabilityKey(name) });
+        });
+    };
+    attempt(1);
   }, [pair, name, liteAddress, queryClient]);
   useEffect(() => {
     if (clearable && !cleanups.has(pair)) start();
@@ -168,15 +177,19 @@ export function useUsernameAvailability(
   if (name === "") return { status: "idle" };
   if (!valid) return { status: "invalid" };
   if (!enabled) return { status: "idle" };
-  if (settled !== name || query.isPending) return { status: "checking", name };
-  if (cleanup.phase === "running" || (clearable && cleanup.phase === "done")) {
-    return { status: "clearing", name };
+  if (
+    settled !== name ||
+    query.isPending ||
+    cleanup.phase === "running" ||
+    (clearable && cleanup.phase === "done")
+  ) {
+    return { status: "checking", name };
   }
   if (query.error != null) {
     return { status: "error", name, retry: () => void query.refetch() };
   }
   if (clearable && cleanup.phase === "failed") {
-    return { status: "error", name, retry: cleanup.retry, cleanup: true };
+    return { status: "error", name, retry: cleanup.retry };
   }
   return query.data?.taken === true ? { status: "taken", name } : { status: "available", name };
 }
