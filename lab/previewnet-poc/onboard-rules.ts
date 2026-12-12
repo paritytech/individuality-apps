@@ -39,10 +39,13 @@ export function deadlineAfterRestart(deadlineMs: number, startedMs: number, nowM
 
 const SHOWN_WORD = /^(\d{1,2}) ([a-z]+)$/;
 const SLOT = /^(\d{1,2}) ?([a-z]*)$/;
+/** The title of the screen that shows them: "Your 12 words" until the nightly of 10 Dec, "Write these words down" from
+ *  11 Dec (39b916f). */
+const SHOWN_TITLES = ['Your 12 words', 'Write these words down'];
 
 /** The 12 words, in their order, from the screen that shows them once; none on any other screen. */
 export function phraseShown(texts: readonly string[]): string[] | undefined {
-  if (!texts.includes('Your 12 words')) return undefined;
+  if (!SHOWN_TITLES.some(title => texts.includes(title))) return undefined;
   const words: string[] = [];
   for (const text of texts) { const match = SHOWN_WORD.exec(text.trim()); if (match) words[Number(match[1]) - 1] = match[2]!; }
   const phrase = Array.from({ length: 12 }, (_, index) => words[index]);

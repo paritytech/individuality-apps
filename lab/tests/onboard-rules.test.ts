@@ -55,6 +55,14 @@ describe('the recovery phrase', () => {
     expect(phraseShown(shownScreen)).toEqual(PHRASE);
   });
 
+  it('reads them under the title of the nightly of 11 December too, and keeps them out of the log there', () => {
+    // 39b916f renamed "Your 12 words" to "Write these words down"; the toolbar's "Recovery phrase" stayed
+    const renamed = shownScreen.map(text => text === 'Your 12 words' ? 'Write these words down' : text);
+    expect(phraseShown(renamed)).toEqual(PHRASE);
+    const logged = loggedTexts(renamed).join(' | ');
+    for (const word of PHRASE) expect(logged).not.toContain(word);
+  });
+
   it('reads no phrase from the check, whose filled slots look the same (control)', () => {
     expect(phraseShown(checkScreen(PHRASE))).toBeUndefined();
     expect(phraseShown(shownScreen.filter(text => text !== '7 glass'))).toBeUndefined();

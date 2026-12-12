@@ -19,7 +19,8 @@
 //
 // Written against the nightly of 22 November 2026 from what its screens show (the ids `username_input`,
 // `digits_input`, `username_submit_button` and the screens' own words); a build that renames them fails here by name.
-// That build puts a new person in a short queue ("Your position") after the username and lets her through by itself.
+// That build puts a new person in a short queue ("Your position", "Your place in line" from the nightly of 11 Dec) after
+// the username and lets her through by itself: the walk waits on it and keys on none of its words.
 // A build that shows the Web3 Summit check-in instead needs a volunteer's account to pass, which this script does
 // not hold: it stops there and says so.
 //
@@ -157,8 +158,9 @@ async function onboard() {
     const seen = loggedTexts(texts.filter(Boolean)).slice(0, 12).join(' | ');
     if (seen && seen !== last) { say(`screen: ${(last = seen).slice(0, 220)}`); sameSince = Date.now(); }
     if (username && words('Chats')) { say('the app is on its tabs'); return { app, username }; }
-    // A hang after the claim (game 407: "Creating new account" for eight minutes while the backend had the name
-    // ASSIGNED) gets one restart, as a person gives an app that hangs (onboard-rules.ts).
+    // A hang after the claim (game 407: "Creating new account", "Creating your account" from the nightly of 11 Dec, for
+    // eight minutes while the backend had the name ASSIGNED) gets one restart, as a person gives an app that hangs
+    // (onboard-rules.ts). It is told by the time the screen stands, not by its words.
     if (stallAction({ claimed: Boolean(username), restarted, sameScreenSinceMs: sameSince, startedMs: started, nowMs: Date.now() }) === 'restart') {
       say(`the app has shown the same screen for ${Math.round((Date.now() - sameSince) / 60_000)} minutes since the claim (${last.slice(0, 80) || 'nothing readable'}); ${await identityCalls()}; restarting it once`);
       restarted = true;
@@ -180,7 +182,11 @@ async function onboard() {
     // The first-run tip over the tabs hides them from the tree; it goes away on a tap outside it, at the top.
     if (has('Use this button to add contacts')) { say('tip over the tabs: tapped away'); await shell(`input tap ${Math.round(width / 2)} ${Math.round(height * 0.09)}`); await delay(1_500); continue; }
     if (words('Data is paused') && words('OK')) { await tap(words('OK')!); await delay(1_000); continue; }
-    if (words('Claim your interface') && words('Continue')) { say('theme: Continue'); await tap(words('Continue')!); await delay(2_000); continue; }
+    // The theme picker: its Continue by the id it has had since 2 Dec (trinity-user-agents#2466), else by the title,
+    // "Claim your interface" until the nightly of 10 Dec and "Make yourself at home" from 11 Dec (game 422).
+    const themeContinue = nodes.find(node => node.id === 'onboarding_theme_continue_button')
+      ?? (words('Claim your interface') || words('Make yourself at home') ? words('Continue') : undefined);
+    if (themeContinue) { say('theme: Continue'); await tap(themeContinue); await delay(2_000); continue; }
     if (has("Google Play services aren't available")) throw Error('The app says Google Play services are not available: the emulator needs a Play Store system image');
     const input = nodes.find(node => node.id === 'username_input');
     // Back at the username after the restart: the app kept no person. The claimed name stays with a key nobody holds
@@ -208,7 +214,8 @@ async function onboard() {
       await delay(1_500); continue;
     }
     // After the username, the recovery phrase (onboard-rules.ts): the words, not a passkey; read once, then given back.
-    const wordsOption = words("I'll use a 12-word recovery phrase");
+    // "I'll use a 12-word recovery phrase" until the nightly of 10 Dec, "I'll use a recovery phrase instead" from 11 Dec.
+    const wordsOption = words("I'll use a 12-word recovery phrase") ?? words("I'll use a recovery phrase instead");
     if (wordsOption) { say('account recovery: the 12 words, not a passkey'); await tap(wordsOption); await delay(2_000); continue; }
     const written = words("I've written them down"), shown = phraseShown(texts);
     if (written && shown) {
