@@ -272,7 +272,11 @@ if [[ "$mode" == game ]]; then
             adb -s "$serial" shell am force-stop "$package"; sleep 2
             adb -s "$serial" shell am start -W -a android.intent.action.VIEW -d 'polkadotapp://dim2.paseo' -p "$package" > /dev/null 2>&1 || true
           fi
-          PREVIEWNET_POC_ACCOUNT_IN="$account_file" run_lab game lab/previewnet-poc/phone-notified-play.feature || status=$?
+          # The play lab opens Jollity seconds before the game, when its page goes straight into the game's room and no
+          # home shows her account (Paseo games 423 and 424): product-lab takes the account the sign-up lab handed over,
+          # declared, and the phone lab's reader of the home stands down where one is handed over (phone-account.ts).
+          handed=""; [[ -s "$account_file" ]] && handed=$(tr -d '[:space:]' < "$account_file")
+          PREVIEWNET_POC_ACCOUNT_IN="$account_file" PRODUCT_LAB_LIVE_ACCOUNTS="${handed:+Pat=$handed}" run_lab game lab/previewnet-poc/phone-notified-play.feature || status=$?
         fi
       else
         run_lab game "${features[@]}" || status=$?

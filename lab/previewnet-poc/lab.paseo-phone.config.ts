@@ -20,6 +20,7 @@
 //   PRODUCT_LAB_PHONES=… product-lab test lab/previewnet-poc/phone-permissions.feature --config lab/previewnet-poc/lab.paseo-phone.config.ts --environment live-next-v2
 import { defineLab, defineSteps } from '@parity/product-lab';
 import { nextGame } from './next-game.ts';
+import { phoneAccount } from './phone-account.ts';
 
 const chains = ['people', 'asset-hub', 'bulletin'];
 const dim2 = defineSteps({ id: 'dim2', product: { label: 'Jollity' }, requires: { chains }, actions: { nextGame }, assertions: {} });
@@ -29,9 +30,9 @@ export default defineLab({
   // Every person here is on a phone, which opens Jollity by its name: the lab starts no dev server (product-lab 0.7.0).
   // The Android host cannot tell the lab her account, so the lab reads it from Jollity's home when it opens the app.
   // A phone that has never opened Jollity shows its one-time permissions screen first: the lab presses "Allow access"
-  // there, and skips that on a phone that has passed the screen.
-  app: { label: 'Jollity', steps: dim2, chains, account: { testId: 'home', attribute: 'data-account',
-    firstRun: { on: { url: '/permissions' }, steps: [{ click: { role: 'button', name: 'Allow access' } }] } } },
+  // there, and skips that on a phone that has passed the screen. A notified run's play lab, which opens Jollity when the
+  // home is gone, takes the account the sign-up lab handed over instead (phone-account.ts).
+  app: { label: 'Jollity', steps: dim2, chains, account: phoneAccount() },
   // phone-notified-play.feature: the game of a notified run (ci/android-phone-bot.sh) after the reminder's tap failed.
   features: ['./phone-permissions.feature', './phone-rehearsal.feature', './phone-sign-up.feature', './phone-play.feature', './phone-now.feature', './phone-game.feature', './phone-flow.feature', './phone-notified-play.feature'],
   environments: { fast: false, 'paseo-copy': false, 'previewnet-copy': false },
