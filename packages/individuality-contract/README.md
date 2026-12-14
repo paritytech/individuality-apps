@@ -38,6 +38,20 @@ and parse such tables back (a hand-written catalogue's too), so a
 transcription can be compared with the contract. It is a subpath of its
 own because only a docs script and its tests need it.
 
+`./coverage` (`src/coverage/index.ts`): `buildCoverage`, with the types
+`CoverageInput`, `CoverageFile`, `CoverageRow`, `CellState`, `CellValue`,
+`MachineEndingsInput`, `SeenEvidence`, `SeenEntry` and `SeenBucket`. It
+joins the machine tests' endings, a bot run's guards, the bots' own Sentry
+rows and production Sentry counts into one row per contract entry, with
+three cells: Reached, Exercised and Seen. A cell whose evidence could not
+be read is `unknown`, never `no`. A declared gap explains a `no` or an
+`unknown` (Reached: `no-machine`; Exercised: `no-bot`, `not-emitted`;
+Seen: `no-production-signal`) and never hides `failing`. It is a subpath
+of its own because only the coverage CLI, the crew site and their tests
+need it.
+`renderCoverageMarkdown` writes a `CoverageFile` as the markdown report a
+CI job summary shows: one table per section, cells without their evidence.
+
 ### Entry ids
 
 | Section | Id |

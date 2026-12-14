@@ -12,6 +12,8 @@ node_modules
 
 # testing
 coverage/
+# a source folder, not a test coverage report
+!/packages/individuality-contract/src/coverage/
 
 # next.js
 /apps/jollity-app/.next/

@@ -1,0 +1,224 @@
+{
+  "version": 1,
+  "product": "invented-example",
+  "generatedAt": "2026-12-08T05:30:00.000Z",
+  "contractDigest": "5d1c9a0e",
+  "inputs": {
+    "machines": { "ok": true, "reports": ["open-flow.json", "play-round.json"] },
+    "exercised": { "ok": true, "source": { "runId": "1000001", "attempt": 2 }, "staleResults": 1 },
+    "botRows": { "ok": false, "reason": "the nightly sent no bot telemetry" },
+    "seen": { "ok": true, "window": "14d", "environments": ["production"] }
+  },
+  "headline": {
+    "rows": 14,
+    "complete": 5,
+    "share": 0.357,
+    "completeOrGapped": 6,
+    "byCell": {
+      "reached": { "yes": 2, "applicable": 4 },
+      "exercised": { "yes": 7, "applicable": 14 },
+      "seen": { "yes": 7, "applicable": 12 }
+    }
+  },
+  "rows": [
+    {
+      "id": "ending:open/interrupted",
+      "section": "ending",
+      "origin": "product",
+      "cells": {
+        "reached": { "value": "n/a", "evidence": "" },
+        "exercised": { "value": "yes", "evidence": "guard invented-reload#g1 passed in run 1000001 attempt 2" },
+        "seen": { "value": "yes", "evidence": "bucket 10-99 from the ending query" }
+      },
+      "complete": true
+    },
+    {
+      "id": "ending:open/shown",
+      "section": "ending",
+      "origin": "product",
+      "cells": {
+        "reached": { "value": "yes", "evidence": "open-flow witness first-open (reducer only)" },
+        "exercised": { "value": "yes", "evidence": "guard invented-wifi#g2 passed in run 1000001 attempt 2" },
+        "seen": { "value": "yes", "evidence": "bucket 100+ from the ending query" }
+      },
+      "complete": true
+    },
+    {
+      "id": "ending:open/stalled",
+      "section": "ending",
+      "origin": "product",
+      "cells": {
+        "reached": {
+          "value": "gap",
+          "evidence": "open-flow lists it outside its endings",
+          "gap": { "id": "gap:open-stalled-no-timer", "reason": "the open machine has no stall timer" }
+        },
+        "exercised": { "value": "no", "evidence": "no guard names it" },
+        "seen": { "value": "yes", "evidence": "bucket 1-9 from the ending query" }
+      },
+      "complete": false
+    },
+    {
+      "id": "ending:play/interrupted",
+      "section": "ending",
+      "origin": "product",
+      "cells": {
+        "reached": { "value": "n/a", "evidence": "" },
+        "exercised": { "value": "unknown", "evidence": "guard invented-reload#g3 was not evaluated" },
+        "seen": { "value": "unknown", "evidence": "the ending query failed" }
+      },
+      "complete": false
+    },
+    {
+      "id": "ending:play/lost",
+      "section": "ending",
+      "origin": "product",
+      "cells": {
+        "reached": { "value": "yes", "evidence": "play-round witness lose-a-round (reducer only)" },
+        "exercised": { "value": "failing", "evidence": "guard invented-wifi#g6 failed in run 1000001 attempt 2" },
+        "seen": { "value": "yes", "evidence": "bucket 10-99 from the ending query" }
+      },
+      "complete": false
+    },
+    {
+      "id": "ending:play/won",
+      "section": "ending",
+      "origin": "product",
+      "cells": {
+        "reached": { "value": "no", "evidence": "no machine reaches it from the start state" },
+        "exercised": { "value": "yes", "evidence": "guard invented-wifi#g5 passed in run 1000001 attempt 2" },
+        "seen": {
+          "value": "gap",
+          "evidence": "bucket 0 from the ending query",
+          "gap": { "id": "gap:play-won-test-build-only", "reason": "only the test build sends it" }
+        }
+      },
+      "complete": false
+    },
+    {
+      "id": "step:open/load",
+      "section": "step",
+      "origin": "product",
+      "cells": {
+        "reached": { "value": "n/a", "evidence": "" },
+        "exercised": { "value": "yes", "evidence": "bot rows bucket 1-9 in run 1000001" },
+        "seen": { "value": "yes", "evidence": "bucket 100+ from the step query" }
+      },
+      "complete": true
+    },
+    {
+      "id": "step:play/round.{n}",
+      "section": "step",
+      "origin": "product",
+      "cells": {
+        "reached": { "value": "n/a", "evidence": "" },
+        "exercised": {
+          "value": "gap",
+          "evidence": "no guard names it",
+          "gap": { "id": "gap:play-rounds-no-bot", "reason": "no bot plays more than one round" }
+        },
+        "seen": { "value": "yes", "evidence": "bucket 100+ from the step query" }
+      },
+      "complete": false
+    },
+    {
+      "id": "failure:link-lost",
+      "section": "failure",
+      "origin": "@invented/link",
+      "cells": {
+        "reached": { "value": "n/a", "evidence": "" },
+        "exercised": { "value": "unknown", "evidence": "bot rows were not read" },
+        "seen": { "value": "no", "evidence": "bucket 0 from the failure query" }
+      },
+      "complete": false
+    },
+    {
+      "id": "metric:distribution/app.ready_ms",
+      "section": "metric",
+      "origin": "product",
+      "cells": {
+        "reached": { "value": "n/a", "evidence": "" },
+        "exercised": { "value": "yes", "evidence": "guard invented-wifi#g0 passed in run 1000001 attempt 2" },
+        "seen": { "value": "yes", "evidence": "bucket 100+ from the metric query" }
+      },
+      "complete": true
+    },
+    {
+      "id": "metric:counter/link.retries",
+      "section": "metric",
+      "origin": "@invented/link",
+      "cells": {
+        "reached": { "value": "n/a", "evidence": "" },
+        "exercised": { "value": "no", "evidence": "no guard names it" },
+        "seen": {
+          "value": "gap",
+          "evidence": "bucket 0 from the metric query",
+          "gap": { "id": "gap:link-retries-debug-only", "reason": "sent only when `debug` is on" }
+        }
+      },
+      "complete": false
+    },
+    {
+      "id": "log:link.summary",
+      "section": "log",
+      "origin": "@invented/link",
+      "cells": {
+        "reached": { "value": "n/a", "evidence": "" },
+        "exercised": { "value": "yes", "evidence": "guard invented-wifi#g8 passed in run 1000001 attempt 2" },
+        "seen": { "value": "unknown", "evidence": "the logs query failed" }
+      },
+      "complete": false
+    },
+    {
+      "id": "marker:ready-line",
+      "section": "marker",
+      "origin": "product",
+      "cells": {
+        "reached": { "value": "n/a", "evidence": "" },
+        "exercised": {
+          "value": "yes",
+          "evidence": "guard invented-wifi#g9 passed in run 1000001 attempt 2",
+          "gap": { "id": "gap:ready-line-no-bot", "reason": "no bot reads the ready line" }
+        },
+        "seen": { "value": "n/a", "evidence": "" }
+      },
+      "complete": true
+    },
+    {
+      "id": "text:lobby-title",
+      "section": "text",
+      "origin": "product",
+      "cells": {
+        "reached": { "value": "n/a", "evidence": "" },
+        "exercised": { "value": "no", "evidence": "no guard names it" },
+        "seen": { "value": "n/a", "evidence": "" }
+      },
+      "complete": false
+    }
+  ],
+  "unknownKeys": [
+    {
+      "source": "seen",
+      "section": "ending",
+      "name": "ending:play/abandoned",
+      "detail": "bucket 1-9 in 14d",
+      "expected": true
+    },
+    {
+      "source": "bot-rows",
+      "section": "metric",
+      "name": "metric:counter/link.retry_count",
+      "detail": "bucket 10-99 in run 1000001"
+    },
+    { "source": "exercised", "section": "log", "name": "log:link.detail", "detail": "named by guard invented-wifi#g7" }
+  ],
+  "journeyGuards": [
+    { "journey": "open", "guardId": "invented-wifi#g1", "polarity": "positive", "status": "pass" },
+    { "journey": "play", "guardId": "invented-reload#g4", "polarity": "negative", "status": "fail" },
+    { "journey": "play", "guardId": "invented-reload#g5", "polarity": "positive", "status": "pending" },
+    { "journey": "play", "guardId": "invented-wifi#g3", "polarity": "positive", "status": "not-evaluated" }
+  ],
+  "staleGaps": [
+    { "gap": "gap:ready-line-no-bot", "why": "it explains the Exercised cell of marker:ready-line, which is yes" }
+  ]
+}
