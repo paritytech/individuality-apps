@@ -15,11 +15,15 @@
  * or a rejection in the handler from ending the registration and leaving every
  * card blank for the rest of the worker's life.
  *
- * The face itself is `@humanity/shared/pocket/humanity-face.ts`, the same
- * module the approval sheet's static faces are generated from.
+ * Which face it draws (the blueprint while the card is not set up, the
+ * materials card where the host draws materials, the flat card otherwise) is
+ * `@humanity/shared/pocket/card-face.ts`'s call; this module feeds it what it
+ * knows and sends what it picks. The same faces are what the approval sheet's
+ * static faces are generated from.
  */
-import { humanityFace, type PocketFace, type PocketFaceState } from "@humanity/shared/pocket/humanity-face.ts";
-import { hasCardDesign, materialsFace } from "@humanity/shared/pocket/card-designs.ts";
+import type { RendererNode } from "@humanity/shared/renderer/index.ts";
+import type { PocketFace, PocketFaceState } from "@humanity/shared/pocket/humanity-face.ts";
+import { blueprintFace, cardLook, flatFace, materialsFace } from "@humanity/shared/pocket/card-face.ts";
 import { readPocketFaceOverride } from "@humanity/shared/pocket/pocket-face-override.ts";
 import { readPocketFaceHint, sameFace, writePocketFaceHint } from "@humanity/shared/pocket/pocket-face-hint.ts";
 import { progressShare } from "@humanity/shared/card/progress-stripe.ts";
@@ -60,16 +64,17 @@ const STORAGE_POLL_INTERVAL_MS = 2_000;
 
 /**
  * How long the card waits for the host to say whether it draws materials
- * before drawing plain. A host answers at once from its own state; one that
+ * before drawing flat. A host answers at once from its own state; one that
  * has not answered by now is treated as one that does not.
  */
 const MATERIALS_ANSWER_MS = 2_000;
 
 /**
- * How long the card art may take before the card is drawn plain meanwhile.
- * Until then the host keeps the face it last showed, so a slow canvas (over a
- * second on a phone whose worker is busy with its first reads) shows no plain
- * frame. Art that lands later still replaces the plain face.
+ * How long the card art may take before the card is drawn flat meanwhile.
+ * Until then the host keeps the face it last showed (the materials card from
+ * last time, or the blueprint of a card just added), so a slow canvas (over a
+ * second on a phone whose worker is busy with its first reads) shows no flat
+ * frame. Art that lands later still replaces the flat face.
  */
 const ART_DEADLINE_MS = 10_000;
 
@@ -93,8 +98,9 @@ function easeOutCubic(t: number): number {
 
 export interface PocketCardDeps {
   /** What to draw: who the person is and where they stand, re-read on each
-   *  refresh. `floor` marks a face drawn because the read failed, which must
-   *  not replace a face from a read that worked. */
+   *  refresh. `floor` marks a read that found no card to show (it failed, or
+   *  the person has not shared who they are): the card draws its blueprint
+   *  for it, and only while it has never drawn a read that worked. */
   resolveFace(): Promise<{ face: PocketFace; floor: boolean }>;
   /** Drawing the card with materials, where the host can (`card-designs.ts`). */
   materials?: CardMaterials;
@@ -103,8 +109,30 @@ export interface PocketCardDeps {
 export interface CardMaterials {
   /** Whether the host draws materials. Asked once, when the renderer starts. */
   supported(): Promise<boolean>;
-  /** The face's art as mask images, or null to draw it plain. */
+  /** The face's art as mask images, or null to draw it flat. */
   art: CardArtSource;
+  /**
+   * Listens for the host's reports of a `Materials` node it drew plain
+   * instead (`renderer.failureSubscribe`): a material missing from Bulletin or
+   * expired, one it could not check or compile, or a host that cannot draw
+   * them after all. Returns the unsubscribe. A host without the stream never
+   * calls `onFallback`.
+   */
+  fallbacks?(onFallback: (report: MaterialsFallback) => void): () => void;
+}
+
+/** A host's report that a `Materials` node in one of this product's bodies fell back. */
+export interface MaterialsFallback {
+  /** Where the body lives: `PocketCard` with its card id for a Pocket face. */
+  context: { tag: string; value?: unknown };
+  /** The material that failed, when the failure belongs to one. */
+  material?: string;
+  reason: string;
+}
+
+/** Whether `report` is about this product's Pocket card face. */
+function isOurCard({ context }: MaterialsFallback): boolean {
+  return context.tag === "PocketCard" && (context.value as { cardId?: string } | undefined)?.cardId === POCKET_CARD_ID;
 }
 
 export interface PocketCardRenderer {
@@ -114,6 +142,7 @@ export interface PocketCardRenderer {
 
 export function createPocketCardRenderer(deps: PocketCardDeps): PocketCardRenderer {
   let card: { unsubscribe(): void } | null = null;
+  let stopFallbacks: (() => void) | null = null;
 
   return {
     async start() {
@@ -134,6 +163,25 @@ export function createPocketCardRenderer(deps: PocketCardDeps): PocketCardRender
           ? deps.materials
           : null;
       logger.info("pocket card materials {state}", { state: materials == null ? "off" : "on" });
+
+      // A host that reports the card's materials falling back draws the
+      // blueprint under them, which promises a card that is not coming: from
+      // the first report on, for as long as the worker runs, the card is drawn
+      // flat. The host repeats a failure every time it draws the tree, so
+      // trying again would only repeat it.
+      let materialsFailed = false;
+      let repaintOpen: (() => void) | null = null;
+      stopFallbacks =
+        materials?.fallbacks?.((report) => {
+          if (!isOurCard(report)) return;
+          logger.warn("pocket card materials fell back ({reason}, material {material}); drawing it flat", {
+            reason: report.reason,
+            material: report.material ?? "none",
+          });
+          if (materialsFailed) return;
+          materialsFailed = true;
+          repaintOpen?.();
+        }) ?? null;
 
       // The handler may return a promise, and the manager holds the race: a
       // cleanup that resolves after the card has already left runs at once.
@@ -206,6 +254,15 @@ export function createPocketCardRenderer(deps: PocketCardDeps): PocketCardRender
         // Bumped on every paint, so art that lands after a newer paint is dropped.
         let painted = 0;
 
+        // Whether the blueprint is what the host was last sent: it is the same
+        // for everyone, so it is never sent twice in a row.
+        let onBlueprint = false;
+        const sendFace = (node: RendererNode, blueprint = false) => {
+          if (blueprint && onBlueprint) return;
+          onBlueprint = blueprint;
+          send(node);
+        };
+
         const paint = () => {
           // A read that lands after the card left draws nothing.
           if (released) return;
@@ -213,28 +270,40 @@ export function createPocketCardRenderer(deps: PocketCardDeps): PocketCardRender
           clearTimeout(tween);
           const state = current.state;
           const token = ++painted;
-          if (materials != null && hasCardDesign(state)) {
+          const look = cardLook({
+            // A simulated standing is a card to draw, read or not.
+            face: onFloor && override == null ? null : current,
+            hostDrawsMaterials: materials != null,
+            materialsFailed,
+          });
+          if (look === "blueprint") {
+            settle(0);
+            sendFace(blueprintFace(), true);
+            return;
+          }
+          if (look === "materials" && materials != null) {
             // Drawn at its standing at once: easing the stripe would draw the art
             // a frame at a time.
             settle(state.kind === "candidate" ? progressShare(state.score, state.threshold) : 0);
             const startedAt = Date.now();
             // Art that never lands would leave the card on its old face, so a
-            // very late one draws the plain face until it does.
+            // very late one draws the flat face until it does.
             const deadline = setTimeout(() => {
               if (released || token !== painted) return;
-              logger.warn("card art not drawn in {ms} ms, drawing plain until it is", { ms: ART_DEADLINE_MS });
-              send(humanityFace(current));
+              logger.warn("card art not drawn in {ms} ms, drawing flat until it is", { ms: ART_DEADLINE_MS });
+              sendFace(flatFace(current));
             }, ART_DEADLINE_MS);
             void materials
               .art(current)
               .catch((error: unknown) => {
-                logger.warn("card art failed, drawing plain: {error}", { error: String(error) });
+                logger.warn("card art failed, drawing flat: {error}", { error: String(error) });
                 return null;
               })
               .then((art) => {
                 clearTimeout(deadline);
+                if (released || token !== painted) return;
                 logger.debug("card art ready in {elapsedMs} ms", { elapsedMs: Date.now() - startedAt });
-                if (!released && token === painted) send(materialsFace(current, art));
+                sendFace(art === null ? flatFace(current) : materialsFace(current, art));
               })
               .catch((error: unknown) => {
                 logger.warn("card face not sent: {error}", { error: String(error) });
@@ -244,13 +313,13 @@ export function createPocketCardRenderer(deps: PocketCardDeps): PocketCardRender
           if (state.kind !== "candidate") {
             // No stripe on this face, and that is what the host will show next time.
             settle(0);
-            send(humanityFace(current));
+            sendFace(flatFace(current));
             return;
           }
           const target = progressShare(state.score, state.threshold);
           const from = shownFill;
           if (from === target) {
-            send(humanityFace(current));
+            sendFace(flatFace(current));
             return;
           }
           const frames = Math.max(1, Math.round(FILL_DURATION_MS / FILL_FRAME_MS));
@@ -258,15 +327,16 @@ export function createPocketCardRenderer(deps: PocketCardDeps): PocketCardRender
             shownFill = from + (target - from) * easeOutCubic(step / frames);
             if (step >= frames) {
               settle(target);
-              send(humanityFace(current));
+              sendFace(flatFace(current));
               return;
             }
-            send(humanityFace({ ...current, fill: shownFill }));
+            sendFace(flatFace({ ...current, fill: shownFill }));
             tween = setTimeout(() => frame(step + 1), FILL_FRAME_MS);
           };
           frame(1);
         };
 
+        repaintOpen = paint;
         paint();
         if (firstHint != null) {
           own
@@ -323,6 +393,7 @@ export function createPocketCardRenderer(deps: PocketCardDeps): PocketCardRender
         // faces into a render nobody is watching.
         return () => {
           released = true;
+          if (repaintOpen === paint) repaintOpen = null;
           clearInterval(refresh);
           clearInterval(poll);
           clearTimeout(tween);
@@ -337,6 +408,8 @@ export function createPocketCardRenderer(deps: PocketCardDeps): PocketCardRender
     stop() {
       card?.unsubscribe();
       card = null;
+      stopFallbacks?.();
+      stopFallbacks = null;
     },
   };
 }

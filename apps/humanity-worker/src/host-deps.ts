@@ -32,7 +32,7 @@ import { setIdentityContext } from "@humanity/shared/telemetry/app-context.ts";
 import { getTruApi } from "@humanity/shared/chain/host-api.ts";
 
 import { createCardArt } from "./card-art.ts";
-import type { PocketCardDeps } from "./pocket-card.ts";
+import type { MaterialsFallback, PocketCardDeps } from "./pocket-card.ts";
 
 const logger = loggerFor("worker", "host-deps");
 
@@ -85,22 +85,21 @@ async function nameAtBest(card: ResolvedHumanityCard, identity: HumanityUserId):
  * Where the person stands, and the name the card goes by, from the same read
  * as the app's card (the name at best, `nameAtBest`). Anything short of a
  * resolved card - no shared identity, an unavailable account, a failed or
- * timed-out read - draws `devicehood`, which every account holds before the
- * game says otherwise: a truthful floor rather than a guess, and no name, so
- * the caller falls back to the host's. Never throws, so the face keeps
- * drawing on its next refresh.
+ * timed-out read - is a card not set up (`setUp: false`), which the card draws
+ * as its blueprint; its `devicehood` state is only a placeholder for the face
+ * type. Never throws, so the face keeps drawing on its next refresh.
  */
-async function loadFaceCard(): Promise<{ state: PocketFaceState; name: string | null; failed: boolean }> {
+async function loadFaceCard(): Promise<{ state: PocketFaceState; name: string | null; setUp: boolean }> {
   try {
     const read = await readOwnCard(new AbortController().signal);
     if (read?.card.kind === "card") {
       const face = pocketFaceOf(read.card);
-      return { state: face.state, name: await nameAtBest(read.card, read.identity), failed: false };
+      return { state: face.state, name: await nameAtBest(read.card, read.identity), setUp: true };
     }
-    return { state: { kind: "devicehood" }, name: null, failed: false };
+    return { state: { kind: "devicehood" }, name: null, setUp: false };
   } catch (error) {
-    logger.warning("card read failed; drawing devicehood: {error}", { error });
-    return { state: { kind: "devicehood" }, name: null, failed: true };
+    logger.warning("card read failed; drawing the blueprint until one works: {error}", { error });
+    return { state: { kind: "devicehood" }, name: null, setUp: false };
   }
 }
 
@@ -109,13 +108,13 @@ async function loadFaceCard(): Promise<{ state: PocketFaceState; name: string | 
  *
  * The name is the one the app's card shows: the card read's, which follows a
  * claimed full username as soon as the claim is finalized, while the host may
- * keep answering with the lite name for the rest of its session. The host's
- * username stands in when there is no card, and the shortened account address
- * only for a person who has not shared their identity with this product.
+ * keep answering with the lite name for the rest of its session.
  *
  * The state is the app card's own (`readOwnCard`, mapped by
- * `pocketFaceOf`, which the app uses for the face it hands over), so the Pocket face and the in-app card agree; see
- * `loadFaceCard` for the floor it falls back to.
+ * `pocketFaceOf`, which the app uses for the face it hands over), so the
+ * Pocket face and the in-app card agree. A read with no card behind it (see
+ * `loadFaceCard`) is a `floor`: the card draws its blueprint for it, and only
+ * while it has never drawn a read that worked.
  */
 export function createPocketCardDeps(): PocketCardDeps {
   return {
@@ -133,10 +132,36 @@ export function createPocketCardDeps(): PocketCardDeps {
         identity?.username ??
         (address == null ? "Your card" : `${address.slice(0, 6)}...${address.slice(-4)}`);
 
-      // A failed read draws the floor only while nothing better is shown.
-      return { face: { name, state }, floor: card.failed };
+      return { face: { name, state }, floor: !card.setUp };
     },
-    materials: { supported: hostDrawsMaterials, art: createCardArt() },
+    materials: { supported: hostDrawsMaterials, art: createCardArt(), fallbacks: materialsFallbacks },
+  };
+}
+
+/**
+ * The host's reports of `Materials` nodes it drew plain, for as long as the
+ * worker runs. A host built before the stream answers it with an error, which
+ * is the same as no reports: the card keeps its materials.
+ */
+function materialsFallbacks(onFallback: (report: MaterialsFallback) => void): () => void {
+  let subscription: { unsubscribe(): void } | null = null;
+  let stopped = false;
+  void getTruApi()
+    .then((truApi) => {
+      if (truApi == null || stopped) return;
+      subscription = truApi.renderer.failureSubscribe().subscribe({
+        next: (report) => onFallback(report),
+        error: (error: unknown) => {
+          logger.info("materials fallback reports unavailable: {error}", { error: String(error) });
+        },
+      });
+    })
+    .catch((error: unknown) => {
+      logger.info("materials fallback reports unavailable: {error}", { error: String(error) });
+    });
+  return () => {
+    stopped = true;
+    subscription?.unsubscribe();
   };
 }
 

@@ -2,12 +2,16 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 /**
- * Writes the static Pocket card faces the host's approval sheet draws.
+ * Writes the static Pocket card faces: the card's published preview, and one
+ * flat face per standing to look at.
  *
- * The sheet shows a card before it is added, when no worker is running to
- * draw one, so the face has to exist as a file in the worker archive. These
- * are generated from the same module the worker renders live
- * (`@humanity/shared/pocket/humanity-face.ts`) rather than written by hand,
+ * The host's approval sheet shows a card before it is added, and the card
+ * shows its preview until the worker first draws it, when no worker is
+ * running yet, so the face has to exist as a file in the worker archive. The
+ * preview is the blueprint (`blueprint.json`), the card while it is being
+ * prepared, since nothing is known about whose card it is yet. These are
+ * generated from the same modules the worker renders live
+ * (`@humanity/shared/pocket/card-face.ts`) rather than written by hand,
  * because a sheet that disagrees with the card it is offering is worse than
  * no sheet.
  *
@@ -20,12 +24,10 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
-import {
-  humanityFace,
-  type PocketFaceState,
-} from "../../../packages/humanity-shared/src/pocket/humanity-face.ts";
+import { blueprintFace, flatFace } from "../../../packages/humanity-shared/src/pocket/card-face.ts";
+import type { PocketFaceState } from "../../../packages/humanity-shared/src/pocket/humanity-face.ts";
 
-/** A stand-in name: the sheet is drawn before the host knows whose card it is. */
+/** A stand-in name for the flat faces. */
 const SAMPLE_NAME = "alice.01";
 
 const FACES: Record<string, PocketFaceState> = {
@@ -34,8 +36,6 @@ const FACES: Record<string, PocketFaceState> = {
   candidate: { kind: "candidate", score: 4, threshold: 10 },
   "membership-ready": { kind: "membership-ready", weeks: 3 },
   member: { kind: "member", weeks: 3 },
-  "member-dark": { kind: "member", weeks: 20 },
-  "member-black": { kind: "member", weeks: 120 },
   caution: { kind: "caution", misses: 2, allowedMisses: 3, window: 8 },
   suspended: { kind: "suspended" },
 };
@@ -43,9 +43,10 @@ const FACES: Record<string, PocketFaceState> = {
 const outDir = fileURLToPath(new URL("../../humanity-worker/public/pocket/", import.meta.url));
 mkdirSync(outDir, { recursive: true });
 
-for (const [name, state] of Object.entries(FACES)) {
-  const face = humanityFace({ name: SAMPLE_NAME, state });
-  const path = `${outDir}${name}.json`;
-  writeFileSync(path, `${JSON.stringify(face, null, 2)}\n`);
+const write = (name: string, face: unknown) => {
+  writeFileSync(`${outDir}${name}.json`, `${JSON.stringify(face, null, 2)}\n`);
   console.log(`wrote ${name}.json`);
-}
+};
+
+write("blueprint", blueprintFace());
+for (const [name, state] of Object.entries(FACES)) write(name, flatFace({ name: SAMPLE_NAME, state }));

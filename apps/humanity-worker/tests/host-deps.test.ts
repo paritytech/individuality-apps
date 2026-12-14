@@ -12,12 +12,12 @@ const chain = vi.hoisted(() => ({
   args: [] as unknown[],
   consumerAtBest: null as null | (() => Promise<unknown>),
   consumerArgs: [] as unknown[],
+  identity: { primaryUsername: "erin.dot", username: "erin", isUpgraded: false } as unknown,
 }));
 
 vi.mock("@humanity/shared/identity/humanity-user-id.ts", async (importOriginal) => ({
   ...(await importOriginal<typeof HumanityUserIdModule>()),
-  resolveHumanityUserId: () =>
-    Promise.resolve({ primaryUsername: "erin.dot", username: "erin", isUpgraded: false }),
+  resolveHumanityUserId: () => Promise.resolve(chain.identity),
 }));
 
 vi.mock("@humanity/shared/airdrops/chain/airdrop-account.ts", () => ({
@@ -71,6 +71,7 @@ describe("pocket card face state", () => {
     chain.args = [];
     chain.consumerAtBest = () => Promise.resolve(undefined);
     chain.consumerArgs = [];
+    chain.identity = { primaryUsername: "erin.dot", username: "erin", isUpgraded: false };
   });
 
   const resolveFace = () => createPocketCardDeps().resolveFace();
@@ -125,7 +126,7 @@ describe("pocket card face state", () => {
     });
   });
 
-  it("draws devicehood as a floor when the read fails", async () => {
+  it("finds no card to show when the read fails", async () => {
     chain.read = () => Promise.reject(new Error("rpc down"));
     await expect(resolveFace()).resolves.toEqual({
       face: { name: "erin", state: { kind: "devicehood" } },
@@ -133,11 +134,18 @@ describe("pocket card face state", () => {
     });
   });
 
-  it("falls back to devicehood when the account is unavailable", async () => {
+  it("finds no card to show when the account is unavailable", async () => {
     chain.read = () => Promise.resolve({ kind: "account-unavailable" });
     await expect(resolveFace()).resolves.toEqual({
       face: { name: "erin", state: { kind: "devicehood" } },
-      floor: false,
+      floor: true,
     });
+  });
+
+  it("finds no card to show for a person who has not shared who they are", async () => {
+    chain.identity = null;
+    chain.read = () => Promise.reject(new Error("never read without an identity"));
+    const read = await resolveFace();
+    expect(read.floor).toBe(true);
   });
 });

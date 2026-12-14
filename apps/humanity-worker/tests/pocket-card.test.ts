@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { PocketFace } from "@humanity/shared/pocket/humanity-face.ts";
 
-import { createPocketCardRenderer } from "../src/pocket-card.ts";
+import { createPocketCardRenderer, type MaterialsFallback } from "../src/pocket-card.ts";
 
 type Send = (face: unknown) => void;
 type Draw = (send: Send) => Promise<() => void>;
@@ -54,6 +54,12 @@ vi.mock("@humanity/shared/pocket/pocket-last-fill.ts", () => ({
 // rather than parsing renderer nodes.
 vi.mock("@humanity/shared/pocket/humanity-face.ts", () => ({
   humanityFace: (face: PocketFace) => face,
+}));
+
+// The blueprint is the same for everyone; a marker stands in for its tree.
+const BLUEPRINT = vi.hoisted(() => ({ tag: "Blueprint" }));
+vi.mock("@humanity/shared/pocket/card-blueprint.ts", () => ({
+  blueprintFace: () => BLUEPRINT,
 }));
 
 const candidate = (score: number): PocketFace => ({
@@ -224,12 +230,20 @@ describe("pocket card follows the app's newer read", () => {
     expect((host.hint?.face as PocketFace).name).toBe("dave");
   });
 
-  it("draws the floor only until a read works, and never stores it", async () => {
+  it("draws the blueprint for a read with no card only until a read works, and never stores it", async () => {
     const floor = { face: { name: "dave.01", state: { kind: "devicehood" } } as PocketFace, floor: true };
     const { sent } = await onScreen(floor, member("dave"));
     expect(host.hint).toBeNull();
+    expect(sent).toEqual([BLUEPRINT]);
     await vi.advanceTimersByTimeAsync(61_000);
-    expect(sent.map((face) => face.name)).toEqual(["dave.01", "dave"]);
+    expect(sent.map((face) => face.name)).toEqual([undefined, "dave"]);
+  });
+
+  it("sends the blueprint once while reads keep finding no card", async () => {
+    const floor = { face: { name: "dave.01", state: { kind: "devicehood" } } as PocketFace, floor: true };
+    const { sent } = await onScreen(floor);
+    await vi.advanceTimersByTimeAsync(3 * 61_000);
+    expect(sent).toEqual([BLUEPRINT]);
   });
 
   it("takes a second change the app makes within one read", async () => {
@@ -283,11 +297,11 @@ describe("pocket card materials", () => {
 
   const tagOf = (node: unknown) => (node as { tag?: string }).tag;
 
-  it("draws the design's stack over the plain face where the host draws materials", async () => {
+  it("draws the design's stack over the blueprint where the host draws materials", async () => {
     const sent = await drawn(member, true);
     expect(sent).toHaveLength(1);
     expect(tagOf(sent[0])).toBe("Materials");
-    expect((sent[0] as { value: { children: unknown[] } }).value.children).toEqual([member]);
+    expect((sent[0] as { value: { children: unknown[] } }).value.children).toEqual([BLUEPRINT]);
   });
 
   it("draws the plain face where the host does not, or cannot say", async () => {
@@ -362,5 +376,86 @@ describe("pocket card materials", () => {
     expect(sent).toHaveLength(1);
     expect(tagOf(sent[0])).toBe("Materials");
     expect(host.lastFill).toBe(0.6);
+  });
+});
+
+describe("pocket card materials that fall back", () => {
+  const ART = { art: "0x01", qr: "0x02" };
+  const member: PocketFace = { name: "frank.01", state: { kind: "member", weeks: 3 } };
+  const ours: MaterialsFallback = { context: { tag: "PocketCard", value: { cardId: "humanity" } }, reason: "NotFound" };
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    host.draw = null;
+    host.lastFill = null;
+    host.hint = null;
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  /** Puts the card on screen with a host that draws materials; `report` stands for the host's fallback stream. */
+  async function onScreen(): Promise<{ sent: unknown[]; report: (fallback: MaterialsFallback) => void; stopped: () => boolean; stop: () => void }> {
+    let listener: ((fallback: MaterialsFallback) => void) | null = null;
+    let unsubscribed = false;
+    const renderer = createPocketCardRenderer({
+      resolveFace: () => Promise.resolve({ face: member, floor: false }),
+      materials: {
+        supported: () => Promise.resolve(true),
+        art: () => Promise.resolve(ART),
+        fallbacks: (onFallback) => {
+          listener = onFallback;
+          return () => {
+            unsubscribed = true;
+          };
+        },
+      },
+    });
+    await renderer.start();
+    const sent: unknown[] = [];
+    if (host.draw == null) throw new Error("the card was never registered");
+    await host.draw((next) => sent.push(next));
+    await vi.advanceTimersByTimeAsync(0);
+    return {
+      sent,
+      report: (fallback) => listener?.(fallback),
+      stopped: () => unsubscribed,
+      stop: () => renderer.stop(),
+    };
+  }
+
+  const tagOf = (node: unknown) => (node as { tag?: string }).tag;
+
+  it("draws the card flat at once when the host reports its materials falling back, and keeps it flat", async () => {
+    const { sent, report } = await onScreen();
+    expect(tagOf(sent[0])).toBe("Materials");
+
+    report(ours);
+    expect(sent.at(-1)).toEqual(member);
+    await vi.advanceTimersByTimeAsync(61_000);
+    expect(sent.slice(1).every((face) => tagOf(face) !== "Materials")).toBe(true);
+  });
+
+  it("repaints once, however often the host repeats the report", async () => {
+    const { sent, report } = await onScreen();
+    report(ours);
+    report(ours);
+    report({ ...ours, reason: "Integrity" });
+    expect(sent).toHaveLength(2);
+  });
+
+  it("ignores reports about another body", async () => {
+    const { sent, report } = await onScreen();
+    report({ context: { tag: "PocketCard", value: { cardId: "other" } }, reason: "NotFound" });
+    report({ context: { tag: "ChatMessage", value: { roomId: "r", messageId: "m", messageType: "t" } }, reason: "NotFound" });
+    await vi.advanceTimersByTimeAsync(61_000);
+    expect(sent.every((face) => tagOf(face) === "Materials")).toBe(true);
+  });
+
+  it("stops listening when the renderer stops", async () => {
+    const { stopped, stop } = await onScreen();
+    expect(stopped()).toBe(false);
+    stop();
+    expect(stopped()).toBe(true);
   });
 });

@@ -164,47 +164,128 @@
           },
           "children": [
             {
-              "tag": "Box",
+              "tag": "Image",
               "value": {
                 "modifiers": [
                   {
-                    "tag": "Padding",
-                    "value": {
-                      "top": 0,
-                      "end": 0,
-                      "bottom": 40,
-                      "start": 0
-                    }
+                    "tag": "Width",
+                    "value": 330
+                  },
+                  {
+                    "tag": "Height",
+                    "value": 104
+                  },
+                  {
+                    "tag": "Opacity",
+                    "value": 26
                   }
                 ],
                 "props": {
-                  "contentAlignment": "TopStart"
+                  "source": {
+                    "tag": "Archive",
+                    "value": "pocket/wordmark.png"
+                  },
+                  "fit": "Contain"
+                }
+              }
+            }
+          ]
+        }
+      },
+      {
+        "tag": "Box",
+        "value": {
+          "modifiers": [
+            {
+              "tag": "FillWidth",
+              "value": true
+            },
+            {
+              "tag": "FillHeight",
+              "value": true
+            },
+            {
+              "tag": "Padding",
+              "value": {
+                "top": 14,
+                "end": 0,
+                "bottom": 0,
+                "start": 16
+              }
+            }
+          ],
+          "props": {
+            "contentAlignment": "TopStart"
+          },
+          "children": [
+            {
+              "tag": "Image",
+              "value": {
+                "modifiers": [
+                  {
+                    "tag": "Width",
+                    "value": 39
+                  },
+                  {
+                    "tag": "Height",
+                    "value": 44
+                  },
+                  {
+                    "tag": "Opacity",
+                    "value": 69
+                  }
+                ],
+                "props": {
+                  "source": {
+                    "tag": "Archive",
+                    "value": "pocket/mark.png"
+                  },
+                  "fit": "Contain"
+                }
+              }
+            }
+          ]
+        }
+      },
+      {
+        "tag": "Box",
+        "value": {
+          "modifiers": [
+            {
+              "tag": "FillWidth",
+              "value": true
+            },
+            {
+              "tag": "FillHeight",
+              "value": true
+            },
+            {
+              "tag": "Padding",
+              "value": {
+                "top": 20,
+                "end": 0,
+                "bottom": 0,
+                "start": 68
+              }
+            }
+          ],
+          "props": {
+            "contentAlignment": "TopStart"
+          },
+          "children": [
+            {
+              "tag": "Text",
+              "value": {
+                "modifiers": [],
+                "props": {
+                  "style": "TitleMediumRegular",
+                  "color": "BgSurfaceMain"
                 },
                 "children": [
                   {
-                    "tag": "Image",
+                    "tag": "String",
                     "value": {
-                      "modifiers": [
-                        {
-                          "tag": "Width",
-                          "value": 221
-                        },
-                        {
-                          "tag": "Height",
-                          "value": 48
-                        },
-                        {
-                          "tag": "Opacity",
-                          "value": 26
-                        }
-                      ],
-                      "props": {
-                        "source": {
-                          "tag": "Archive",
-                          "value": "pocket/wordmark-dark.png"
-                        },
-                        "fit": "Contain"
-                      }
+                      "text": "alice.01"
                     }
                   }
                 ]
@@ -228,10 +309,10 @@
             {
               "tag": "Padding",
               "value": {
-                "top": 12,
-                "end": 16,
+                "top": 44,
+                "end": 0,
                 "bottom": 0,
-                "start": 16
+                "start": 69
               }
             }
           ],
@@ -240,120 +321,23 @@
           },
           "children": [
             {
-              "tag": "Box",
+              "tag": "Text",
               "value": {
-                "modifiers": [],
+                "modifiers": [
+                  {
+                    "tag": "Opacity",
+                    "value": 210
+                  }
+                ],
                 "props": {
-                  "contentAlignment": "TopStart"
+                  "style": "BodySmallRegular",
+                  "color": "BgSurfaceMain"
                 },
                 "children": [
                   {
-                    "tag": "Image",
+                    "tag": "String",
                     "value": {
-                      "modifiers": [
-                        {
-                          "tag": "Width",
-                          "value": 44
-                        },
-                        {
-                          "tag": "Height",
-                          "value": 45
-                        },
-                        {
-                          "tag": "Opacity",
-                          "value": 153
-                        }
-                      ],
-                      "props": {
-                        "source": {
-                          "tag": "Archive",
-                          "value": "pocket/card-mark.webp"
-                        },
-                        "fit": "Contain"
-                      }
-                    }
-                  },
-                  {
-                    "tag": "Box",
-                    "value": {
-                      "modifiers": [
-                        {
-                          "tag": "Padding",
-                          "value": {
-                            "top": 3,
-                            "end": 0,
-                            "bottom": 0,
-                            "start": 52
-                          }
-                        }
-                      ],
-                      "props": {
-                        "contentAlignment": "TopStart"
-                      },
-                      "children": [
-                        {
-                          "tag": "Text",
-                          "value": {
-                            "modifiers": [],
-                            "props": {
-                              "style": "TitleMediumRegular",
-                              "color": "BgSurfaceMain"
-                            },
-                            "children": [
-                              {
-                                "tag": "String",
-                                "value": {
-                                  "text": "alice.01"
-                                }
-                              }
-                            ]
-                          }
-                        },
-                        {
-                          "tag": "Box",
-                          "value": {
-                            "modifiers": [
-                              {
-                                "tag": "Padding",
-                                "value": {
-                                  "top": 22,
-                                  "end": 0,
-                                  "bottom": 0,
-                                  "start": 0
-                                }
-                              }
-                            ],
-                            "props": {
-                              "contentAlignment": "TopStart"
-                            },
-                            "children": [
-                              {
-                                "tag": "Text",
-                                "value": {
-                                  "modifiers": [
-                                    {
-                                      "tag": "Opacity",
-                                      "value": 206
-                                    }
-                                  ],
-                                  "props": {
-                                    "style": "BodySmallRegular",
-                                    "color": "BgSurfaceMain"
-                                  },
-                                  "children": [
-                                    {
-                                      "tag": "String",
-                                      "value": {
-                                        "text": "SUSPENDED"
-                                      }
-                                    }
-                                  ]
-                                }
-                              }
-                            ]
-                          }
-                        }
-                      ]
+                      "text": "SUSPENDED"
                     }
                   }
                 ]
@@ -378,7 +362,7 @@
               "tag": "Padding",
               "value": {
                 "top": 56,
-                "end": 22,
+                "end": 16,
                 "bottom": 0,
                 "start": 0
               }
@@ -394,21 +378,21 @@
                 "modifiers": [
                   {
                     "tag": "Width",
-                    "value": 24
+                    "value": 26
                   },
                   {
                     "tag": "Height",
-                    "value": 24
+                    "value": 26
                   },
                   {
                     "tag": "Opacity",
-                    "value": 153
+                    "value": 69
                   }
                 ],
                 "props": {
                   "source": {
                     "tag": "Archive",
-                    "value": "pocket/qr-code.png"
+                    "value": "pocket/qr.png"
                   },
                   "fit": "Contain"
                 }

@@ -2,43 +2,42 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 /**
- * The Humanity Pocket card's face, as a renderer tree.
+ * The Humanity Pocket card's flat face, as a renderer tree: the card for a
+ * host that draws no materials (shaders), and for one whose materials fail.
  *
- * This is the app's card (`MemberCard.tsx`, `card-materials.ts`,
- * `idcard.css`) drawn in the host's own vocabulary: the same anatomy (name,
- * status word, the Polkadot wordmark ghosted over the lower half, a
- * candidate's tally stripe, a status ribbon) and the same material
- * per state (plain and warmed white plastic, silver foil, dark silver, black,
- * grey with an amber or red edge).
+ * It is the materials card without the light. Every part sits where the
+ * materials card's art puts it (`card-layout.ts`): the Polkadot mark in the
+ * top-left corner, the name and the status word beside it, the QR glyph in
+ * the top-right corner, a candidate's stripe, and the wordmark large and
+ * bleeding off the bottom. Its colours are the standing's design
+ * (`card-designs.ts`), the same one the materials draw, so a host that falls
+ * back from one to the other shows the same card, only flat. Caution and
+ * Suspended have no design and keep their own greys, edge and ribbon.
  *
  * The vocabulary names no colours: nine semantic tokens resolved by the host's
- * theme, five typography presets, one fixed rainbow effect, opacity, borders
- * and Row/Column/Box layout. What makes the materials reachable anyway is that
- * opacity composes. The face lays an opaque `BgSurfaceMain` ground and paints
- * `FgPrimary` over it at a chosen opacity, which in the default (dark) theme
- * is a neutral grey of any lightness: `#0B0C0F` at 0, `#F4F4F5` at 255, and
- * every step between. One such fill, at the design gradient's mid-height
- * grey, stands in for the gradient; ink is the ground token at
- * the opacity that lands on the design's ink over that ground. The numbers in
- * `MATERIALS` are the design's hex values run through that arithmetic.
+ * theme, five typography presets, opacity, borders and Row/Column/Box layout.
+ * What makes the designs reachable anyway is that opacity composes. The face
+ * lays an opaque `BgSurfaceMain` ground, paints `FgPrimary` over it at an
+ * opacity, which in the default (dark) theme is a neutral grey of any
+ * lightness, and lays `FgSuccess` over that for a green body. `flatFill`
+ * finds the two opacities that come closest to a design's colour; ink is the
+ * ground token at the opacity that lands on the design's ink over that body.
  *
  * The arithmetic assumes the dark theme: in a light theme `BgSurfaceMain` and
- * `FgPrimary` swap ends, so every material inverts (white plastic draws dark).
- * That, and what cannot be expressed at all (letter-spacing,
- * rotation, skew, diagonal and conic gradients, blur, drop shadows), is listed
- * in `apps/humanity-worker/POCKET.md` and belongs to the renderer to grow.
+ * `FgPrimary` swap ends, so every body inverts (white plastic draws dark).
+ * That, and what cannot be expressed at all (letter-spacing, gradients, blur),
+ * is listed in `apps/humanity-worker/POCKET.md` and belongs to the renderer to
+ * grow.
  *
- * The Polkadot mark in the top-left corner (where the app's card has the
- * avatar), the QR glyph in the top-right and the Polkadot wordmark are images
- * from the worker archive. An image takes no colour token, so these are the
- * one part that does not invert with a light theme: the dark wordmark would
- * vanish on an inverted plastic.
+ * The mark, the QR glyph and the wordmark are images from the worker archive
+ * (`npm run humanity:pocket:images`), drawn in the ground's near-black and
+ * set to each design's strength with opacity.
  *
  * Built with `@parity/product-sdk/renderer` rather than by hand, so enum names
  * and node shapes are checked at compile time. One module for two surfaces:
  * the worker sends this tree live over the Pocket manager, and
  * `apps/humanity-app/scripts/write-pocket-faces.mts` writes the same trees to
- * `apps/humanity-worker/public/pocket/*.json` for the host's approval sheet.
+ * `apps/humanity-worker/public/pocket/*.json`.
  *
  * Every string here is ASCII: the host reads worker JS as Latin-1, and the
  * bundle this ends up in must survive that.
@@ -68,6 +67,18 @@ import {
 } from "@humanity/shared/renderer/index.ts";
 
 import { PROGRESS_SEGMENTS, progressShare, segmentFills } from "@humanity/shared/card/progress-stripe.ts";
+import { STRIPE_UNLIT, cardDesignOf, type Design } from "@humanity/shared/pocket/card-designs.ts";
+import {
+  CARD_RADIUS,
+  MARK,
+  NAME,
+  QR_BOX,
+  STATUS,
+  STRIPE_BOX,
+  STRIPE_GAP,
+  STRIPE_WIDTH,
+  WORDMARK_CROP,
+} from "@humanity/shared/pocket/card-layout.ts";
 
 /** Where a person stands, in the only detail the face shows. */
 export type PocketFaceState =
@@ -91,42 +102,27 @@ export interface PocketFace {
   fill?: number;
 }
 
-/** The host clips the face to a 234dp-tall product card with 24dp corners. */
-const CARD_RADIUS = 24;
-/** The app's card is designed at 330dp wide; the host gives it the column's width. */
-const DESIGN_WIDTH = 330;
-const EDGE = 16;
-const TOP = 12;
-/** The Polkadot mark in the top-left corner, `pocket/card-mark.webp` (200x206). */
-const MARK_WIDTH = 44;
-const MARK_HEIGHT = 45;
-/** Between the mark and the name. */
-const MARK_GAP = 8;
-/** The name's line, where the status word starts under it. */
-const NAME_LINE = 22;
-/** The name and status word (about 38dp) centred on the mark's 45dp. */
-const WORDS_TOP = 3;
-/** The QR glyph in the top-right corner, `pocket/qr-code.png`: a 24-unit icon drawn from 2 to 22. */
-const QR_SIZE = 24;
-/** Its box's inset, so the drawn glyph sits 24dp in and centred on the mark's row. */
-const QR_INSET = 22;
+/** The dark theme's `BgSurfaceMain`, `FgPrimary` and `FgSuccess` (`themes.css`, Berlin Night). */
+type Rgb = readonly [number, number, number];
+const GROUND: Rgb = [11, 12, 15];
+const LIGHT: Rgb = [244, 244, 245];
+const SUCCESS: Rgb = [34, 197, 94];
+
 /** `.idcard-pill`'s top, and the glyph's when a ribbon holds the corner: just under it. */
 const RIBBON_TOP = 22;
 const RIBBON_HEIGHT = 28;
 const QR_UNDER_RIBBON = RIBBON_TOP + RIBBON_HEIGHT + 6;
-/** The Polkadot wordmark, `pocket/wordmark-*.png`, at its drawn size. */
-const WORDMARK_WIDTH = 221;
-const WORDMARK_HEIGHT = 48;
-const STRIPE_HEIGHT = 7;
-const STRIPE_GAP = 4;
 
-/** The two ends of the dark theme's neutral ramp, per channel. */
-const GROUND = 11;
-const LIGHT = 244;
-
-/** `idcard-wordmark` sits at 14%, and at 10% on a suspended card. */
-const WORDMARK_ALPHA = 0.14;
-const FADED_WORDMARK_ALPHA = 0.1;
+/** The materials card's ink is laid at these strengths (`card-designs.ts`'s ink layers). */
+const NAME_INK = 0.92;
+/** The status word is drawn at 70% of the name's ink in the art (`card-art.ts`). */
+const STATUS_INK = 0.7;
+/** A printed mark or glyph never fades below this, even where the design's colour is close to the body's. */
+const MIN_PRINT = 0.3;
+/** The wordmark's relief, which the materials draw as light on the body, as a faint print. */
+const RELIEF = 0.07;
+/** The least green a flat body carries: below it, `flatFill` draws grey. */
+const MIN_GREEN = 0.03;
 
 /** A token, drawn at an opacity (1 is solid). */
 interface Ink {
@@ -134,197 +130,137 @@ interface Ink {
   alpha?: number;
 }
 
-/** A stop of a design gradient: where down the card, and how light (0-255). */
-type Stop = readonly [position: number, grey: number];
-
+/** What a flat card is drawn in. */
 interface Material {
-  /** The design's gradient, top to bottom, as greys. */
-  ramp: readonly Stop[];
-  /** `--c-ink`, `--c-ink2`. */
+  /** The body: `FgPrimary` at `light` over the ground, then `FgSuccess` at `green` over that. */
+  body: { light: number; green: number };
+  /** The name, and the status word. */
   ink: Ink;
   ink2: Ink;
-  /** `--c-border` at `--c-bw`, where the design draws one. */
+  /** The strengths of the mark, the QR glyph and the wordmark images. */
+  mark: number;
+  qr: number;
+  wordmark: number;
+  /** A candidate's stripe, its lit segments; the unlit ones are `STRIPE_UNLIT` of it. */
+  stripe: Ink;
+  /** `--c-border` at `--c-bw`, where the card draws one. */
   edge?: { ink: Ink; width: number };
-  /** The rainbow effect's own opacity: foil on silver, `--c-holo` on black. */
-  foil?: number;
-  /**
-   * Colour laid flat over the ramp: what the design's coloured sheen (a heat
-   * rank's accent, a member tier's pink) leaves on the plastic once it has
-   * spread across the card, measured off the app's own card on a device.
-   */
-  tints?: readonly Ink[];
   /** `.idcard-pill`: the ribbon a caution or suspended card carries. */
   ribbon?: { label: string; ground: ColorToken; ink: ColorToken };
-  /** `.idcard.is-faded`: the mark at 60%, wordmark at 10%. */
-  faded?: boolean;
 }
 
 const solid = (color: ColorToken): Ink => ({ color });
 
-/**
- * The ground token at the opacity that reads as `target` over a material of
- * lightness `over`. For dark ink on light plastic.
- */
-function darkInk(target: number, over: number): Ink {
-  return { color: "BgSurfaceMain", alpha: (over - target) / (over - GROUND) };
+/** `#RRGGBB` as 0-255 channels. */
+function rgbOf(hex: string): Rgb {
+  const byte = (at: number) => Number.parseInt(hex.slice(at, at + 2), 16);
+  return [byte(1), byte(3), byte(5)];
+}
+
+const mix = (from: Rgb, to: Rgb, share: number): Rgb =>
+  [0, 1, 2].map((i) => (from[i] ?? 0) + ((to[i] ?? 0) - (from[i] ?? 0)) * share) as unknown as Rgb;
+
+/** Rec. 709 luma, 0-255. */
+const luma = ([r, g, b]: Rgb): number => 0.2126 * r + 0.7152 * g + 0.0722 * b;
+
+/** The colour `FgPrimary` at `light` and then `FgSuccess` at `green` make over the ground. */
+function bodyColour({ light, green }: Material["body"]): Rgb {
+  return mix(mix(GROUND, LIGHT, light), SUCCESS, green);
 }
 
 /**
- * `card-materials.ts`, as greys. Each ramp is the lightness (Rec. 709 luma)
- * the app's card actually shows on a device at 30%, 55% and 80% of its
- * height, sheen and all, which is not always the gradient's stops: a sheen
- * lightens and tints. Each ink is the design's ink over the material's middle.
+ * The two opacities that come closest to `target`: a search over every
+ * opacity the protocol carries for the grey, and greens up to a half (a
+ * design's body is never more green than that). A green under `MIN_GREEN` is
+ * the fit chasing a cool grey's blue rather than a colour, so it is dropped.
  */
-const BASIC: Material = {
-  // linear-gradient(160deg, #DEDFE3 0%, #BBBCC0 100%), the candidate's white
-  // plastic, so the ramp is the one measured for it; the inks are grey.
-  ramp: [[0, 214], [1, 180]],
-  ink: darkInk(143, 197), // #8C8F98
-  ink2: darkInk(143, 197), // #8C8F98
-  edge: { ink: solid("FgPrimary"), width: 1 }, // 1px #F4F4F5
-};
-
-/**
- * `WHITE_PLASTIC_VARS` under the heat rank's sheen (`#E0A4003D` and on up),
- * which the device shows as a warm cast: #CCBDA5 at spark and ignition, from
- * a grey the design sets at #DEDFE3 -> #BBBCC0. The cast is the rank's colour
- * at a sixth, which is how the five warm accents map onto two warm tokens.
- */
-function whitePlastic(score: number, threshold: number): Material {
-  return { ...WHITE_PLASTIC, tints: heatTint(score, threshold) };
-}
-
-function heatTint(score: number, threshold: number): Ink[] {
-  if (!(score > 0) || !(threshold > 0)) return [];
-  const rank = Math.min(5, Math.max(1, Math.ceil(Math.min(1, score / threshold) * 5)));
-  if (rank <= 2) return [{ color: "FgWarning", alpha: 0.17 }];
-  if (rank === 3) return [{ color: "FgWarning", alpha: 0.09 }, { color: "FgError", alpha: 0.09 }];
-  if (rank === 4) return [{ color: "FgError", alpha: 0.17 }];
-  return [{ color: "FgError", alpha: 0.17 }, { color: "BgSurfaceMain", alpha: 0.06 }];
-}
-
-const WHITE_PLASTIC: Material = {
-  // linear-gradient(160deg, #DEDFE3 0%, #BBBCC0 100%), under the heat tint
-  ramp: [[0, 214], [1, 180]],
-  ink: solid("BgSurfaceMain"), // #101114
-  ink2: darkInk(114, 205), // #6F727A
-};
-
-/**
- * `SILVER_BASE_VARS`: linear-gradient(151deg, #B2B3B3 0%, #DCDEE0 30%,
- * #C5D3ED 48%, #F7F5F4 62%, #F6DCC5 80%, #AEA6A5 100%), smoothed to its
- * lightness.
- */
-const SILVER_FOIL: Material = {
-  ramp: [[0, 196], [0.3, 218], [0.62, 234], [0.8, 224], [1, 184]],
-  ink: solid("BgSurfaceMain"), // #0B0C0F
-  ink2: darkInk(114, 215), // #6F727A
-  // The foil's cool and warm bands (#C5D3ED, #F6DCC5), which the ramp cannot tint.
-  foil: 0.3,
-};
-
-/**
- * The silver tiers by their sheen. Week 1's is white, so the foil shows. From
- * week 2 the sheen colours the whole card: pink (#F472B6 at 42%) measures
- * #EDBFDC on a device, which is the error red at 28% over near-white less
- * the lilac; teal (#2DD4BF) is the success green; violet (#8B5CF6) has no
- * token, so it is the rainbow turned up.
- */
-function silver(weeks: number): Material {
-  if (weeks < 2) return SILVER_FOIL;
-  if (weeks < 4) {
-    return {
-      ...SILVER_FOIL,
-      ramp: [[0, 234], [0.5, 245], [1, 236]],
-      foil: 0.35,
-      ink2: darkInk(114, 225),
-      tints: [{ color: "FgError", alpha: 0.24 }],
-    };
+function flatFill(target: Rgb): Material["body"] {
+  let best = { light: 0, green: 0 };
+  let error = Number.POSITIVE_INFINITY;
+  for (let l = 0; l <= 255; l++) {
+    for (let g = 0; g <= 128; g++) {
+      const candidate = { light: l / 255, green: g / 255 };
+      const [r, gr, b] = bodyColour(candidate);
+      const miss = (r - target[0]) ** 2 + (gr - target[1]) ** 2 + (b - target[2]) ** 2;
+      if (miss < error) {
+        error = miss;
+        best = candidate;
+      }
+    }
   }
-  if (weeks < 8) return { ...SILVER_FOIL, foil: undefined, tints: [{ color: "FgSuccess", alpha: 0.2 }] };
-  return { ...SILVER_FOIL, foil: 0.6 };
+  return best.green < MIN_GREEN ? { light: best.light, green: 0 } : best;
 }
 
-/** `DARK_SILVER_BASE_VARS`; week 26's salmon and week 39's plum sheens as a red cast. */
-function darkSilver(weeks: number): Material {
-  if (weeks < 26) return DARK_SILVER;
-  if (weeks < 39) return { ...DARK_SILVER, tints: [{ color: "FgError", alpha: 0.12 }] };
-  return { ...DARK_SILVER, tints: [{ color: "FgError", alpha: 0.1 }, { color: "BgSurfaceMain", alpha: 0.1 }] };
+/** The opacity of near-black over a body of lightness `over` that reads as lightness `target`. */
+function darkAlpha(target: number, over: number): number {
+  return Math.min(1, Math.max(0, (over - target) / (over - luma(GROUND))));
 }
 
-const DARK_SILVER: Material = {
-  // #83878E -> #5C6067
-  ramp: [[0, 135], [1, 96]],
-  ink: solid("FgPrimary"), // #F4F4F5
-  ink2: { color: "FgPrimary", alpha: 0.62 }, // rgba(244,244,245,0.62)
-};
+const darkInk = (alpha: number): Ink => ({ color: "BgSurfaceMain", alpha });
 
-/** `BLACK_BASE_VARS`, with `--c-holo` climbing past week 78. */
-function black(holo: number): Material {
+/** A design's flat card: its body halfway down its gradient, its inks over that. */
+function designMaterial(design: Design): Material {
+  const body = flatFill(mix(rgbOf(design.body.tint), rgbOf(design.body.tint2), 0.5));
+  const over = luma(bodyColour(body));
+  const ink = darkAlpha(luma(rgbOf(design.ink)), over) * NAME_INK;
   return {
-    // #17181C -> #0C0D10
-    ramp: [[0, 24], [1, 13]],
-    ink: solid("FgPrimary"),
-    ink2: { color: "FgPrimary", alpha: 0.62 },
-    // 1px rgba(244,244,245,0.65): the light edge is part of the black card.
-    edge: { ink: { color: "FgPrimary", alpha: 0.65 }, width: 1 },
-    // The holo layer is a 0.3-alpha conic rainbow at `--c-holo`; the host's
-    // rainbow is a 0.3-alpha linear one, so the same opacity carries it.
-    ...(holo > 0 ? { foil: holo } : {}),
+    body,
+    ink: darkInk(ink),
+    ink2: darkInk(ink * STATUS_INK),
+    mark: Math.max(MIN_PRINT, darkAlpha(luma(rgbOf(design.mark.colour)), over)),
+    qr: Math.max(MIN_PRINT, darkAlpha(luma(rgbOf(design.qr)), over)),
+    wordmark: RELIEF,
+    stripe: darkInk(darkAlpha(luma(rgbOf(design.stripe)), over)),
   };
 }
 
+/** Designs are few and fixed, so each one's flat card is worked out once. */
+const designMaterials = new Map<Design, Material>();
+function materialOfDesign(design: Design): Material {
+  let material = designMaterials.get(design);
+  if (material === undefined) {
+    material = designMaterial(design);
+    designMaterials.set(design, material);
+  }
+  return material;
+}
+
+/** A grey card: `FgPrimary` alone at the opacity that reads as `grey`. */
+const greyBody = (grey: number): Material["body"] => ({
+  light: (grey - luma(GROUND)) / (luma(LIGHT) - luma(GROUND)),
+  green: 0,
+});
+
+/** linear-gradient(160deg, #B9BBBE 0%, #97999D 100%), 3px #F59E0B; measured #AFB1B5 */
 const CAUTION: Material = {
-  // linear-gradient(160deg, #B9BBBE 0%, #97999D 100%), 3px #F59E0B; measured #AFB1B5
-  ramp: [[0, 193], [1, 155]],
+  body: greyBody(174),
   ink: solid("BgSurfaceMain"), // #101114
-  ink2: darkInk(68, 170), // #41444B
+  ink2: darkInk(darkAlpha(68, 174)), // #41444B
+  mark: 0.45,
+  qr: 0.45,
+  wordmark: 0.14,
+  stripe: solid("BgSurfaceMain"),
   edge: { ink: solid("FgWarning"), width: 3 }, // --warning is #F59E0B, exactly
   ribbon: { label: "CAUTION", ground: "FgWarning", ink: "BgSurfaceMain" },
 };
 
+/** linear-gradient(160deg, #8A8C90 0%, #707276 100%), 3px #D9363E; `.idcard.is-faded`: mark at 60%, wordmark at 10%. */
 const SUSPENDED: Material = {
-  // linear-gradient(160deg, #8A8C90 0%, #707276 100%), 3px #D9363E; measured #828487
-  ramp: [[0, 142], [1, 118]],
+  body: greyBody(130),
   ink: solid("BgSurfaceMain"), // #101114
-  ink2: darkInk(33, 126), // #202126
+  ink2: darkInk(darkAlpha(33, 130)), // #202126
+  mark: 0.45 * 0.6,
+  qr: 0.45 * 0.6,
+  wordmark: 0.1,
+  stripe: solid("BgSurfaceMain"),
   edge: { ink: solid("FgError"), width: 3 }, // --error is #D9363E, exactly
   ribbon: { label: "SUSPENDED", ground: "FgError", ink: "FgPrimary" },
-  faded: true,
 };
 
-/**
- * `MEMBER_MATERIALS`, by first active week: silver foil (1-12), dark silver
- * (13-51), black from 52 with holo climbing from 78. Anything below the first
- * tier stays silver: a member card is always silver. The per-tier sheen is a
- * diagonal highlight the vocabulary cannot draw; its colour survives as a cast.
- */
-function memberMaterial(weeks: number): Material {
-  if (!Number.isFinite(weeks) || weeks < 13) return silver(weeks);
-  if (weeks < 52) return darkSilver(weeks);
-  if (weeks < 78) return black(0);
-  if (weeks < 104) return black(0.35);
-  if (weeks < 208) return black(0.5);
-  if (weeks < 312) return black(0.65);
-  if (weeks < 416) return black(0.8);
-  return black(0.9);
-}
-
 function materialOf(state: PocketFaceState): Material {
-  switch (state.kind) {
-    case "not-enrolled":
-    case "devicehood":
-      return BASIC;
-    case "candidate":
-      return whitePlastic(state.score, state.threshold);
-    case "membership-ready":
-    case "member":
-      return memberMaterial(state.weeks);
-    case "caution":
-      return CAUTION;
-    case "suspended":
-      return SUSPENDED;
-  }
+  const design = cardDesignOf(state);
+  if (design !== null) return materialOfDesign(design);
+  return state.kind === "suspended" ? SUSPENDED : CAUTION;
 }
 
 /** The status word under the name, as `cardStatusLabel` spells it; the face sets it in capitals. */
@@ -351,14 +287,14 @@ function alphaOf(alpha: number): number {
   return Math.round(Math.min(1, Math.max(0, alpha)) * 255);
 }
 
-/** The modifiers that draw `ink` at `extra` of its own opacity, as a text or fill colour. */
-function inkOpacity(ink: Ink, extra = 1): Modifier[] {
-  const alpha = (ink.alpha ?? 1) * extra;
+/** The modifiers that draw `ink` at its own opacity. */
+function inkOpacity(ink: Ink): Modifier[] {
+  const alpha = ink.alpha ?? 1;
   return alpha >= 1 ? [] : [opacity(alphaOf(alpha))];
 }
 
-function inkText(content: string, style: TypographyStyle, ink: Ink, extra = 1, modifiers: Modifier[] = []): RendererNode {
-  return text(content, { style, color: ink.color, modifiers: [...inkOpacity(ink, extra), ...modifiers] });
+function inkText(content: string, style: TypographyStyle, ink: Ink): RendererNode {
+  return text(content, { style, color: ink.color, modifiers: inkOpacity(ink) });
 }
 
 /** A layer of the face: full size, its content pinned to one corner. */
@@ -366,30 +302,19 @@ function layer(child: RendererNode, align: ContentAlignment, modifiers: Modifier
   return box([child], { modifiers: [fillWidth(), fillHeight(), ...modifiers], contentAlignment: align });
 }
 
-/** The grey at `position` down the card, interpolated between the ramp's stops. */
-function greyAt(ramp: readonly Stop[], position: number): number {
-  const after = ramp.findIndex(([at]) => at >= position);
-  if (after <= 0) return (ramp[Math.max(0, after)] ?? ramp[0] ?? [0, GROUND])[1];
-  const [p0, g0] = ramp[after - 1] ?? [0, GROUND];
-  const [p1, g1] = ramp[after] ?? [1, GROUND];
-  return g0 + ((g1 - g0) * (position - p0)) / (p1 - p0);
-}
-
-/**
- * The material's colour: one `FgPrimary` fill over the opaque ground, at the
- * grey the design's gradient has halfway down. Solid until the renderer can
- * draw gradients: stacked bands faking one show as lines on some hosts.
- */
-function ramp(material: Material): RendererNode {
-  const grey = greyAt(material.ramp, 0.5);
-  return box([], {
-    modifiers: [fillWidth(), fillHeight(), opacity(alphaOf((grey - GROUND) / (LIGHT - GROUND))), background("FgPrimary")],
-  });
+/** A layer whose content starts `top` and `start` dp from the card's top-left corner. */
+function at(child: RendererNode, top: number, start: number): RendererNode {
+  return layer(child, "TopStart", [paddingEach({ top, end: 0, bottom: 0, start })]);
 }
 
 /** A colour laid flat over the whole face. */
-function tint(ink: Ink): RendererNode {
-  return box([], { modifiers: [fillWidth(), fillHeight(), ...inkOpacity(ink), background(ink.color)] });
+function fill(color: ColorToken, alpha: number): RendererNode {
+  return box([], { modifiers: [fillWidth(), fillHeight(), opacity(alphaOf(alpha)), background(color)] });
+}
+
+/** The body: the grey, and the green over it where the design has one. */
+function body({ light, green }: Material["body"]): RendererNode[] {
+  return [fill("FgPrimary", light), ...(green > 0 ? [fill("FgSuccess", green)] : [])];
 }
 
 /**
@@ -402,122 +327,36 @@ function hairlines(): RendererNode[] {
   return [layer(line("FgPrimary", 0.22), "TopStart"), layer(line("BgSurfaceMain", 0.15), "BottomStart")];
 }
 
-/**
- * The Polkadot mark in the top-left corner, where the app's card has the
- * avatar. An image from the worker archive: the host fetches it, and a host
- * that cannot (the debug face preview) draws empty space in its place.
- */
-function mark(material: Material): RendererNode {
-  return image(archive("pocket/card-mark.webp"), {
+/** An image from the worker archive at a fixed size and strength. */
+function print(file: string, size: { width: number; height: number }, strength: number): RendererNode {
+  return image(archive(`pocket/${file}`), {
     fit: "Contain",
-    modifiers: [width(MARK_WIDTH), height(MARK_HEIGHT), ...(material.faded ? [opacity(alphaOf(0.6))] : [])],
+    modifiers: [width(size.width), height(size.height), opacity(alphaOf(strength))],
   });
 }
 
 /**
- * The QR glyph in the top-right corner, as the host's own Pocket cards carry
- * it: a hint that the card can be shown as a code. Grey on every material,
- * like the mark.
+ * The stripe, by `segmentFills`: ten segments that fill by the share of the
+ * threshold covered, the last lit one partway, in the design's stripe ink with
+ * the unlit ones faint. The art stretches the segments across the card; the
+ * vocabulary has no weights, so each is sized for the narrowest card and the
+ * row spreads them across whatever width the host gives it. A partial fill is
+ * a lit bar of whole dp inside the unlit track, so a tween has one step per dp
+ * to draw.
  */
-function qrGlyph(material: Material): RendererNode {
-  return image(archive("pocket/qr-code.png"), {
-    fit: "Contain",
-    modifiers: [width(QR_SIZE), height(QR_SIZE), ...(material.faded ? [opacity(alphaOf(0.6))] : [])],
-  });
-}
-
-/**
- * `.idcard-top`: the mark, then the name and the status word in capitals,
- * 16/12 from the corner, the words roughly centred on the mark.
- *
- * Built only from what the Android (Compose) and iOS (SwiftUI) hosts draw
- * alike: Boxes that name their alignment (iOS centres a Box that does not),
- * offsets by padding on nodes without a fixed size (iOS puts padding inside a
- * fixed size, Android outside it), and no Row or Column (iOS adds its own gap
- * between their children). The face tests pin all three.
- */
-function identity(name: string, state: PocketFaceState, material: Material): RendererNode {
-  const status = box([inkText(faceStatusLabel(state).toUpperCase(), "BodySmallRegular", material.ink2)], {
-    modifiers: [paddingEach({ top: NAME_LINE, end: 0, bottom: 0, start: 0 })],
-    contentAlignment: "TopStart",
-  });
-  const words = box([inkText(name, "TitleMediumRegular", material.ink), status], {
-    modifiers: [paddingEach({ top: WORDS_TOP, end: 0, bottom: 0, start: MARK_WIDTH + MARK_GAP })],
-    contentAlignment: "TopStart",
-  });
-  return box([mark(material), words], { contentAlignment: "TopStart" });
-}
-
-/**
- * The wordmark ghosted over the lower half: the brand's Polkadot wordmark,
- * as a PNG from the worker archive since the host cannot set it (a PNG, not
- * the SVG it is rendered from: the iOS host decodes no SVG). An image
- * takes no colour token, so it comes in the two inks the materials use, dark
- * on the light plastics and light on dark silver and black.
- */
-function wordmark(material: Material, raised: boolean): RendererNode {
-  const alpha = material.faded ? FADED_WORDMARK_ALPHA : WORDMARK_ALPHA;
-  const file = material.ink.color === "FgPrimary" ? "pocket/wordmark-light.png" : "pocket/wordmark-dark.png";
-  // The offset on a Box of its own: a padding beside the image's fixed size
-  // lands outside it on Android and inside it on iOS, which shrinks the image.
-  const mark = image(archive(file), {
-    fit: "Contain",
-    modifiers: [width(WORDMARK_WIDTH), height(WORDMARK_HEIGHT), opacity(alphaOf(alpha))],
-  });
-  return box([mark], {
-    modifiers: [paddingEach({ top: 0, end: 0, bottom: raised ? 50 : 40, start: 0 })],
-    contentAlignment: "TopStart",
-  });
-}
-
-/**
- * The lit part of a segment in `heatRankForScore`'s accent. Two warm tokens
- * and opacity reach all five: spark and ignition (#E0A400, #D98A0B) are the
- * warning amber, flame (#E06716) is amber half over red, fire (#C43B40) is the
- * error red, and blaze (#8C2332) is that red under a third of the ground. The
- * rank is the standing's, not the frame's, so the colour holds while it fills.
- */
-function litBar(rank: number, barWidth: number): RendererNode {
-  const size = [width(barWidth), height(STRIPE_HEIGHT)];
-  const over = (color: ColorToken, alpha: number) =>
-    box([], { modifiers: [...size, opacity(alphaOf(alpha)), background(color, rounded(2))] });
-  const base: ColorToken = rank <= 2 ? "FgWarning" : "FgError";
-  const tint = rank === 3 ? [over("FgWarning", 0.5)] : rank === 5 ? [over("BgSurfaceMain", 0.35)] : [];
-  return box(tint, { modifiers: [...size, background(base, rounded(2))] });
-}
-
-/**
- * `.idcard-stripe`, by `segmentFills`: ten segments that fill by the share of
- * the threshold covered, the last lit one partway. 16dp in from each side, 8dp
- * up, 7dp tall. The design's segments share the width (`flex: 1`) and lean at
- * -22deg; the vocabulary has neither weights nor skew, so each segment is
- * sized for the design's 330dp card and the row spreads them across whatever
- * width the host gives it. A partial fill is a lit bar of whole dp inside the
- * unlit track, so a tween has one step per dp to draw.
- */
-function stripe(standing: number, shown: number): RendererNode {
-  const rank = Math.min(5, Math.max(1, Math.ceil(standing * 5)));
-  const segmentWidth = Math.floor((DESIGN_WIDTH - 2 * EDGE - STRIPE_GAP * (PROGRESS_SEGMENTS - 1)) / PROGRESS_SEGMENTS);
+function stripe(shown: number, ink: Ink): RendererNode {
+  const segmentWidth = Math.floor((STRIPE_WIDTH - STRIPE_GAP * (PROGRESS_SEGMENTS - 1)) / PROGRESS_SEGMENTS);
+  const size = [width(segmentWidth), height(STRIPE_BOX.height)];
+  const bar = (share: number, barWidth: number) =>
+    box([], {
+      modifiers: [width(barWidth), height(STRIPE_BOX.height), opacity(alphaOf((ink.alpha ?? 1) * share)), background(ink.color, rounded(1))],
+    });
   const segments = segmentFills(shown).map((fill) => {
-    const bar = Math.round(fill * segmentWidth);
-    const track = box([], {
-      modifiers: [
-        width(segmentWidth),
-        height(STRIPE_HEIGHT),
-        opacity(alphaOf(0.09)), // rgba(16,17,20,0.09)
-        background("BgSurfaceMain", rounded(2)),
-      ],
-    });
-    return box(bar > 0 ? [track, litBar(rank, bar)] : [track], {
-      modifiers: [width(segmentWidth), height(STRIPE_HEIGHT)],
-      contentAlignment: "CenterStart",
-    });
+    const lit = Math.round(fill * segmentWidth);
+    const track = bar(STRIPE_UNLIT, segmentWidth);
+    return box(lit > 0 ? [track, bar(1, lit)] : [track], { modifiers: size, contentAlignment: "CenterStart" });
   });
-  return row(segments, {
-    modifiers: [fillWidth()],
-    verticalAlignment: "Center",
-    horizontalArrangement: "SpaceBetween",
-  });
+  return row(segments, { modifiers: [fillWidth()], verticalAlignment: "Center", horizontalArrangement: "SpaceBetween" });
 }
 
 /**
@@ -532,27 +371,36 @@ function ribbon({ label, ground, ink }: NonNullable<Material["ribbon"]>): Render
   });
 }
 
-/** The material's own edge (`--c-border` at `--c-bw`), drawn over everything like the CSS border. */
+/** The card's own edge (`--c-border` at `--c-bw`), drawn over everything like the CSS border. */
 function edge({ ink, width: size }: NonNullable<Material["edge"]>): RendererNode {
   return box([], {
     modifiers: [fillWidth(), fillHeight(), ...inkOpacity(ink), border(size, ink.color, rounded(CARD_RADIUS))],
   });
 }
 
-export function humanityFace({ name, state, fill }: PocketFace): RendererNode {
+/**
+ * The flat card. Built only from what the Android (Compose) and iOS (SwiftUI)
+ * hosts draw alike: Boxes that name their alignment (iOS centres a Box that
+ * does not), offsets by padding on nodes without a fixed size (iOS puts
+ * padding inside a fixed size, Android outside it), and no Row or Column
+ * except the stripe's, spread with `SpaceBetween` (iOS adds its own gap
+ * otherwise). The face tests pin all three.
+ */
+export function humanityFace({ name, state, fill: shown }: PocketFace): RendererNode {
   const material = materialOf(state);
   const candidate = state.kind === "candidate" ? state : null;
-  const standing = candidate == null ? 0 : progressShare(candidate.score, candidate.threshold);
+  const qrTop = material.ribbon === undefined ? QR_BOX.top : QR_UNDER_RIBBON;
 
   return box(
     [
-      ramp(material),
-      ...(material.tints ?? []).map(tint),
+      ...body(material.body),
       ...hairlines(),
-      layer(wordmark(material, candidate != null), "BottomStart"),
-      layer(identity(name, state, material), "TopStart", [paddingEach({ top: TOP, end: EDGE, bottom: 0, start: EDGE })]),
-      layer(qrGlyph(material), "TopEnd", [
-        paddingEach({ top: material.ribbon === undefined ? QR_INSET : QR_UNDER_RIBBON, end: QR_INSET, bottom: 0, start: 0 }),
+      layer(print("wordmark.png", WORDMARK_CROP, material.wordmark), "BottomStart"),
+      at(print("mark.png", MARK, material.mark), MARK.top, MARK.left),
+      at(inkText(name, "TitleMediumRegular", material.ink), NAME.top, NAME.left),
+      at(inkText(faceStatusLabel(state).toUpperCase(), "BodySmallRegular", material.ink2), STATUS.top, STATUS.left),
+      layer(print("qr.png", { width: QR_BOX.size, height: QR_BOX.size }, material.qr), "TopEnd", [
+        paddingEach({ top: qrTop, end: QR_BOX.right, bottom: 0, start: 0 }),
       ]),
       ...(material.ribbon === undefined
         ? []
@@ -560,8 +408,8 @@ export function humanityFace({ name, state, fill }: PocketFace): RendererNode {
       ...(candidate == null
         ? []
         : [
-            layer(stripe(standing, fill ?? standing), "BottomStart", [
-              paddingEach({ top: 0, end: EDGE, bottom: 8, start: EDGE }),
+            layer(stripe(shown ?? progressShare(candidate.score, candidate.threshold), material.stripe), "TopStart", [
+              paddingEach({ top: STRIPE_BOX.top, end: STRIPE_BOX.right, bottom: 0, start: STRIPE_BOX.left }),
             ]),
           ]),
       ...(material.edge === undefined ? [] : [edge(material.edge)]),

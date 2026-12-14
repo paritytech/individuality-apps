@@ -3,7 +3,8 @@
 
 /**
  * The card's art as mask images, for the materials stack in
- * `@humanity/shared/pocket/card-designs.ts`.
+ * `@humanity/shared/pocket/card-designs.ts`, with every part where
+ * `@humanity/shared/pocket/card-layout.ts` puts it.
  *
  * Materials read images, not renderer nodes, so the worker draws what the
  * card shows (the name and status in the system's sans-serif, the Polkadot
@@ -14,16 +15,22 @@
  *
  * A host's inline image is at most 64 KiB, so a mask that comes out larger is
  * drawn again at a lower scale. Anything that fails (no canvas) answers
- * null, and the card is drawn plain.
+ * null, and the card is drawn flat.
  */
+import { STRIPE_UNLIT, hasCardDesign, type CardArt } from "@humanity/shared/pocket/card-designs.ts";
 import {
   ART_WIDTH,
   CARD_HEIGHT,
+  CARD_MIN_WIDTH,
+  MARK,
+  NAME,
   QR_BOX,
+  STATUS,
   STRIPE_BOX,
-  hasCardDesign,
-  type CardArt,
-} from "@humanity/shared/pocket/card-designs.ts";
+  STRIPE_GAP,
+  STRIPE_WIDTH,
+  WORDMARK,
+} from "@humanity/shared/pocket/card-layout.ts";
 import { faceStatusLabel, type PocketFace } from "@humanity/shared/pocket/humanity-face.ts";
 import { progressShare, segmentFills } from "@humanity/shared/card/progress-stripe.ts";
 import { loggerFor } from "@humanity/shared/logging/logger.ts";
@@ -38,11 +45,6 @@ const logger = loggerFor("worker", "card-art");
 const MAX_PNG_BYTES = 62 * 1024;
 /** Pixels per dp, tried in order until the art fits. */
 const SCALES = [2, 1.75, 1.5] as const;
-/** The stripe's own canvas, in dp, stretched to the card by the material. */
-const STRIPE_WIDTH = 298;
-const STRIPE_GAP = 4;
-/** An unlit segment, as a share of the ink. */
-const UNLIT = 0.22;
 /** What the WebView has: Roboto on Android, SF on iOS. The card ships no font of its own. */
 const FONT = "sans-serif";
 
@@ -93,15 +95,15 @@ async function png(widthDp: number, heightDp: number, channels: readonly (Draw |
   throw new Error("card art does not fit the host's inline image limit");
 }
 
-/** Built on first use: `Path2D` is a canvas type, and a host without one draws the card plain. */
+/** Built on first use: `Path2D` is a canvas type, and a host without one draws the card flat. */
 let shapes: { mark: Path2D[]; wordmark: Path2D[]; qr: Path2D[] } | null = null;
 const shapesOf = () => (shapes ??= { mark: paths(markSvg), wordmark: paths(wordmarkSvg), qr: paths(qrSvg) });
 
 /** The mark at the Humanity card's 44dp, in the top-left corner. */
 const mark: Draw = (ctx) => {
   ctx.save();
-  ctx.translate(16, 14);
-  ctx.scale(44 / 65, 44 / 65);
+  ctx.translate(MARK.left, MARK.top);
+  ctx.scale(MARK.scale, MARK.scale);
   shapesOf().mark.forEach((path) => ctx.fill(path));
   ctx.restore();
 };
@@ -110,7 +112,7 @@ const mark: Draw = (ctx) => {
  * Room for the name on the narrowest card (330dp): from beside the mark to
  * short of the QR glyph's box.
  */
-const NAME_ROOM = 330 - 68 - QR_BOX.right - QR_BOX.size - 10;
+const NAME_ROOM = CARD_MIN_WIDTH - NAME.left - QR_BOX.right - QR_BOX.size - 10;
 
 /** `text`, cut short with an ellipsis where it would run past `room` dp. */
 function fit(ctx: Ctx, text: string, room: number): string {
@@ -124,12 +126,12 @@ function fit(ctx: Ctx, text: string, room: number): string {
 const words =
   (face: PocketFace): Draw =>
   (ctx) => {
-    ctx.font = `500 21px ${FONT}`;
-    ctx.fillText(fit(ctx, face.name, NAME_ROOM), 68, 38);
-    ctx.font = `500 10px ${FONT}`;
-    ctx.letterSpacing = "1.6px";
+    ctx.font = `500 ${NAME.size}px ${FONT}`;
+    ctx.fillText(fit(ctx, face.name, NAME_ROOM), NAME.left, NAME.baseline);
+    ctx.font = `500 ${STATUS.size}px ${FONT}`;
+    ctx.letterSpacing = `${STATUS.tracking}px`;
     ctx.fillStyle = "rgba(255,255,255,0.7)";
-    ctx.fillText(faceStatusLabel(face.state).toUpperCase(), 69, 56);
+    ctx.fillText(faceStatusLabel(face.state).toUpperCase(), STATUS.left, STATUS.baseline);
   };
 
 /**
@@ -138,12 +140,12 @@ const words =
  * past it, and a letter there would draw as a streak.
  */
 const wordmark: Draw = (ctx) => {
-  const scale = 118 / 90.5553;
+  const scale = WORDMARK.height / 90.5553;
   ctx.save();
   ctx.beginPath();
   ctx.rect(0, 0, ART_WIDTH - 8, CARD_HEIGHT);
   ctx.clip();
-  ctx.translate(-30, CARD_HEIGHT - 100);
+  ctx.translate(WORDMARK.left, WORDMARK.top);
   ctx.scale(scale, scale);
   shapesOf().wordmark.forEach((path) => ctx.fill(path));
   ctx.restore();
@@ -167,7 +169,7 @@ const stripe =
     const width = (STRIPE_WIDTH - STRIPE_GAP * (fills.length - 1)) / fills.length;
     fills.forEach((fill, index) => {
       const x = index * (width + STRIPE_GAP);
-      ctx.fillStyle = `rgba(255,255,255,${UNLIT})`;
+      ctx.fillStyle = `rgba(255,255,255,${STRIPE_UNLIT})`;
       ctx.fillRect(x, 0, width, STRIPE_BOX.height);
       if (fill > 0) {
         ctx.fillStyle = "#fff";
@@ -210,7 +212,7 @@ export function createCardArt(): CardArtSource {
       ]);
       return bar === undefined ? { art: main, qr: glyph } : { art: main, qr: glyph, stripe: bar };
     })().catch((error: unknown) => {
-      logger.warn("card art not drawn, the card stays plain: {error}", { error: String(error) });
+      logger.warn("card art not drawn, the card is drawn flat: {error}", { error: String(error) });
       return null;
     });
     last = { key, art };
