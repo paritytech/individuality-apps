@@ -13,6 +13,12 @@ const chain = vi.hoisted(() => ({
   consumerAtBest: null as null | (() => Promise<unknown>),
   consumerArgs: [] as unknown[],
   identity: { primaryUsername: "erin.dot", username: "erin", isUpgraded: false } as unknown,
+  truApi: null as unknown,
+}));
+
+vi.mock("@humanity/shared/chain/host-api.ts", async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  getTruApi: () => Promise.resolve(chain.truApi),
 }));
 
 vi.mock("@humanity/shared/identity/humanity-user-id.ts", async (importOriginal) => ({
@@ -126,26 +132,76 @@ describe("pocket card face state", () => {
     });
   });
 
-  it("finds no card to show when the read fails", async () => {
+  it("draws a failed read as a floor, with no face", async () => {
     chain.read = () => Promise.reject(new Error("rpc down"));
-    await expect(resolveFace()).resolves.toEqual({
-      face: { name: "erin", state: { kind: "devicehood" } },
-      floor: true,
-    });
+    await expect(resolveFace()).resolves.toEqual({ face: null, floor: true });
   });
 
-  it("finds no card to show when the account is unavailable", async () => {
+  it("draws an unavailable account as a card not set up", async () => {
     chain.read = () => Promise.resolve({ kind: "account-unavailable" });
-    await expect(resolveFace()).resolves.toEqual({
-      face: { name: "erin", state: { kind: "devicehood" } },
-      floor: true,
-    });
+    await expect(resolveFace()).resolves.toEqual({ face: null, floor: false });
   });
 
-  it("finds no card to show for a person who has not shared who they are", async () => {
+  it("draws a person who has not shared who they are as a card not set up", async () => {
     chain.identity = null;
     chain.read = () => Promise.reject(new Error("never read without an identity"));
-    const read = await resolveFace();
-    expect(read.floor).toBe(true);
+    await expect(resolveFace()).resolves.toEqual({ face: null, floor: false });
+  });
+});
+
+describe("materials fallback reports", () => {
+  type Observer = { next: (report: unknown) => void; error: (error: unknown) => void };
+  let observer: Observer | null;
+  let unsubscribed: boolean;
+
+  beforeEach(() => {
+    observer = null;
+    unsubscribed = false;
+    chain.truApi = {
+      renderer: {
+        failureSubscribe: () => ({
+          subscribe: (next: Observer) => {
+            observer = next;
+            return { unsubscribe: () => (unsubscribed = true) };
+          },
+        }),
+      },
+    };
+  });
+
+  const listen = (onFallback: (report: unknown) => void) => createPocketCardDeps().materials!.fallbacks!(onFallback);
+
+  it("passes the host's reports on, and unsubscribes when stopped", async () => {
+    const reports: unknown[] = [];
+    const stop = listen((report) => reports.push(report));
+    await vi.waitFor(() => expect(observer).not.toBeNull());
+    observer!.next({ context: { tag: "PocketCard", value: { cardId: "humanity" } }, reason: "NotFound" });
+    expect(reports).toHaveLength(1);
+    stop();
+    expect(unsubscribed).toBe(true);
+  });
+
+  it("never subscribes when stopped before the host answers", async () => {
+    const stop = listen(() => undefined);
+    stop();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(observer).toBeNull();
+  });
+
+  it("treats a host without the stream as one with no reports", async () => {
+    chain.truApi = { renderer: {} };
+    const reports: unknown[] = [];
+    const stop = listen((report) => reports.push(report));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(reports).toEqual([]);
+    stop();
+  });
+
+  it("treats a stream that errors as no reports", async () => {
+    const reports: unknown[] = [];
+    listen((report) => reports.push(report));
+    await vi.waitFor(() => expect(observer).not.toBeNull());
+    observer!.error(new Error("unknown request"));
+    expect(reports).toEqual([]);
   });
 });

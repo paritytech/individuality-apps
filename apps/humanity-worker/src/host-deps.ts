@@ -9,7 +9,6 @@
  * `runBoundedChainRead`), so the Pocket face can never show a state the
  * in-app card does not.
  */
-import { resolveAirdropAccount } from "@humanity/shared/airdrops/chain/airdrop-account.ts";
 import { CHAIN_READ_TIMEOUT_MS, runBoundedChainRead } from "@humanity/shared/chain/bounded-read.ts";
 import { getPeopleClient } from "@humanity/shared/chain/client.ts";
 import type { ResolvedHumanityCard } from "@humanity/shared/card/humanity-card-data.ts";
@@ -24,7 +23,6 @@ import {
   resolveHumanityUserId,
   type HumanityUserId,
 } from "@humanity/shared/identity/humanity-user-id.ts";
-import type { PocketFaceState } from "@humanity/shared/pocket/humanity-face.ts";
 import { pocketFaceOf } from "@humanity/shared/pocket/pocket-face-state.ts";
 import { loggerFor } from "@humanity/shared/logging/logger.ts";
 import { withTimeout } from "@humanity/shared/utils/with-timeout.ts";
@@ -32,7 +30,7 @@ import { setIdentityContext } from "@humanity/shared/telemetry/app-context.ts";
 import { getTruApi } from "@humanity/shared/chain/host-api.ts";
 
 import { createCardArt } from "./card-art.ts";
-import type { MaterialsFallback, PocketCardDeps } from "./pocket-card.ts";
+import type { CardRead, MaterialsFallback, PocketCardDeps } from "./pocket-card.ts";
 
 const logger = loggerFor("worker", "host-deps");
 
@@ -82,24 +80,23 @@ async function nameAtBest(card: ResolvedHumanityCard, identity: HumanityUserId):
 }
 
 /**
- * Where the person stands, and the name the card goes by, from the same read
- * as the app's card (the name at best, `nameAtBest`). Anything short of a
- * resolved card - no shared identity, an unavailable account, a failed or
- * timed-out read - is a card not set up (`setUp: false`), which the card draws
- * as its blueprint; its `devicehood` state is only a placeholder for the face
- * type. Never throws, so the face keeps drawing on its next refresh.
+ * The card's face from the same read as the app's card (the name at best,
+ * `nameAtBest`). No shared identity or no account for the game is a card not
+ * set up (`face: null`), and a failed or timed-out read is a `floor`; the card
+ * draws its blueprint for both. Never throws, so the face keeps drawing on its
+ * next refresh.
  */
-async function loadFaceCard(): Promise<{ state: PocketFaceState; name: string | null; setUp: boolean }> {
+async function loadFaceCard(): Promise<CardRead> {
   try {
     const read = await readOwnCard(new AbortController().signal);
-    if (read?.card.kind === "card") {
-      const face = pocketFaceOf(read.card);
-      return { state: face.state, name: await nameAtBest(read.card, read.identity), setUp: true };
-    }
-    return { state: { kind: "devicehood" }, name: null, setUp: false };
+    if (read == null) return { face: null, floor: false };
+    setIdentityContext(read.identity);
+    if (read.card.kind !== "card") return { face: null, floor: false };
+    const { state } = pocketFaceOf(read.card);
+    return { face: { name: await nameAtBest(read.card, read.identity), state }, floor: false };
   } catch (error) {
-    logger.warning("card read failed; drawing the blueprint until one works: {error}", { error });
-    return { state: { kind: "devicehood" }, name: null, setUp: false };
+    logger.warning("card read failed; the card keeps what it shows: {error}", { error });
+    return { face: null, floor: true };
   }
 }
 
@@ -108,32 +105,14 @@ async function loadFaceCard(): Promise<{ state: PocketFaceState; name: string | 
  *
  * The name is the one the app's card shows: the card read's, which follows a
  * claimed full username as soon as the claim is finalized, while the host may
- * keep answering with the lite name for the rest of its session.
- *
- * The state is the app card's own (`readOwnCard`, mapped by
- * `pocketFaceOf`, which the app uses for the face it hands over), so the
- * Pocket face and the in-app card agree. A read with no card behind it (see
- * `loadFaceCard`) is a `floor`: the card draws its blueprint for it, and only
- * while it has never drawn a read that worked.
+ * keep answering with the lite name for the rest of its session. The state is
+ * the app card's own (`readOwnCard`, mapped by `pocketFaceOf`, which the app
+ * uses for the face it hands over), so the Pocket face and the in-app card
+ * agree. See `loadFaceCard` for the reads that draw the blueprint.
  */
 export function createPocketCardDeps(): PocketCardDeps {
   return {
-    resolveFace: async () => {
-      const [identity, account, card] = await Promise.all([
-        resolveHumanityUserId(),
-        resolveAirdropAccount(),
-        loadFaceCard(),
-      ]);
-      if (identity != null) setIdentityContext(identity);
-      const address = account?.address ?? null;
-      const state = card.state;
-      const name =
-        card.name ??
-        identity?.username ??
-        (address == null ? "Your card" : `${address.slice(0, 6)}...${address.slice(-4)}`);
-
-      return { face: { name, state }, floor: !card.setUp };
-    },
+    resolveFace: loadFaceCard,
     materials: { supported: hostDrawsMaterials, art: createCardArt(), fallbacks: materialsFallbacks },
   };
 }

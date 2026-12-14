@@ -39,6 +39,10 @@ vi.mock("@humanity/shared/pocket/pocket-face-hint.ts", async (importOriginal) =>
     host.hint = hint;
     return Promise.resolve();
   },
+  clearPocketFaceHint: () => {
+    host.hint = null;
+    return Promise.resolve();
+  },
 }));
 
 // The share the card last drew, as the product's storage would keep it.
@@ -175,7 +179,7 @@ describe("pocket card follows the app's newer read", () => {
     vi.useRealTimers();
   });
 
-  type Read = { face: PocketFace; floor: boolean };
+  type Read = { face: PocketFace | null; floor: boolean };
   let reads: Array<() => Promise<Read>> = [];
 
   /** Puts the card on screen; each worker read takes the next of `reads`,
@@ -237,6 +241,14 @@ describe("pocket card follows the app's newer read", () => {
     expect(sent).toEqual([BLUEPRINT]);
     await vi.advanceTimersByTimeAsync(61_000);
     expect(sent.map((face) => face.name)).toEqual([undefined, "dave"]);
+  });
+
+  it("draws the blueprint, and forgets the stored face, once the card is no longer set up", async () => {
+    host.hint = { face: member("dave"), readAt: Date.now() - 10_000 };
+    const { sent } = await onScreen({ face: null, floor: false });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(sent).toEqual([member("dave"), BLUEPRINT]);
+    expect(host.hint).toBeNull();
   });
 
   it("sends the blueprint once while reads keep finding no card", async () => {
@@ -450,6 +462,27 @@ describe("pocket card materials that fall back", () => {
     report({ context: { tag: "ChatMessage", value: { roomId: "r", messageId: "m", messageType: "t" } }, reason: "NotFound" });
     await vi.advanceTimersByTimeAsync(61_000);
     expect(sent.every((face) => tagOf(face) === "Materials")).toBe(true);
+  });
+
+  it("draws flat from the start when the report came before the card was on screen", async () => {
+    const { sent, report } = await onScreen();
+    report(ours);
+    sent.length = 0;
+    if (host.draw == null) throw new Error("the card was never registered");
+    await host.draw((next) => sent.push(next));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(sent).toEqual([member]);
+  });
+
+  it("tries the materials again in a render opened ten minutes after the report", async () => {
+    const { sent, report } = await onScreen();
+    report(ours);
+    await vi.advanceTimersByTimeAsync(10 * 60_000 + 1);
+    sent.length = 0;
+    if (host.draw == null) throw new Error("the card was never registered");
+    await host.draw((next) => sent.push(next));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(tagOf(sent[0])).toBe("Materials");
   });
 
   it("stops listening when the renderer stops", async () => {

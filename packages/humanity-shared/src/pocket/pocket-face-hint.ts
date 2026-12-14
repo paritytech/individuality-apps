@@ -82,6 +82,23 @@ export async function writePocketFaceHint(hint: PocketFaceHint): Promise<void> {
   }
 }
 
+/**
+ * Clears the key for a card that is not set up, read at `readAt`, unless it
+ * holds a face from a later read: the next render then starts from the
+ * blueprint, not from the card of whoever was set up before. What is stored
+ * is a hint with no face, which a reader takes as none.
+ */
+export async function clearPocketFaceHint(readAt: number): Promise<void> {
+  try {
+    const store = await getLocalKvStore();
+    const stored = sanitize(await store.getJSON<unknown>(POCKET_FACE_HINT_KEY));
+    if (stored == null || stored.readAt > readAt) return;
+    await store.setJSON(POCKET_FACE_HINT_KEY, { face: null, readAt });
+  } catch (error: unknown) {
+    logger.warning("pocket face hint clear failed: {error}", { error });
+  }
+}
+
 /** Whether two faces draw the same card, so an unchanged one is not sent again. */
 export function sameFace(a: PocketFace, b: PocketFace): boolean {
   return a.name === b.name && JSON.stringify(a.state) === JSON.stringify(b.state);

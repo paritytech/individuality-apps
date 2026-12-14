@@ -174,11 +174,11 @@ function bodyColour({ light, green }: Material["body"]): Rgb {
  * design's body is never more green than that). A green under `MIN_GREEN` is
  * the fit chasing a cool grey's blue rather than a colour, so it is dropped.
  */
-function flatFill(target: Rgb): Material["body"] {
+function flatFill(target: Rgb, greens = 128): Material["body"] {
   let best = { light: 0, green: 0 };
   let error = Number.POSITIVE_INFINITY;
   for (let l = 0; l <= 255; l++) {
-    for (let g = 0; g <= 128; g++) {
+    for (let g = 0; g <= greens; g++) {
       const candidate = { light: l / 255, green: g / 255 };
       const [r, gr, b] = bodyColour(candidate);
       const miss = (r - target[0]) ** 2 + (gr - target[1]) ** 2 + (b - target[2]) ** 2;
@@ -188,7 +188,7 @@ function flatFill(target: Rgb): Material["body"] {
       }
     }
   }
-  return best.green < MIN_GREEN ? { light: best.light, green: 0 } : best;
+  return best.green > 0 && best.green < MIN_GREEN ? flatFill(target, 0) : best;
 }
 
 /** The opacity of near-black over a body of lightness `over` that reads as lightness `target`. */

@@ -25,7 +25,12 @@ import type { RendererNode } from "@humanity/shared/renderer/index.ts";
 import type { PocketFace, PocketFaceState } from "@humanity/shared/pocket/humanity-face.ts";
 import { blueprintFace, cardLook, flatFace, materialsFace } from "@humanity/shared/pocket/card-face.ts";
 import { readPocketFaceOverride } from "@humanity/shared/pocket/pocket-face-override.ts";
-import { readPocketFaceHint, sameFace, writePocketFaceHint } from "@humanity/shared/pocket/pocket-face-hint.ts";
+import {
+  clearPocketFaceHint,
+  readPocketFaceHint,
+  sameFace,
+  writePocketFaceHint,
+} from "@humanity/shared/pocket/pocket-face-hint.ts";
 import { progressShare } from "@humanity/shared/card/progress-stripe.ts";
 import { readLastFill, writeLastFill } from "@humanity/shared/pocket/pocket-last-fill.ts";
 import { getPocketManager } from "@humanity/shared/chain/host-api.ts";
@@ -79,6 +84,15 @@ const MATERIALS_ANSWER_MS = 2_000;
 const ART_DEADLINE_MS = 10_000;
 
 /**
+ * How long a card whose materials the host reported falling back is drawn
+ * flat before a new render tries them again. A missing material can be a
+ * fetch that failed offline as well as one that expired, and on iOS the
+ * worker lives for the whole session; a host that keeps failing only reports
+ * it again, so the card spends at most a blueprint's moment per try.
+ */
+const MATERIALS_RETRY_MS = 10 * 60_000;
+
+/**
  * The stripe's fill, eased one frame at a time. The render vocabulary has no
  * animation, so a smooth fill is the worker sending successive trees; the host
  * decodes, redraws and keeps every one, so it is a short burst (0.9s at about
@@ -96,12 +110,22 @@ function easeOutCubic(t: number): number {
   return 1 - (1 - t) ** 3;
 }
 
+/**
+ * One read of what the card shows. `face` is null for a card that is not set
+ * up (the person has not shared who they are, or has no account for the
+ * game): a read like any other, which replaces what is shown and is drawn as
+ * the blueprint. `floor` marks a read that failed, whose `face` is not drawn:
+ * it never replaces a face from a read that worked, and is drawn as the
+ * blueprint only while there is nothing better.
+ */
+export interface CardRead {
+  face: PocketFace | null;
+  floor: boolean;
+}
+
 export interface PocketCardDeps {
-  /** What to draw: who the person is and where they stand, re-read on each
-   *  refresh. `floor` marks a read that found no card to show (it failed, or
-   *  the person has not shared who they are): the card draws its blueprint
-   *  for it, and only while it has never drawn a read that worked. */
-  resolveFace(): Promise<{ face: PocketFace; floor: boolean }>;
+  /** What to draw: who the person is and where they stand, re-read on each refresh. */
+  resolveFace(): Promise<CardRead>;
   /** Drawing the card with materials, where the host can (`card-designs.ts`). */
   materials?: CardMaterials;
 }
@@ -166,21 +190,21 @@ export function createPocketCardRenderer(deps: PocketCardDeps): PocketCardRender
 
       // A host that reports the card's materials falling back draws the
       // blueprint under them, which promises a card that is not coming: from
-      // the first report on, for as long as the worker runs, the card is drawn
-      // flat. The host repeats a failure every time it draws the tree, so
-      // trying again would only repeat it.
-      let materialsFailed = false;
-      let repaintOpen: (() => void) | null = null;
+      // the first report on the card is drawn flat, and a render opened
+      // `MATERIALS_RETRY_MS` later tries the materials again. The host repeats
+      // a failure every time it draws the tree, so repeats change nothing.
+      let failedAt: number | null = null;
+      const materialsFailed = () => failedAt != null && Date.now() - failedAt < MATERIALS_RETRY_MS;
+      const openPaints = new Set<() => void>();
       stopFallbacks =
         materials?.fallbacks?.((report) => {
-          if (!isOurCard(report)) return;
+          if (!isOurCard(report) || materialsFailed()) return;
           logger.warn("pocket card materials fell back ({reason}, material {material}); drawing it flat", {
             reason: report.reason,
             material: report.material ?? "none",
           });
-          if (materialsFailed) return;
-          materialsFailed = true;
-          repaintOpen?.();
+          failedAt = Date.now();
+          for (const repaint of openPaints) repaint();
         }) ?? null;
 
       // The handler may return a promise, and the manager holds the race: a
@@ -191,8 +215,9 @@ export function createPocketCardRenderer(deps: PocketCardDeps): PocketCardRender
         // When the read behind `face` started: the app's hint and the worker's
         // own read replace each other in that order, so the later read wins.
         let faceReadAt = 0;
-        // A floor face stands for a failed read: drawn only while there is
-        // nothing better, never stored, and replaced by the first real read.
+        // Whether what is drawn stands for a failed read: drawn only while
+        // there is nothing better, never stored, and replaced by the first
+        // read that works.
         let onFloor = false;
         let released = false;
         // A card coming back on screen may have been off it for hours, and the
@@ -200,22 +225,24 @@ export function createPocketCardRenderer(deps: PocketCardDeps): PocketCardRender
         // there is one, is drawn at once; the worker's own read follows it.
         const ownStartedAt = Date.now();
         // The first draw after the card comes on screen is the flow; a
-        // `floor` face means the read failed and a placeholder is drawn.
+        // `floor` read failed, and a card not set up drew no standing.
         const own = runFlow("pocket.render", () => deps.resolveFace(), {
-          outcome: ({ face, floor }) => ({ kind: face.state.kind, ok: !floor }),
+          outcome: ({ face, floor }) => ({ kind: face?.state.kind ?? (floor ? "failed" : "not-set-up"), ok: !floor }),
         });
         // Caught here so a rejection during the awaits below is never unhandled.
         own.catch(() => undefined);
         const firstHint = await readPocketFaceHint();
-        let face: PocketFace;
+        // Null while the card is not set up, which draws the blueprint.
+        let face: PocketFace | null;
         // The key holds the newest face either side has read, so the next
-        // render starts from it, never from an older one.
-        const keep = (next: PocketFace, readAt: number) => {
-          void writePocketFaceHint({ face: next, readAt });
+        // render starts from it, never from an older one. A card not set up
+        // clears it, so the next render does not start from someone's card.
+        const keep = (next: PocketFace | null, readAt: number) => {
+          void (next == null ? clearPocketFaceHint(readAt) : writePocketFaceHint({ face: next, readAt }));
         };
         if (firstHint == null) {
           const read = await own;
-          face = read.face;
+          face = read.floor ? null : read.face;
           onFloor = read.floor;
           faceReadAt = read.floor ? 0 : ownStartedAt;
           if (!read.floor) keep(face, ownStartedAt);
@@ -225,7 +252,7 @@ export function createPocketCardRenderer(deps: PocketCardDeps): PocketCardRender
         }
         /** Takes a read of the worker's own that started at `startedAt`, unless
          *  something newer is drawn or the read failed with a real face shown. */
-        const takeOwn = (read: { face: PocketFace; floor: boolean }, startedAt: number): boolean => {
+        const takeOwn = (read: CardRead, startedAt: number): boolean => {
           if (read.floor) {
             if (!onFloor) return false;
           } else {
@@ -234,8 +261,9 @@ export function createPocketCardRenderer(deps: PocketCardDeps): PocketCardRender
             keep(read.face, startedAt);
           }
           onFloor = read.floor;
-          if (sameFace(read.face, face)) return false;
-          face = read.face;
+          const next = read.floor ? null : read.face;
+          if (next === face || (next != null && face != null && sameFace(next, face))) return false;
+          face = next;
           return true;
         };
         let override: PocketFaceState | null = DEBUG_PANEL ? await readPocketFaceOverride() : null;
@@ -266,21 +294,17 @@ export function createPocketCardRenderer(deps: PocketCardDeps): PocketCardRender
         const paint = () => {
           // A read that lands after the card left draws nothing.
           if (released) return;
-          const current = override == null ? face : { ...face, state: override };
+          // A simulated standing is a card to draw, set up or not.
+          const current = override == null ? face : { name: face?.name ?? "Your card", state: override };
           clearTimeout(tween);
-          const state = current.state;
           const token = ++painted;
-          const look = cardLook({
-            // A simulated standing is a card to draw, read or not.
-            face: onFloor && override == null ? null : current,
-            hostDrawsMaterials: materials != null,
-            materialsFailed,
-          });
-          if (look === "blueprint") {
+          const look = cardLook({ face: current, hostDrawsMaterials: materials != null, materialsFailed: materialsFailed() });
+          if (current == null || look === "blueprint") {
             settle(0);
             sendFace(blueprintFace(), true);
             return;
           }
+          const state = current.state;
           if (look === "materials" && materials != null) {
             // Drawn at its standing at once: easing the stripe would draw the art
             // a frame at a time.
@@ -336,7 +360,7 @@ export function createPocketCardRenderer(deps: PocketCardDeps): PocketCardRender
           frame(1);
         };
 
-        repaintOpen = paint;
+        openPaints.add(paint);
         paint();
         if (firstHint != null) {
           own
@@ -367,9 +391,9 @@ export function createPocketCardRenderer(deps: PocketCardDeps): PocketCardRender
               if (released || hint == null || hint.readAt < faceReadAt) return;
               faceReadAt = hint.readAt;
               onFloor = false;
-              if (sameFace(hint.face, face)) return;
+              if (face != null && sameFace(hint.face, face)) return;
               face = hint.face;
-              logger.info("pocket card drawing a newer stored read {kind}", { kind: face.state.kind });
+              logger.info("pocket card drawing a newer stored read {kind}", { kind: hint.face.state.kind });
               paint();
             })
             .catch((error: unknown) => {
@@ -393,7 +417,7 @@ export function createPocketCardRenderer(deps: PocketCardDeps): PocketCardRender
         // faces into a render nobody is watching.
         return () => {
           released = true;
-          if (repaintOpen === paint) repaintOpen = null;
+          openPaints.delete(paint);
           clearInterval(refresh);
           clearInterval(poll);
           clearTimeout(tween);

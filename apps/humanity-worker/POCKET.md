@@ -22,7 +22,7 @@ The card has three faces, and the same rule picks one on every host (`cardLook` 
 | Not set up: just added, the first read failed, the person has not shared who they are, or their account is unavailable | **Blueprint** |
 | Set up, the host draws materials, the art is still being drawn | Whatever the host shows: last time's card, or the blueprint of a card just added |
 | Set up, the host draws materials | **Materials**, over the blueprint while the host loads them |
-| Set up, the host draws none, reported them failing, or the art failed or took over 10 s | **Flat** |
+| Set up, the host draws none, reported them failing in the last 10 minutes, or the art failed or took over 10 s | **Flat** |
 | Caution, Suspended | **Flat**: no design yet |
 
 - **Blueprint** (`card-blueprint.ts`): a drafting sheet of the card in hairlines on the screen's ground, the
@@ -35,10 +35,12 @@ The card has three faces, and the same rule picks one on every host (`cardLook` 
 - **Flat** (`humanity-face.ts`): the materials card without the light, for a host that draws none or
   reports them failing (`renderer.failureSubscribe`: an expired material, one it could not check or
   compile). The same layout and the same design's colours, reached with tokens and opacity. Once the host
-  reports a failure for the card the worker draws it flat for as long as it runs.
+  reports a failure for the card the worker draws it flat, and a render opened ten minutes later tries
+  the materials again (a missing material may be a fetch that failed offline).
 
-A read with no card behind it is a *floor*: it is never stored, and it never replaces a face from a read
-that worked, so a card that has shown a real standing never goes back to its blueprint.
+A read that *failed* never replaces a face from a read that worked, so a hiccup never takes a card back to
+its blueprint; a read that finds the card *not set up* does, since that is the truth about it (see
+"Keeping the face current").
 
 Vite copies `public/` into `dist/` verbatim, so the faces land at `pocket/*.json` inside the worker
 archive — where a published `pocket.cards[].preview` path resolves from. No build config change.
@@ -172,7 +174,7 @@ not draw materials.
 
 ### When a card shows materials
 
-All of these must hold, or the card is flat:
+For a card that is set up, all of these must hold, or it is flat:
 
 | | |
 | :-- | :-- |
@@ -242,7 +244,10 @@ Two sources feed the face while the host has its render open, and the later read
 The worker writes the faces of its own reads to the same key, and a write never replaces a later
 read's, so the key holds the newest face either side has read (two writers can still interleave
 within one storage round trip). A failed read writes nothing and never replaces a face from a read
-that worked: its devicehood floor is drawn only while there is nothing better. When the host opens a render again, after the card was off screen or the app
+that worked: it is drawn as the blueprint only while there is nothing better. A read that finds the card
+not set up (no shared identity, no account for the game) is a read like any other: it replaces what is
+shown with the blueprint and clears the key, so a card never goes on showing someone's standing after
+they stop sharing who they are. When the host opens a render again, after the card was off screen or the app
 in the background, the worker draws that face at once and its own chain read follows it.
 
 When the face can change at all is the host's call (truapi's Pocket-modality and worker-lifecycle

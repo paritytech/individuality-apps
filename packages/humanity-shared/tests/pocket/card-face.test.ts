@@ -47,4 +47,9 @@ describe("materialsFace", () => {
   it("draws a standing with no design as its flat face", () => {
     expect(materialsFace(caution, ART)).toEqual(humanityFace(caution));
   });
+
+  it("adds little to the shader card: the blueprint under it is a small, fixed size", () => {
+    // The shader card carries its art inline; the blueprint must stay a rounding error next to it.
+    expect(JSON.stringify(blueprintFace()).length).toBeLessThan(16 * 1024);
+  });
 });
