@@ -288,6 +288,10 @@ if [[ "$mode" == game ]]; then
       (( status == 0 )) || device_state
       kill "$logcat_pid" 2>/dev/null || true
       keep_game_log
+      # A play step that failed because the emulator sent no video (Paseo game 428): its H264 encoder did not start and
+      # the links agreed on H264 alone, so there was no codec to fall back to. The job names that case next to the
+      # step's own error (codec-check.mts); the step's result stays.
+      (( status == 0 )) || node --import tsx lab/previewnet-poc/ci/codec-check.mts "$out/device-log-game.txt" "$out/lab-game.log" || true
       # The second half of the whole flow: the same person on the same phone opens Scarcity, which lists the
       # items her book held after the game (scarcity-steps.ts). Only when the game lab wrote what the book held.
       if [[ -s "$out/pieces.json" ]]; then
