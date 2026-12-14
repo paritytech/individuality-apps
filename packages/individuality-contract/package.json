@@ -1,0 +1,24 @@
+{
+  "name": "@individuality/contract",
+  "version": "0.1.0",
+  "private": true,
+  "description": "A product's reliability contract: its journeys and endings, failure kinds, metrics, logs, markers and screen text, how they reach Sentry, and the typed gaps; the helpers that validate, compose, render and measure it. It depends on no product's package.",
+  "license": "GPL-3.0-or-later",
+  "author": "Parity Technologies <admin@parity.io>",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/paritytech/individuality-apps.git",
+    "directory": "packages/individuality-contract"
+  },
+  "type": "module",
+  "main": "src/index.ts",
+  "types": "src/index.ts",
+  "sideEffects": false,
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit"
+  }
+}

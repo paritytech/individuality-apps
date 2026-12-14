@@ -1,0 +1,72 @@
+# @individuality/contract
+
+A product's reliability contract: what it declares once about its expected
+behaviour, so that tests, bots, telemetry checks and reports read one list
+instead of keeping their own. A contract holds the product's journeys and how
+each can end (and whether the player got what the journey is for), its
+failure kinds with the rules that make one expected or worth an issue, its
+metrics (kind, unit, attributes, meaning, thresholds), the spans that are not
+journeys, its Logs records, the debug-log markers and screen text the bots
+read, how those names reach Sentry, and the gaps it knows about. It depends on
+no product's package.
+
+## Entry points
+
+`.` (`src/index.ts`):
+
+- `types.ts`: `ProductContract` and its parts (`JourneyDecl`, `EndingDecl`,
+  `FailureDecl`, `ReasonRule`, `ActionableRule`, `MetricDecl`,
+  `MetricKindDecl`, `ThresholdDecl`, `SpanDecl`, `LogDecl`, `MarkerDecl`,
+  `ScreenTextDecl`, `Gap`, `GapKind`, and `Wire` with `JourneyWire`,
+  `FailureWire`, `MetricsWire` and `LogsWire`), `ContractFragment`,
+  `ProductSpec`, and `METRIC_KINDS`.
+- `ids.ts`: the id scheme (`EntryId`, `parseEntryId`, `sectionOfId`,
+  `SECTION_OF`), every id a contract declares (`entryIds`), the rows of a
+  coverage report and which of their cells apply (`coverageRows`,
+  `applicable`), and `stableJson`, `fnv1a32` and `contractDigest`.
+- `rules.ts`: `isExpectedBy`, `isActionableBy`, `ruleHolds` and
+  `actionableHolds`, the failure policy a contract declares.
+- `names.ts` (types only): `JourneyName`, `EndingName`,
+  `ReservedEndingName`, `StepName`, `FailureKindOf`, `MetricName`, `UnitOf`,
+  `LogName`, and `IsEqual` and `Assert` for compile-time checks in tests.
+
+### Entry ids
+
+| Section | Id |
+| :-- | :-- |
+| journey | `journey:<journey>` |
+| ending | `ending:<journey>/<ending>`, the contract's reserved endings under every journey |
+| step | `step:<journey>/<step>`; a step pattern keeps its `{n}` (`step:game/round.{n}`) |
+| span | `span:<name>` |
+| failure | `failure:<kind>` |
+| metric | `metric:<kind>/<name>`, kind `counter`, `distribution` or `gauge` |
+| log | `log:<name>` |
+| marker | `marker:<key>` |
+| text | `text:<key>` |
+
+A name never holds `:`, `/`, `#` or whitespace. `entryIds` lists the sections
+in this order and each section's names in code-unit order (a metric's kinds
+together, under its name).
+
+## Used by
+
+No workspace imports it yet.
+
+## Status
+
+The package is `"private": true` and is consumed as TypeScript source from
+this npm workspace (its exports point at `src/*.ts`); it is not published to
+npm. It has no dependencies and no peer dependencies.
+
+Rules for changing this package: [`AGENTS.md`](AGENTS.md).
+
+## Testing
+
+From the repository root:
+
+```bash
+npm test -w @individuality/contract
+npm run typecheck -w @individuality/contract
+```
+
+`npm run test:shared` runs the tests of every `individuality-*` package.
