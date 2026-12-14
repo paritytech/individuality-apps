@@ -16,6 +16,9 @@ import { cardCopy } from "./card"
 import { INTRO } from "./card/intro"
 import type { ActionListener, RenderRequest, RoomFooter } from "./host"
 
+/** A People or Asset Hub genesis the host's discovery names. */
+const DISCOVERED = `0x${"0d".repeat(32)}` as const
+
 const connection = vi.hoisted(() => ({ listeners: new Set<(status: HostConnectionStatus) => void>() }))
 
 const reportedFailures = vi.hoisted(() => vi.fn())
@@ -50,6 +53,7 @@ vi.mock("@parity/product-sdk-host", () => {
     },
     getHostChainInfo: vi.fn(),
     getHostLocalStorage: vi.fn(),
+    isChainSupported: vi.fn(),
     getHostProvider: vi.fn(),
     getNotificationManager: vi.fn(),
     getPaymentManager: vi.fn(),
@@ -982,14 +986,31 @@ describe("chain and account lookup works", () => {
   it("takes the People genesis from discovery", async () => {
     // Given
     const sdk = await import("@parity/product-sdk-host")
-    vi.mocked(sdk.getHostChainInfo).mockResolvedValueOnce({ chains: { People: "0x01" } } as never)
+    vi.mocked(sdk.getHostChainInfo).mockResolvedValueOnce({ chains: { People: DISCOVERED } } as never)
+    vi.mocked(sdk.isChainSupported).mockResolvedValue({ ok: true, value: true } as never)
     const { createWorkerHost } = await import("./host")
 
     // When
     const genesis = await createWorkerHost().peopleGenesis()
 
     // Then
-    expect(genesis).toBe("0x01")
+    expect(genesis).toBe(DISCOVERED)
+  })
+
+  it("passes over a discovered People genesis the host does not serve, for the table's", async () => {
+    // Given: the Android host answers discovery from a stack packed into the app, which lags a reset
+    const sdk = await import("@parity/product-sdk-host")
+    const { chainGenesis } = await import("@jollity/protocol")
+    vi.mocked(sdk.getHostChainInfo).mockResolvedValueOnce({ chains: { People: DISCOVERED } } as never)
+    vi.mocked(sdk.isChainSupported).mockImplementation(async (genesis) => ({ ok: true, value: genesis !== DISCOVERED }) as never)
+    const { createWorkerHost } = await import("./host")
+
+    // When
+    const genesis = await createWorkerHost().peopleGenesis()
+
+    // Then
+    expect(genesis).toBe(chainGenesis("people"))
+    expect(sdk.isChainSupported).toHaveBeenCalledWith(DISCOVERED)
   })
 })
 
@@ -997,35 +1018,38 @@ describe("Asset Hub discovery works", () => {
   it("takes the Asset Hub genesis from discovery", async () => {
     // Given
     const sdk = await import("@parity/product-sdk-host")
-    vi.mocked(sdk.getHostChainInfo).mockResolvedValueOnce({ chains: { AssetHub: "0x02" } } as never)
+    vi.mocked(sdk.getHostChainInfo).mockResolvedValueOnce({ chains: { AssetHub: DISCOVERED } } as never)
+    vi.mocked(sdk.isChainSupported).mockResolvedValue({ ok: true, value: true } as never)
     const { createWorkerHost } = await import("./host")
 
     // When
     const genesis = await createWorkerHost().assetHubGenesis()
 
     // Then
-    expect(genesis).toBe("0x02")
+    expect(genesis).toBe(DISCOVERED)
     expect(sdk.getHostChainInfo).toHaveBeenCalledWith(["AssetHub"])
   })
 
-  it("takes no Asset Hub genesis when discovery fails", async () => {
+  it("falls back to the table's Asset Hub genesis when discovery fails", async () => {
     // Given
     const sdk = await import("@parity/product-sdk-host")
     vi.mocked(sdk.getHostChainInfo).mockRejectedValueOnce(new Error("no handler"))
+    const { chainGenesis } = await import("@jollity/protocol")
     const { createWorkerHost } = await import("./host")
 
     // When
     const genesis = await createWorkerHost().assetHubGenesis()
 
     // Then
-    expect(genesis).toBeNull()
+    expect(genesis).toBe(chainGenesis("hubNextV2"))
   })
 
-  it("takes no Asset Hub genesis when discovery never answers", async () => {
+  it("falls back to the table's Asset Hub genesis when discovery never answers", async () => {
     // Given
     vi.useFakeTimers()
     const sdk = await import("@parity/product-sdk-host")
     vi.mocked(sdk.getHostChainInfo).mockReturnValueOnce(new Promise(() => {}) as never)
+    const { chainGenesis } = await import("@jollity/protocol")
     const { createWorkerHost } = await import("./host")
 
     // When
@@ -1035,29 +1059,31 @@ describe("Asset Hub discovery works", () => {
     vi.useRealTimers()
 
     // Then
-    expect(genesis).toBeNull()
+    expect(genesis).toBe(chainGenesis("hubNextV2"))
   })
 })
 
 describe("chain and account lookup fails", () => {
-  it("takes no People genesis when discovery fails", async () => {
+  it("falls back to the table's People genesis when discovery fails", async () => {
     // Given
     const sdk = await import("@parity/product-sdk-host")
     vi.mocked(sdk.getHostChainInfo).mockRejectedValueOnce(new Error("no handler"))
+    const { chainGenesis } = await import("@jollity/protocol")
     const { createWorkerHost } = await import("./host")
 
     // When
     const genesis = await createWorkerHost().peopleGenesis()
 
     // Then
-    expect(genesis).toBeNull()
+    expect(genesis).toBe(chainGenesis("people"))
   })
 
-  it("takes no People genesis when discovery never answers", async () => {
+  it("falls back to the table's People genesis when discovery never answers", async () => {
     // Given
     vi.useFakeTimers()
     const sdk = await import("@parity/product-sdk-host")
     vi.mocked(sdk.getHostChainInfo).mockReturnValueOnce(new Promise(() => {}) as never)
+    const { chainGenesis } = await import("@jollity/protocol")
     const { createWorkerHost } = await import("./host")
 
     // When
@@ -1067,7 +1093,7 @@ describe("chain and account lookup fails", () => {
     vi.useRealTimers()
 
     // Then
-    expect(genesis).toBeNull()
+    expect(genesis).toBe(chainGenesis("people"))
   })
 
   it("answers null for a chain the host does not serve", async () => {
@@ -1523,13 +1549,18 @@ describe("the TURN pass fails", () => {
   })
 
   it("names a host with no People genesis", async () => {
-    // Given
+    // Given: a network the table carries no genesis for, whose own endpoint does not answer
+    vi.stubEnv("NEXT_PUBLIC_NETWORK_NAME", "previewnet")
+    vi.stubGlobal("WebSocket", function refused() {
+      throw new Error("no socket")
+    })
     const { host } = await hostProving(proved, async () => ({}))
     const sdk = await import("@parity/product-sdk-host")
     vi.mocked(sdk.getHostChainInfo).mockResolvedValue({ chains: {} } as never)
 
     // When
     const outcome = await host.turnPass(INPUT)
+    vi.unstubAllEnvs()
 
     // Then
     expect(outcome).toMatchObject({ stage: "proof", cause: "no-chain-info" })

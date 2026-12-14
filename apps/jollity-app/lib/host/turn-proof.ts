@@ -21,6 +21,7 @@ import {
   type TurnProofResult,
 } from "@jollity/protocol"
 import { devLog } from "../debug/log-store"
+import { hostChainGenesis } from "./chain-genesis"
 import { describeError } from "./error-detail"
 
 export type { TurnProofBody, TurnProofCode, TurnProofResult } from "@jollity/protocol"
@@ -56,8 +57,7 @@ export async function turnProofBody(
     const individuality = await import("@parity/product-sdk-individuality")
 
     const local = localNetwork()
-    const discovery = local ? undefined : await sdk.getHostChainInfo(["People"] as never)
-    const genesis = local?.genesis.people ?? (discovery?.chains as Record<string, string> | undefined)?.People
+    const genesis = local ? local.genesis.people : (await hostChainGenesis(sdk, "People")).genesis
     if (!genesis) return fail("no-chain-info", "no People genesis from the host")
 
     const accounts = await sdk.getAccountsProvider()

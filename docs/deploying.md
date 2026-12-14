@@ -100,15 +100,18 @@ endpoint supplied by you (each app's `.env.example`).
   contract addresses pinned in `packages/individuality-name-link/src/dotns-names.ts`
   (`DOTNS_CONTRACTS`), the same on both networks. Another network needs its
   own.
-- **Genesis fallbacks.** Jollity carries paseo's genesis hashes for a host
-  whose chain discovery answers nothing, and relies on discovery on
-  previewnet, whose genesis changes on every reset;
-  `NEXT_PUBLIC_PEOPLE_GENESIS` and `NEXT_PUBLIC_ASSET_HUB_GENESIS` override
-  them. Humanity carries both networks' hashes as a fallback: inside a host it
-  asks the host which chains it serves (`host-genesis.ts`), so a previewnet
-  reset needs no change or redeploy. Outside a host,
-  `VITE_PEOPLE_GENESIS_HASH` and `VITE_ASSET_HUB_GENESIS_HASH` override
-  `packages/humanity-shared/src/chain/networks.ts` for one build.
+- **Genesis.** Inside a host both products ask for the chain the host
+  serves, not the one a source names: the host's chain discovery, then the
+  build's override, then the table, the first the host says it serves
+  (`isChainSupported`), else the genesis the network's public endpoint
+  reports (`servedGenesis` in `@individuality/people-chain`). Discovery alone
+  is not enough: the Android host answers it from a stack packed into the
+  app, which lags a previewnet reset. So a reset needs no change or redeploy.
+  Jollity carries paseo's hashes (`NEXT_PUBLIC_PEOPLE_GENESIS` and
+  `NEXT_PUBLIC_ASSET_HUB_GENESIS` override them), Humanity both networks'
+  (`VITE_PEOPLE_GENESIS_HASH` and `VITE_ASSET_HUB_GENESIS_HASH` override
+  `packages/humanity-shared/src/chain/networks.ts`, which is also what
+  connects outside a host).
 - **Telemetry** is off unless you set a Sentry DSN; see
   [telemetry.md](telemetry.md).
 

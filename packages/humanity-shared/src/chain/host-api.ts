@@ -90,6 +90,9 @@ export const getHostProvider: typeof sdk.getHostProvider = (...args) =>
 export const getHostChainInfo: typeof sdk.getHostChainInfo = (...args) =>
   traceHostCall("host.getHostChainInfo", () => sdk.getHostChainInfo(...args), args);
 
+export const isChainSupported: typeof sdk.isChainSupported = (...args) =>
+  traceHostCall("host.isChainSupported", () => sdk.isChainSupported(...args), args);
+
 export const navigateTo: typeof sdk.navigateTo = (...args) =>
   traceHostCall("host.navigateTo", () => sdk.navigateTo(...args), args);
 

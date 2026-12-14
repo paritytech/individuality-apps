@@ -14,51 +14,31 @@ import {
 } from "@jollity/game-chain"
 import { claimsChain } from "@individuality/game-outcome/chain"
 import type { ScarcityChain } from "@jollity/collectables"
-import { chainGenesis, localNetwork, network, type GameEngine } from "@jollity/protocol"
+import { localNetwork, network, type GameEngine } from "@jollity/protocol"
 import { createClient, type JsonRpcProvider, type PolkadotClient } from "polkadot-api"
 import { getWsProvider } from "polkadot-api/ws"
 import { devLog } from "./debug/log-store"
+import { hostChainGenesis } from "./host/chain-genesis"
 import { describeError } from "./host/error-detail"
 import { appOpenStep } from "./journeys/app-open"
 
 type HostSdk = typeof import("@parity/product-sdk-host")
 
-// The JS host-container runtime has no chain-discovery handler, so without a
-// fallback genesis the app shows the "Open in the Polkadot app" gate inside the
-// host. The fallbacks live in NETWORK_CONFIG in @jollity/protocol.
-// Discovery on a host without the handler may never answer; the fallback
-// must not wait on it forever.
-const DISCOVERY_TIMEOUT_MS = 5_000
+// Which genesis to ask the host for is lib/host/chain-genesis.ts's call:
+// discovery, the table (NETWORK_CONFIG in @jollity/protocol) and the
+// network's own, whichever the host serves.
 const PROVIDER_RETRY_MS = 1_500
 
 type PeopleClient = ReturnType<typeof createPeopleClientFromProvider>
 
 /**
- * Chain reads through the host bridge. The People-chain genesis comes from
- * HOST CHAIN DISCOVERY (the host maps roles to its configured environment) —
- * no hard-coded hashes to go stale when a network is wiped. Null when the host
- * does not serve the chain (`getHostProvider` throws `ChainNotSupportedError`).
+ * Chain reads through the host bridge, on the People chain the host serves
+ * (lib/host/chain-genesis.ts). Null when the host does not serve the chain
+ * (`getHostProvider` throws `ChainNotSupportedError`).
  */
 async function hostChainClient(sdk: HostSdk, attempt = 0): Promise<PeopleClient | null> {
   try {
-    // discovery first (hosts that map roles to their env); genesis fallback when
-    // it answers nothing, so a discovery-less host still gets a provider.
-    // "People" is truapi's ChainIdentifier status value (Relay | AssetHub |
-    // People | Bulletin); the codec refuses a lowercase "people" ("Unknown
-    // status value").
-    const discovery = await Promise.race([
-      sdk.getHostChainInfo(["People"]).catch((error: unknown) => {
-        devLog("engine", "chain discovery failed", { detail: describeError(error) }, "warn")
-        return undefined
-      }),
-      new Promise<undefined>((resolve) => setTimeout(() => resolve(undefined), DISCOVERY_TIMEOUT_MS)),
-    ])
-    const discovered = discovery?.chains?.People
-    const genesis = discovered ?? chainGenesis("people")
-    devLog("engine", "People chain genesis", {
-      via: discovered ? "discovery" : genesis ? "fallback" : "none",
-      genesis: genesis ?? null,
-    })
+    const { genesis } = await hostChainGenesis(sdk, "People")
     const provider = genesis ? await sdk.getHostProvider(genesis) : null
     return provider ? createPeopleClientFromProvider(provider) : null
   } catch (error) {
@@ -120,14 +100,7 @@ let scarcity: Promise<ScarcityChain | null> | null = null
 async function assetHubProvider(): Promise<JsonRpcProvider | null> {
   if (hostSdk && !localNetwork() && !(DEV_HOST && process.env.NEXT_PUBLIC_ASSET_HUB_WS)) {
     try {
-      const discovery = await Promise.race([
-        hostSdk.getHostChainInfo(["AssetHub"]).catch((error: unknown) => {
-          devLog("engine", "host chain discovery failed", { detail: describeError(error) }, "warn")
-          return undefined
-        }),
-        new Promise<undefined>((resolve) => setTimeout(() => resolve(undefined), DISCOVERY_TIMEOUT_MS)),
-      ])
-      const genesis = discovery?.chains?.AssetHub ?? chainGenesis("hubNextV2")
+      const { genesis } = await hostChainGenesis(hostSdk, "AssetHub")
       const provider = genesis ? await hostSdk.getHostProvider(genesis) : null
       if (provider) return provider
     } catch (error) {

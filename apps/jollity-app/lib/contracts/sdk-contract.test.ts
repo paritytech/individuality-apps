@@ -149,6 +149,7 @@ const HOST: SymbolPin[] = [
   ["getStatementStore", "function", 0],
   ["getThemeProvider", "function", 0],
   ["getTruApi", "function", 0],
+  ["isChainSupported", "function", 1],
   ["isInsideContainerSync", "function", 0],
   ["navigateTo", "function", 1],
   ["requestDevicePermission", "function", 1],

@@ -133,7 +133,7 @@ export interface GenesisOverride {
   readonly assetHub: `0x${string}` | null;
 }
 
-/** The genesis hashes the host serves, once `discoverHostGenesis` has asked; undefined until then. */
+/** The genesis hashes the host serves, once `discoverHostGenesis` has chosen them; undefined until then. */
 let hostGenesis: GenesisOverride | undefined;
 
 /** Records the chains the host serves. Only `host-genesis.ts` and tests call this. */
@@ -154,14 +154,17 @@ function genesisOverride(): GenesisOverride {
   };
 }
 
-/** The hosted network with the build's genesis overrides applied: the same
- *  object when none is set (or a config without the field, as test mocks are). */
+/** The hosted network with the genesis overrides applied: the same object
+ *  when none differs from the table (or a config without the field, as test
+ *  mocks are). */
 function withGenesisOverride(network: NetworkConfig, genesis: GenesisOverride | undefined): NetworkConfig {
-  if (genesis == null || (genesis.people == null && genesis.assetHub == null)) return network;
+  const people = genesis?.people ?? network.peopleChain.genesisHash;
+  const assetHub = genesis?.assetHub ?? network.assetHub.genesisHash;
+  if (people === network.peopleChain.genesisHash && assetHub === network.assetHub.genesisHash) return network;
   return {
     ...network,
-    peopleChain: { ...network.peopleChain, genesisHash: genesis.people ?? network.peopleChain.genesisHash },
-    assetHub: { ...network.assetHub, genesisHash: genesis.assetHub ?? network.assetHub.genesisHash },
+    peopleChain: { ...network.peopleChain, genesisHash: people },
+    assetHub: { ...network.assetHub, genesisHash: assetHub },
   };
 }
 

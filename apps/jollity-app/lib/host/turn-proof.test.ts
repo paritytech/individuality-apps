@@ -106,9 +106,21 @@ describe("turn proof failure naming works", () => {
     }
   })
 
+  it("names no-chain-info on a network the table names no genesis for, whose endpoint does not answer", async () => {
+    vi.stubEnv("NEXT_PUBLIC_NETWORK_NAME", "previewnet")
+    vi.stubGlobal("WebSocket", function refused() {
+      throw new Error("no socket")
+    })
+    try {
+      expect(await prove({ genesis: null })).toMatchObject({ code: "no-chain-info" })
+    } finally {
+      vi.unstubAllEnvs()
+      vi.unstubAllGlobals()
+    }
+  })
+
   it.each([
     ["no-host", { inside: false }],
-    ["no-chain-info", { genesis: null }],
     ["no-accounts", { accounts: false }],
     ["key-list-failed", { keys: "fails" as const }],
     ["no-ring-key", { keys: "none" as const }],

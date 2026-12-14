@@ -156,7 +156,8 @@ export function deviceUniquenessBackendUrl(): string {
 }
 
 /**
- * Fallback genesis of one chain, for a host whose discovery answers nothing.
+ * Fallback genesis of one chain, for a host whose discovery answers nothing or
+ * names a chain it does not serve (apps/jollity-app/lib/host/chain-genesis.ts).
  *
  * `NEXT_PUBLIC_PEOPLE_GENESIS` and `NEXT_PUBLIC_ASSET_HUB_GENESIS` override the
  * network table.

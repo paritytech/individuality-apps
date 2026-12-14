@@ -41,6 +41,7 @@ import {
   getHostLocalStorage,
   getHostProvider,
   formatHostError,
+  isChainSupported,
   fromHex,
   getNotificationManager,
   getPaymentManager,
@@ -68,9 +69,13 @@ import {
 } from "@parity/product-sdk-individuality"
 import { cancelNextGame, remindNextGame, type GameReminderOutcome, type ReminderErrorListener } from "@individuality/sign-up"
 import { topUpErrorOutcome, type TopUpOutcome } from "@individuality/prize"
+import { readLiveGenesis, servedGenesis, type Genesis } from "@individuality/people-chain"
 import {
   buildTurnProof,
+  chainGenesis,
   localNetwork,
+  NETWORK_CONFIG,
+  networkName,
   redeemTurnProof,
   turnPassFor,
   type TurnIssueCause,
@@ -219,9 +224,9 @@ export interface WorkerHost {
   }
   /** Looks up Bulletin content by its digest, which is how the art of a collectible is read, or null when the host cannot. */
   preimages(): Promise<PreimageManager | null>
-  /** The genesis the host maps to the People chain, or null when it maps none. */
+  /** The genesis of the People chain the host serves, or null when there is no candidate at all. */
   peopleGenesis(): Promise<`0x${string}` | null>
-  /** The genesis of the Asset Hub the host serves, where the collectibles live, or null when it names none. */
+  /** The genesis of the Asset Hub the host serves, where the collectibles live, or null when there is no candidate at all. */
   assetHubGenesis(): Promise<`0x${string}` | null>
   /** A provider for the chain, or null when the host serves no such chain. */
   chainProvider(genesis: `0x${string}`): Promise<JsonRpcProvider | null>
@@ -279,8 +284,11 @@ export interface WorkerHost {
 
 // Discovery on a host without the handler may never answer, and the network
 // table in @jollity/protocol has the fallback, so it gets the same five seconds
-// lib/engine.ts gives it.
+// lib/host/chain-genesis.ts gives it.
 const DISCOVERY_TIMEOUT_MS = 5_000
+// As long as the host's yes or no on one genesis, and the network's endpoint, are waited for.
+const SERVES_TIMEOUT_MS = 3_000
+const LIVE_GENESIS_TIMEOUT_MS = 8_000
 // The bound the app gives the same proof in lib/webrtc/ice.ts, since a stuck host never answers.
 const TURN_PROOF_TIMEOUT_MS = 5_000
 const TURN_PROOF_TIMED_OUT = Symbol("turn-proof-timed-out")
@@ -640,11 +648,54 @@ function boundedHostCall<T>(name: string, call: () => PromiseLike<T> | T): Promi
 async function peopleGenesis(): Promise<`0x${string}` | null> {
   const local = localNetwork()
   if (local) return local.genesis.people
+  return hostChainGenesis("People")
+}
+
+async function assetHubGenesis(): Promise<`0x${string}` | null> {
+  const local = localNetwork()
+  if (local) return local.genesis.hubNextV2
+  return hostChainGenesis("AssetHub")
+}
+
+/**
+ * The genesis of `chain` the host serves, as the app chooses it
+ * (apps/jollity-app/lib/host/chain-genesis.ts): the host's discovery, then
+ * the table, the first the host serves, else the network's own. Discovery
+ * alone is not believed: the Android host answers it from a stack packed into
+ * the app, which lags a previewnet reset while the chains it serves do not.
+ */
+async function hostChainGenesis(chain: "People" | "AssetHub"): Promise<Genesis | null> {
   const discovery = await Promise.race([
-    getHostChainInfo(["People"]).catch(() => null),
+    getHostChainInfo([chain]).catch(() => null),
     new Promise<null>((resolve) => setTimeout(() => resolve(null), DISCOVERY_TIMEOUT_MS)),
   ])
-  return discovery?.chains?.People ?? null
+  const { genesis } = await servedGenesis({
+    candidates: [discovery?.chains?.[chain] as Genesis | undefined, tableGenesis(chain)],
+    serves: async (candidate) => {
+      const answer = await Promise.race([
+        isChainSupported(candidate),
+        new Promise<null>((resolve) => setTimeout(() => resolve(null), SERVES_TIMEOUT_MS)),
+      ])
+      return answer?.ok ? answer.value : null
+    },
+    // QuickJS may have no WebSocket; readLiveGenesis then answers null.
+    live: async () => {
+      const name = networkName()
+      if (name === "local") return null
+      const { peopleRpc, assetHubRpc } = NETWORK_CONFIG[name]
+      return readLiveGenesis(chain === "People" ? peopleRpc : assetHubRpc, LIVE_GENESIS_TIMEOUT_MS)
+    },
+  })
+  return genesis
+}
+
+/** The build's override or the table's genesis; none for a build that names no network. */
+function tableGenesis(chain: "People" | "AssetHub"): Genesis | undefined {
+  try {
+    return chainGenesis(chain === "People" ? "people" : "hubNextV2")
+  } catch {
+    return undefined
+  }
 }
 
 export const blake2b256 = (bytes: Uint8Array) => blake2b(bytes, { dkLen: 32 })
@@ -838,15 +889,7 @@ export function createWorkerHost(): WorkerHost {
       return callHost("preimages", () => getPreimageManager())
     },
     peopleGenesis,
-    async assetHubGenesis() {
-      const local = localNetwork()
-      if (local) return local.genesis.hubNextV2
-      const discovery = await Promise.race([
-        getHostChainInfo(["AssetHub"]).catch(() => null),
-        new Promise<null>((resolve) => setTimeout(() => resolve(null), DISCOVERY_TIMEOUT_MS)),
-      ])
-      return discovery?.chains?.AssetHub ?? null
-    },
+    assetHubGenesis,
     async chainProvider(genesis) {
       return callHost("chainProvider", async () => {
         try {

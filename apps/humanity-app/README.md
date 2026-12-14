@@ -200,10 +200,12 @@ reports, per user story, and what it does not yet: [`docs/telemetry.md`](docs/te
 ### A reset previewnet
 
 Previewnet's genesis rotates on every reset, and `packages/humanity-shared/src/chain/networks.ts`
-carries the hashes of the last one it was checked against. Inside a host those are only a
-fallback: the app and the worker ask the host which People chain and Asset Hub it serves
-before their first chain read (`packages/humanity-shared/src/chain/host-genesis.ts`) and
-follow its answer, so a reset needs no change here and no redeploy. Outside a host the table
+carries the hashes of the last one it was checked against. Inside a host those are only one
+candidate: before their first chain read the app and the worker take the host's discovery
+answer, the build's override and the table, in that order, and keep the first the host says it
+serves, else the genesis the network's own endpoint reports
+(`packages/humanity-shared/src/chain/host-genesis.ts`). So a reset needs no change here and no
+redeploy, even on a host whose discovery still names the old chains. Outside a host the table
 connects; to build for a reset previewnet before it is updated, set `VITE_PEOPLE_GENESIS_HASH` and `VITE_ASSET_HUB_GENESIS_HASH`
 (`0x` and 64 hex characters each). They replace the hosted network's hashes and keep its
 endpoints; a malformed value is reported and ignored, and both are ignored for `local`.
