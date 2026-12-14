@@ -61,8 +61,12 @@ other account and no transfer are involved.
    does not own the name)
 5. upload the image to Bulletin (`submitAvatar`)
 6. read the record again, and stop unless it is still the text from step 1
-7. submit and wait for inclusion (`submitAndWatch`; pass `waitFor: "finalized"` to wait
-   out a reorg)
+7. dry-run the call again and rebuild it with headroom (weight ×1.3, storage
+   deposit ×1.2 + 1, the shared name link's margins), then submit and wait for
+   inclusion (`submitAndWatch`; pass `waitFor: "finalized"` to wait out a
+   reorg). The SDK's prepared call carries the dry-run's exact limits, and a
+   write that frees storage as well as charging it can need more deposit than
+   the dry-run reports, so it reverts with `Revive.ContractReverted`.
 8. confirm the chain holds what was sent (`verifyPublishedProfile`)
 
 Removing the avatar is the same, with `{ avatar: null }` and no upload.

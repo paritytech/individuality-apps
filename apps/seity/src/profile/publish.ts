@@ -9,7 +9,8 @@
  * The record on chain is one value, so every change is read, change, write
  * back. The SDK prepares; this file signs, pays and submits.
  */
-import { submitAndWatch, type SubmittableTransaction, type TxStatus } from "@parity/product-sdk-tx";
+import type { ContractRuntime } from "@parity/product-sdk/contracts";
+import { submitAndWatch, type BatchableCall, type SubmittableTransaction, type TxStatus } from "@parity/product-sdk-tx";
 import {
   getProfileRecord,
   prepareSetProfile,
@@ -138,11 +139,16 @@ export async function publishAvatar({ owner, image, onStep, onTxStatus, onStage 
   }
 
   onStep?.("submit");
-  // Under a live runtime the prepared call is a submittable `setText`; the
-  // reference app submits it as is, signed by the identity account.
+  // The prepared call carries the dry-run's weight and storage deposit as its
+  // exact limits, and a write that frees storage as well as charging it can
+  // need more deposit than the dry-run reports, so it reverts on chain
+  // (`Revive.ContractReverted`). Rebuild it with headroom, as Humanity's name
+  // link does (see `padded` below).
+  const call = await padded(runtime, owner.address, prepared.value.call);
+  if (!call.ok) return fail("submit", call.message);
   // Resolves at best-block inclusion, the default; pass `waitFor: "finalized"`
   // to wait out a reorg instead.
-  const sent = await submitAndWatch(prepared.value.call as SubmittableTransaction, owner.signer, { onStatus: onTxStatus });
+  const sent = await submitAndWatch(call.tx, owner.signer, { onStatus: onTxStatus });
   if (!sent.ok) return fail("submit", sent.error.message);
 
   // 7. What the chain holds now is what was sent. The read is at the best
@@ -154,4 +160,50 @@ export async function publishAvatar({ owner, image, onStep, onTxStatus, onStage 
   if (!published.value) return fail("verify", "The transaction was included, but the record on chain is not the one sent.");
 
   return { ok: true, cleared: image == null };
+}
+
+/** The `Revive.call` arguments of a prepared contract call. */
+interface ReviveCallArgs {
+  readonly dest: string;
+  readonly data: Uint8Array;
+}
+
+/**
+ * The prepared `setText`, dry-run again at the best block and rebuilt with
+ * headroom over what the dry-run measured: weight ×1.3, storage deposit
+ * ×1.2 + 1. These are the steps and margins of the shared name link's
+ * `submit` (`packages/individuality-name-link/src/link.ts`), which Humanity
+ * and Jollity use for their own pallet-revive write.
+ *
+ * Needed because the SDK's `prepare` sets the limits to exactly what the
+ * dry-run reports. After an avatar was removed, setting one again reported a
+ * deposit of 412,800,000 but needed about 419,350,000, so the transaction
+ * reverted. Drop this once the SDK leaves headroom itself.
+ */
+async function padded(
+  runtime: ContractRuntime,
+  origin: string,
+  call: BatchableCall,
+): Promise<{ ok: true; tx: SubmittableTransaction } | { ok: false; message: string }> {
+  const decoded = (call as SubmittableTransaction).decodedCall as {
+    type: string;
+    value: { type: string; value: ReviveCallArgs };
+  };
+  if (decoded.type !== "Revive" || decoded.value.type !== "call") {
+    return { ok: false, message: `Expected a Revive.call, got ${decoded.type}.${decoded.value.type}.` };
+  }
+  const { dest, data } = decoded.value.value;
+  const dry = await runtime.dryRunCall(origin, dest, 0n, undefined, undefined, data, { at: "best" });
+  if (!dry.result.success || dry.result.value.flags & 1) {
+    return { ok: false, message: "The setText dry run failed just before submitting." };
+  }
+  const { ref_time, proof_size } = dry.weight_required;
+  const tx = runtime.api.tx.Revive.call({
+    dest,
+    value: 0n,
+    weight_limit: { ref_time: (ref_time * 13n) / 10n, proof_size: (proof_size * 13n) / 10n },
+    storage_deposit_limit: dry.storage_deposit.type === "Charge" ? (dry.storage_deposit.value * 12n) / 10n + 1n : 0n,
+    data,
+  });
+  return { ok: true, tx: tx as unknown as SubmittableTransaction };
 }
