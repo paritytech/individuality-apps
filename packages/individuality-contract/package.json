@@ -15,7 +15,8 @@
   "types": "src/index.ts",
   "sideEffects": false,
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./docs": "./src/docs/index.ts"
   },
   "scripts": {
     "test": "vitest run",

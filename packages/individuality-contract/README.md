@@ -30,6 +30,14 @@ no product's package.
   `ReservedEndingName`, `StepName`, `FailureKindOf`, `MetricName`, `UnitOf`,
   `LogName`, and `IsEqual` and `Assert` for compile-time checks in tests.
 
+`./docs` (`src/docs/index.ts`): `renderMetricsDoc`, `metricsDocProblems`
+and `parseMetricsDocTables`, with the types `MetricsDocSections` and
+`ParsedMetricRow`. They render a contract's metrics into a hand-kept
+markdown template, one uniform table per `{{metrics:<section-id>}}` line,
+and parse such tables back (a hand-written catalogue's too), so a
+transcription can be compared with the contract. It is a subpath of its
+own because only a docs script and its tests need it.
+
 ### Entry ids
 
 | Section | Id |
