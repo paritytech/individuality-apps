@@ -265,10 +265,12 @@ if [[ "$mode" == game ]]; then
           say "she leaves Jollity; the phone sleeps until the game calls her"
           node --import tsx lab/previewnet-poc/ci/notified-join.mts "$serial" "$package" dim2.paseo "$play_time" "$out/notified.json" 2>&1 | tee "$out/notified.log" || status=$?
           # A page that gave up on the host stays so (Previewnet, 9 December 2026; Paseo game 416): the play lab could do
-          # nothing with it. notified-join.mts ends its watch at the line, 30 s before the start, on such a page, and the
-          # verdict is taken; a person would now close the app and open it again, so the game is still played.
-          if grep -q '"hostOnlyMs"' "$out/notified.json" 2>/dev/null && ! grep -q '"inGameMs"' "$out/notified.json"; then
-            say "Jollity's page found no host after the tap: closing the app and opening Jollity again for the play lab"
+          # nothing with it. notified-join.mts ends its watch at the line, 30 s before the start, on such a page, or when
+          # the tap took her out of the app (game 426), and the verdict is taken; a person would now close the app and
+          # open it again, so the game is still played. So whenever the watch did not see her in the game, whatever
+          # kept her out, and when it could not run at all.
+          if ! grep -q '"inGameMs"' "$out/notified.json" 2>/dev/null; then
+            say "the tap did not take her into the game: closing the app and opening Jollity again for the play lab"
             adb -s "$serial" shell am force-stop "$package"; sleep 2
             adb -s "$serial" shell am start -W -a android.intent.action.VIEW -d 'polkadotapp://dim2.paseo' -p "$package" > /dev/null 2>&1 || true
           fi

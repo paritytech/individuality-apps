@@ -88,11 +88,34 @@ export function shownNotices(dump: string, pkg: string): ShownNotice[] {
 /**
  * A notice that calls her to the game that is about to start: the app's game alarm (its own channel), or one of the
  * chat's start notices on an app without the game service ("Join the December game", "Game starting now!", "Game
- * Starts in 20 Seconds!"). The sign-up notices ("Register…", "…left to register") are not.
+ * Starts in 20 Seconds!"). The sign-up notices ("Register…", "…left to register") are not, and neither is a notice
+ * without words: the summary Android adds when it bundles an app's notices (tag `ranker_group`, on the channel of the
+ * notice that made the bundle). In Paseo game 426 (13 December 2026) one came 0.2 s after the game alarm, with the
+ * sign-up notice of 16:30 still on the shade, and was the one taken.
  */
 export function callsToGame(notice: ShownNotice): boolean {
+  if (!notice.title.trim() && !notice.text.trim()) return false;
   if (notice.channel === 'video_game_alarms') return true;
   return /^(Join the \w+ game|Game starting now!?|Game Starts in 20 Seconds!?)$/i.test(notice.title.trim());
+}
+
+/** The call to the game among the notices shown: the app's own game notice (tag `product-game:…`) first, whatever the order of the dump. */
+export function gameCall(shown: readonly ShownNotice[]): ShownNotice | undefined {
+  const calls = shown.filter(callsToGame);
+  return calls.find(notice => notice.tag?.startsWith('product-game:')) ?? calls[0];
+}
+
+/**
+ * The line of the opened shade to tap for `notice`: the one that shows its title, else its text. Never a line matched on
+ * no words: in game 426 the empty title matched the first line of the screen dump that has no text, and the tap opened
+ * the device's settings.
+ */
+export function shadeLine<T extends { text: string }>(lines: readonly T[], notice: ShownNotice): T | undefined {
+  for (const words of [notice.title.trim(), notice.text.trim()]) {
+    const line = words ? lines.find(candidate => candidate.text.trim() === words) : undefined;
+    if (line) return line;
+  }
+  return undefined;
 }
 
 /** What Jollity's page says about itself, read over the WebView's DevTools (notified-join.mts, PAGE_STATE). */
@@ -126,6 +149,8 @@ export type JoinFacts = {
   inGameMs?: number;
   /** When the page was first seen on "Open Jollity in the Polkadot app", if it was. */
   hostOnlyMs?: number;
+  /** Since when another app has been in front (the tap took her out of the Polkadot app), while it still is. */
+  awayMs?: number;
   /** When the watch ended at the line because the page still said so (watchEnds). */
   stoppedAtLineMs?: number;
 };
@@ -142,12 +167,16 @@ export const HOST_ONLY_FOR_MS = 10_000;
  * whatever comes after the line. Such a page never came back by itself: on Previewnet, 9 December 2026, it stayed
  * through T+5 min; in Paseo game 416 it stayed to T+90 s. A person would now close the app and open it again while the
  * game can still be joined, and that is what android-phone-bot.sh does next. Watching to T+90 s left its play lab to
- * start at T+95 s, when the game was all but over.
+ * start at T+95 s, when the game was all but over. It ends at the line, too, when another app has been in front for
+ * HOST_ONLY_FOR_MS (`awayMs`): the tap took her out of the Polkadot app (game 426: the device's settings) and nothing
+ * there takes her in. The app's own screen without Jollity's page (the chat, where the watch presses Join) is watched on.
  */
-export function watchEnds(facts: JoinFacts, page: PageState | undefined, nowMs: number): 'in the game' | 'no host at the line' | 'time' | undefined {
+export function watchEnds(facts: JoinFacts, page: PageState | undefined, nowMs: number): 'in the game' | 'no host at the line' | 'away at the line' | 'time' | undefined {
   if (facts.inGameMs !== undefined) return 'in the game';
   if (nowMs >= facts.playMs + WATCH_AFTER_START_MS) return 'time';
-  if (page?.hostOnly && facts.hostOnlyMs !== undefined && nowMs - facts.hostOnlyMs >= HOST_ONLY_FOR_MS && nowMs >= facts.playMs - GREEN_LEAD_MS) return 'no host at the line';
+  if (nowMs < facts.playMs - GREEN_LEAD_MS) return undefined;
+  if (page?.hostOnly && facts.hostOnlyMs !== undefined && nowMs - facts.hostOnlyMs >= HOST_ONLY_FOR_MS) return 'no host at the line';
+  if (!page && facts.awayMs !== undefined && nowMs - facts.awayMs >= HOST_ONLY_FOR_MS) return 'away at the line';
   return undefined;
 }
 
@@ -169,7 +198,9 @@ export function judgeJoin(facts: JoinFacts): JoinVerdict {
   if (facts.shownMs === undefined) reasons.push('no notice called her to the game');
   if (facts.inGameMs === undefined) {
     if (facts.shownMs !== undefined) {
-      reasons.push(facts.stoppedAtLineMs !== undefined
+      reasons.push(facts.stoppedAtLineMs !== undefined && facts.awayMs !== undefined
+        ? `the tap took her out of the Polkadot app and she was still out of it ${GREEN_LEAD_MS / 1000} s before the start, where the watch ended so that the game can still be played`
+        : facts.stoppedAtLineMs !== undefined
         ? `the page the tap brought up said "Open Jollity in the Polkadot app" and still did ${GREEN_LEAD_MS / 1000} s before the start, where the watch ended so that the game can still be played`
         : facts.hostOnlyMs !== undefined
           ? 'the page the tap brought up said "Open Jollity in the Polkadot app" and never took her into the game'

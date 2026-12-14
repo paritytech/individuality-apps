@@ -17,7 +17,7 @@
 import { execFile } from 'node:child_process';
 import { appendFileSync, writeFileSync } from 'node:fs';
 import { setTimeout as delay } from 'node:timers/promises';
-import { callsToGame, gameReminder, heldAlarms, inTheGame, judgeJoin, shownNotices, watchEnds, type JoinFacts, type PageState, type ShownNotice } from './notified-rules.ts';
+import { gameCall, gameReminder, heldAlarms, inTheGame, judgeJoin, shadeLine, shownNotices, watchEnds, type JoinFacts, type PageState, type ShownNotice } from './notified-rules.ts';
 
 const [serial, pkg, product, playText, outFile] = process.argv.slice(2);
 if (!serial || !pkg || !product || !/^\d{9,11}$/.test(playText ?? '') || !outFile) {
@@ -145,7 +145,7 @@ try {
       seen.notices.push(notice);
       say(`notice: ${notice.channel} "${notice.title}"${notice.whenMs ? `, posted ${new Date(notice.whenMs).toISOString().slice(11, 19)}Z` : ''}`);
     }
-    call = shown.find(callsToGame);
+    call = gameCall(shown);
     if (!call) await delay(1_000);
   }
   if (call) {
@@ -158,13 +158,14 @@ try {
     await shell('cmd statusbar expand-notifications');
     await delay(1_200);
     const nodes = await screen();
-    const target = nodes.find(node => node.text === call!.title) ?? nodes.find(node => node.text === call!.text);
+    const target = shadeLine(nodes, call);
     if (target) { await tap(target); facts.tappedMs = Date.now(); say(`tapped "${call.title}"`); } else say(`"${call.title}" was not on the opened shade: no tap`);
     await wake();
 
     while (facts.tappedMs !== undefined) {
       const inFront = await front();
       seen.landing ??= inFront;
+      if (inFront === pkg) delete facts.awayMs; else facts.awayMs ??= Date.now();
       const pages = inFront === pkg ? await jollityPages() : [];
       const page = pages[0];
       if (page) {
@@ -178,6 +179,7 @@ try {
       }
       const end = watchEnds(facts, page, Date.now());
       if (end === 'no host at the line') { facts.stoppedAtLineMs = Date.now(); say('the page still says "Open Jollity in the Polkadot app" at the line: the watch ends, so that the game can still be played'); }
+      if (end === 'away at the line') { facts.stoppedAtLineMs = Date.now(); say(`${inFront} is still in front at the line, not the Polkadot app: the watch ends, so that the game can still be played`); }
       if (end) break;
       await delay(1_000);
     }

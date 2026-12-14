@@ -1,8 +1,13 @@
 // Copyright 2026 Parity Technologies (UK) Ltd.
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import { describe, expect, it } from 'vitest';
-import { callsToGame, gameReminder, GREEN_LEAD_MS, heldAlarms, HOST_ONLY_FOR_MS, inTheGame, judgeJoin, shownNotices, WATCH_AFTER_START_MS, watchEnds, windowMs, type HeldAlarm, type JoinFacts, type PageState } from '../previewnet-poc/ci/notified-rules.ts';
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { afterAll, describe, expect, it } from 'vitest';
+import { callsToGame, gameCall, gameReminder, GREEN_LEAD_MS, heldAlarms, HOST_ONLY_FOR_MS, inTheGame, judgeJoin, shadeLine, shownNotices, WATCH_AFTER_START_MS, watchEnds, windowMs, type HeldAlarm, type JoinFacts, type PageState } from '../previewnet-poc/ci/notified-rules.ts';
+import { repositoryRoot } from '../shared/paths.ts';
 
 const PKG = 'io.parity.polkadotapp.debug';
 // Previewnet game 928 played 9 December 2026 at 15:40:00 UTC; the app's game alarm was due at 15:39:00.
@@ -83,6 +88,39 @@ describe("the app's notifications", () => {
     for (const title of ['Register for the next game now', '10 minutes left to register', 'Game starts in an hour'])
       expect(callsToGame({ channel: 'product_notifications', title, text: '' })).toBe(false);
   });
+
+  // Paseo game 426, 13 December 2026: with the sign-up notice of 16:30 still on the shade, Android bundled the app's
+  // notices when the game alarm came, and its summary (tag ranker_group, no title, no text, on the alarm's channel)
+  // came first. Written here in the form of the records above, as the run's notified.json read it.
+  const BUNDLED = `
+    NotificationRecord(0x0bbbbbbb: pkg=io.parity.polkadotapp.debug user=UserHandle{0} id=-1 tag=ranker_group importance=5 key=0|io.parity.polkadotapp.debug|-1|ranker_group|10207: Notification(channel=video_game_alarms shortcut=null contentView=null vibrate=null sound=null defaults=0 flags=GROUP_SUMMARY|AUTOGROUP_SUMMARY color=0x00000000 groupKey=ranker_group vis=PRIVATE))
+      uid=10207 userId=0
+            when=1796830740334/1796830740334
+${NOTICES}`;
+  it("is never Android's wordless summary of the app's notices, which came first in game 426", () => {
+    const bundled = shownNotices(BUNDLED, PKG);
+    expect(bundled[0]).toEqual({ channel: 'video_game_alarms', title: '', text: '', whenMs: 1796830740334, tag: 'ranker_group' });
+    expect(callsToGame(bundled[0]!)).toBe(false);
+    expect(gameCall(bundled)).toEqual(shown[0]);
+  });
+  it("takes the game's own notice before a chat start notice, whatever the order", () => {
+    const chat = { channel: 'product_notifications', title: 'Game starting now!', text: '' };
+    expect(gameCall([chat, shown[0]!])).toEqual(shown[0]);
+    expect(gameCall([chat])).toEqual(chat);
+    expect(gameCall([shown[1]!])).toBeUndefined();
+  });
+});
+
+describe('the line of the shade the bot taps', () => {
+  const lines = [{ text: '' }, { text: 'Polkadot' }, { text: 'The game is starting! Jump in!' }, { text: 'Game starting now!' }];
+  it("is the notice's title, else its text", () => {
+    expect(shadeLine(lines, { channel: 'video_game_alarms', title: 'Game starting now!', text: 'The game is starting! Jump in!' })).toBe(lines[3]);
+    expect(shadeLine(lines.slice(0, 3), { channel: 'video_game_alarms', title: 'Game starting now!', text: 'The game is starting! Jump in!' })).toBe(lines[2]);
+  });
+  it('is no line at all for a notice without words, nor for one the shade does not show (game 426: the tap opened the settings)', () => {
+    expect(shadeLine(lines, { channel: 'video_game_alarms', title: '', text: '' })).toBeUndefined();
+    expect(shadeLine(lines, { channel: 'video_game_alarms', title: ' ', text: 'Elsewhere' })).toBeUndefined();
+  });
 });
 
 describe("Jollity's page", () => {
@@ -122,6 +160,11 @@ describe('the verdict', () => {
     const stopped = judgeJoin({ playMs: PLAY, reminder, shownMs: ALARM + 600, tappedMs: ALARM + 8_000, hostOnlyMs: ALARM + 9_700, stoppedAtLineMs: PLAY - GREEN_LEAD_MS });
     expect(stopped.green).toBe(false);
     expect(stopped.reasons).toEqual(['the page the tap brought up said "Open Jollity in the Polkadot app" and still did 30 s before the start, where the watch ended so that the game can still be played']);
+  });
+  it('says where the watch ended when it ended at the line out of the app', () => {
+    const away = judgeJoin({ playMs: PLAY, reminder, shownMs: ALARM + 700, tappedMs: ALARM + 7_900, awayMs: ALARM + 8_500, stoppedAtLineMs: PLAY - GREEN_LEAD_MS });
+    expect(away.green).toBe(false);
+    expect(away.reasons).toEqual(['the tap took her out of the Polkadot app and she was still out of it 30 s before the start, where the watch ended so that the game can still be played']);
   });
   it('notes an inexact alarm and a missing one without turning red for it', () => {
     const inexact = judgeJoin({ playMs: PLAY, reminder: { ...reminder, windowMs: 45_000 }, shownMs: ALARM + 2_000, inGameMs: PLAY - 40_000 });
@@ -163,12 +206,53 @@ describe('the watch after the tap', () => {
     expect(end).toEqual({ atMs: expect.any(Number), why: 'time' });
     expect(end.atMs).toBeGreaterThanOrEqual(PLAY_416 + WATCH_AFTER_START_MS);
   });
-  it('goes on watching a page with its host, and while no page of Jollity is in front', () => {
+  it("goes on watching a page with its host, and the app's own screen without Jollity's page (the chat)", () => {
     expect(watchEnds({ playMs: PLAY_416, tappedMs: TAPPED }, live, PLAY_416 - 5_000)).toBeUndefined();
     expect(watchEnds({ playMs: PLAY_416, tappedMs: TAPPED, hostOnlyMs: HOST_ONLY }, undefined, PLAY_416)).toBeUndefined();
+    expect(watchEnds({ playMs: PLAY_416, tappedMs: TAPPED }, undefined, PLAY_416 + 60_000)).toBeUndefined();
     expect(watchEnds({ playMs: PLAY_416, tappedMs: TAPPED, hostOnlyMs: HOST_ONLY }, stuck, PLAY_416 - GREEN_LEAD_MS - 1)).toBeUndefined();
+  });
+  it('ends at the line when the tap took her out of the app, not 90 s after the start (game 426: the settings)', () => {
+    // Game 426, 17:00:00 UTC: tapped 16:59:07.9; the device's settings in front from then to the end of the watch at
+    // 17:01:30, which left the play lab to start at 17:01:30.
+    const PLAY_426 = 1797181200_000, TAPPED_426 = 1797181147_935;
+    const end = watch({ playMs: PLAY_426, tappedMs: TAPPED_426, awayMs: TAPPED_426 + 900 }, () => undefined);
+    expect(end.why).toBe('away at the line');
+    expect(end.atMs).toBeGreaterThanOrEqual(PLAY_426 - GREEN_LEAD_MS);
+    expect(end.atMs).toBeLessThan(PLAY_426 - GREEN_LEAD_MS + 1_000);
+    const lateTap = PLAY_426 - 20_000;
+    expect(watch({ playMs: PLAY_426, tappedMs: lateTap, awayMs: lateTap + 1_000 }, () => undefined)).toEqual({ atMs: lateTap + 1_000 + HOST_ONLY_FOR_MS, why: 'away at the line' });
   });
   it('ends when she is in the game', () => {
     expect(watchEnds({ playMs: PLAY_416, tappedMs: TAPPED, inGameMs: PLAY_416 - 50_000 }, live, PLAY_416 - 50_000)).toBe('in the game');
+  });
+});
+
+describe("the bot's reopen after the watch (android-phone-bot.sh)", () => {
+  // The `if` that closes the app and opens Jollity again before the play lab, run by bash on notified.json files.
+  const script = readFileSync(resolve(repositoryRoot, 'lab/previewnet-poc/ci/android-phone-bot.sh'), 'utf8').split('\n');
+  const at = script.findIndex(line => line.includes('closing the app and opening Jollity again'));
+  const condition = script[at - 1]!.trim();
+  const out = mkdtempSync(join(tmpdir(), 'notified-reopen-'));
+  afterAll(() => rmSync(out, { recursive: true, force: true }));
+  function reopens(json: object | undefined): boolean {
+    rmSync(join(out, 'notified.json'), { force: true });
+    if (json) writeFileSync(join(out, 'notified.json'), JSON.stringify(json, null, 2));
+    return execFileSync('bash', ['-c', `out=${JSON.stringify(out)}; ${condition} echo reopen; else echo stay; fi`], { encoding: 'utf8' }).trim() === 'reopen';
+  }
+
+  it('is an if on notified.json', () => {
+    expect(at).toBeGreaterThan(0);
+    expect(condition).toMatch(/^if .*notified\.json.*; then$/);
+  });
+  it('reopens whenever the watch did not see her in the game, and when it could not run', () => {
+    expect(reopens({ facts: { tappedMs: 1, hostOnlyMs: 2, stoppedAtLineMs: 3 } })).toBe(true);
+    expect(reopens({ facts: { tappedMs: 1, awayMs: 2, stoppedAtLineMs: 3 } })).toBe(true);
+    expect(reopens({ facts: { shownMs: 1 } })).toBe(true);
+    expect(reopens({ error: 'could not run', facts: {} })).toBe(true);
+    expect(reopens(undefined)).toBe(true);
+  });
+  it('leaves Jollity as it is when she was in the game', () => {
+    expect(reopens({ facts: { tappedMs: 1, inGameMs: 2 } })).toBe(false);
   });
 });
