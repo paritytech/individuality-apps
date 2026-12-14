@@ -9,6 +9,7 @@ import { envConfig } from "@humanity/shared/config/env.ts";
 import { withTimeout } from "@humanity/shared/utils/with-timeout.ts";
 import { evictClient, getOrCreateClient } from "./connection.ts";
 import { resolveNetwork, type NetworkConfig } from "./networks.ts";
+import { discoverHostGenesis } from "./host-genesis.ts";
 
 // The worker build folds this branch before bundling generated metadata.
 declare const __WORKER_PASEO__: boolean | undefined;
@@ -33,6 +34,8 @@ export const PEOPLE_CLIENT_TIMEOUT_MS = 30_000;
  * Rejects after PEOPLE_CLIENT_TIMEOUT_MS so a stuck host bridge cannot hang a caller.
  */
 export async function getPeopleClient(): Promise<PeopleClient> {
+  // The host names the chains it serves; until it has, the genesis below may be a reset network's old one.
+  await discoverHostGenesis();
   const network = resolveNetwork(envConfig.chain.network);
   const wsUrl = envConfig.chain.peopleWsUrl ?? network.peopleChain.wsUrl;
   const genesis = network.peopleChain.genesisHash;
