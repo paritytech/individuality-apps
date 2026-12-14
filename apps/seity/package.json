@@ -16,10 +16,10 @@
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {
-    "@parity/product-sdk": "0.48.0-dev.537.2",
-    "@parity/product-sdk-descriptors": "0.14.0",
-    "@parity/product-sdk-host": "0.36.0",
-    "@parity/product-sdk-tx": "0.5.12",
+    "@parity/product-sdk": "0.50.0",
+    "@parity/product-sdk-descriptors": "0.17.0",
+    "@parity/product-sdk-host": "0.37.2",
+    "@parity/product-sdk-tx": "0.5.15",
     "@parity/truapi": "0.33.0",
     "polkadot-api": "^3.2.1",
     "react": "^19.2.0",

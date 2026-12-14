@@ -4,10 +4,11 @@ A minimal product that shows, publishes and removes a person's **avatar** with
 `@parity/product-sdk/profile`. It is the reference for adding avatars to
 Humanity.
 
-> **Standalone, on a dev SDK.** The profile module is only in
-> `@parity/product-sdk@0.48.0-dev.537.2`. Seity has its own `package.json` and
-> lockfile and is not a workspace of this repository, so neither product moves
-> to a dev SDK. Fold it in once the module ships in a stable release.
+> **Standalone, ahead of the repository's SDK.** The profile module first
+> shipped in `@parity/product-sdk@0.50.0`, and the products are still on an
+> older SDK. Seity has its own `package.json` and lockfile and is not a
+> workspace of this repository, because a workspace must pin the root's SDK
+> version. Fold it in when the repository moves to 0.50.0 or later.
 
 ## Run
 
