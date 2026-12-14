@@ -33,11 +33,11 @@
     "@scure/sr25519": "2.4.0"
   },
   "peerDependencies": {
-    "@parity/product-sdk-individuality": "0.11.4",
+    "@parity/product-sdk-individuality": "0.11.9",
     "polkadot-api": "^3.2.1"
   },
   "devDependencies": {
-    "@parity/product-sdk-individuality": "0.11.4",
+    "@parity/product-sdk-individuality": "0.11.9",
     "polkadot-api": "^3.2.1"
   }
 }

@@ -4,6 +4,7 @@ import { useNavigate } from "@tanstack/react-router";
 
 import type { RegisterForGameState } from "@features/card/hooks/use-register-for-game.ts";
 import { MemberHomeScreen } from "@features/card/components/MemberHomeScreen.tsx";
+import { useHomeProfile } from "@features/card/components/ProfileEditor.tsx";
 import { cardQrPayload } from "@features/card/domain/card-qr.ts";
 import { PromotionScreen } from "@features/card/components/PromotionScreen.tsx";
 import type { CurrentGameResult } from "@features/card/domain/current-game.ts";
@@ -39,6 +40,7 @@ export function PrizeLiveHomeBlock({
 }: PrizeLiveHomeBlockProps) {
   const { accountAddress, primaryUsername } = cardResult;
   const navigate = useNavigate();
+  const profile = useHomeProfile(cardResult, primaryUsername);
   // Score.register(None) resumes only an account Score itself suspended, so
   // the recovery line is only as specific as the participant key allows.
   const recovery =
@@ -58,7 +60,7 @@ export function PrizeLiveHomeBlock({
       <MemberHomeScreen
         state={cardResult.state}
         accountAddress={cardResult.accountAddress}
-        displayName={cardResult.primaryUsername}
+        {...profile.home}
         ownerAccount={cardResult.ownerAccount}
         game={game}
         gamePending={gamePending}
@@ -73,6 +75,7 @@ export function PrizeLiveHomeBlock({
         suspendedRecovery={recovery}
         membershipNote={membershipNote}
       />
+      {profile.editor}
       {promotion !== null && (
         <PromotionScreen
           fromState={promotion.from}

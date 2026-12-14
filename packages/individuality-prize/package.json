@@ -26,12 +26,12 @@
     "@individuality/people-chain": "*"
   },
   "peerDependencies": {
-    "@parity/product-sdk-individuality": "0.11.4",
+    "@parity/product-sdk-individuality": "0.11.9",
     "polkadot-api": "^3.2.1"
   },
   "devDependencies": {
     "@noble/hashes": "^2.3.0",
-    "@parity/product-sdk-individuality": "0.11.4",
+    "@parity/product-sdk-individuality": "0.11.9",
     "polkadot-api": "^3.2.1"
   }
 }

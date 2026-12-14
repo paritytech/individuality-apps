@@ -29,6 +29,12 @@ export interface MemberCardProps {
   /** The resolved identity name, including the lite suffix until a claim
    *  finalizes. Omitted names fall back to the shortened owner address. */
   displayName?: string;
+  /** The person's photo, when they set one: drawn in the avatar disc in
+   *  place of the initial. */
+  photoUrl?: string | null;
+  /** The username, printed under the display name once a display name is
+   *  set. Omitted, or equal to the name line, it is not drawn. */
+  handle?: string;
   /** The username's owner account, as read at the finalized block; null or
    *  omitted when the name has no owner on chain. Carried only as
    *  `data-account` for end-to-end readers (docs/test-ids.md). */
@@ -83,6 +89,8 @@ export function MemberCard({
   state,
   accountAddress,
   displayName,
+  photoUrl = null,
+  handle,
   ownerAccount,
   interactive = false,
   qrPayload = null,
@@ -151,9 +159,16 @@ export function MemberCard({
           {isSash && <div className="idcard-sash" aria-hidden="true" />}
 
           <div className="idcard-top">
-            <div className="idcard-avatar">{initial}</div>
+            <div
+              className={photoUrl == null ? "idcard-avatar" : "idcard-avatar has-photo"}
+            >
+              {photoUrl == null ? initial : <img className="idcard-avatar-photo" src={photoUrl} alt="" />}
+            </div>
             <div className="idcard-idcol">
               <div className="idcard-name" data-testid="card-username">{nameLabel}</div>
+              {handle != null && handle !== nameLabel && (
+                <div className="idcard-handle" data-testid="card-handle">{handle}</div>
+              )}
               <span className="sr-only" data-testid="card-label">{cardStatusLabel(state)}</span>
             </div>
           </div>

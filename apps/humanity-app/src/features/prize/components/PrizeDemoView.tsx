@@ -4,6 +4,7 @@
 import { useNavigate } from "@tanstack/react-router";
 
 import { MemberHomeScreen } from "@features/card/components/index.ts";
+import { useHomeProfile } from "@features/card/components/ProfileEditor.tsx";
 import { PromotionScreen } from "@features/card/components/PromotionScreen.tsx";
 import type { OnboardingHintId } from "@features/card/storage/onboarding-hints-store.ts";
 import {
@@ -44,6 +45,9 @@ export function PrizeDemoView({
   hint = false,
 }: PrizeDemoViewProps) {
   const navigate = useNavigate();
+  const fixture = devCardFixture(demoState);
+  // Fixture screens remember nothing, like their hints.
+  const profile = useHomeProfile(fixture, fixture.displayName, { live: false });
   if (demoState === "promotion") {
     const fixture = devCardFixture("promotion");
     return (
@@ -71,8 +75,8 @@ export function PrizeDemoView({
     );
   }
 
-  const fixture = devCardFixture(demoState);
   return (
+    <>
     <MemberHomeScreen
       state={fixture.state}
       accountAddress={fixture.accountAddress}
@@ -81,11 +85,13 @@ export function PrizeDemoView({
       gamePending={false}
       gameUnavailable={false}
       dailyPrizeAvailable={devTicketOpen(demoState)}
-      displayName={fixture.displayName}
+      {...profile.home}
       usernameClaim={devUsernameClaimFixture(demoState)}
       qrPayload={fixture.accountAddress}
       hints={{ enabled: hint !== false, persist: false, only: typeof hint === "string" ? hint : undefined }}
       cautionSheet={{ enabled: true, persist: false }}
     />
+    {profile.editor}
+    </>
   );
 }

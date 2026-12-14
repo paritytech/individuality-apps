@@ -27,9 +27,9 @@
   "dependencies": {
     "@individuality/daily-dollar": "*",
     "@logtape/logtape": "^2.3.1",
-    "@parity/product-sdk": "0.42.0",
+    "@parity/product-sdk": "0.48.0-dev.537.2",
     "@parity/product-sdk-descriptors": "0.14.0",
-    "@parity/truapi": "^0.32.0",
+    "@parity/truapi": "^0.33.0",
     "@polkadot-api/descriptors": "file:.papi/descriptors",
     "@polkadot-api/metadata-builders": "^0.15.2",
     "@polkadot-api/signers-common": "^0.4.0",
