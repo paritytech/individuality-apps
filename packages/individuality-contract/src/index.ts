@@ -6,7 +6,9 @@
  * behaviour (./types.ts), the one id scheme every report keys its entries by
  * (./ids.ts), the failure rules as functions (./rules.ts), and the
  * type-level name helpers that turn a contract into literal unions
- * (./names.ts). Pure data and functions: nothing here does I/O.
+ * (./names.ts). A product's spec and its fragments are composed by
+ * ./compose.ts and checked by ./validate.ts; ./endings.ts types the journey
+ * endings a state machine reaches. Pure data and functions: nothing here does I/O.
  */
 export {
   METRIC_KINDS,
@@ -67,3 +69,6 @@ export type {
   StepName,
   UnitOf,
 } from "./names"
+export { composeContract, defineFragment, type Composed } from "./compose"
+export { contractProblems } from "./validate"
+export { endingsFor, type DeclaredEndings } from "./endings"
