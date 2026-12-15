@@ -6,10 +6,11 @@ import { readFileSync } from "node:fs"
 const DESCRIPTORS = "@parity/product-sdk-descriptors"
 const STUB = "./lib/build/descriptor-stub.ts"
 
-// The game chain client types every network with the paseo individuality set, so previewnet keeps it.
+// Jollity reads a descriptor only for the People chain, and the game chain client types every network with the paseo one.
+// A build that turns the SDK cloud storage on needs the asset hub and bulletin of the cloud storage environment kept here too.
 const KEPT_CHAINS = {
-  paseo: (chain) => chain.startsWith("paseo-"),
-  previewnet: (chain) => chain.startsWith("previewnet-") || chain === "paseo-individuality",
+  paseo: (chain) => chain === "paseo-individuality",
+  previewnet: (chain) => chain === "previewnet-individuality" || chain === "paseo-individuality",
 }
 
 // The package exports hide its package.json from require.resolve, so it is read by path.

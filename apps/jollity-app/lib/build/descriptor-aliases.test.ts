@@ -13,13 +13,15 @@ const specifier = (chain: string) => `${DESCRIPTORS}/${chain}`
 const descriptorName = (chain: string) => chain.replaceAll("-", "_")
 
 describe("descriptor aliasing works", () => {
-  it("stubs every chain outside paseo on a paseo build", () => {
+  it("stubs every chain but paseo-individuality on a paseo build", () => {
     // Given
     const stubbed = [
       "devnet-asset-hub",
       "devnet-bulletin",
       "devnet-individuality",
       "kusama-asset-hub",
+      "paseo-asset-hub",
+      "paseo-bulletin",
       "polkadot-asset-hub",
       "previewnet-asset-hub",
       "previewnet-bulletin",
@@ -33,7 +35,7 @@ describe("descriptor aliasing works", () => {
     expect(Object.keys(aliases).sort()).toEqual(stubbed)
   })
 
-  it("keeps paseo-individuality and the previewnet chains on a previewnet build", () => {
+  it("keeps only the two individuality chains on a previewnet build", () => {
     // Given
     const stubbed = [
       "devnet-asset-hub",
@@ -43,6 +45,8 @@ describe("descriptor aliasing works", () => {
       "paseo-asset-hub",
       "paseo-bulletin",
       "polkadot-asset-hub",
+      "previewnet-asset-hub",
+      "previewnet-bulletin",
     ].map(specifier)
 
     // When
