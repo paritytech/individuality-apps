@@ -10032,6 +10032,55 @@ describe("the weekly sign-up keeps to the owner's rules on a phone that suspends
     })
   })
 
+  describe("its telemetry says it was the weekly sign-up (finding 10)", () => {
+    const telemetry = async () => {
+      const { configureTelemetry, resetTelemetry } = await import("./telemetry")
+      const sent: TelemetryRecord[] = []
+      configureTelemetry({ dsn: "https://k@o1.ingest.de.sentry.io/1", product: "dim2.paseo", fetchImpl: async (_url, init) => void sent.push(...decodeTelemetryEnvelope(init.body)) })
+      return { sent, reset: resetTelemetry }
+    }
+
+    it("tags the silent gate's reminder ask auto", async () => {
+      // Given
+      const { sent, reset } = await telemetry()
+      try {
+        const game = running()
+        await withChain(...Array.from({ length: 3 }, () => chainRead({ running: game })))
+        await signupEngineWith(async () => ({ ok: true }))
+        const host = signingHost()
+        host.store.set(AUTO_KEY, ON)
+        answeredBefore(host, game)
+
+        // When
+        await started(host)
+        await vi.waitFor(() => expect(telemetryRecords(sent, "chat.autosignup.end", "metric")).toHaveLength(1))
+
+        // Then
+        expect(telemetryRecords(sent, "chat.reminder.ask", "metric").map((record) => record.tags.source)).toEqual(["auto"])
+      } finally {
+        reset()
+      }
+    })
+
+    // The interrupted journey itself carries what this answers: signup.test.ts
+    // proves the tag, and these which attempt the record of a stopped worker was.
+    it.each([
+      ["the weekly sign-up's, for the try it left open", { ...ON, game: { index: 7, tries: 1, retryAt: 0, open: true } }, "auto"],
+      ["a tap's, for a game whose try was closed", { ...ON, game: { index: 7, tries: 1, retryAt: 0 } }, "tap"],
+      ["a tap's, for another game's try", { ...ON, game: { index: 6, tries: 1, retryAt: 0, open: true } }, "tap"],
+      ["a tap's, with no choice stored", null, "tap"],
+      ["unknown, with a choice it cannot read", "not a choice", "unknown"],
+    ] as const)("names the attempt a stopped worker left %s", async (_case, stored, source) => {
+      // Given
+      const { interruptedSource } = await import("./index")
+      const host = signingHost()
+      if (stored !== null) host.store.set(AUTO_KEY, stored)
+
+      // When / Then
+      expect(await interruptedSource(host, { gameIndex: 7, phase: "sent", surface: "chat", at: Date.now(), attempt: 41 })).toBe(source)
+    })
+  })
+
   describe("its stored choice (findings 5, 8, 9)", () => {
     const autoWrites = (host: WorkerHost) => vi.mocked(host.storage.writeJSON).mock.calls.filter(([key]) => key === AUTO_KEY).map(([, value]) => value)
     /** Fails the writes of the choice that match, while `failing` says so. */

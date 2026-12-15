@@ -238,9 +238,13 @@ const maskedReason = (reason: string) => describeError(reason).slice(0, 120)
 /** The failures the player's own answer makes expected, as the app's markExpected does. */
 const expectedAttrs = (reason: string): Record<string, string> => (isExpected("signup-failed", reason) ? { "journey.expected": "true" } : {})
 
-/** A sign-up that did not land: the failure event carries the same reason as its journey end. */
-function reportSignupFailure(reason: string, route: string, error: string): void {
-  chatFailure("signup-failed", reason, { route, error })
+/** Who started a sign-up, as its journey and every count of it say: the player's tap, or the poll's weekly sign-up. */
+type SignupSource = "tap" | "auto"
+const sourceOf = (trace: { auto?: boolean }): SignupSource => (trace.auto ? "auto" : "tap")
+
+/** A sign-up that did not land: the failure event carries the same reason as its journey end, and who started it. */
+function reportSignupFailure(reason: string, route: string, error: string, source: SignupSource): void {
+  chatFailure("signup-failed", reason, { route, error, source }, { "signup.source": source })
 }
 
 /** What a sign-up learned on its way, for its journey and its failure event. */
@@ -311,7 +315,11 @@ const interruptedReports = new WeakMap<object, Promise<boolean>>()
  * a chat journey is sent only when it ends, so the worker that starts next
  * sends it as interrupted. At most once per host instance, and never throws.
  */
-export async function reportInterruptedSignup(host: WorkerHost): Promise<boolean> {
+export async function reportInterruptedSignup(
+  host: WorkerHost,
+  /** Who started the stopped attempt, as far as this run can tell; `unknown` when it cannot. */
+  sourceOfRecord: (record: GameRegistration) => Promise<SignupSource | "unknown"> = async () => "unknown",
+): Promise<boolean> {
   const active = interruptedReports.get(host)
   if (active) return active
   const reporting = (async () => {
@@ -327,8 +335,10 @@ export async function reportInterruptedSignup(host: WorkerHost): Promise<boolean
         await within(registrationStore(host).write({ ...record, phase: "failed", at: Date.now(), reason: "interrupted" }))
       }
       if (reported === identity) return true
+      const source = await sourceOfRecord(record).catch(() => "unknown")
       const journey = chatJourney("game-signup", {
         "signup.game_index": String(record.gameIndex),
+        "signup.source": source,
         "signup.age_ms": String(Math.max(0, Date.now() - record.at)),
         ...(record.phase === "sent" ? { "signup.broadcast": "true" } : {}),
       })
@@ -681,7 +691,7 @@ export function createSignup(dependencies: SignupDependencies): Signup {
         },
         onBroadcast: () => {
           // the event follows the sign-up: only one that went out without its ticket counts
-          if (drawSkip) chatFailure("draw-skipped", drawSkip.kind, { kind: drawSkip.kind, skipped: drawSkip.skipped })
+          if (drawSkip) chatFailure("draw-skipped", drawSkip.kind, { kind: drawSkip.kind, skipped: drawSkip.skipped, source: sourceOf(trace) }, { "signup.source": sourceOf(trace) })
           drawSkip = null
           trace.wired = true
           journey.set({ "signup.broadcast": "true", ...(trace.startedAt ? { "signup.tap_to_broadcast_ms": String(Date.now() - trace.startedAt) } : {}) })
@@ -739,7 +749,10 @@ export function createSignup(dependencies: SignupDependencies): Signup {
           return endJourney(trace, "sent", { kind: "sent", gameIndex }, { "signup.landed_by": "reread" })
         }
         if (result.code === "Stale" && read === null) return leaveToPoll(trace, gameIndex, "reread-failed")
-        chatCount("chat.signup.resend", { "signup.resend_reason": result.code })
+        // a resend signs again: the weekly sign-up checks it still stands first
+        const offBeforeResend = await withdrawn(trace, gameIndex, "send")
+        if (offBeforeResend) return offBeforeResend
+        chatCount("chat.signup.resend", { "signup.resend_reason": result.code, "signup.source": sourceOf(trace) })
         journey.set({ "signup.resend": result.code })
         continue
       }
@@ -748,7 +761,7 @@ export function createSignup(dependencies: SignupDependencies): Signup {
       dependencies.log?.("error", `The ${route} sign-up from the chat failed: ${result.error}`)
       const closed = permanent === "closed"
       const reason = closed ? "window-closed" : signupFailureReason(result.error, "register")
-      reportSignupFailure(reason, route, result.error)
+      reportSignupFailure(reason, route, result.error, sourceOf(trace))
       const notice = closed ? cardCopy.REGISTRATION_CLOSED_NOTICE : cardCopy.SIGN_UP_FAILED
       return endJourney(trace, closed ? "closed" : "failed", { kind: "failed", gameIndex, notice }, { "signup.stage": reason, ...expectedAttrs(reason) })
     }
@@ -798,7 +811,7 @@ export function createSignup(dependencies: SignupDependencies): Signup {
         if (settled) return trace.end ?? null
         dependencies.log?.("error", `The sign-up from the chat failed: ${messageOf(error)}`)
         const reason = signupFailureReason(text, trace.stage)
-        reportSignupFailure(reason, trace.route ?? "unknown", describeErrorChain(error))
+        reportSignupFailure(reason, trace.route ?? "unknown", describeErrorChain(error), sourceOf(trace))
         await endJourney(trace, "failed", { kind: "failed", gameIndex, notice: cardCopy.SIGN_UP_FAILED }, { "signup.stage": reason, ...expectedAttrs(reason) })
       }
       return trace.end ?? null

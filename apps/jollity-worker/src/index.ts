@@ -2555,7 +2555,7 @@ async function keepReminder(
   chatCount(
     "chat.reminder.ask",
     { outcome, retry: String(retryNow), ...(source ? { source } : {}) },
-    { key: outcome, ...(askError ? { detail: { error: askError } } : {}) },
+    { key: source ? `${outcome}:${source}` : outcome, ...(askError ? { detail: { error: askError } } : {}) },
   )
   // The host keeps a reminder it could not replace, which would ring for the old start.
   if (outcome !== "held" && outcome !== "unrecorded" && stored?.outcome === "held") {
@@ -2794,6 +2794,17 @@ async function autoTryStands(host: WorkerHost, gameIndex: number, at: "signer" |
   if (stored === undefined) return false
   const theirs = (record: GameRegistration | null) => record !== null && record.gameIndex === gameIndex && record.surface !== "chat"
   return !theirs(liveGameRegistration(stored, Date.now())) && !theirs(humanity)
+}
+
+/**
+ * Who started the attempt a stopped worker left: a try the weekly sign-up left
+ * open was it, since only the automatic sign-up counts itself before it starts
+ * (./auto-signup.ts). Reads the choice, which only an interrupted record asks.
+ */
+export async function interruptedSource(host: WorkerHost, record: GameRegistration): Promise<"tap" | "auto" | "unknown"> {
+  await loadAutoChoice(host)
+  if (autoChoice === undefined) return "unknown"
+  return autoChoice?.game?.index === record.gameIndex && autoChoice.game.open ? "auto" : "tap"
 }
 
 /**
@@ -3218,7 +3229,7 @@ function signupFor(host: WorkerHost): Signup {
     account: { name: productAccount(), index: signupAccountIndex() },
     remindersInPlace: (reportBlocked, { silent }) =>
       remindersInPlace(host, latest, IS_GAME_PRODUCT, reportBlocked, () => freshGameRead(host), silent, autoChoice?.hostHeld === true),
-    reportInterrupted: () => reportInterruptedSignup(host),
+    reportInterrupted: () => reportInterruptedSignup(host, (record) => interruptedSource(host, record)),
     openApp: () => openGame(host),
     // the names on the prize-draw wheel (#456): linked ahead of Register,
     // which never signs up without it
@@ -3281,7 +3292,7 @@ async function reportStart(host: WorkerHost, roomStatus: string, footer: Promise
     // journey, while a host that never answers cannot hold recovery back.
     const addressReady = within(Promise.resolve(playerAddress(host))).catch(() => null)
     void addressReady.then(setChatUser)
-    await reportInterruptedSignup(host)
+    await reportInterruptedSignup(host, (record) => interruptedSource(host, record))
     const address = await addressReady
     setChatUser(address)
     await learnUsername(host)
