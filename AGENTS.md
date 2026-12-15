@@ -34,7 +34,11 @@ yourself. A rule for one product goes in its guide, a rule for both goes here.
   `packages/humanity-shared/src/chain/extension-pipeline.ts` and the signer
   wrappers that use it cast the SDK's signer to an internal call shape and
   port SDK-internal encodings (its header says how to check them), and
-  `hostStack.test.ts` pins the host wire (see `docs/host-wire.md`).
+  `hostStack.test.ts` pins the host wire (see `docs/host-wire.md`), and
+  `apps/jollity-app/lib/build/descriptor-stub.ts` stands in for the
+  descriptors Jollity does not use, so check that the SDK modules Jollity
+  loads still read only the genesis of those as they load
+  (`CloudStorageNetworks` in `product-sdk-cloud-storage`).
 - **Shared packages.** `packages/individuality-*` are packages any product
   can import, one concern each, and a product takes only the ones it needs.
   They sit between `@parity/product-sdk-individuality` and the products: the
