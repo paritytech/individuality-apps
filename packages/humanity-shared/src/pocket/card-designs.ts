@@ -27,7 +27,7 @@ import { ART_WIDTH, CARD_HEIGHT, QR_BOX, STRIPE_BOX } from "@humanity/shared/poc
 
 /** BLAKE2b-256 of each file in `materials/`; `card-designs.test.ts` hashes the files. */
 export const CARD_MATERIAL_IDS = {
-  glass: "0x3d630f0607dda924b2dca604b6359f0c620f1fd5d0fcc781744db8f65cbb63a1",
+  glass: "0x10fc150a1ab9a3a80d365df7b32d0e8b9894c8c739fc8f1576a7c86ba51c368b",
   ink: "0x2d1b47f136b12dcbe88d4e55a73cf1acba8c11aa4436f09eba83edb54e7fc28b",
   coat: "0x3b440726ddcfb3d1e933b97a998eded76d27e2096ff05065aa39dc5536062977",
 } as const;
@@ -62,7 +62,6 @@ export interface Body {
   film: number;
   frost: number;
   relief: number;
-  thickness: number;
 }
 
 export interface Design {
@@ -79,7 +78,7 @@ export interface Design {
 
 /** Devicehood: milky, frosted white plastic, printed. */
 const FROSTED_PLASTIC: Design = {
-  body: { tint: "#ECEDEF", tint2: "#D3D6DB", arc: 0, glow: ["#FFFFFF", 0], film: 0, frost: 1, relief: 0.8, thickness: 2.5 },
+  body: { tint: "#ECEDEF", tint2: "#D3D6DB", arc: 0, glow: ["#FFFFFF", 0], film: 0, frost: 1, relief: 0.8 },
   ink: "#3A3D44",
   mark: { colour: "#9CA1AA", foil: false },
   qr: "#9CA1AA",
@@ -89,7 +88,7 @@ const FROSTED_PLASTIC: Design = {
 
 /** Candidate: smoky grey translucent plastic, printed. */
 const SMOKY_PLASTIC: Design = {
-  body: { tint: "#CDD0D5", tint2: "#A2A7AF", arc: 0, glow: ["#FFFFFF", 0], film: 0, frost: 0.6, relief: 1.2, thickness: 3 },
+  body: { tint: "#CDD0D5", tint2: "#A2A7AF", arc: 0, glow: ["#FFFFFF", 0], film: 0, frost: 0.6, relief: 1.2 },
   ink: "#24262B",
   mark: { colour: "#5E636C", foil: false },
   qr: "#6E737C",
@@ -99,7 +98,7 @@ const SMOKY_PLASTIC: Design = {
 
 /** Member: emerald glass with an inner glow, a silver foil mark. Later tenures get their own designs. */
 const EMERALD_GLASS: Design = {
-  body: { tint: "#E2F1E8", tint2: "#9CC9B0", arc: 0.5, glow: ["#BFF5D8", 0.4], film: 0, frost: 0, relief: 2.2, thickness: 4 },
+  body: { tint: "#E2F1E8", tint2: "#9CC9B0", arc: 0.5, glow: ["#BFF5D8", 0.4], film: 0, frost: 0, relief: 2.2 },
   ink: "#10291D",
   mark: { colour: "#C2CBC6", foil: true },
   qr: "#55806A",
@@ -165,7 +164,6 @@ function glassLayer(art: string, body: Body): MaterialInstance {
       float(body.film),
       float(body.frost),
       float(body.relief),
-      float(body.thickness),
       float(ART_WIDTH),
       float(CARD_HEIGHT),
       ...tilt(),

@@ -36,12 +36,16 @@ export const EDGE = 16;
 export const MARK = { left: 16, top: 14, width: 39, height: 44, scale: 44 / 65 } as const;
 
 /**
- * The name beside the mark and the status word under it. `baseline` and
- * `size` are the canvas's; `top` is where a renderer `Text` in the face's
- * preset starts so that its baseline lands near the canvas's.
+ * The name beside the mark and the status word under it, in the type the flat
+ * card's text presets draw on the phone: Inter Regular, the name at 16 and the
+ * status at 12, with Material's letter-spacing for those presets
+ * (`TitleMediumRegular` and `BodySmallRegular`). `top` is where the flat
+ * card's `Text` starts; `size`, `tracking` and `baseline` are the art's, which
+ * draws the same type with its baseline where the phone puts the flat card's
+ * (measured on Android), so a card reads the same with materials or without.
  */
-export const NAME = { left: 68, baseline: 38, size: 21, top: 20 } as const;
-export const STATUS = { left: 69, baseline: 56, size: 10, tracking: 1.6, top: 44 } as const;
+export const NAME = { left: 68, baseline: 37, size: 16, tracking: 0.15, top: 20 } as const;
+export const STATUS = { left: 69, baseline: 56, size: 12, tracking: 0.4, top: 44 } as const;
 
 /** The QR glyph's box (`assets/pocket/qr-code.svg`, a 24-unit icon), anchored to the top-right corner. */
 export const QR_BOX = { right: 16, top: 16, size: 26 } as const;
