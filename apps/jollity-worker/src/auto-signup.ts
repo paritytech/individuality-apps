@@ -60,6 +60,12 @@ export type AutoSignupStop =
   | "closed"
   /** every try was spent */
   | "tries-spent"
+  /**
+   * a try put its transaction on the wire and no chain read confirmed it
+   * landed: it may still land, so no further signature goes for this game.
+   * The chain shows the player registered if it does.
+   */
+  | "unconfirmed"
 
 /** The automatic sign-up of one game: how many tries, when the next may start, and how it ended. */
 export interface AutoSignupGame {
@@ -69,8 +75,14 @@ export interface AutoSignupGame {
   retryAt: number
   /** Set once the worker gave up on this game. */
   stopped?: AutoSignupStop
-  /** The worker's own sign-up for this game went out, so the card says it was automatic. */
+  /** A try of this worker put the sign-up on the wire and the chain then held the player, so the card says it was automatic. */
   signedUp?: boolean
+  /**
+   * Set when the try is counted and cleared when it ends. One that stays set
+   * was cut short by a stopped worker, which cannot say whether its
+   * transaction went out, so the game gets no further try.
+   */
+  open?: true
 }
 
 /** The choice as host storage keeps it. */
@@ -96,7 +108,7 @@ export function parseAutoSignup(stored: unknown): AutoSignupRecord | null {
   if (typeof on !== "boolean" || (by !== "signed-up" && by !== "player") || typeof at !== "number") return null
   const record: AutoSignupRecord = { on, by, at, ...(hostHeld === true ? { hostHeld: true } : {}) }
   if (typeof game === "object" && game !== null) {
-    const { index, tries, retryAt, stopped, signedUp } = game as Record<string, unknown>
+    const { index, tries, retryAt, stopped, signedUp, open } = game as Record<string, unknown>
     if (typeof index === "number" && Number.isInteger(index) && typeof tries === "number" && typeof retryAt === "number") {
       record.game = {
         index,
@@ -104,6 +116,7 @@ export function parseAutoSignup(stored: unknown): AutoSignupRecord | null {
         retryAt,
         ...(typeof stopped === "string" ? { stopped: stopped as AutoSignupStop } : {}),
         ...(signedUp === true ? { signedUp: true } : {}),
+        ...(open === true ? { open: true } : {}),
       }
     }
   }
@@ -151,6 +164,8 @@ export type AutoSignupWait =
   | "player-tried"
   /** the worker gave up on this game */
   | "stopped"
+  /** a stopped worker left a try open, which may have gone out */
+  | "cut-short"
   /** the last try failed and its wait is not over */
   | "backoff"
 
@@ -200,37 +215,54 @@ export function autoSignupDecision(input: AutoSignupInput): AutoSignupDecision {
   if (theirs(input.record) || theirs(input.humanity)) return wait("player-tried")
   const game = choice.game?.index === running.index ? choice.game : undefined
   if (game?.stopped) return wait("stopped")
+  if (game?.open) return wait("cut-short")
   if (game && game.tries >= AUTO_SIGNUP_TRIES) return wait("stopped")
   if (game && input.nowMs < game.retryAt) return wait("backoff")
   return { act: "sign-up", gameIndex: running.index, tries: game?.tries ?? 0 }
 }
 
 /**
- * The try about to start, counted and its wait set before it runs, so a worker
- * stopped in the middle of a sign-up still spends the try: no restart can
- * start more than `AUTO_SIGNUP_TRIES` for one game.
+ * The try about to start, counted, marked open and its wait set before it
+ * runs, so a worker stopped in the middle of a sign-up still spends the try:
+ * no restart can start more than `AUTO_SIGNUP_TRIES` for one game, and one
+ * left open starts none (`AutoSignupGame.open`).
  */
 export function claimTry(choice: AutoSignupRecord, gameIndex: number, nowMs: number): AutoSignupGame {
   const tries = (choice.game?.index === gameIndex ? choice.game.tries : 0) + 1
-  return { index: gameIndex, tries, retryAt: nowMs + AUTO_SIGNUP_BACKOFF_MS * 2 ** (tries - 1) }
+  return { index: gameIndex, tries, retryAt: nowMs + AUTO_SIGNUP_BACKOFF_MS * 2 ** (tries - 1), open: true }
 }
 
 /**
- * What the try leaves for the game: a stop when the same try would fail again
- * or would have to ask the player, else the wait `claimTry` set. A try that
- * went out and is left to the poll counts as signed up: its record holds the
- * next try while it may still land, and the chain says after.
+ * What the try leaves for the game, given the game as it stood before the
+ * claim (`before`) and the claim itself:
+ *
+ * - a try that never started (a sign-up of this worker was on its way, or the
+ *   record of a stopped worker could not be read) spends nothing but its wait;
+ * - a try whose transaction went out and did not end with the chain holding the
+ *   player stops the game as `unconfirmed`: it may still land, and the owner's
+ *   rule is never a second signature while a first may still land;
+ * - one the chain holds after its own broadcast marks the game signed up, so
+ *   the card can say so; a sign-up the chain held already marks nothing;
+ * - a stop when the same try would fail again or would have to ask the player,
+ *   else the wait `claimTry` set.
  */
-export function afterTry(claimed: AutoSignupGame, end: SignupEnd | null): AutoSignupGame {
-  // never started: a sign-up of this worker was already on its way
-  if (end === null) return claimed
-  if (end.outcome === "sent" || end.outcome === "unknown") return { ...claimed, signedUp: true }
+export function afterTry(before: AutoSignupGame | undefined, claimed: AutoSignupGame, end: SignupEnd | null): AutoSignupGame {
+  const { open: _open, ...ended } = claimed
+  if (end === null || end.outcome === "not-started") {
+    const { open: _was, ...kept } = before ?? { index: claimed.index, tries: 0, retryAt: 0 }
+    return { ...kept, retryAt: claimed.retryAt }
+  }
+  if (end.outcome === "sent") return end.broadcast && end.landedBy !== "already-registered" ? { ...ended, signedUp: true } : ended
+  if (end.broadcast) return { ...ended, stopped: "unconfirmed" }
   // the player turned it off in the middle, which the choice already says
-  if (end.outcome === "withdrawn") return claimed
+  if (end.outcome === "withdrawn") return ended
   const stop = stopFor(end)
-  if (stop) return { ...claimed, stopped: stop }
-  return claimed.tries >= AUTO_SIGNUP_TRIES ? { ...claimed, stopped: "tries-spent" } : claimed
+  if (stop) return { ...ended, stopped: stop }
+  return ended.tries >= AUTO_SIGNUP_TRIES ? { ...ended, stopped: "tries-spent" } : ended
 }
+
+/** The blocks of the reminder gate that are a refusal: the player said no, or the gate would have to ask them. */
+const REFUSED = /^(refused-|would-ask$|reminders-denied$)/
 
 function stopFor(end: SignupEnd): AutoSignupStop | null {
   const reason = end.reason ?? ""
@@ -240,11 +272,10 @@ function stopFor(end: SignupEnd): AutoSignupStop | null {
   if (end.outcome === "blocked") {
     if (reason === "name-unowned") return "name-unowned"
     if (reason === "reminders-unsupported") return "update"
-    // the name link goes on in the background and the next read may answer,
-    // so the next try may find either in place
-    if (reason === "name-not-linked" || reason === "chain-unread" || reason === "no-game-to-join") return null
-    // every other block is the reminders', which a further try would ask the player about
-    return "reminders"
+    if (REFUSED.test(reason)) return "reminders"
+    // everything else passes: a deadline, an answer not recorded, a booking
+    // that failed, a name link still on its way, a read that failed
+    return null
   }
   return null
 }

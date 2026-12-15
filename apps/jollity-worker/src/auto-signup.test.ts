@@ -108,6 +108,9 @@ describe("the weekly sign-up decides", () => {
     ["the worker gave up on this game", { choice: tried({ tries: 1, stopped: "declined" }) }, "stopped"],
     ["every try is spent, the last left unrecorded by a restart", { choice: tried({ tries: AUTO_SIGNUP_TRIES }) }, "stopped"],
     ["the last try's wait is not over", { choice: tried({ tries: 1, retryAt: NOW + 1 }) }, "backoff"],
+    // finding 2: a stopped worker cannot say whether its try went out
+    ["a stopped worker left its try open, past its wait", { choice: tried({ tries: 1, retryAt: NOW - 1, open: true }) }, "cut-short"],
+    ["the try went out and the chain never confirmed it", { choice: tried({ tries: 1, retryAt: NOW - 1, stopped: "unconfirmed" }) }, "stopped"],
   ])("waits when %s", (_case, overrides, why) => {
     expect(decide(overrides)).toEqual({ act: "wait", why })
   })
@@ -147,50 +150,81 @@ describe("the choice turns on by itself", () => {
 })
 
 describe("one try leaves", () => {
-  it("counts the try and sets its wait before it runs, doubling the wait each time", () => {
+  it("counts the try, marks it open and sets its wait before it runs, doubling the wait each time", () => {
     const first = claimTry(ON, 7, NOW)
-    const second = claimTry({ ...ON, game: first }, 7, NOW)
-    expect(first).toEqual({ index: 7, tries: 1, retryAt: NOW + AUTO_SIGNUP_BACKOFF_MS })
-    expect(second).toEqual({ index: 7, tries: 2, retryAt: NOW + 2 * AUTO_SIGNUP_BACKOFF_MS })
+    const second = claimTry({ ...ON, game: afterTry(undefined, first, { outcome: "failed", reason: "register" }) }, 7, NOW)
+    expect(first).toEqual({ index: 7, tries: 1, retryAt: NOW + AUTO_SIGNUP_BACKOFF_MS, open: true })
+    expect(second).toEqual({ index: 7, tries: 2, retryAt: NOW + 2 * AUTO_SIGNUP_BACKOFF_MS, open: true })
     // a new game starts over
-    expect(claimTry({ ...ON, game: { ...second, stopped: "declined" } }, 8, NOW)).toEqual({ index: 8, tries: 1, retryAt: NOW + AUTO_SIGNUP_BACKOFF_MS })
+    expect(claimTry({ ...ON, game: { ...second, stopped: "declined" } }, 8, NOW)).toEqual({ index: 8, tries: 1, retryAt: NOW + AUTO_SIGNUP_BACKOFF_MS, open: true })
   })
 
   const claimed = claimTry(ON, 7, NOW)
+  const { open: _open, ...ended } = claimed
 
-  it.each<[string, Parameters<typeof afterTry>[1], object]>([
-    ["a landed sign-up, for the card to say", { outcome: "sent" }, { signedUp: true }],
-    ["a sign-up on the wire the chain has not answered for", { outcome: "unknown", reason: "watch-timeout" }, { signedUp: true }],
+  it.each<[string, Parameters<typeof afterTry>[2], object]>([
+    ["a sign-up this try put on the wire and the chain holds, for the card to say", { outcome: "sent", broadcast: true }, { signedUp: true }],
+    ["one the re-read after the watch found on the chain", { outcome: "sent", broadcast: true, landedBy: "watch-timeout" }, { signedUp: true }],
+    // finding 2: the transaction may still land, so no further signature for this game
+    ["a sign-up on the wire the chain has not answered for", { outcome: "unknown", reason: "watch-timeout", broadcast: true }, { stopped: "unconfirmed" }],
+    ["a sign-up on the wire whose re-read failed", { outcome: "unknown", reason: "reread-failed", broadcast: true }, { stopped: "unconfirmed" }],
+    ["a failure after the broadcast", { outcome: "failed", reason: "register", broadcast: true }, { stopped: "unconfirmed" }],
+    ["a closed window found after the broadcast", { outcome: "closed", reason: "window-closed", broadcast: true }, { stopped: "unconfirmed" }],
     ["a closed window", { outcome: "closed", reason: "window-closed" }, { stopped: "closed" }],
-    ["a window found closed after the broadcast", { outcome: "failed", reason: "window-closed" }, { stopped: "closed" }],
     ["a declined signing", { outcome: "failed", reason: "signing-refused" }, { stopped: "declined" }],
     ["an account that cannot pay", { outcome: "handoff", reason: "unfunded" }, { stopped: "unfunded" }],
     ["a host with no signer", { outcome: "handoff", reason: "no-signer" }, { stopped: "no-signer" }],
     ["a username nobody owns", { outcome: "blocked", reason: "name-unowned" }, { stopped: "name-unowned" }],
     ["a host too old to remind", { outcome: "blocked", reason: "reminders-unsupported" }, { stopped: "update" }],
-    ["a gate that would have asked for the notifications", { outcome: "blocked", reason: "would-ask" }, { stopped: "reminders" }],
+    // finding 4: only a real refusal ends the tries
+    ["a gate that would have asked the player", { outcome: "blocked", reason: "would-ask" }, { stopped: "reminders" }],
     ["an alarm the player refused", { outcome: "blocked", reason: "refused-alarms" }, { stopped: "reminders" }],
+    ["notifications the player refused", { outcome: "blocked", reason: "refused-notifications" }, { stopped: "reminders" }],
+    ["a calendar the player refused", { outcome: "blocked", reason: "refused-calendar" }, { stopped: "reminders" }],
     ["reminders the host denied", { outcome: "blocked", reason: "reminders-denied" }, { stopped: "reminders" }],
   ])("a stop or a mark for %s", (_case, end, more) => {
-    expect(afterTry(claimed, end)).toEqual({ ...claimed, ...more })
+    expect(afterTry(undefined, claimed, end)).toEqual({ ...ended, ...more })
   })
 
-  it.each<[string, Parameters<typeof afterTry>[1]]>([
+  it.each<[string, Parameters<typeof afterTry>[2]]>([
+    ["a sign-up the chain held before this try sent anything (finding 7)", { outcome: "sent", landedBy: "already-registered" }],
+    ["one the chain refused as already registered after the broadcast (finding 7)", { outcome: "sent", broadcast: true, landedBy: "already-registered" }],
+  ])("no mark that it signed up for %s", (_case, end) => {
+    expect(afterTry(undefined, claimed, end)).toEqual(ended)
+  })
+
+  it.each<[string, Parameters<typeof afterTry>[2]]>([
     ["a failure of the moment", { outcome: "failed", reason: "register" }],
     ["a name link still on its way", { outcome: "blocked", reason: "name-not-linked" }],
     ["a chain the gate could not read", { outcome: "blocked", reason: "chain-unread" }],
     ["a host with no chain", { outcome: "handoff", reason: "no-chain" }],
-    ["a stopped worker's record that could not be read", { outcome: "not-started", reason: "recovery-failed" }],
     ["the player turning it off in the middle", { outcome: "withdrawn", reason: "route" }],
-    ["a sign-up already on its way, which never started", null],
+    // finding 4: a temporary reminder failure is a counted retry
+    ["a reminder ask past its deadline", { outcome: "blocked", reason: "ask-failed" }],
+    ["a reminder answer that was never recorded", { outcome: "blocked", reason: "reminder-unanswered" }],
+    ["a reminder record that could not be read", { outcome: "blocked", reason: "reminder-unread" }],
+    ["notifications that could not be booked", { outcome: "blocked", reason: "notifications-not-booked" }],
+    ["a reminder the host dropped", { outcome: "blocked", reason: "reminders-dropped" }],
+    ["a game the gate found no longer ahead", { outcome: "blocked", reason: "no-game-to-join" }],
   ])("only its wait for %s", (_case, end) => {
-    expect(afterTry(claimed, end)).toEqual(claimed)
+    expect(afterTry(undefined, claimed, end)).toEqual(ended)
+  })
+
+  it.each<[string, Parameters<typeof afterTry>[2]]>([
+    ["a stopped worker's record that could not be read", { outcome: "not-started", reason: "recovery-failed" }],
+    ["a sign-up already on its way, which never started", null],
+  ])("no try spent, only the wait, for %s (finding 11)", (_case, end) => {
+    const before = { index: 7, tries: 1, retryAt: NOW - 1 }
+    const again = claimTry({ ...ON, game: before }, 7, NOW)
+    expect(afterTry(before, again, end)).toEqual({ index: 7, tries: 1, retryAt: again.retryAt })
+    expect(afterTry(undefined, claimed, end)).toEqual({ index: 7, tries: 0, retryAt: claimed.retryAt })
   })
 
   it("gives up once every try failed", () => {
-    const last = { index: 7, tries: AUTO_SIGNUP_TRIES, retryAt: NOW }
-    expect(afterTry(last, { outcome: "failed", reason: "register" })).toEqual({ ...last, stopped: "tries-spent" })
-    expect(afterTry(last, { outcome: "sent" })).toEqual({ ...last, signedUp: true })
+    const last = { index: 7, tries: AUTO_SIGNUP_TRIES, retryAt: NOW, open: true as const }
+    const { open: _, ...closed } = last
+    expect(afterTry(undefined, last, { outcome: "failed", reason: "register" })).toEqual({ ...closed, stopped: "tries-spent" })
+    expect(afterTry(undefined, last, { outcome: "sent", broadcast: true })).toEqual({ ...closed, signedUp: true })
   })
 })
 

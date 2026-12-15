@@ -2699,9 +2699,12 @@ async function autoSignUp(host: WorkerHost, signup: Signup, gameIndex: number, c
   chatCount("chat.autosignup.try", { try: String(claimed.tries) }, { key: String(claimed.tries) })
   void workerLog.append(host, "info", `Signing up for game ${gameIndex} by itself, try ${claimed.tries}.`)
   const end = await signup.register(gameIndex, { source: "auto", stillWanted: () => autoChoice?.on === true })
-  const after = afterTry(claimed, end)
-  // A tap on the card while the sign-up ran keeps its word, with this game's tries.
-  await storeAutoChoice(host, { ...(autoChoice ?? choice), game: after })
+  const before = choice.game?.index === gameIndex ? choice.game : undefined
+  const after = afterTry(before, claimed, end)
+  // A tap on the card while the sign-up ran keeps its word, with this game's
+  // tries. A refusal takes back what the host's hold said of the player.
+  const { hostHeld: _hostHeld, ...unheld } = autoChoice ?? choice
+  await storeAutoChoice(host, { ...(after.stopped === "reminders" ? unheld : (autoChoice ?? choice)), game: after })
   const outcome = end?.outcome ?? "not-started"
   chatCount("chat.autosignup.end", { outcome, ...(after.stopped ? { stopped: after.stopped } : {}) }, { key: `${outcome}:${after.stopped ?? ""}` })
   if (after.stopped) void workerLog.append(host, "info", `No more automatic sign-ups for game ${gameIndex}: ${after.stopped}.`)

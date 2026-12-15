@@ -140,6 +140,10 @@ export interface RegisterFrom {
 export interface SignupEnd {
   outcome: string
   reason?: string
+  /** The transaction of this sign-up went out, so it may land whatever the outcome says. */
+  broadcast?: true
+  /** How a `sent` sign-up was found on the chain (`signup.landed_by`): `already-registered` is one this sign-up did not put there. */
+  landedBy?: string
 }
 
 export interface Signup {
@@ -389,7 +393,8 @@ export function createSignup(dependencies: SignupDependencies): Signup {
 
   const endJourney = <T extends SignupState>(trace: Trace, outcome: string, next: T, attrs?: Record<string, string>, waitMs?: number, keepSentRecord = false): Promise<T> => {
     const reason = trace.endReason ?? attrs?.["signup.stage"]
-    trace.end = { outcome, ...(reason ? { reason } : {}) }
+    const landedBy = attrs?.["signup.landed_by"]
+    trace.end = { outcome, ...(reason ? { reason } : {}), ...(trace.wired ? { broadcast: true } : {}), ...(landedBy ? { landedBy } : {}) }
     if (trace.auto && next.kind === "failed") next = { ...next, auto: true } as T
     const ended = () => {
       // `sent` on the card is a sign-up the chain holds; on the wire it was `show`n at the broadcast.

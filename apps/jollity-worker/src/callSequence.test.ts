@@ -153,7 +153,13 @@ async function signupEngineWith(register: (options: RegisterOptions) => Promise<
     // a chain with no lite ring a host mints in: nobody takes the free route
     holdsLiteKey: vi.fn().mockResolvedValue(false),
     bind: vi.fn(),
-    register: vi.fn((_capabilities: unknown, _id: Uint8Array, options: RegisterOptions) => register(options)),
+    // a sign-up that lands went out first, as the SDK's watch says
+    register: vi.fn(async (_capabilities: unknown, _id: Uint8Array, options: RegisterOptions) => {
+      let broadcast = false
+      const result = await register({ ...options, onBroadcast: () => ((broadcast = true), options.onBroadcast?.()) })
+      if (result.ok && !broadcast) options.onBroadcast?.()
+      return result
+    }),
   }
   const signup = await import("./signup")
   vi.mocked(signup.signupEngine).mockReturnValue(engine as never)
@@ -9154,6 +9160,19 @@ describe("Humanity's Membership news in the room works", () => {
   })
 })
 
+/** A card of the game, drawn by the worker, with its last face as text and its buttons. */
+async function gameCard(host: WorkerHost, gamePlayTime: number) {
+  const handler = vi.mocked(host.renderer.onRender).mock.calls[0]![0]
+  const send = vi.fn()
+  let press: ActionListener | undefined
+  handler({ messageId: "auto", messageType: "jollity.gamecard", payload: encPayload({ gamePlayTime }) }, send, (listener) => {
+    press = listener
+    return () => {}
+  })
+  await vi.waitFor(() => expect(send).toHaveBeenCalled())
+  return { press: (action: string) => press!(action, undefined), card: () => JSON.stringify(send.mock.calls.at(-1)![0]) }
+}
+
 describe("the weekly sign-up signs the player up from the poll", () => {
   const AUTO_KEY = "jollity.wg.autoSignup"
   const ON = { on: true, by: "signed-up", at: 1 }
@@ -9167,19 +9186,6 @@ describe("the weekly sign-up signs the player up from the poll", () => {
     answeringHost({ accounts: signingAccounts(), entropy: vi.fn().mockResolvedValue(new Uint8Array(32).fill(3)), ...overrides })
   const autoReads = (host: WorkerHost) => vi.mocked(host.storage.readJSON).mock.calls.filter(([key]) => key === AUTO_KEY).length
   const autoWrites = (host: WorkerHost) => vi.mocked(host.storage.writeJSON).mock.calls.filter(([key]) => key === AUTO_KEY).map(([, value]) => value)
-
-  /** A card of the game, drawn by the worker, with its last face as text and its buttons. */
-  async function gameCard(host: WorkerHost, gamePlayTime: number) {
-    const handler = vi.mocked(host.renderer.onRender).mock.calls[0]![0]
-    const send = vi.fn()
-    let press: ActionListener | undefined
-    handler({ messageId: "auto", messageType: "jollity.gamecard", payload: encPayload({ gamePlayTime }) }, send, (listener) => {
-      press = listener
-      return () => {}
-    })
-    await vi.waitFor(() => expect(send).toHaveBeenCalled())
-    return { press: (action: string) => press!(action, undefined), card: () => JSON.stringify(send.mock.calls.at(-1)![0]) }
-  }
 
   it("turns on once a sign-up of the player's own lands, and signs them up for the next game with no tap", async () => {
     // Given: the player signed up for game 7 by hand (the app, here), then game 8 opens
@@ -9335,14 +9341,14 @@ describe("the weekly sign-up signs the player up from the poll", () => {
     expect(host.accounts.signer).not.toHaveBeenCalled()
   })
 
-  it("ends the sign-up a worker stopped in the middle of, and waits out the wait of the try it spent", async () => {
-    // Given: the last run counted its first try and stopped before the broadcast
+  it("ends the sign-up a worker stopped in the middle of, and never tries that game again, since it cannot say whether it went out", async () => {
+    // Given: the last run counted its first try, left it open and stopped
     const game = running()
     await withChain(...Array.from({ length: 6 }, () => chainRead({ running: game })))
     const engine = await signupEngineWith(async () => ({ ok: true }))
     const host = signingHost()
     const started_ = Date.now()
-    host.store.set(AUTO_KEY, { ...ON, game: { index: game.index, tries: 1, retryAt: started_ + 5 * 60_000 } })
+    host.store.set(AUTO_KEY, { ...ON, game: { index: game.index, tries: 1, retryAt: started_ + 5 * 60_000, open: true } })
     host.store.set(GAME_REGISTRATION_KEY, { gameIndex: game.index, phase: "registering", surface: "chat", at: started_ - 1000, attempt: 41 })
     vi.useFakeTimers({ toFake: ["Date"] })
     try {
@@ -9354,13 +9360,14 @@ describe("the weekly sign-up signs the player up from the poll", () => {
       expect(host.store.get(GAME_REGISTRATION_KEY)).toMatchObject({ phase: "failed", reason: "interrupted" })
       expect(engine.register).not.toHaveBeenCalled()
 
-      // When: the wait is over
-      vi.setSystemTime(started_ + 5 * 60_000)
+      // When: the wait is long over
+      vi.setSystemTime(started_ + 60 * 60_000)
+      await poll(tick, host)
       await poll(tick, host)
 
       // Then
-      await vi.waitFor(() => expect(host.store.get(AUTO_KEY)).toMatchObject({ game: { tries: 2, signedUp: true } }))
-      expect(engine.register).toHaveBeenCalledTimes(1)
+      expect(engine.register).not.toHaveBeenCalled()
+      expect(host.accounts.signer).not.toHaveBeenCalled()
     } finally {
       vi.useRealTimers()
     }
@@ -9747,6 +9754,155 @@ describe("the weekly sign-up keeps to the owner's rules on a phone that suspends
       vi.useRealTimers()
     }
   }, 20_000)
+
+  it("takes a reminder ask past its deadline for a counted retry, and signs up on its next try once the host's late held is in (finding 4)", async () => {
+    // Given: the host answers the first reminder held only after the ask's deadline
+    const game = running()
+    await withChain(chainRead({ running: null }), ...Array.from({ length: 10 }, () => chainRead({ running: game })))
+    const engine = await signupEngineWith(async () => ({ ok: true }))
+    const host = signingHost()
+    host.store.set(AUTO_KEY, ON)
+    answeredBefore(host, game)
+    vi.mocked(host.game.remindNextGame).mockImplementationOnce(() => new Promise((resolve) => setTimeout(() => resolve("held"), 80_000)))
+    const tick = await started(host)
+    fakeClock()
+    try {
+      // When: the first try runs into the deadline
+      void tick(host)
+      for (let step = 0; step < 12; step++) await vi.advanceTimersByTimeAsync(10_000)
+
+      // Then: a counted try with its wait, and no stop
+      expect(host.store.get(AUTO_KEY)).toMatchObject({ game: { index: game.index, tries: 1 } })
+      expect(host.store.get(AUTO_KEY)).not.toHaveProperty("game.stopped")
+      expect(engine.register).not.toHaveBeenCalled()
+
+      // When: the wait is over
+      await vi.advanceTimersByTimeAsync(5 * 60_000)
+      void tick(host)
+      for (let step = 0; step < 6; step++) await vi.advanceTimersByTimeAsync(10_000)
+
+      // Then: the next try finds the reminder held, asks nothing more, and signs up
+      expect(engine.register).toHaveBeenCalledTimes(1)
+      expect(host.game.remindNextGame).toHaveBeenCalledTimes(1)
+      expect(host.store.get(AUTO_KEY)).toMatchObject({ game: { index: game.index, tries: 2, signedUp: true } })
+    } finally {
+      vi.useRealTimers()
+    }
+  }, 20_000)
+
+  it("never signs a game again once a try's transaction went out and no read confirmed it, a restart included (finding 2)", async () => {
+    // Given: the transaction goes out and its watch never settles, and the chain never shows the player
+    const game = running()
+    await withChain(chainRead({ running: null }), ...Array.from({ length: 12 }, () => chainRead({ running: game })))
+    const engine = await signupEngineWith(async (options) => {
+      options.onBroadcast?.()
+      return new Promise<never>(() => {})
+    })
+    const host = signingHost()
+    host.store.set(AUTO_KEY, ON)
+    answeredBefore(host, game)
+    const tick = await started(host)
+    fakeClock()
+    try {
+      // When: the try runs out its watch
+      void tick(host)
+      for (let step = 0; step < 30; step++) await vi.advanceTimersByTimeAsync(10_000)
+      expect(engine.register).toHaveBeenCalledTimes(1)
+      expect(host.store.get(AUTO_KEY)).toMatchObject({ game: { index: game.index, tries: 1, stopped: "unconfirmed" } })
+      expect(host.store.get(AUTO_KEY)).not.toMatchObject({ game: { signedUp: true } })
+
+      // When: long past every wait, in this run and the next
+      for (let round = 0; round < 3; round++) {
+        await vi.advanceTimersByTimeAsync(30 * 60_000)
+        void tick(host)
+        for (let step = 0; step < 10; step++) await vi.advanceTimersByTimeAsync(10_000)
+      }
+
+      // Then: one signature in all
+      expect(engine.register).toHaveBeenCalledTimes(1)
+      expect(host.accounts.signer).toHaveBeenCalledTimes(1)
+    } finally {
+      vi.useRealTimers()
+    }
+  }, 20_000)
+
+  it("does not say it signed the player up when the chain held them before its try sent anything (finding 7)", async () => {
+    // Given: the seat reads the player registered, as after a sign-up of the app the poll has not seen yet
+    const game = running()
+    await withChain(...Array.from({ length: 3 }, () => chainRead({ running: game })), ...Array.from({ length: 3 }, () => chainRead({ running: { ...game, registered: true } })))
+    const engine = await signupEngineWith(async () => ({ ok: true }))
+    engine.seat.mockResolvedValue({ ...(await engine.seat()), registered: true })
+    const host = signingHost()
+    host.store.set(AUTO_KEY, ON)
+    answeredBefore(host, game)
+
+    // When
+    const tick = await started(host)
+    await vi.waitFor(() => expect(host.store.get(AUTO_KEY)).toMatchObject({ game: { index: game.index, tries: 1 } }))
+    await vi.waitFor(() => expect(host.store.get(AUTO_KEY)).not.toMatchObject({ game: { open: true } }))
+    await poll(tick, host)
+    const { card } = await gameCard(host, game.gamePlayTime)
+
+    // Then
+    expect(engine.register).not.toHaveBeenCalled()
+    expect(host.store.get(AUTO_KEY)).not.toMatchObject({ game: { signedUp: true } })
+    expect(card()).not.toContain(cardCopy.SIGNED_UP_AUTOMATICALLY)
+  })
+
+  it("spends no try when the player's tap is on its way as the try starts (finding 11)", async () => {
+    // Given: host storage takes its time over the count of the try, and the tap's sign-up never settles
+    const game = running()
+    await withChain(...Array.from({ length: 4 }, () => chainRead({ running: game })))
+    const engine = await signupEngineWith(() => new Promise<never>(() => {}))
+    const host = signingHost()
+    host.store.set(AUTO_KEY, ON)
+    answeredBefore(host, game)
+    let release!: () => void
+    const held = new Promise<void>((resolve) => (release = resolve))
+    const write = host.storage.writeJSON
+    host.storage.writeJSON = vi.fn(async (key: string, value: unknown) => {
+      if (key === AUTO_KEY && (value as { game?: { open?: boolean } }).game?.open) await held
+      return write(key, value)
+    })
+    await started(host)
+    await vi.waitFor(() => expect(vi.mocked(host.storage.writeJSON).mock.calls.some(([key]) => key === AUTO_KEY)).toBe(true))
+
+    // When: the player taps Register while the try is being counted
+    const { press } = await gameCard(host, game.gamePlayTime)
+    press("jollity.register")
+    await vi.waitFor(() => expect(engine.register).toHaveBeenCalledTimes(1))
+    release()
+
+    // Then: the try never ran, and counts for nothing
+    await vi.waitFor(() => expect(host.store.get(AUTO_KEY)).toMatchObject({ game: { index: game.index, tries: 0 } }))
+    expect(host.store.get(AUTO_KEY)).not.toMatchObject({ game: { open: true } })
+    expect(engine.register).toHaveBeenCalledTimes(1)
+  })
+
+  it("spends no try when the record a stopped worker left cannot be read (finding 11)", async () => {
+    // Given: a sign-up of the chat for an earlier game is on the wire, and whether it was reported cannot be read
+    const game = running()
+    await withChain(...Array.from({ length: 4 }, () => chainRead({ running: game })))
+    const engine = await signupEngineWith(async () => ({ ok: true }))
+    const host = signingHost()
+    host.store.set(AUTO_KEY, ON)
+    answeredBefore(host, game)
+    host.store.set(GAME_REGISTRATION_KEY, { gameIndex: game.index - 1, phase: "sent", surface: "chat", at: Date.now(), attempt: 3 })
+    const read = host.storage.readJSON
+    host.storage.readJSON = vi.fn(async (key: string) => {
+      if (key === "jollity.signup.reported") throw new Error("storage busy")
+      return read(key)
+    }) as WorkerHost["storage"]["readJSON"]
+
+    // When
+    await started(host)
+    await vi.waitFor(() => expect(host.store.get(AUTO_KEY)).toMatchObject({ game: { index: game.index } }))
+    await vi.waitFor(() => expect(host.store.get(AUTO_KEY)).not.toMatchObject({ game: { open: true } }))
+
+    // Then
+    expect(host.store.get(AUTO_KEY)).toMatchObject({ game: { index: game.index, tries: 0 } })
+    expect(engine.register).not.toHaveBeenCalled()
+  })
 
   describe("its silent gate asks the host for the reminder only on evidence the player granted it (finding 3)", () => {
     const unregistered = () => chainRead({ running: running({ registered: false }) })
