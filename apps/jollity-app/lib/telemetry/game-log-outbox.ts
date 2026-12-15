@@ -961,17 +961,18 @@ function persistActive(game = active, omitChunkIds: ReadonlySet<string> = new Se
   }
 }
 
-/** Whether the active game's buffered tail is saved in localStorage exactly as
- * it stands. Read-only: it does not persist, seal, schedule or send. */
+/** Whether the buffered tail of the active game, with the lines of its
+ * volatile seals, is saved in localStorage exactly as persistActive writes it.
+ * Read-only: it does not persist, seal, schedule or send. */
 export function gameLogTailDurable(): boolean {
   const storage = local()
   const game = active
   if (!storage || !game) return false
   try {
-    // There is no active tail to lose after a checkpoint or a completed
-    // delivery. Old chunks are neither required nor sufficient evidence for
-    // the current tail; an empty tail is durable by definition.
-    if (game.lines.length === 0) return true
+    const lines = tailLines(game)
+    // Old chunks are neither required nor sufficient evidence for the current
+    // tail.
+    if (lines.length === 0) return true
     const saved = JSON.parse(storage.getItem(tailKey(game)) ?? "null") as Partial<ActiveGameLog> | null
     return !!saved
       && saved.gameIndex === game.gameIndex
@@ -979,7 +980,7 @@ export function gameLogTailDurable(): boolean {
       && saved.beginId === game.beginId
       && saved.seq === game.seq
       && Array.isArray(saved.lines)
-      && JSON.stringify(saved.lines) === JSON.stringify(game.lines)
+      && JSON.stringify(saved.lines) === JSON.stringify(lines)
   } catch {
     return false
   }

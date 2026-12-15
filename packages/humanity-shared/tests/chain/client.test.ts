@@ -28,6 +28,7 @@ vi.mock("@humanity/shared/config/env.ts", () => ({
   },
 }));
 // Models the real cache: one promise per genesis until it is evicted.
+vi.mock("@humanity/shared/chain/host-genesis.ts", () => ({ discoverHostGenesis: async () => {} }));
 vi.mock("@humanity/shared/chain/connection.ts", () => ({
   getOrCreateClient: (genesis: string) => {
     let entry = mock.cache.get(genesis);
