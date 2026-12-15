@@ -9926,6 +9926,16 @@ describe("the weekly sign-up keeps to the owner's rules on a phone that suspends
       ["the app started a sign-up for the game", (host, game) => void host.store.set(GAME_REGISTRATION_KEY, { gameIndex: game.index, phase: "registering", surface: "app", at: Date.now(), attempt: 9 })],
       ["the player's sign-up in the app failed", (host, game) => void host.store.set(GAME_REGISTRATION_KEY, { gameIndex: game.index, phase: "failed", surface: "app", at: Date.now(), attempt: 9 })],
       [
+        "the record of the sign-ups cannot be read by now",
+        (host) => {
+          const read = host.storage.readJSON
+          host.storage.readJSON = vi.fn(async (key: string) => {
+            if (key === GAME_REGISTRATION_KEY) throw new Error("storage unavailable")
+            return read(key)
+          }) as WorkerHost["storage"]["readJSON"]
+        },
+      ],
+      [
         "Humanity's sign-up landed",
         (host, game) => void vi.mocked(host.storage.readProductJSON).mockResolvedValue({ gameIndex: game.index, phase: "registered", surface: "humanity", at: Date.now(), attempt: 9 }),
       ],
