@@ -55,13 +55,15 @@
  *  C11. The way on: Continue as soon as the vessel has opened; past the slow
  *      wait (C9), Continue even if it never opens.
  *  C12. Continue on the collectables screen: one that is all in is seen (mark-seen), and
- *      the album closes it into the Pocket; the album's end leaves
- *      (collectables-continue). On a nothing screen it leaves at once, seen unless
- *      there was no player. Pressed again after leaving, it leaves again (the
- *      host retries the hand-off). A hand-off the host refuses brings the
- *      album's Continue back (`refusals`), so there is always one to press.
- *  C13. A pick on a changeable piece is dealt and saved. A minted piece is not
- *      changeable.
+ *      the album closes it into the Pocket. The pieces in the book at that
+ *      close are marked, all in or not (mark-pocketed), and the worker mints
+ *      those. The end of the album leaves (collectables-continue). On a nothing
+ *      screen it leaves at once, seen unless there was no player. Pressed
+ *      again after leaving, it leaves again (the host retries the hand-off). A
+ *      hand-off the host refuses brings the Continue of the album back (`refusals`),
+ *      so there is always one to press.
+ *  C13. A pick on a changeable piece is dealt and saved, until the album
+ *      closes. A minted piece is not changeable.
  *  C14. A stale epoch is inert; unmounted stops everything, and nothing
  *      after it acts.
  */
@@ -175,6 +177,7 @@ export type CollectablesScreenCommand =
   | { kind: "rereads"; on: boolean }
   | { kind: "read-recovered" }
   | { kind: "mark-seen"; game: number }
+  | { kind: "mark-pocketed"; game: number; hashes: string[] }
   | { kind: "leave"; via: "collectables-continue" | "collectables-skip" }
   | { kind: "save-pick"; hash: string; collectionId: number }
   | { kind: "log"; message: string; data?: Record<string, unknown> }
@@ -449,7 +452,7 @@ export function collectablesScreenStep(state: CollectablesScreenState, event: Co
       if (state.phase !== "collecting" || !state.closing) return inert(state)
       return { state: { ...state, refusals: state.refusals + 1 }, commands: [] }
     case "pick": {
-      if (state.phase !== "collecting") return inert(state)
+      if (state.phase !== "collecting" || state.closing) return inert(state)
       const item = piecesOf(state)[event.index]
       if (!item || !canChangePick(item)) return inert(state)
       const hash = normalizeCreditHash(item.hash)
@@ -491,9 +494,15 @@ function cta(state: CollectablesScreenState): CollectablesScreenTransition {
     return { state, commands: [...(seen ? [{ kind: "mark-seen" as const, game: state.game! }] : []), { kind: "leave", via: "collectables-continue" }] }
   }
   if (state.phase !== "collecting" || state.closing || !wayOn(state)) return inert(state)
+  const closing = { ...state, closing: true }
+  if (state.game === null) return { state: closing, commands: [] }
+  const hashes = piecesOf(state).flatMap((item) => normalizeCreditHash(item.hash) ?? [])
   return {
-    state: { ...state, closing: true },
-    commands: state.allIn && state.game !== null ? [{ kind: "mark-seen", game: state.game }] : [],
+    state: closing,
+    commands: [
+      ...(state.allIn ? [{ kind: "mark-seen" as const, game: state.game }] : []),
+      ...(hashes.length > 0 ? [{ kind: "mark-pocketed" as const, game: state.game, hashes }] : []),
+    ],
   }
 }
 

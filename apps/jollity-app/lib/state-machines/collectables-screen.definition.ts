@@ -194,12 +194,14 @@ function transitionsForState(stateKey: string): readonly CollectablesScreenEvent
     else keys.push("cta")
     return keys
   }
-  const [, vessel, way, all] = parts
-  const keys: CollectablesScreenEventKey[] = ["unmounted", "pick"]
+  const [, vessel, way] = parts
+  const keys: CollectablesScreenEventKey[] = ["unmounted"]
+  // C13: a pick is taken until the album closes
+  if (way !== "closing") keys.push("pick")
   if (vessel === "unlanded") keys.push("landed")
   if (vessel === "shut") keys.push("vessel-opened")
-  // C12: Continue on the way on sees a collectables screen that is all in; the album's end leaves
-  if (way === "way-on" && all === "all-in") keys.push("cta")
+  // C12: Continue on the way on marks the pieces in the book, all in or not. The end of the album leaves.
+  if (way === "way-on") keys.push("cta")
   if (way === "closing") keys.push("album-done")
   return keys
 }
@@ -430,6 +432,7 @@ function modelCollectables(previous: ModelCollectables, event: CollectablesScree
       }
       if (m.closing || !(m.open || m.slow)) break
       if (m.allIn) out.push(`mark-seen:${GAME}`)
+      out.push(`mark-pocketed:${GAME}:${shownIn(m)}`)
       m.closing = true
       break
     case "album-done":
@@ -439,7 +442,7 @@ function modelCollectables(previous: ModelCollectables, event: CollectablesScree
       if (collecting && m.closing) m.refusals += 1
       break
     case "pick":
-      if (collecting) out.push(`save-pick:${claim(1).hash.slice(0, 10)}:18`)
+      if (collecting && !m.closing) out.push(`save-pick:${claim(1).hash.slice(0, 10)}:18`)
       break
   }
   return done()
@@ -494,6 +497,8 @@ function normalizeCommand(command: CollectablesScreenCommand): string {
       return `rereads:${command.on ? "on" : "off"}`
     case "mark-seen":
       return `mark-seen:${command.game}`
+    case "mark-pocketed":
+      return `mark-pocketed:${command.game}:${command.hashes.length}`
     case "leave":
       return `leave:${command.via}`
     case "save-pick":

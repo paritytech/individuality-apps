@@ -173,7 +173,7 @@ export default function CollectablesPage() {
                       name: picked.name,
                       image: picked.image,
                       rare: picked.rarity === "rare",
-                      choices: (canChangePick(picked) ? picked.choices : picked.choices.slice(0, 1)).map((choice) => ({
+                      choices: (canChangePick(picked) && closing === null ? picked.choices : picked.choices.slice(0, 1)).map((choice) => ({
                         collectionId: choice.collectionId,
                         label: choice.collection,
                         name: choice.name,

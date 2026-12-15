@@ -75,6 +75,7 @@ function fakeDeps(over: Partial<CollectablesScreenDeps> = {}) {
     payoffHandedOff: () => calls.push("payoffHandedOff"),
     leaveForHumanity: () => calls.push("leaveForHumanity"),
     markSeen: (game) => calls.push(`markSeen ${game}`),
+    pocketed: (game, hashes) => calls.push(`pocketed ${game} ${hashes.join()}`),
     savePick: (hash, id) => calls.push(`savePick ${hash.slice(0, 10)} ${id}`),
     timer: (ms, onElapsed) => {
       calls.push(`timer ${ms}`)
@@ -394,9 +395,10 @@ describe("the collectables screen's host", () => {
     host.send({ type: "cta" })
     host.send({ type: "album-done" })
     host.send({ type: "album-done" })
-    expect(calls.filter((call) => /savePick|markSeen|payoffHandedOff|leaveForHumanity/.test(call))).toEqual([
+    expect(calls.filter((call) => /savePick|markSeen|pocketed|payoffHandedOff|leaveForHumanity/.test(call))).toEqual([
       `savePick ${item(1).hash.slice(0, 10)} 18`,
       "markSeen 7",
+      `pocketed 7 ${item(1).hash.slice(2)}`,
       "payoffHandedOff",
       "leaveForHumanity",
       "leaveForHumanity",

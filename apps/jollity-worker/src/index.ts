@@ -94,6 +94,7 @@ import {
   BOT_ICON,
   BOT_ID,
   BOT_NAME,
+  CLOCK_OFFSET_KEY,
   CallDeadlineError,
   GAMES_KEY,
   INTRO_KEY,
@@ -172,8 +173,6 @@ const TAG = "[jollity-chat]"
 const HELD_REPORT_MS = 10_000
 const POLL_MS = 15_000
 const MINT_TICK_MS = 60_000
-// Asset Hub holds the tree of an award about 24 s after it, so the polls of this long after a grown count mint it.
-const MINT_SOON_MS = 60_000
 // An Asset Hub block holds a claim within seconds, so a watch this long has lost it and the next tick reads the credit again.
 const MINT_LANDING_MS = 120_000
 const MIN = 60_000
@@ -1100,12 +1099,8 @@ async function bootFooter(host: WorkerHost): Promise<string> {
 }
 
 function startLoop(host: WorkerHost, dailyDollar: DailyDollar, autoClaim: AutoClaim, minting: Minting) {
-  const poll = async () => {
-    await tick(host, autoClaim)
-    if (Date.now() < mintSoonUntil) await minting.tick()
-  }
-  void poll()
-  setInterval(() => void poll(), POLL_MS)
+  void tick(host, autoClaim)
+  setInterval(() => void tick(host, autoClaim), POLL_MS)
   void minting.tick()
   setInterval(() => void minting.tick(), MINT_TICK_MS)
   // Humanity's Daily Dollar runs beside the game, on its own beat, so a slow
@@ -1469,8 +1464,6 @@ const COLLECTABLES_RETRY_MS = 60_000
 const earnedRetryAt = new Map<number, number>()
 /** The games whose last count or collectables read failed: an early refresh waits out their retry too. */
 const earnedFailed = new Set<number>()
-/** Until when each poll mints too: a tick reads every award of the account, so it does that only just after a count grew. */
-let mintSoonUntil = 0
 
 /** Counts the collectibles of one game outside the poll, for the card that shows them. */
 async function countEarned(host: WorkerHost, gameIndex: number, key: string) {
@@ -1545,7 +1538,6 @@ async function recordEarned(
     return null
   }
   earnedFailed.delete(gameIndex)
-  if (earned > (known ?? 0)) mintSoonUntil = Date.now() + MINT_SOON_MS
   const pictured = earned === 0 || collectables !== null
   if (pictured && !collectablesFailure) earnedRetryAt.delete(gameIndex)
   else if (collectablesFailure) {
@@ -1596,7 +1588,6 @@ async function recordPlayedEarned(host: WorkerHost, people: People, address: str
   const latest = await readJSON<StoredOutcome>(host, key)
   if (!latest || latest.results) return null
   if (latest.earned === earned) return latest
-  if (earned > (latest.earned ?? 0)) mintSoonUntil = Date.now() + MINT_SOON_MS
   const written: StoredOutcome = { ...latest, earned }
   await writeJSON(host, key, written)
   void workerLog.append(host, "success", `Game ${gameIndex} earned ${earned} collectibles.`)
@@ -2971,6 +2962,11 @@ function mintingFor(host: WorkerHost): Minting {
       const chain = await chains()
       return chain ? within(readDealtCollection(host, chain.people, chain.hub, chain.address, hash, gameIndex), COLLECTABLES_DEADLINE_MS) : null
     },
+    async pocketed(gameIndex) {
+      const pocketed: unknown = (await readJSON<Seen>(host, `${SEEN_KEY}:${gameIndex}`))?.pocketed
+      return Array.isArray(pocketed) ? pocketed : []
+    },
+    now: async () => Date.now() + ((await readJSON<number>(host, CLOCK_OFFSET_KEY)) ?? 0),
     signer: () => within(host.accounts.signer(account.name, account.index, { txExtVersion: 1 })).catch(() => null),
     async submit(signer, call) {
       const hub = await within(connectAssetHub(host))

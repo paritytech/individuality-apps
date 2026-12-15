@@ -7,6 +7,10 @@
  *
  * Each claimable credit of the game account becomes one `NftClaims.claim` into a
  * new item of that purse, in the collection the collectables screen deals it in.
+ * A claim fixes the collection, so a credit waits until the player closes the
+ * Pocket book with it inside, which ends its picks, or until a day after its
+ * award for one that no close held.
+ *
  * Another product reads the purse once the player lets it, so the purse is found
  * by its name and its lowest id, as the Stash finds its own, and never stored.
  *
@@ -17,6 +21,7 @@
 import { asProductId, hostErrorName, type NftPurseManager } from "@parity/product-sdk-host"
 import type { Claim } from "@parity/product-sdk-nfts"
 import { isNonceRefusal, type DispatchResult } from "@individuality/people-chain"
+import { normalizeCreditHash } from "@jollity/collectables"
 import type { CommonSignerTxCreator } from "@polkadot-api/signers-common"
 import { chatCount, chatFailure } from "./telemetry"
 
@@ -24,8 +29,9 @@ const PURSE_NAME = "jollity"
 const PAUSE_MS = 60_000
 const MAX_PAUSE_MS = 15 * 60_000
 const TRIES_PER_CREDIT = 3
-// Just under the 60 s beat, so the sooner ticks after new credits cannot use up the waits for the allowance.
+// Just under the 60 s beat, so the next beat finds the wait over and tries the claim again.
 const ALLOWANCE_WAIT_MS = 45_000
+const HOLD_MS = 24 * 60 * 60_000
 
 /** The arguments of `NftClaims.claim` but the claimant, which is always the game account. */
 export interface MintCall {
@@ -44,6 +50,10 @@ export interface MintDependencies {
   credits(): Promise<Claim[] | null>
   /** The collection the collectables screen of the game deals the credit in, or null while it deals none. */
   collection(hash: string, gameIndex: number): Promise<number | null>
+  /** The credits of the game that were in the Pocket book when the player closed it, as normalizeCreditHash writes them. */
+  pocketed(gameIndex: number): Promise<readonly string[]>
+  /** The time of the chain now, in milliseconds. */
+  now(): Promise<number>
   signer(): Promise<CommonSignerTxCreator | null>
   submit(signer: CommonSignerTxCreator, call: MintCall): Promise<DispatchResult>
   allowance?(): Promise<string>
@@ -177,6 +187,20 @@ export function createMinting(dependencies: MintDependencies): Minting {
     throw error
   }
 
+  const releaseCheck = () => {
+    const inBookOf = new Map<number, ReadonlySet<string>>()
+    let now: number | null = null
+    return async (credit: Mintable) => {
+      if (credit.awardedAt === null) return true
+      now ??= await dependencies.now()
+      if (now >= credit.awardedAt * 1000 + HOLD_MS) return true
+      const inBook = inBookOf.get(credit.gameIndex) ?? new Set(await dependencies.pocketed(credit.gameIndex).catch(() => []))
+      inBookOf.set(credit.gameIndex, inBook)
+      const hash = normalizeCreditHash(credit.hash)
+      return hash !== null && inBook.has(hash)
+    }
+  }
+
   const run = async () => {
     settledInRun = 0
     if (stopped) throw new Skip(DECLINED)
@@ -192,15 +216,23 @@ export function createMinting(dependencies: MintDependencies): Minting {
     if (purse === null) throw new Error(`the host lists no ${PURSE_NAME} purse after creating one`)
     let signer: CommonSignerTxCreator | null = null
     const passed = new Set<string>()
+    const released = releaseCheck()
     for (;;) {
       const credits = await dependencies.credits()
       if (!credits) throw new Skip("the credits of the game account cannot be read")
-      const next = credits
+      const waiting = credits
         .filter(mintable)
         .filter((credit) => !passed.has(credit.hash) && (failed.get(credit.hash) ?? 0) < TRIES_PER_CREDIT)
-        .sort((a, b) => (failed.get(a.hash) ?? 0) - (failed.get(b.hash) ?? 0) || a.awardBlock - b.awardBlock)[0]
+        .sort((a, b) => (failed.get(a.hash) ?? 0) - (failed.get(b.hash) ?? 0) || a.awardBlock - b.awardBlock)
+      let next: Mintable | null = null
+      for (const credit of waiting) {
+        passed.add(credit.hash)
+        if (!(await released(credit))) continue
+        next = credit
+        break
+      }
       if (!next) return
-      passed.add(next.hash)
+      // Read after the Pocket check, since a pick read before it could be older than the close.
       const collection = await dependencies.collection(next.hash, next.gameIndex).catch((error: unknown) => charge(next, error))
       if (collection === null) continue
       signer ??= await dependencies.signer()

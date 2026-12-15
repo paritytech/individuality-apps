@@ -29,18 +29,23 @@ function keyOf(mintTo: unknown): string {
   return text.startsWith("0x") ? text.toLowerCase() : hex(AccountId().enc(text))
 }
 
-function credit(hash: string, gameIndex: number, awardBlock: number, state: ClaimState = "claimable"): Claim {
+function credit(hash: string, gameIndex: number, awardBlock: number, state: ClaimState = "claimable", awardedAt = 1_700_000_000): Claim {
   const rooted = state !== "earned"
   return {
     hash,
     awardBlock,
-    awardedAt: rooted ? 1_700_000_000 : null,
+    awardedAt: rooted ? awardedAt : null,
     gameIndex: rooted ? gameIndex : null,
     leafIndex: rooted ? awardBlock % 7 : null,
     proof: rooted ? [`0x${"ab".repeat(32)}`] : null,
     state,
   }
 }
+
+const NOW_MS = 1_800_000_000_000
+const DAY_SECONDS = 24 * 60 * 60
+const awardedAgo = (seconds: number) => NOW_MS / 1000 - seconds
+const fresh = (hash: string, gameIndex: number, awardBlock: number) => credit(hash, gameIndex, awardBlock, "claimable", awardedAgo(60))
 
 const hostError = (tag: string) => new Error(tag, { cause: { tag } })
 
@@ -71,6 +76,8 @@ interface Setup {
   losesPurse?: boolean
   failsItems?: number[]
   collectionFails?: string[]
+  pocketed?: Record<number, string[]>
+  pocketFails?: boolean
 }
 
 function mintingWith(options: Setup) {
@@ -86,6 +93,8 @@ function mintingWith(options: Setup) {
   const signerAsks: number[] = []
   const allowanceAsks: number[] = []
   const collectionReads: string[] = []
+  const releaseReads: string[] = []
+  const creditsReads: number[] = []
   const pendingLandings: (() => void)[] = []
   const pendingSleeps: (() => void)[] = []
   const states = new Map(options.credits.map((claim) => [claim.hash, claim.state]))
@@ -132,14 +141,22 @@ function mintingWith(options: Setup) {
     productId: PRODUCT,
     purses: async () => (options.manager === "none" ? null : manager),
     credits: async () => {
+      creditsReads.push(sent.length)
       if (options.assetHub === false) return null
       return options.credits.map((claim) => ({ ...claim, state: states.get(claim.hash) ?? claim.state }))
     },
     collection: async (hash: string) => {
       collectionReads.push(hash)
+      releaseReads.push(`collection:${hash}`)
       if (options.collectionFails?.includes(hash)) throw new Error("collectables read timed out")
       return options.noCollection?.includes(hash) ? null : Number.parseInt(hash.slice(2, 4), 16) + 1000
     },
+    pocketed: async (gameIndex: number) => {
+      releaseReads.push(`pocketed:${gameIndex}`)
+      if (options.pocketFails) throw new Error("storage gone")
+      return (options.pocketed?.[gameIndex] ?? []).map((hash) => hash.slice(2))
+    },
+    now: async () => NOW_MS,
     signer: async () => {
       signerAsks.push(sent.length)
       return options.signer === false ? null : SIGNER
@@ -183,7 +200,7 @@ function mintingWith(options: Setup) {
   }
 
   const minting = createMinting(dependencies)
-  return { minting, steps, logs, listed, created, itemRequests, sent, signers, sleeps, signerAsks, allowanceAsks, collectionReads, pendingLandings, pendingSleeps }
+  return { minting, steps, logs, listed, created, itemRequests, sent, signers, sleeps, signerAsks, allowanceAsks, collectionReads, releaseReads, creditsReads, pendingLandings, pendingSleeps }
 }
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0))
@@ -586,6 +603,135 @@ describe("minting the collectibles a game earned into the jollity purse", () => 
     expect(signerAsks).toEqual([])
     expect(sent).toEqual([])
     expect(logs).toEqual([])
+  })
+
+  it("never asks the host for the signer while every credit is held", async () => {
+    // Given
+    const { minting, sent, signerAsks, itemRequests, logs } = mintingWith({
+      purses: [{ id: 9, name: "jollity" }],
+      credits: [fresh(HASH_A, 42, 110), fresh(HASH_B, 43, 120)],
+    })
+
+    // When
+    await minting.tick()
+
+    // Then
+    expect(signerAsks).toEqual([])
+    expect(itemRequests).toEqual([])
+    expect(sent).toEqual([])
+    expect(logs).toEqual([])
+  })
+
+  it("holds a credit awarded under a day ago until a close lists it, and mints it on the next tick", async () => {
+    // Given
+    const pocketed: Record<number, string[]> = {}
+    const { minting, sent } = mintingWith({
+      purses: [{ id: 9, name: "jollity" }],
+      credits: [credit(HASH_A, 42, 110, "claimable", awardedAgo(DAY_SECONDS - 1))],
+      pocketed,
+    })
+
+    // When
+    await minting.tick()
+    await minting.tick()
+
+    // Then
+    expect(sent).toEqual([])
+
+    // When
+    pocketed[42] = [HASH_A]
+    await minting.tick()
+
+    // Then
+    expect(sent.map((call) => call.credit)).toEqual([HASH_A])
+  })
+
+  it("mints a credit a day after its award though the Pocket of its game never closed", async () => {
+    // Given
+    const { minting, sent, releaseReads } = mintingWith({
+      purses: [{ id: 9, name: "jollity" }],
+      credits: [credit(HASH_A, 42, 110, "claimable", awardedAgo(DAY_SECONDS))],
+    })
+
+    // When
+    await minting.tick()
+
+    // Then
+    expect(sent.map((call) => call.credit)).toEqual([HASH_A])
+    expect(releaseReads).toEqual([`collection:${HASH_A}`])
+  })
+
+  it("reads the pieces in the book before the collection the pick deals", async () => {
+    // Given
+    const { minting, releaseReads } = mintingWith({
+      purses: [{ id: 9, name: "jollity" }],
+      credits: [fresh(HASH_A, 42, 110), fresh(HASH_B, 42, 120)],
+      pocketed: { 42: [HASH_A, HASH_B] },
+    })
+
+    // When
+    await minting.tick()
+
+    // Then
+    expect(releaseReads).toEqual(["pocketed:42", `collection:${HASH_A}`, `collection:${HASH_B}`])
+  })
+
+  it("mints a credit of a closed game behind the held credits of another, from one read of the credits", async () => {
+    // Given
+    const { minting, sent, creditsReads, releaseReads } = mintingWith({
+      purses: [{ id: 9, name: "jollity" }],
+      credits: [fresh(HASH_A, 42, 110), fresh(HASH_B, 42, 120), fresh(HASH_C, 43, 130)],
+      pocketed: { 43: [HASH_C] },
+    })
+
+    // When
+    await minting.tick()
+
+    // Then
+    expect(sent.map((call) => call.credit)).toEqual([HASH_C])
+    expect(creditsReads).toEqual([0, 1])
+    expect(releaseReads).toEqual(["pocketed:42", "pocketed:43", `collection:${HASH_C}`])
+  })
+
+  it("holds a credit of a closed game that was not in the book until a later close holds it", async () => {
+    // Given
+    const pocketed = { 42: [HASH_A] }
+    const { minting, sent } = mintingWith({
+      purses: [{ id: 9, name: "jollity" }],
+      credits: [fresh(HASH_A, 42, 110), fresh(HASH_B, 42, 120)],
+      pocketed,
+    })
+
+    // When
+    await minting.tick()
+
+    // Then
+    expect(sent.map((call) => call.credit)).toEqual([HASH_A])
+
+    // When
+    pocketed[42].push(HASH_B)
+    await minting.tick()
+
+    // Then
+    expect(sent.map((call) => call.credit)).toEqual([HASH_A, HASH_B])
+  })
+
+  it("holds the credit and charges no failure when the record of its game cannot be read", async () => {
+    // Given
+    const { minting, sent, sleeps, logs } = mintingWith({
+      purses: [{ id: 9, name: "jollity" }],
+      credits: [fresh(HASH_A, 42, 110)],
+      pocketFails: true,
+    })
+
+    // When
+    await minting.tick()
+
+    // Then
+    expect(sent).toEqual([])
+    expect(sleeps).toEqual([])
+    expect(logs).toEqual([])
+    expect(failures).toEqual([])
   })
 
   it("sends the same claim again when the chain refuses it for its nonce, and counts no failure", async () => {
