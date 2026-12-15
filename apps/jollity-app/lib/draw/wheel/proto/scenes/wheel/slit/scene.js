@@ -307,6 +307,7 @@ export function createSlit({ dom, loop }, { opening = 'slit', look: lookOpt = nu
      it, Continue over the timeline under it — WINNERS, at the hub, the wedge's
      tip, stays clear of the pill */
   const band = () => ({ x0: SIDE, x1: Wn() - SIDE, y0: SLIT.namesY + NAMES_ROOM, y1: BAR_Y - CONTINUE_H / 2 - WINNERS_ROOM })
+  const namesLineY = () => SLIT.namesY + SLIT.rowDropPx // JOLLITY: the band keeps SLIT.namesY, since a drop there would refit the wheel
 
   /* THE WEDGE: exactly the winners' share of the wheel wide — the chain's
      own slice, winners × 2π/n — and out wedgePadPx past the outermost of
@@ -1539,12 +1540,12 @@ export function createSlit({ dom, loop }, { opening = 'slit', look: lookOpt = nu
       if (a > 0.002) {
         const p = dropped ?? at(lit, phi)
         const r = you ? markR() : fitted.dot / 2
-        f.select = { x: p.x, y: p.y, r, ringR: r + SLIT.selectGapPx / zm.s, w: SLIT.selectLinePx, a, discA: a * shown, colour: you ? youColour() : SLIT.ticketColour, ticketA: tA[lit] * wheelA * shown, under: null, lineTop: SLIT.selectLine ? SLIT.namesY + LINE_FROM_NAME : null }
+        f.select = { x: p.x, y: p.y, r, ringR: r + SLIT.selectGapPx / zm.s, w: SLIT.selectLinePx, a, discA: a * shown, colour: you ? youColour() : SLIT.ticketColour, ticketA: tA[lit] * wheelA * shown, under: null, lineTop: SLIT.selectLine ? namesLineY() + LINE_FROM_NAME : null } // JOLLITY
       }
     }
 
     /* ── the DOM: who's playing, Not this time, Continue, the timeline ── */
-    setVar('--slit-names-y', String(SLIT.namesY))
+    setVar('--slit-names-y', String(namesLineY())) // JOLLITY
     // JOLLITY: the friends' row, from just after your coin is down until who's playing takes the line
     const friendsFrom = cues.seat + Math.max(0, SLIT.friendsAfterSeatMs ?? 0) / 1000
     const friendsTo = ok && !before && s >= friendsFrom && friendsNow().length > 0 && !(pl && (opened || wk.phase !== 'off')) && !ending?.prizeUp ? 1 : 0 // JOLLITY: only once a friend is found among the entrants
@@ -1692,7 +1693,7 @@ export function createSlit({ dom, loop }, { opening = 'slit', look: lookOpt = nu
           const box = tk.boxAt(stops[m].j)
           if (box && SLIT.selectLine) {
             const x = zm.s * p.x + zm.tx
-            f.select.lineTop = SLIT.namesY + LINE_FROM_NAME
+            f.select.lineTop = namesLineY() + LINE_FROM_NAME
             if (SLIT.nameUnderline) f.select.under = { x0: Math.min(box[0], x), x1: Math.max(box[0] + box[1], x) }
             friendsLineK = litK
           }
@@ -1716,7 +1717,7 @@ export function createSlit({ dom, loop }, { opening = 'slit', look: lookOpt = nu
         const w = legend.box(ri, view.scale)[1]
         const x = zm.s * p.x + zm.tx
         if (SLIT.selectLine && Math.abs(nearestTurn(friendsVisitTo, rowX, legend.span) - rowX) < 0.5 && x >= l - 2 && x <= l + w + 2) {
-          f.select.lineTop = SLIT.namesY + LINE_FROM_NAME
+          f.select.lineTop = namesLineY() + LINE_FROM_NAME
           if (SLIT.nameUnderline) f.select.under = { x0: l, x1: l + w }
           friendsLineK = k
         }
@@ -1760,7 +1761,7 @@ export function createSlit({ dom, loop }, { opening = 'slit', look: lookOpt = nu
             const l = friendsLegend.leftOf(i, friendsX)
             const w = friendsLegend.box(i, view.scale)[1]
             const x = zm.s * p.x + zm.tx
-            f.select.lineTop = SLIT.namesY + LINE_FROM_NAME
+            f.select.lineTop = namesLineY() + LINE_FROM_NAME
             if (SLIT.nameUnderline) f.select.under = { x0: Math.min(l, x), x1: Math.max(l + w, x) }
             friendsLineK = k
           }
@@ -1779,7 +1780,7 @@ export function createSlit({ dom, loop }, { opening = 'slit', look: lookOpt = nu
     const flipped = lost && !!ending.begun && ending.e >= ending.lossMarks.flipEnd - 1e-6
     headA += ((flipped ? 1 : 0) - headA) * (1 - Math.exp(-dt / 0.14))
     if (lossEl.textContent !== FLOW.lostHeadline) lossEl.textContent = FLOW.lostHeadline
-    setVar('--slit-loss-y', String(SLIT.lossHeadY))
+    setVar('--slit-loss-y', String(SLIT.lossHeadY + SLIT.rowDropPx)) // JOLLITY: with the row
     lossEl.style.setProperty('--in', headA.toFixed(2))
     setVar('--slit-bar', (before || !ok ? 0 : ramp(s, cues.bar.at, cues.bar.dur)).toFixed(2))
     if (ph && !scrubbing) {
