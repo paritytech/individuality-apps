@@ -61,12 +61,12 @@ interface Setup {
   declined?: (error: string) => boolean
   fail?: Record<string, string[]>
   noCollection?: string[]
-  cardWaits?: (gameIndex: number) => boolean
   manager?: "none" | "unsupported" | "denied"
   hidesCreated?: boolean
   signer?: boolean
   assetHub?: boolean
   holdLandings?: boolean
+  holdSleeps?: boolean
   allowance?: string | Error
   losesPurse?: boolean
   failsItems?: number[]
@@ -87,6 +87,7 @@ function mintingWith(options: Setup) {
   const allowanceAsks: number[] = []
   const collectionReads: string[] = []
   const pendingLandings: (() => void)[] = []
+  const pendingSleeps: (() => void)[] = []
   const states = new Map(options.credits.map((claim) => [claim.hash, claim.state]))
   const failing = new Map(Object.entries(options.fail ?? {}).map(([hash, errors]) => [hash, [...errors]]))
   const hostRefusal = () => (options.manager === "unsupported" ? hostError("Unsupported") : options.manager === "denied" ? hostError("Denied") : null)
@@ -139,7 +140,6 @@ function mintingWith(options: Setup) {
       if (options.collectionFails?.includes(hash)) throw new Error("collectables read timed out")
       return options.noCollection?.includes(hash) ? null : Number.parseInt(hash.slice(2, 4), 16) + 1000
     },
-    cardWaits: options.cardWaits ?? (() => false),
     signer: async () => {
       signerAsks.push(sent.length)
       return options.signer === false ? null : SIGNER
@@ -175,12 +175,15 @@ function mintingWith(options: Setup) {
             return allowance
           },
         }),
-    sleep: async (ms: number) => void sleeps.push(ms),
+    sleep: async (ms: number) => {
+      sleeps.push(ms)
+      if (options.holdSleeps) await new Promise<void>((resolve) => pendingSleeps.push(resolve))
+    },
     log: (_kind: "info" | "error", text: string) => void logs.push(text),
   }
 
   const minting = createMinting(dependencies)
-  return { minting, steps, logs, listed, created, itemRequests, sent, signers, sleeps, signerAsks, allowanceAsks, collectionReads, pendingLandings }
+  return { minting, steps, logs, listed, created, itemRequests, sent, signers, sleeps, signerAsks, allowanceAsks, collectionReads, pendingLandings, pendingSleeps }
 }
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0))
@@ -315,29 +318,6 @@ describe("minting the collectibles a game earned into the jollity purse", () => 
     expect(sent.map((call) => call.credit)).toEqual([HASH_A, HASH_B])
   })
 
-  it("holds the credits of a game whose card still waits for its tiles, mints an older game, and mints the held ones once the tiles are stored", async () => {
-    // Given
-    const waiting = new Set([42])
-    const { minting, sent } = mintingWith({
-      purses: [{ id: 9, name: "jollity" }],
-      credits: [credit(HASH_B, 42, 200), credit(HASH_A, 41, 100)],
-      cardWaits: (gameIndex) => waiting.has(gameIndex),
-    })
-
-    // When
-    await minting.tick()
-
-    // Then
-    expect(sent.map((call) => call.credit)).toEqual([HASH_A])
-
-    // When
-    waiting.delete(42)
-    await minting.tick()
-
-    // Then
-    expect(sent.map((call) => call.credit)).toEqual([HASH_A, HASH_B])
-  })
-
   it.each([
     ["a host with no purses", { manager: "unsupported" as const }],
     ["no host purse manager", { manager: "none" as const }],
@@ -424,13 +404,12 @@ describe("minting the collectibles a game earned into the jollity purse", () => 
 
   it("pauses 60 s after a failed tick, doubles the pause up to 15 min, and starts at 60 s again after a tick that lands", async () => {
     // Given
-    const waiting = new Set([43, 44])
+    const credits = [credit(HASH_A, 42, 110), credit(HASH_B, 42, 120)]
     const badProofs = () => Array.from({ length: 3 }, () => "NftClaims.BadProof")
     const { minting, sleeps, sent } = mintingWith({
       purses: [{ id: 9, name: "jollity" }],
-      credits: [credit(HASH_A, 42, 110), credit(HASH_B, 42, 120), credit(HASH_C, 43, 130), credit(HASH_D, 44, 140)],
+      credits,
       fail: { [HASH_A]: badProofs(), [HASH_B]: badProofs(), [HASH_D]: ["NftClaims.BadProof"] },
-      cardWaits: (gameIndex) => waiting.has(gameIndex),
     })
 
     // When
@@ -441,7 +420,7 @@ describe("minting the collectibles a game earned into the jollity purse", () => 
     expect(sleeps).toEqual([60_000, 120_000, 240_000, 480_000, 900_000, 900_000])
 
     // When
-    waiting.delete(43)
+    credits.push(credit(HASH_C, 43, 130))
     await minting.tick()
 
     // Then
@@ -449,7 +428,7 @@ describe("minting the collectibles a game earned into the jollity purse", () => 
     expect(sleeps).toHaveLength(6)
 
     // When
-    waiting.delete(44)
+    credits.push(credit(HASH_D, 44, 140))
     await minting.tick()
 
     // Then
@@ -597,8 +576,7 @@ describe("minting the collectibles a game earned into the jollity purse", () => 
     // Given
     const { minting, sent, signerAsks, logs } = mintingWith({
       purses: [{ id: 9, name: "jollity" }],
-      credits: [credit(HASH_A, 42, 110), credit(HASH_B, 43, 120)],
-      cardWaits: () => true,
+      credits: [credit(HASH_A, 42, 110, "earned"), credit(HASH_B, 43, 120, "claimed")],
     })
 
     // When
@@ -705,7 +683,7 @@ describe("minting the collectibles a game earned into the jollity purse", () => 
     expect(itemRequests).toEqual([{ purse: 9, count: 1 }])
     expect(allowanceAsks).toHaveLength(1)
     expect(failures).toEqual([])
-    expect(sleeps).toEqual([])
+    expect(sleeps).toEqual([45_000])
     expect(logs).toEqual([
       "Minting asked the host for the PGAS allowance: Allocated",
       "Minting waits: the PGAS allowance has not landed yet.",
@@ -886,7 +864,7 @@ describe("minting the collectibles a game earned into the jollity purse", () => 
     // Then
     expect(sent).toHaveLength(6)
     expect(failures).toEqual([])
-    expect(sleeps).toEqual([])
+    expect(sleeps).toEqual([45_000, 45_000, 45_000])
     expect(logs).toEqual([asked, "Minting waits: the PGAS allowance has not landed yet.", asked, asked])
 
     // When
@@ -895,7 +873,7 @@ describe("minting the collectibles a game earned into the jollity purse", () => 
     // Then
     expect(sent).toHaveLength(8)
     expect(failures).toEqual([["mint-failed", "failed"]])
-    expect(sleeps).toEqual([60_000])
+    expect(sleeps.slice(3)).toEqual([60_000])
     expect(logs.slice(4)).toEqual([asked, "Minting failed: Payment"])
 
     // When
@@ -905,7 +883,7 @@ describe("minting the collectibles a game earned into the jollity purse", () => 
     // Then
     expect(sent).toHaveLength(12)
     expect(failures).toHaveLength(3)
-    expect(sleeps).toEqual([60_000, 120_000, 240_000])
+    expect(sleeps.slice(3)).toEqual([60_000, 120_000, 240_000])
     expect(logs.slice(6)).toEqual([
       asked,
       "Minting failed: Payment",
@@ -921,7 +899,42 @@ describe("minting the collectibles a game earned into the jollity purse", () => 
     expect(sent).toHaveLength(12)
     expect(allowanceAsks).toHaveLength(6)
     expect(failures).toHaveLength(3)
-    expect(sleeps).toHaveLength(3)
+    expect(sleeps).toHaveLength(6)
+  })
+
+  it("sends nothing from a tick that starts while it waits for the PGAS allowance, and spends no try on it", async () => {
+    // Given
+    const { minting, sent, sleeps, pendingSleeps } = mintingWith({
+      purses: [{ id: 9, name: "jollity" }],
+      credits: [credit(HASH_A, 42, 110)],
+      fail: { [HASH_A]: Array.from({ length: 6 }, () => "Payment") },
+      allowance: "Allocated",
+      holdSleeps: true,
+    })
+    const waiting = minting.tick()
+    await vi.waitFor(() => expect(pendingSleeps).toHaveLength(1))
+
+    // When
+    void minting.tick()
+    await settle()
+
+    // Then
+    expect(sent).toHaveLength(2)
+
+    // When
+    pendingSleeps.shift()!()
+    await waiting
+    for (let wait = 0; wait < 2; wait += 1) {
+      const next = minting.tick()
+      await vi.waitFor(() => expect(pendingSleeps).toHaveLength(1))
+      pendingSleeps.shift()!()
+      await next
+    }
+
+    // Then
+    expect(sent).toHaveLength(6)
+    expect(sleeps).toEqual([45_000, 45_000, 45_000])
+    expect(failures).toEqual([])
   })
 
   it("charges a collectables read that throws to its credit", async () => {
@@ -1057,7 +1070,7 @@ describe("minting the collectibles a game earned into the jollity purse", () => 
     // Then
     expect(sent.slice(6).map((call) => call.credit)).toEqual([HASH_A, HASH_B, HASH_B])
     expect(failures).toEqual([])
-    expect(sleeps).toEqual([])
+    expect(sleeps).toEqual([45_000, 45_000, 45_000, 45_000])
     expect(logs.slice(4)).toEqual([minted, asked])
 
     // When

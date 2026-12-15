@@ -324,8 +324,9 @@ export async function readCredits(people: People, hub: PolkadotClient, address: 
 
 /**
  * The collection the collectables screen of the game deals a credit in, under
- * the picks of Scarcity and then of Jollity, or null while it deals none or
- * the collectables or the picks of Jollity cannot be read.
+ * the picks of Scarcity and then of Jollity, or null for a credit already
+ * minted and while it deals none or the collectables or the picks of Jollity
+ * cannot be read.
  *
  * Unread Scarcity picks count as none, since a host that grants no read of
  * another product refuses them on every call.
@@ -350,7 +351,7 @@ export async function readDealtCollection(
     host.storage.readProductJSON(stashProduct(), STASH_PICKS_KEY).catch(() => null),
   ])
   if (!view || !jollity) return null
-  const item = withPicks(view.items, parseCollectablesPicks(jollity.picks), parseCollectablesPicks(stash)).find((each) => each.hash === hash)
+  const item = withPicks(view.items, parseCollectablesPicks(jollity.picks), parseCollectablesPicks(stash)).find((each) => each.hash === hash && each.state !== "claimed")
   return item?.choices[0]?.collectionId ?? null
 }
 

@@ -172,6 +172,8 @@ const TAG = "[jollity-chat]"
 const HELD_REPORT_MS = 10_000
 const POLL_MS = 15_000
 const MINT_TICK_MS = 60_000
+// Asset Hub holds the tree of an award about 24 s after it, so the polls of this long after a grown count mint it.
+const MINT_SOON_MS = 60_000
 // An Asset Hub block holds a claim within seconds, so a watch this long has lost it and the next tick reads the credit again.
 const MINT_LANDING_MS = 120_000
 const MIN = 60_000
@@ -1098,11 +1100,14 @@ async function bootFooter(host: WorkerHost): Promise<string> {
 }
 
 function startLoop(host: WorkerHost, dailyDollar: DailyDollar, autoClaim: AutoClaim, minting: Minting) {
-  void tick(host, autoClaim).then(() => {
-    void minting.tick()
-    setInterval(() => void minting.tick(), MINT_TICK_MS)
-  })
-  setInterval(() => void tick(host, autoClaim), POLL_MS)
+  const poll = async () => {
+    await tick(host, autoClaim)
+    if (Date.now() < mintSoonUntil) await minting.tick()
+  }
+  void poll()
+  setInterval(() => void poll(), POLL_MS)
+  void minting.tick()
+  setInterval(() => void minting.tick(), MINT_TICK_MS)
   // Humanity's Daily Dollar runs beside the game, on its own beat, so a slow
   // registration never holds a game card back.
   void dailyDollar.tick()
@@ -1203,12 +1208,10 @@ export async function tick(host: WorkerHost, autoClaim?: AutoClaim): Promise<voi
     if (next) nameGateFor(host).request()
 
     const games = await rememberGame(host, latest)
-    for (const game of games ?? []) if (!cardWaiting.has(game.index)) cardWaiting.set(game.index, true)
     if (address) {
-      for (const game of games ?? []) await settleOutcome(host, people, address, read, game, autoClaim)
+      for (const game of games) await settleOutcome(host, people, address, read, game, autoClaim)
       stage = "backfill"
       await backfillPastGames(host, people, address, read)
-      if (games && backfillCheckedFor !== null) outcomesSettled = true
       // After the game cards, so the news of a game lands under its result.
       // A member whose name could not be read waits for the next read, so the
       // news never offers a claim to someone who already has their name.
@@ -1267,12 +1270,11 @@ async function trimGames(host: WorkerHost, games: SeenGame[]): Promise<SeenGame[
 /**
  * The games seen running, newest last, with the one running now added and its
  * sign-up kept current, since a player can sign up after its card was posted.
- * A failed read leaves the stored list alone and answers undefined, so the
- * poll tracks nothing.
+ * A failed read leaves the stored list alone and tracks nothing this poll.
  */
-async function rememberGame(host: WorkerHost, read: ChainRead): Promise<SeenGame[] | undefined> {
+async function rememberGame(host: WorkerHost, read: ChainRead): Promise<SeenGame[]> {
   const stored = await readJSON<SeenGame[]>(host, GAMES_KEY)
-  if (stored === undefined) return undefined
+  if (stored === undefined) return []
   const games = stored ?? []
   const running = read.running
   if (!running) return games
@@ -1350,7 +1352,6 @@ async function settleOutcome(
     const refresh = stored.early ? "early" : undefined
     const counted = (refresh && (results || stored.reported)) || needsCount(stored) ? await recordEarned(host, people, address, game.index, key, refresh) : null
     const current = counted ?? stored
-    cardWaiting.set(game.index, waitsForTiles(current))
     if (!results || !stillOpen(stored)) return
     let reading: Awaited<ReturnType<typeof readPrize>>
     try {
@@ -1468,28 +1469,13 @@ const COLLECTABLES_RETRY_MS = 60_000
 const earnedRetryAt = new Map<number, number>()
 /** The games whose last count or collectables read failed: an early refresh waits out their retry too. */
 const earnedFailed = new Set<number>()
-/**
- * Whether the card of each game the poll has tracked still waits for its
- * collectibles, whose credits wait to be minted until then.
- *
- * An entry stays after its game leaves the tracked list, so a card that has
- * not stored its tiles yet holds its credits until a card sync stores them or
- * the worker starts again.
- */
-const cardWaiting = new Map<number, boolean>()
-/** Whether a poll has read the outcome of every game it tracks and posted every past card, before which no credit is known to be free of a card. */
-let outcomesSettled = false
-
-/** Whether a card still waits for its collectibles: an early outcome can still earn more until the settle. */
-function waitsForTiles(outcome: StoredOutcome): boolean {
-  return outcome.early === true || needsCount(outcome)
-}
+/** Until when each poll mints too: a tick reads every award of the account, so it does that only just after a count grew. */
+let mintSoonUntil = 0
 
 /** Counts the collectibles of one game outside the poll, for the card that shows them. */
 async function countEarned(host: WorkerHost, gameIndex: number, key: string) {
   const [people, address] = await Promise.all([within(connect(host)).catch(() => null), playerAddress(host).catch(() => null)])
-  const counted = people && address ? await recordEarned(host, people, address, gameIndex, key) : null
-  if (counted && cardWaiting.has(gameIndex)) cardWaiting.set(gameIndex, waitsForTiles(counted))
+  if (people && address) await recordEarned(host, people, address, gameIndex, key)
 }
 
 /** Whether the card of these results still has its collectibles to read: the count, then the pictures of a game that earned some. */
@@ -1559,6 +1545,7 @@ async function recordEarned(
     return null
   }
   earnedFailed.delete(gameIndex)
+  if (earned > (known ?? 0)) mintSoonUntil = Date.now() + MINT_SOON_MS
   const pictured = earned === 0 || collectables !== null
   if (pictured && !collectablesFailure) earnedRetryAt.delete(gameIndex)
   else if (collectablesFailure) {
@@ -1609,6 +1596,7 @@ async function recordPlayedEarned(host: WorkerHost, people: People, address: str
   const latest = await readJSON<StoredOutcome>(host, key)
   if (!latest || latest.results) return null
   if (latest.earned === earned) return latest
+  if (earned > (latest.earned ?? 0)) mintSoonUntil = Date.now() + MINT_SOON_MS
   const written: StoredOutcome = { ...latest, earned }
   await writeJSON(host, key, written)
   void workerLog.append(host, "success", `Game ${gameIndex} earned ${earned} collectibles.`)
@@ -1895,7 +1883,6 @@ async function backfillGame(host: WorkerHost, index: number, playedAt: number, p
   const key = `${RECAP_KEY}:${playedAt}`
   const newest = index === past.lastAttended
   if (!(await tryWriteJSON(host, BACKFILL_KEY, index))) countMemoryClaim("card")
-  if (newest) cardWaiting.set(index, true)
   try {
     const recorded = newest
       ? await tryWriteJSON(host, GAMES_KEY, await trimGames(host, [...tracked, backfillRow(index, playedAt)]))
@@ -2984,7 +2971,6 @@ function mintingFor(host: WorkerHost): Minting {
       const chain = await chains()
       return chain ? within(readDealtCollection(host, chain.people, chain.hub, chain.address, hash, gameIndex), COLLECTABLES_DEADLINE_MS) : null
     },
-    cardWaits: (gameIndex) => !outcomesSettled || cardWaiting.get(gameIndex) === true,
     signer: () => within(host.accounts.signer(account.name, account.index, { txExtVersion: 1 })).catch(() => null),
     async submit(signer, call) {
       const hub = await within(connectAssetHub(host))

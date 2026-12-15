@@ -20,7 +20,15 @@ vi.mock("@parity/product-sdk-individuality", () => ({
   readPrizeStatus: vi.fn(),
 }))
 
-vi.mock("@parity/product-sdk-nfts", () => ({ getClaims: vi.fn(), preimageSource: vi.fn(), getVerifiedArtwork: vi.fn() }))
+vi.mock("@parity/product-sdk-nfts", () => ({
+  getClaims: vi.fn(),
+  preimageSource: vi.fn(),
+  getVerifiedArtwork: vi.fn(),
+  getApprovedCollections: vi.fn(),
+  getClaimableCollections: vi.fn(),
+  getCollectionItems: vi.fn(),
+  previewClaim: vi.fn(),
+}))
 
 vi.mock("@jollity/collectables", async (original) => ({
   ...(await original<typeof import("@jollity/collectables")>()),
@@ -894,7 +902,6 @@ describe("collectables reading works", () => {
       items: [{ hash: HARE, proof: null, state: "claimable", ...choices[0]!, choices }],
       unprovable: 0,
       pending: 0,
-      claimed: 0,
     })
     const readJSON = vi.fn().mockResolvedValue({ [`0x${HARE}`]: { collectionId: picks.jollity } })
     const readProductJSON = vi.fn().mockResolvedValue({ [`0x${HARE}`]: { collectionId: picks.stash } })
@@ -916,6 +923,30 @@ describe("collectables reading works", () => {
     expect(read).toEqual({ items: [{ name: "Acropolis", rarity: "rare", image: "cid-Acropolis" }], pending: 0 })
     expect(readJSON).toHaveBeenCalledWith("jollity.chest")
     expect(readProductJSON).toHaveBeenCalledWith("stash.paseo", "stash.picks")
+  })
+
+  it("gives the card a tile for every credit of a game minted before the read", async () => {
+    // Given
+    const { chain, host } = await collectablesRead({ jollity: 17, stash: 99 })
+    const collectables = await import("@jollity/collectables")
+    const { readCollectablesPinned } = await vi.importActual<typeof collectables>("@jollity/collectables")
+    vi.mocked(collectables.readCollectablesPinned).mockImplementation(readCollectablesPinned)
+    const nfts = await import("@parity/product-sdk-nfts")
+    const minted = (hash: string) => ({ hash, gameIndex: 7, awardBlock: 1, awardedAt: 1, leafIndex: 0, proof: ["0xaa"], state: "claimed" })
+    vi.mocked(nfts.getClaims).mockResolvedValue({ ok: true, value: { at: { individuality: at, assetHub: at }, claims: [minted("0x01"), minted("0x02")] } } as never)
+    vi.mocked(nfts.getApprovedCollections).mockReturnValue([17])
+    vi.mocked(nfts.getClaimableCollections).mockResolvedValue({ ok: true, value: { at, collections: [{ id: 17, name: "Coffee and Tea" }], nextId: null } } as never)
+    vi.mocked(nfts.getCollectionItems).mockResolvedValue({
+      ok: true,
+      value: { tag: "Found", nextId: null, collection: { items: [{ index: 0, rarity: null, attributes: { archetype: "tea" } }] } },
+    } as never)
+    vi.mocked(nfts.previewClaim).mockResolvedValue({ ok: true, value: { at, previews: [{ collection: 17, outcome: { tag: "Mints", item: 0, name: null, rarity: null } }] } } as never)
+
+    // When
+    const read = await chain.readCollectables(host, people(), hub, ADDRESS, 7)
+
+    // Then
+    expect(read).toEqual({ items: [expect.objectContaining({ name: "Tea" }), expect.objectContaining({ name: "Tea" })], pending: 0 })
   })
 
   /** The art loader the worker hands the collectables read, with the host lookup present and the SDK check answering `verified`. */
@@ -981,7 +1012,6 @@ describe("minting reads and sends work", () => {
       items: [{ hash: CREDIT, proof: null, state: "claimable", ...choices[0]!, choices }],
       unprovable: 0,
       pending: 0,
-      claimed: 0,
     })
     const host = {
       storage: {
@@ -1102,6 +1132,20 @@ describe("minting reads and sends work", () => {
 
     // When
     const collection = await chain.readDealtCollection(host, people(), hub, ADDRESS, `0x0b${"22".repeat(31)}`, 42)
+
+    // Then
+    expect(collection).toBeNull()
+  })
+
+  it("answers null for a credit already minted", async () => {
+    // Given
+    const { chain, host } = await dealt({ jollity: 1 })
+    const collectables = await import("@jollity/collectables")
+    const read = await collectables.readCollectablesPinned(undefined as never, ADDRESS, 42, { loadArt: async () => "" })
+    vi.mocked(collectables.readCollectablesPinned).mockResolvedValue({ ...read, items: read.items.map((item) => ({ ...item, state: "claimed" as const })) })
+
+    // When
+    const collection = await chain.readDealtCollection(host, people(), hub, ADDRESS, CREDIT, 42)
 
     // Then
     expect(collection).toBeNull()

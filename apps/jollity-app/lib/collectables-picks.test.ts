@@ -349,4 +349,17 @@ describe("dealing a picked collection works", () => {
     expect(canChangePick(locked!)).toBe(false)
     expect(canChangePick(item)).toBe(true)
   })
+
+  it("deals a minted claim in the collection picked for it, and lets nobody change it", () => {
+    // Given
+    const minted: CollectablesItem = { ...dealt(HARE, [choice(0, "Hare"), choice(1, "Pizza")]), state: "claimed" }
+
+    // When
+    const [picked] = withPicks([minted], new Map([[HARE.slice(2), 1]]))
+
+    // Then
+    expect(picked).toMatchObject({ name: "Pizza", collection: "Collection 1", state: "claimed" })
+    expect(canChangePick(picked!)).toBe(false)
+    expect(canChangePick(minted)).toBe(false)
+  })
 })

@@ -22,7 +22,7 @@ const item = (n: number): CollectablesItem => ({
     { collectionId: 18, collection: "Jobs", name: `Job ${n}`, rarity: "common", image: `job:${n}` },
   ],
 })
-const view = (over: Partial<CollectablesView> = {}): CollectablesView => ({ gameIndex: 7, seed: "p:7", items: [], unprovable: 0, pending: 0, claimed: 0, ...over })
+const view = (over: Partial<CollectablesView> = {}): CollectablesView => ({ gameIndex: 7, seed: "p:7", items: [], unprovable: 0, pending: 0, ...over })
 
 /** deps that write what they are asked into `calls`, and hand each read, watch and timer to the test */
 function fakeDeps(over: Partial<CollectablesScreenDeps> = {}) {

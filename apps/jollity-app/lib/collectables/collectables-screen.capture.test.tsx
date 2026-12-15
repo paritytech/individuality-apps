@@ -234,7 +234,6 @@ const collectables = (over: Partial<CollectablesView> = {}): CollectablesView =>
   items: [],
   unprovable: 0,
   pending: 0,
-  claimed: 0,
   ...over,
 })
 
@@ -476,12 +475,6 @@ describe("the collectables screen, captured", () => {
   it("claims earned but not readable yet keep the vessel collecting, and a reread brings them", async () => {
     const run = await scenario([landed(500), answer(1000, collectables({ pending: 2 }), "two without a hash yet"), answer(31_500, collectables({ items: claims(2) }), "two, on the reread")], 32_000)
     expect(lines(run.trace, "dom:").join("\n")).not.toContain("They appear here")
-    expect(run).toMatchSnapshot()
-  })
-
-  it("a collectables screen already in the Pocket says so", async () => {
-    const run = await scenario([answer(100, collectables({ claimed: 3 }), "three claimed"), press(2000, "Continue")], 3000)
-    expect(lines(run.trace, "markSeen")).toHaveLength(1)
     expect(run).toMatchSnapshot()
   })
 

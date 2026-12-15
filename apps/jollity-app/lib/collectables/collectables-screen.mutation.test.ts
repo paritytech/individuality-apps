@@ -74,12 +74,11 @@ describe("collectables-screen mutation guards", () => {
   })
 
   it("classifies each read the way the screen takes it", () => {
-    const view = { gameIndex: 7, seed: "s", items: [], unprovable: 0, pending: 0, claimed: 0 }
+    const view = { gameIndex: 7, seed: "s", items: [], unprovable: 0, pending: 0 }
     expect(classifyCollectables(null)).toEqual({ kind: "nothing", game: null, why: "no-identity" })
     expect(classifyCollectables({ ...view, items: TWO, settling: true, partial: true })).toMatchObject({ kind: "claims", settling: true, partial: true })
     expect(classifyCollectables({ ...view, failed: "x" })).toEqual({ kind: "waiting", game: 7, failed: true })
     expect(classifyCollectables({ ...view, pending: 1 })).toEqual({ kind: "waiting", game: 7, failed: false })
-    expect(classifyCollectables({ ...view, claimed: 1 })).toEqual({ kind: "nothing", game: 7, why: "pocketed" })
     expect(classifyCollectables({ ...view, unprovable: 2 })).toEqual({ kind: "nothing", game: 7, why: "pruned" })
     expect(classifyCollectables({ ...view, attended: true })).toEqual({ kind: "nothing", game: 7, why: "no-attestations" })
   })
@@ -193,6 +192,12 @@ describe("collectables-screen mutation guards", () => {
     expect(walk([() => ({ type: "pick", index: 9, collectionId: 18 })], shown.state).state).toBe(shown.state)
   })
 
+  it("takes no pick on a minted piece", () => {
+    const minted: CollectablesItem = { ...item(5), state: "claimed" }
+    const shown = walk([opened, source(), answer(classifyCollectables({ gameIndex: 7, seed: "s", items: [minted], unprovable: 0, pending: 0 })), is("landed"), collected(1), is("vessel-opened")])
+    expect(walk([() => ({ type: "pick", index: 0, collectionId: 18 })], shown.state)).toEqual({ state: shown.state, commands: [] })
+  })
+
   it("is inert before it opens, after it closes, and to a stale answer", () => {
     const start = startCollectablesScreen()
     expect(collectablesScreenStep(start, { type: "cta" }).state).toBe(start)
@@ -205,7 +210,7 @@ describe("collectables-screen mutation guards", () => {
 
   it("takes a voting answer as an answered wait: collectables-result once, no rereads", () => {
     const voting: CollectablesAnswer = { kind: "waiting", game: 7, failed: false, voting: true }
-    expect(classifyCollectables({ gameIndex: 7, seed: "s", items: [], unprovable: 0, pending: 0, claimed: 0, voting: true })).toEqual(voting)
+    expect(classifyCollectables({ gameIndex: 7, seed: "s", items: [], unprovable: 0, pending: 0, voting: true })).toEqual(voting)
     const read = walk([opened, source(), timer("voting"), answer({ kind: "waiting", game: 7, failed: true }), answer(voting)])
     expect(read.commands).toEqual([
       { kind: "rereads", on: false },

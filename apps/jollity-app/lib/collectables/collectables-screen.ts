@@ -30,9 +30,9 @@
  *      nothing after it ends on its reason. A wait that follows the voting
  *      notice keeps its Continue. One that comes before the notice is up
  *      waits as any other, on the collect and backstop waits.
- *  C6. Nothing for this game (in the Pocket already, too old to prove, or
- *      why it is empty; no player): the reason and Continue, and the payoff
- *      hears collectables-result.
+ *  C6. Nothing for this game (too old to prove, or why it is empty; no
+ *      player): the reason and Continue, and the payoff hears
+ *      collectables-result.
  *  C7. Claims that come while the game settles (`came`) and the settle's own
  *      read (`settled`) are added by hash, never removed or reordered. The
  *      settle's read makes the collectables screen all in, and refreshes whether some could
@@ -60,7 +60,8 @@
  *      there was no player. Pressed again after leaving, it leaves again (the
  *      host retries the hand-off). A hand-off the host refuses brings the
  *      album's Continue back (`refusals`), so there is always one to press.
- *  C13. A pick on a changeable piece is dealt and saved.
+ *  C13. A pick on a changeable piece is dealt and saved. A minted piece is not
+ *      changeable.
  *  C14. A stale epoch is inert; unmounted stops everything, and nothing
  *      after it acts.
  */
@@ -81,7 +82,7 @@ const SHOWN_PIECES = 10
 export const VOTING_NOTICE_MS = 10_000
 
 /** why there is nothing to collect this game */
-export type NothingWhy = CollectablesEmptyReason | "pocketed" | "pruned" | "no-identity"
+export type NothingWhy = CollectablesEmptyReason | "pruned" | "no-identity"
 
 /** a read, as the screen takes it */
 export type CollectablesAnswer =
@@ -227,7 +228,6 @@ export function classifyCollectables(view: CollectablesView | null): Collectable
   if (view.failed) return { kind: "waiting", game, failed: true }
   if (view.pending) return { kind: "waiting", game, failed: false }
   if (view.voting) return { kind: "waiting", game, failed: false, voting: true }
-  if (view.claimed) return { kind: "nothing", game, why: "pocketed" }
   if (view.unprovable) return { kind: "nothing", game, why: "pruned" }
   return { kind: "nothing", game, why: emptyReason(view) }
 }
@@ -258,7 +258,6 @@ function factsOf(state: CollectablesScreenState): Attrs | null {
     return collectablesFacts({ kind: "ready", gameIndex: state.game, seed: state.seed ?? "", items: state.claims, settling: state.settling })
   if (state.phase !== "nothing" || !state.why) return null
   if (state.why === "no-identity") return collectablesFacts({ kind: "no-identity" })
-  if (state.why === "pocketed") return collectablesFacts({ kind: "pocketed", gameIndex: state.game })
   if (state.why === "pruned") return collectablesFacts({ kind: "pruned", gameIndex: state.game, unprovable: 0 })
   return collectablesFacts({ kind: "empty", gameIndex: state.game, reason: state.why })
 }

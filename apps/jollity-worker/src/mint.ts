@@ -10,11 +10,9 @@
  * Another product reads the purse once the player lets it, so the purse is found
  * by its name and its lowest id, as the Stash finds its own, and never stored.
  *
- * A credit of a game whose card still waits for its tiles waits too, since a
- * minted credit leaves the collectables read and the card would keep fewer tiles
- * than its count. A credit spent elsewhere, by the Stash or an earlier run,
- * counts as minted. A credit that failed three times waits until the worker
- * restarts, so it cannot hold the others behind a 15 min pause.
+ * A credit spent elsewhere, by the Stash or an earlier run, counts as minted. A
+ * credit that failed three times waits until the worker restarts, so it cannot
+ * hold the others behind a 15 min pause.
  */
 import { asProductId, hostErrorName, type NftPurseManager } from "@parity/product-sdk-host"
 import type { Claim } from "@parity/product-sdk-nfts"
@@ -26,6 +24,8 @@ const PURSE_NAME = "jollity"
 const PAUSE_MS = 60_000
 const MAX_PAUSE_MS = 15 * 60_000
 const TRIES_PER_CREDIT = 3
+// Just under the 60 s beat, so the sooner ticks after new credits cannot use up the waits for the allowance.
+const ALLOWANCE_WAIT_MS = 45_000
 
 /** The arguments of `NftClaims.claim` but the claimant, which is always the game account. */
 export interface MintCall {
@@ -44,7 +44,6 @@ export interface MintDependencies {
   credits(): Promise<Claim[] | null>
   /** The collection the collectables screen of the game deals the credit in, or null while it deals none. */
   collection(hash: string, gameIndex: number): Promise<number | null>
-  cardWaits(gameIndex: number): boolean
   signer(): Promise<CommonSignerTxCreator | null>
   submit(signer: CommonSignerTxCreator, call: MintCall): Promise<DispatchResult>
   allowance?(): Promise<string>
@@ -65,7 +64,14 @@ const mintable = (claim: Claim): claim is Mintable =>
 
 const isFeeRefusal = (error: string) => /\bPayment\b|[Ii]nability to pay/.test(error)
 
-class Skip extends Error {}
+class Skip extends Error {
+  constructor(
+    message: string,
+    readonly waitMs = 0,
+  ) {
+    super(message)
+  }
+}
 
 const DECLINED = "the player declined the signature"
 
@@ -141,7 +147,7 @@ export function createMinting(dependencies: MintDependencies): Minting {
       result = await send()
       if (!result.ok && isFeeRefusal(result.error) && answer === "Allocated" && allowanceWaits < TRIES_PER_CREDIT) {
         allowanceWaits += 1
-        throw new Skip("the PGAS allowance has not landed yet")
+        throw new Skip("the PGAS allowance has not landed yet", ALLOWANCE_WAIT_MS)
       }
     }
     if (!result.ok && isNonceRefusal(result.error)) result = await send()
@@ -191,7 +197,7 @@ export function createMinting(dependencies: MintDependencies): Minting {
       if (!credits) throw new Skip("the credits of the game account cannot be read")
       const next = credits
         .filter(mintable)
-        .filter((credit) => !passed.has(credit.hash) && (failed.get(credit.hash) ?? 0) < TRIES_PER_CREDIT && !dependencies.cardWaits(credit.gameIndex))
+        .filter((credit) => !passed.has(credit.hash) && (failed.get(credit.hash) ?? 0) < TRIES_PER_CREDIT)
         .sort((a, b) => (failed.get(a.hash) ?? 0) - (failed.get(b.hash) ?? 0) || a.awardBlock - b.awardBlock)[0]
       if (!next) return
       passed.add(next.hash)
@@ -219,7 +225,11 @@ export function createMinting(dependencies: MintDependencies): Minting {
         failures = 0
         lastSkip = null
       } catch (error) {
-        if (error instanceof Skip) return skip(error.message)
+        if (error instanceof Skip) {
+          skip(error.message)
+          if (error.waitMs > 0) await dependencies.sleep(error.waitMs)
+          return
+        }
         failures = settledInRun > 0 ? 1 : failures + 1
         const reason = error instanceof Error ? error.message : String(error)
         chatFailure("mint-failed", "failed", { error: reason })

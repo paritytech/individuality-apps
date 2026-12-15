@@ -118,4 +118,4 @@ scratch happens in Humanity (`apps/jollity-worker/src/daily-dollar/worker.ts`).
 | Cross-product grants (`trustedProducts`) read from a manifest | truapi-host 0.17.0, and bulletin-deploy 0.19.0 to write them | no grants: the host refuses one product the other's keys (Jollity's free seat, the Daily Dollar in Jollity's chat) | `apps/humanity-app/deploy/bulletin-deploy.config.ts` |
 | Humanity's lite identity proof signed by its own product account | truapi-host 0.17 | falls back to the legacy-account call, which prompts | `sign-lite-identity-proof.ts` |
 | The host's version in logs and telemetry | truapi 0.27 | reported as "older than truapi 0.27" | `lib/host/host-info.ts`, `apps/jollity-worker/src/host.ts` |
-| Minting collectibles into the `jollity` purse from the chat | the NFT purses of truapi 0.27 and a host with a core database | the mint does nothing and the credits stay in the collectables screen | `apps/jollity-worker/src/mint.ts` |
+| Minting collectibles into the `jollity` purse from the chat | the NFT purses of truapi 0.27 and a host with a core database | the mint does nothing and the credits stay claimable | `apps/jollity-worker/src/mint.ts` |
