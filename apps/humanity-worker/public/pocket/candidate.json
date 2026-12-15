@@ -39,39 +39,12 @@
             },
             {
               "tag": "Opacity",
-              "value": 195
+              "value": 193
             },
             {
               "tag": "Background",
               "value": {
                 "color": "FgPrimary"
-              }
-            }
-          ],
-          "props": {},
-          "children": []
-        }
-      },
-      {
-        "tag": "Box",
-        "value": {
-          "modifiers": [
-            {
-              "tag": "FillWidth",
-              "value": true
-            },
-            {
-              "tag": "FillHeight",
-              "value": true
-            },
-            {
-              "tag": "Opacity",
-              "value": 4
-            },
-            {
-              "tag": "Background",
-              "value": {
-                "color": "FgSuccess"
               }
             }
           ],
@@ -234,6 +207,404 @@
             {
               "tag": "Padding",
               "value": {
+                "top": 0,
+                "end": 0,
+                "bottom": 0,
+                "start": 330
+              }
+            }
+          ],
+          "props": {
+            "contentAlignment": "BottomStart"
+          },
+          "children": [
+            {
+              "tag": "Row",
+              "value": {
+                "modifiers": [
+                  {
+                    "tag": "Opacity",
+                    "value": 18
+                  }
+                ],
+                "props": {
+                  "verticalAlignment": "Bottom",
+                  "horizontalArrangement": "SpaceBetween"
+                },
+                "children": [
+                  {
+                    "tag": "Image",
+                    "value": {
+                      "modifiers": [
+                        {
+                          "tag": "Width",
+                          "value": 12
+                        },
+                        {
+                          "tag": "Height",
+                          "value": 104
+                        }
+                      ],
+                      "props": {
+                        "source": {
+                          "tag": "Archive",
+                          "value": "pocket/wordmark-slices/00.png"
+                        },
+                        "fit": "Fill"
+                      }
+                    }
+                  },
+                  {
+                    "tag": "Image",
+                    "value": {
+                      "modifiers": [
+                        {
+                          "tag": "Width",
+                          "value": 12
+                        },
+                        {
+                          "tag": "Height",
+                          "value": 104
+                        }
+                      ],
+                      "props": {
+                        "source": {
+                          "tag": "Archive",
+                          "value": "pocket/wordmark-slices/01.png"
+                        },
+                        "fit": "Fill"
+                      }
+                    }
+                  },
+                  {
+                    "tag": "Image",
+                    "value": {
+                      "modifiers": [
+                        {
+                          "tag": "Width",
+                          "value": 12
+                        },
+                        {
+                          "tag": "Height",
+                          "value": 104
+                        }
+                      ],
+                      "props": {
+                        "source": {
+                          "tag": "Archive",
+                          "value": "pocket/wordmark-slices/02.png"
+                        },
+                        "fit": "Fill"
+                      }
+                    }
+                  },
+                  {
+                    "tag": "Image",
+                    "value": {
+                      "modifiers": [
+                        {
+                          "tag": "Width",
+                          "value": 12
+                        },
+                        {
+                          "tag": "Height",
+                          "value": 104
+                        }
+                      ],
+                      "props": {
+                        "source": {
+                          "tag": "Archive",
+                          "value": "pocket/wordmark-slices/03.png"
+                        },
+                        "fit": "Fill"
+                      }
+                    }
+                  },
+                  {
+                    "tag": "Image",
+                    "value": {
+                      "modifiers": [
+                        {
+                          "tag": "Width",
+                          "value": 12
+                        },
+                        {
+                          "tag": "Height",
+                          "value": 104
+                        }
+                      ],
+                      "props": {
+                        "source": {
+                          "tag": "Archive",
+                          "value": "pocket/wordmark-slices/04.png"
+                        },
+                        "fit": "Fill"
+                      }
+                    }
+                  },
+                  {
+                    "tag": "Image",
+                    "value": {
+                      "modifiers": [
+                        {
+                          "tag": "Width",
+                          "value": 12
+                        },
+                        {
+                          "tag": "Height",
+                          "value": 104
+                        }
+                      ],
+                      "props": {
+                        "source": {
+                          "tag": "Archive",
+                          "value": "pocket/wordmark-slices/05.png"
+                        },
+                        "fit": "Fill"
+                      }
+                    }
+                  },
+                  {
+                    "tag": "Image",
+                    "value": {
+                      "modifiers": [
+                        {
+                          "tag": "Width",
+                          "value": 12
+                        },
+                        {
+                          "tag": "Height",
+                          "value": 104
+                        }
+                      ],
+                      "props": {
+                        "source": {
+                          "tag": "Archive",
+                          "value": "pocket/wordmark-slices/06.png"
+                        },
+                        "fit": "Fill"
+                      }
+                    }
+                  },
+                  {
+                    "tag": "Image",
+                    "value": {
+                      "modifiers": [
+                        {
+                          "tag": "Width",
+                          "value": 12
+                        },
+                        {
+                          "tag": "Height",
+                          "value": 104
+                        }
+                      ],
+                      "props": {
+                        "source": {
+                          "tag": "Archive",
+                          "value": "pocket/wordmark-slices/07.png"
+                        },
+                        "fit": "Fill"
+                      }
+                    }
+                  },
+                  {
+                    "tag": "Image",
+                    "value": {
+                      "modifiers": [
+                        {
+                          "tag": "Width",
+                          "value": 12
+                        },
+                        {
+                          "tag": "Height",
+                          "value": 104
+                        }
+                      ],
+                      "props": {
+                        "source": {
+                          "tag": "Archive",
+                          "value": "pocket/wordmark-slices/08.png"
+                        },
+                        "fit": "Fill"
+                      }
+                    }
+                  },
+                  {
+                    "tag": "Image",
+                    "value": {
+                      "modifiers": [
+                        {
+                          "tag": "Width",
+                          "value": 12
+                        },
+                        {
+                          "tag": "Height",
+                          "value": 104
+                        }
+                      ],
+                      "props": {
+                        "source": {
+                          "tag": "Archive",
+                          "value": "pocket/wordmark-slices/09.png"
+                        },
+                        "fit": "Fill"
+                      }
+                    }
+                  },
+                  {
+                    "tag": "Image",
+                    "value": {
+                      "modifiers": [
+                        {
+                          "tag": "Width",
+                          "value": 12
+                        },
+                        {
+                          "tag": "Height",
+                          "value": 104
+                        }
+                      ],
+                      "props": {
+                        "source": {
+                          "tag": "Archive",
+                          "value": "pocket/wordmark-slices/10.png"
+                        },
+                        "fit": "Fill"
+                      }
+                    }
+                  },
+                  {
+                    "tag": "Image",
+                    "value": {
+                      "modifiers": [
+                        {
+                          "tag": "Width",
+                          "value": 12
+                        },
+                        {
+                          "tag": "Height",
+                          "value": 104
+                        }
+                      ],
+                      "props": {
+                        "source": {
+                          "tag": "Archive",
+                          "value": "pocket/wordmark-slices/11.png"
+                        },
+                        "fit": "Fill"
+                      }
+                    }
+                  },
+                  {
+                    "tag": "Image",
+                    "value": {
+                      "modifiers": [
+                        {
+                          "tag": "Width",
+                          "value": 12
+                        },
+                        {
+                          "tag": "Height",
+                          "value": 104
+                        }
+                      ],
+                      "props": {
+                        "source": {
+                          "tag": "Archive",
+                          "value": "pocket/wordmark-slices/12.png"
+                        },
+                        "fit": "Fill"
+                      }
+                    }
+                  },
+                  {
+                    "tag": "Image",
+                    "value": {
+                      "modifiers": [
+                        {
+                          "tag": "Width",
+                          "value": 12
+                        },
+                        {
+                          "tag": "Height",
+                          "value": 104
+                        }
+                      ],
+                      "props": {
+                        "source": {
+                          "tag": "Archive",
+                          "value": "pocket/wordmark-slices/13.png"
+                        },
+                        "fit": "Fill"
+                      }
+                    }
+                  },
+                  {
+                    "tag": "Image",
+                    "value": {
+                      "modifiers": [
+                        {
+                          "tag": "Width",
+                          "value": 12
+                        },
+                        {
+                          "tag": "Height",
+                          "value": 104
+                        }
+                      ],
+                      "props": {
+                        "source": {
+                          "tag": "Archive",
+                          "value": "pocket/wordmark-slices/14.png"
+                        },
+                        "fit": "Fill"
+                      }
+                    }
+                  },
+                  {
+                    "tag": "Image",
+                    "value": {
+                      "modifiers": [
+                        {
+                          "tag": "Width",
+                          "value": 12
+                        },
+                        {
+                          "tag": "Height",
+                          "value": 104
+                        }
+                      ],
+                      "props": {
+                        "source": {
+                          "tag": "Archive",
+                          "value": "pocket/wordmark-slices/15.png"
+                        },
+                        "fit": "Fill"
+                      }
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      },
+      {
+        "tag": "Box",
+        "value": {
+          "modifiers": [
+            {
+              "tag": "FillWidth",
+              "value": true
+            },
+            {
+              "tag": "FillHeight",
+              "value": true
+            },
+            {
+              "tag": "Padding",
+              "value": {
                 "top": 14,
                 "end": 0,
                 "bottom": 0,
@@ -259,7 +630,7 @@
                   },
                   {
                     "tag": "Opacity",
-                    "value": 130
+                    "value": 129
                   }
                 ],
                 "props": {
@@ -418,7 +789,7 @@
                   },
                   {
                     "tag": "Opacity",
-                    "value": 107
+                    "value": 106
                   }
                 ],
                 "props": {
@@ -535,7 +906,7 @@
                               },
                               {
                                 "tag": "Opacity",
-                                "value": 218
+                                "value": 217
                               },
                               {
                                 "tag": "Background",
@@ -617,7 +988,7 @@
                               },
                               {
                                 "tag": "Opacity",
-                                "value": 218
+                                "value": 217
                               },
                               {
                                 "tag": "Background",
@@ -699,7 +1070,7 @@
                               },
                               {
                                 "tag": "Opacity",
-                                "value": 218
+                                "value": 217
                               },
                               {
                                 "tag": "Background",
@@ -781,7 +1152,7 @@
                               },
                               {
                                 "tag": "Opacity",
-                                "value": 218
+                                "value": 217
                               },
                               {
                                 "tag": "Background",
