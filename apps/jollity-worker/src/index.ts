@@ -476,6 +476,19 @@ export function signupUi(state: SignupState, gameIndex: number | undefined, slot
   }
 }
 
+/**
+ * Seconds until kickoff (negative after it) as a bounded tag: before-10m (more
+ * than 600 s away), 10m-1m (60 to 600), 1m-0 (0 to 60), 0-5m (up to 300 s past
+ * kickoff), after-5m. The exact seconds go in the Logs detail.
+ */
+function kickoffBucket(seconds: number): string {
+  if (seconds > 600) return "before-10m"
+  if (seconds > 60) return "10m-1m"
+  if (seconds >= 0) return "1m-0"
+  if (seconds > -300) return "0-5m"
+  return "after-5m"
+}
+
 function renderGameCardHandler(
   host: WorkerHost,
   signup: Signup,
@@ -575,7 +588,17 @@ function renderGameCardHandler(
     }
     if (slot.kind !== shownSlot) {
       shownSlot = slot.kind
-      chatCount("chat.card.shown", { slot: slot.kind, game: index === undefined ? "unknown" : String(index) }, { key: slot.kind })
+      const untilKickoff = data.gamePlayTime - input.nowSeconds
+      chatCount(
+        "chat.card.shown",
+        {
+          slot: slot.kind,
+          game: index === undefined ? "unknown" : String(index),
+          kickoff: kickoffBucket(untilKickoff),
+          registered: String(input.registered === true),
+        },
+        { key: slot.kind, detail: { kickoff_s: String(untilKickoff) } },
+      )
     }
     const ui = signupUiWithHumanity(state, humanity, index, slot.kind, nameGateFor(host).unowned())
     const unopened = ui.notice?.settings && settingsUnopened ? cardCopy.openFailed(cardCopy.NOTIFICATION_SETTINGS) : ui.notice ? null : openFailed
@@ -765,9 +788,16 @@ function renderGameCardHandler(
         })
         return
       }
-      case ACTION_OPEN_GAME:
+      case ACTION_OPEN_GAME: {
+        const untilKickoff = data.gamePlayTime - Math.floor((Date.now() + (latest?.clockOffsetMs ?? 0)) / 1000)
+        chatCount(
+          "chat.card.play_tapped",
+          { game: index === undefined ? "unknown" : String(index), slot: shownSlot ?? "none", kickoff: kickoffBucket(untilKickoff) },
+          { detail: { kickoff_s: String(untilKickoff) } },
+        )
         opening(openGame(host), cardCopy.openFailed("Jollity"))
         return
+      }
       case ACTION_TUTORIAL:
         opening(openTutorial(host), cardCopy.openFailed("Jollity"))
         return

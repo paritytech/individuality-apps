@@ -121,6 +121,26 @@ export function reportAwayPeriod(event: AwayPeriodEvent, link: Record<string, st
   }
 }
 
+/** One Logs row when the host's navigateTo threw and the app fell back to
+ * loading the target inside its own WebView. Only the target's hostname leaves
+ * the device: a link may carry card or product ids. The error text is masked
+ * by logEvent and the link itself is cut out of it. */
+export function reportNavigateFallback(url: string, error: unknown): void {
+  try {
+    if (!telemetryLive()) return
+    applyScope()
+    let host = "unparsed"
+    try {
+      host = new URL(url).hostname || url.split(":")[0] || "unparsed"
+    } catch {
+      /* keep the placeholder */
+    }
+    logEvent("navigate.fallback", "warn", { "navigate.host": host, "navigate.outcome": "fallback-location" }, describeError(error).split(url).join("<link>").slice(0, 200))
+  } catch {
+    /* diagnostics never break navigation */
+  }
+}
+
 /** One typed Logs row when an offered camera-restore episode ends. */
 export function reportCameraRestore(event: CameraRestoreEvent): void {
   try {
@@ -633,6 +653,16 @@ export function hostRetryRecord(data: HostRetry): void {
   } catch {}
 }
 
+/** The failed probes since the last healthy one on this page session: when
+ * the first came back, how many, and its error class. A healthy probe that
+ * ends a streak logs one "recovered" event, which says the host's chain
+ * connection came back by itself. Declined probes neither start nor end one. */
+let chainHealthStreak: { firstAtMs: number; count: number; firstErrorClass: string } | undefined
+
+export function resetChainHealthStreakForTests(): void {
+  chainHealthStreak = undefined
+}
+
 /** One host chain-health probe. Unlike a provider read, the probe asks the
  * product-account signer to build a transaction, which exercises the host's
  * cached Subxt client. */
@@ -648,9 +678,36 @@ export function chainHealthRecord(data: {
   registered?: boolean
 }): void {
   try {
+    let recovered: { stallMs: number; failedProbes: number; firstErrorClass: string } | undefined
+    if (data.outcome === "healthy") {
+      if (chainHealthStreak)
+        recovered = {
+          stallMs: Math.max(0, Math.round(Date.now() - chainHealthStreak.firstAtMs)),
+          failedProbes: chainHealthStreak.count,
+          firstErrorClass: chainHealthStreak.firstErrorClass,
+        }
+      chainHealthStreak = undefined
+    } else if (data.outcome !== "declined") {
+      if (chainHealthStreak) chainHealthStreak.count += 1
+      else chainHealthStreak = { firstAtMs: Date.now(), count: 1, firstErrorClass: data.errorClass ?? "none" }
+    }
     // Healthy probes are represented by the latency distribution. An event
-    // every waiting-room interval adds volume without new diagnostic evidence.
-    if (!telemetryLive() || data.outcome === "healthy") return
+    // every waiting-room interval adds volume without new diagnostic evidence;
+    // only the first healthy one after failures is logged, as "recovered".
+    if (!telemetryLive()) return
+    if (data.outcome === "healthy") {
+      if (!recovered) return
+      applyScope()
+      logEvent("chain.health", "info", {
+        "chain.health.where": data.where,
+        "chain.health.outcome": "recovered",
+        "chain.health.stall_ms": recovered.stallMs,
+        "chain.health.failed_probes": recovered.failedProbes,
+        "chain.health.first_error_class": recovered.firstErrorClass,
+        ...(data.registered !== undefined ? { "chain.health.registered": data.registered } : {}),
+      })
+      return
+    }
     applyScope()
     logEvent("chain.health", data.outcome === "host-chain-lost" ? "warn" : "info", {
       "chain.health.where": data.where,
