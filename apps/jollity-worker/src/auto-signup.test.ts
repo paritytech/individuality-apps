@@ -170,6 +170,8 @@ describe("one try leaves", () => {
     ["a sign-up on the wire whose re-read failed", { outcome: "unknown", reason: "reread-failed", broadcast: true }, { stopped: "unconfirmed" }],
     ["a failure after the broadcast", { outcome: "failed", reason: "register", broadcast: true }, { stopped: "unconfirmed" }],
     ["a closed window found after the broadcast", { outcome: "closed", reason: "window-closed", broadcast: true }, { stopped: "unconfirmed" }],
+    // verification 1: an automatic try withdraws rather than sign again after its broadcast
+    ["a try that withdrew rather than resend after its broadcast", { outcome: "withdrawn", reason: "register", broadcast: true }, { stopped: "unconfirmed" }],
     ["a closed window", { outcome: "closed", reason: "window-closed" }, { stopped: "closed" }],
     ["a declined signing", { outcome: "failed", reason: "signing-refused" }, { stopped: "declined" }],
     ["an account that cannot pay", { outcome: "handoff", reason: "unfunded" }, { stopped: "unfunded" }],

@@ -1187,7 +1187,7 @@ describe("a sign-up that fails after the broadcast reads the chain before it is 
     expect(telemetryRecords(sent, "chat.signup.resend", "metric")).toEqual([expect.objectContaining({ value: 1 })])
   })
 
-  it.each(["tap", "auto"] as const)("tells a %s's resend apart (finding 10)", async (source) => {
+  it("tells a tap's resend apart (finding 10)", async () => {
     const answers: Array<RegisterResult> = [poolRefusal("Future"), { ok: true }]
     await run(
       async (options) => {
@@ -1196,10 +1196,45 @@ describe("a sign-up that fails after the broadcast reads the chain before it is 
       },
       null,
       "fail",
-      source === "auto" ? { source } : {},
     )
     await flush()
-    expect(telemetryRecords(sent, "chat.signup.resend", "metric").map((e) => e.tags["signup.source"])).toEqual([source])
+    expect(telemetryRecords(sent, "chat.signup.resend", "metric").map((e) => e.tags["signup.source"])).toEqual(["tap"])
+  })
+
+  it("tells an automatic try's resend apart, which goes only when nothing of it went out (finding 10)", async () => {
+    // Given: the pool refuses the first send's nonce as Future before it was broadcast
+    const answers: Array<(options: RegisterOptions) => RegisterResult> = [() => poolRefusal("Future"), (options) => (options.onBroadcast!(), { ok: true })]
+    const { engine } = await run(async (options) => answers.shift()!(options), null, "fail", { source: "auto" })
+    await flush()
+
+    // Then: nothing was on the wire, so the one resend is the first signature to go out
+    expect(engine.register).toHaveBeenCalledTimes(2)
+    expect(telemetryRecords(sent, "chat.signup.resend", "metric").map((e) => e.tags["signup.source"])).toEqual(["auto"])
+  })
+
+  it.each<[string, string, ReturnType<typeof facts> | null, "fail" | "not-in"]>([
+    ["Future, and the re-read fails", "Future", null, "fail"],
+    ["Future, and the re-read answers not-in", "Future", null, "not-in"],
+    ["Stale, and the re-read answers not-in", "Stale", null, "not-in"],
+  ])("never signs an automatic try a second time once its first send went out: the pool says %s (verification 1)", async (_case, code, after, reads) => {
+    // Given: the first send is broadcast, then refused for its nonce
+    const { signup, engine, host } = await run(
+      async (options) => {
+        options.onBroadcast!()
+        return code === "Stale" ? poolRefusal("Stale") : poolRefusal("Future")
+      },
+      after,
+      reads,
+      { source: "auto" },
+    )
+    await flush()
+
+    // Then: one signature, the try ends with its broadcast on record, and the sent record stands for every surface
+    expect(engine.register).toHaveBeenCalledTimes(1)
+    expect(telemetryRecords(sent, "chat.signup.resend", "metric")).toEqual([])
+    expect(journeys()[0]!.tags).toMatchObject({ "journey.outcome": "withdrawn", "signup.withdrawn": "broadcast", "signup.broadcast": "true" })
+    expect(signup.state()).toEqual({ kind: "idle", unsettled: 7 })
+    expect(host.store.get(GAME_REGISTRATION_KEY)).toMatchObject({ gameIndex: 7, phase: "sent" })
   })
 
   it("sends no second automatic signature when the player turned the weekly sign-up off before a resend", async () => {
@@ -1221,8 +1256,8 @@ describe("a sign-up that fails after the broadcast reads the chain before it is 
 
     // Then: one signature, and the try ends as withdrawn with its broadcast on record
     expect(engine.register).toHaveBeenCalledTimes(1)
-    expect(asked).toEqual(["signer", "send", "send"])
-    expect(signup.state()).toEqual({ kind: "idle" })
+    expect(asked).toEqual(["signer", "send"])
+    expect(signup.state()).toEqual({ kind: "idle", unsettled: 7 })
     expect(journeys()[0]!.tags).toMatchObject({ "journey.outcome": "withdrawn" })
   })
 

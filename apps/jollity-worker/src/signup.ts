@@ -559,6 +559,17 @@ export function createSignup(dependencies: SignupDependencies): Signup {
     return endJourney(trace, "withdrawn", { kind: "idle" }, { "signup.stage": trace.stage, "signup.withdrawn": moved ? "game-moved" : "not-wanted" })
   }
 
+  /**
+   * A sign-up nobody tapped for that will not sign again after its broadcast:
+   * it ends withdrawn, and its sent record stands until it lapses, so no
+   * surface signs a second time while the first may still land.
+   */
+  const withdrawnAfterBroadcast = (trace: Trace, gameIndex: number): Promise<SignupState> => {
+    dependencies.log?.("info", `The automatic sign-up for game ${gameIndex} went out once and is not sent again: it may still land.`)
+    trace.journey.markSad("withdrawn")
+    return endJourney(trace, "withdrawn", { kind: "idle", unsettled: gameIndex }, { "signup.stage": trace.stage, "signup.withdrawn": "broadcast" }, undefined, true)
+  }
+
   const signUp = async (gameIndex: number, trace: Trace): Promise<SignupState> => {
     const { journey } = trace
     const advance = (step: SignupStep) => {
@@ -749,6 +760,11 @@ export function createSignup(dependencies: SignupDependencies): Signup {
           return endJourney(trace, "sent", { kind: "sent", gameIndex }, { "signup.landed_by": "reread" })
         }
         if (result.code === "Stale" && read === null) return leaveToPoll(trace, gameIndex, "reread-failed")
+        // A sign-up nobody tapped for never signs a second time once anything
+        // of it went out: the first may still land. It ends with its broadcast
+        // on record, which stops the game for the weekly sign-up (`unconfirmed`
+        // in ./auto-signup.ts). The tap's resend is the player's, and stays.
+        if (trace.auto && trace.wired) return withdrawnAfterBroadcast(trace, gameIndex)
         // a resend signs again: the weekly sign-up checks it still stands first
         const offBeforeResend = await withdrawn(trace, gameIndex, "send")
         if (offBeforeResend) return offBeforeResend
