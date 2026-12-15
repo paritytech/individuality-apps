@@ -35,36 +35,77 @@ Humanity open. The rules are the pure `autoSignupDecision` in
 `src/auto-signup.ts`; `keepAutoSignup` in `src/index.ts` runs them on every
 poll.
 
+The host runs the worker only while the Polkadot app is in the foreground and
+suspends it at any point, so every rule below holds when a timer or a decision
+is acted on minutes or hours late.
+
 - **The choice** is kept under `jollity.wg.autoSignup` in host storage, read
   once per run of the worker. It turns on by itself the first time the poll
   finds that the player signed up: the chain holds them for the game it runs,
   a game in `jollity.wg.games` had them registered, or the chain names a first
   game for them. It is the player's from the first tap on the card on: off
   stays off, a later sign-up by hand included, until they turn it on again.
-- **The card** says it in the foot of the faces with nothing left to tap
-  (Opening soon, and See you soon once the player is in): "Auto sign-up is
-  on." or "... off." with Turn off or Turn on, and "Signed up automatically."
-  for a game the worker signed them up for.
+  A stored choice the worker cannot read counts as off and is never written
+  over; an absent one is a new player's.
+- **Writing it**: Turn on and Turn off are two actions (`jollity.auto-signup.on`
+  and `.off`), and each does nothing when the choice already says it, so a
+  double tap cannot flip it back. A write that fails leaves the choice dirty:
+  the next poll writes it again, at most three times per run, and nothing is
+  tried while it is dirty or a write is on its way, so an "off" that was never
+  saved still signs nothing. A try whose own claim could not be written does
+  not run.
+- **The card** says "Signed up automatically." on a line of its own for a
+  game the worker signed them up for, and under it "Auto sign-up for future
+  games is on." with Turn off, or "Auto sign-up is off." with Turn on. That
+  foot is on the faces with nothing left to tap (Opening soon, and See you
+  soon once the player is in) and under the Register button, below a notice
+  unless the notice is one that blocks the sign-up. "Signed up automatically."
+  is shown only when the worker's own try broadcast the transaction the chain
+  then shows, never for a sign-up another surface landed first.
 - **When it acts**: the choice is on, the chain runs a game in registration
   whose window closes more than a minute ahead on the chain clock and whose
   draws take entries, the read says the player is out (`false`, never an
   unread `null`), and no sign-up of the chat, the app or Humanity is on its
   way or has landed. Every other state costs the poll nothing: the chain read
   and the records are the ones it reads anyway for the reminders.
+- **Right before it signs** it checks again, from the latest poll's read at
+  no extra cost: the choice is still on, the chain still runs the same game in
+  registration with the window open on the chain clock, and the player is
+  not shown registered. Before the signer it also reads the shared
+  registration record and Humanity's record once more. Before the send, the
+  seat the SDK read must name the same game and be open: the sign-up call
+  takes no game index and goes to whichever game the chain runs. A resend
+  after a nonce refusal checks the same before it signs again.
 - **What it never does**: put a prompt in front of the player. Its reminder
-  gate is silent (`remindersInPlace(..., silent)`): it never asks the phone for
-  the notifications, and it skips the game where a tap's gate would ask. It
-  never opens the app, for an unfunded account or a host with no signer. A
-  player who turns it off while it runs gets nothing signed.
-- **Tries**: at most three per game, counted in the record before each runs
-  (so a restart cannot add more), five minutes and then ten apart. A declined
-  signing, a closed window, an unfunded account, no signer, an unowned
-  username, an outdated host or a reminder it would have to ask for ends the
-  tries for that game.
-- **Telemetry**: the `game-signup` journey carries `signup.source` (`tap` or
-  `auto`), `chat.register.blocked` carries `source`, and the worker counts
-  `chat.autosignup.try` (`try`), `chat.autosignup.end` (`outcome`, `stopped`)
-  and `chat.autosignup.choice` (`on`, `by`).
+  gate is silent (`remindersInPlace(..., silent)`): it never asks the phone
+  for the notifications, and it asks the host for the game reminder only on
+  evidence that doing so prompts nothing (the last reminder record is `held`
+  or `unsupported`, or the worker stored `hostHeld` once the host held one).
+  Otherwise it stops that game with `would-ask`. It never opens the app, for
+  an unfunded account or a host with no signer. A player who turns it off
+  while it runs gets nothing signed. A held reminder that answers late sends
+  a sign-up again only when the chat's last word on that game is a tap's
+  failure, never for an automatic try.
+- **Tries**: at most three per game, counted in the record and marked open
+  before each runs (so a restart cannot add more), five minutes and then ten
+  apart. A try that ended before anything was signed (the sign-up was busy, a
+  recovery failed) gives its try back. Only a real refusal ends the tries for
+  that game: a declined signing, a closed window, an unfunded account, no
+  signer, an unowned username, an outdated host, or a reminder it would have
+  to ask for, or that the host refused or denied. Anything else is a counted
+  retry.
+- **Never a second signature**: a try that broadcast but was never confirmed
+  (the watch ran out, the pool refused it after the broadcast) stops the game
+  as `unconfirmed`, and so does a try a stopped worker left open. The
+  transaction is mortal, but over a count of blocks a suspended phone cannot
+  time (papi's default era, 32 blocks and at most 4096, about 6.8 hours), so
+  the worker does not try that game again at all.
+- **Telemetry**: the `game-signup` journey, `signup-failed`, `draw-skipped`
+  and `chat.signup.resend` carry `signup.source` (`tap` or `auto`; an
+  interrupted journey says `unknown` when the stored choice cannot be read),
+  `chat.register.blocked` and `chat.reminder.ask` carry `source`, and the
+  worker counts `chat.autosignup.try` (`try`), `chat.autosignup.end`
+  (`outcome`, `stopped`) and `chat.autosignup.choice` (`on`, `by`).
 
 ## Entry points
 

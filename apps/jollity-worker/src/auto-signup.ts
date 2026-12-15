@@ -19,10 +19,20 @@
  * the poll reads anyway for the reminders (`signUpView` in ./index.ts), and
  * the choice is read from host storage once per run of the worker.
  *
- * The rules mirror the sign-up a held-late reminder sends (`recordLateHold`
- * in ./index.ts): only a read that says the player is out (never one that
- * could not say), only while the window is open on the chain clock, and never
- * while a sign-up of any surface is on its way or has landed.
+ * It only acts on a read that says the player is out (never one that could
+ * not say), only while the window is open on the chain clock, and never while
+ * a sign-up of any surface is on its way or has landed. A held reminder that
+ * answers after its deadline never restarts an automatic try as a tap's
+ * (`lateHoldRestarts` in ./index.ts): the next poll's decision takes it.
+ *
+ * The host runs the worker only while the Polkadot app is in the foreground,
+ * so anything here can be acted on minutes or hours late. That is why a try
+ * is counted, and marked open, in storage before it starts, and why a try
+ * that broadcast and was never confirmed, or was left open by a worker that
+ * stopped, ends the automatic sign-ups for that game (`unconfirmed`): the
+ * transaction is mortal, but over a block count (papi's default era, 32
+ * blocks and up to 4096) that a suspended device cannot time, and a second
+ * signature must never go out while the first may still land.
  */
 import type { GameRegistration } from "@individuality/shared-records"
 import type { ChainRead } from "./chain"
