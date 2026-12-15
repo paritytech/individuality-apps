@@ -16,6 +16,7 @@ const stage = vi.hoisted(() => {
     invite: undefined as boolean | undefined,
     held: false,
     started: false,
+    frame: () => {},
     /** who's playing's names, by ticket index, and the page's ear for them */
     names: new Map<number, string>(),
     onName: (() => {}) as (index: number) => void,
@@ -27,7 +28,7 @@ vi.mock("./proto/scenes/wheel/slit/scene.js", () => ({
     stage.friends = opts.chainDraw.friends
     stage.invite = opts.chainDraw.invite
     return {
-      frame: () => {},
+      frame: () => stage.frame(),
       dispose: () => {},
       names: { refresh: () => {} },
       friendsHeld: () => stage.held,
@@ -49,6 +50,7 @@ vi.mock("./names", () => ({
 
 const { mountWheel, INVITE_FRIENDS } = await import("./mount")
 const { SLIT } = await import("./proto/scenes/wheel/slit/config.js")
+const { layout } = await import("./proto/render-utils/layout.js")
 
 const slot = (n: number) => n.toString(16).padStart(64, "0")
 /** a draw of `count` tickets, the player's the first */
@@ -134,5 +136,34 @@ describe("mountWheel's friends", () => {
     named(3, "carol")
     expect(SLIT.spinStartMs).toBe(visiting)
     expect(stage.friends).toHaveLength(3)
+  })
+})
+
+describe("the names' line under the host's bar", () => {
+  const { frame } = stage
+  const { rowDropPx } = SLIT
+  const { scale } = layout
+  let host: HTMLElement
+  afterEach(() => {
+    stage.frame = frame
+    SLIT.rowDropPx = rowDropPx
+    layout.scale = scale
+    host.remove()
+  })
+
+  it.each([
+    [0, 1, 0],
+    [58, 1, 0],
+    [82, 1, 24],
+    [107, 1, 49],
+    [79, 0.79, 42],
+  ])("with a top inset of %i px at scale %f, comes down %i nominal px", async (inset, scaled, drop) => {
+    host = document.body.appendChild(document.createElement("div"))
+    const drawn = new Promise<void>((resolve) => (stage.frame = resolve))
+    mounted = mountWheel(host, drawOf(3, []))
+    layout.scale = scaled
+    host.querySelector<HTMLElement>("#app")!.style.setProperty("--top-inset", `${inset}px`)
+    await drawn
+    expect(SLIT.rowDropPx).toBeCloseTo(drop)
   })
 })

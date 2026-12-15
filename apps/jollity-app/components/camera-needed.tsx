@@ -79,7 +79,7 @@ export function CameraNeededOverlay({ reason }: { reason: CameraFailure }) {
  *  can keep playing (their taps still count) while told to restart the app */
 export function CameraRestartBanner() {
   return (
-    <div className="pointer-events-none fixed inset-x-0 top-0 z-50 flex justify-center px-3 pt-2" data-testid="camera-restart-notice">
+    <div className="pointer-events-none fixed inset-x-0 top-0 z-50 flex justify-center px-3 pt-[calc(0.5rem+env(safe-area-inset-top))]" data-testid="camera-restart-notice">
       <div role="alert" className="w-full max-w-sm rounded-lg border bg-background/95 px-3 py-2 text-center shadow-md">
         <div className="text-xs font-semibold tracking-[0.08em] uppercase text-muted-foreground">{CAMERA_RESTART_NOTICE.eyebrow}</div>
         <h2 className="text-base leading-6 font-bold">{CAMERA_RESTART_NOTICE.heading}</h2>
@@ -92,7 +92,7 @@ export function CameraRestartBanner() {
 /** The same non-blocking strip, with one activation-preserving camera tap. */
 export function CameraTapBanner({ disabled }: { disabled: boolean }) {
   return (
-    <div className="pointer-events-none fixed inset-x-0 top-0 z-50 flex justify-center px-3 pt-2" data-testid="camera-tap-notice">
+    <div className="pointer-events-none fixed inset-x-0 top-0 z-50 flex justify-center px-3 pt-[calc(0.5rem+env(safe-area-inset-top))]" data-testid="camera-tap-notice">
       <div role="alert" className="w-full max-w-sm rounded-lg border bg-background/95 px-3 py-2 text-center shadow-md">
         <div className="text-xs font-semibold tracking-[0.08em] uppercase text-muted-foreground">{CAMERA_TAP_NOTICE.eyebrow}</div>
         <p className="text-sm leading-5 text-muted-foreground">{CAMERA_TAP_NOTICE.body}</p>
