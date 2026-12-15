@@ -36,7 +36,8 @@ When a DSN is set:
   `auto` for the weekly sign-up the worker makes by itself (`apps/jollity-worker/README.md`), and
   `unknown` on an interrupted journey whose stored choice the worker cannot read. The worker's
   `signup-failed` and `draw-skipped` failures and its `chat.signup.resend` count carry the same
-  `signup.source`, and its `chat.reminder.ask` and `chat.register.blocked` counts carry `source`. A game's `rtc.reconnect` span (a link that dropped after it had connected) always
+  `signup.source`, and its `chat.reminder.ask` and `chat.register.blocked` counts carry `source`, with
+  their per-session caps kept per source. A game's `rtc.reconnect` span (a link that dropped after it had connected) always
   ends, with `rtc.outcome` `reconnected` (the link came back), `retired` (the roster dropped the
   peer, as at a round boundary) or `unrecovered` (the mesh closed first). The last two carry
   `away.reason` (`said`, `timeout` or `none`: why the far phone was away) and `rtc.turn_servers`

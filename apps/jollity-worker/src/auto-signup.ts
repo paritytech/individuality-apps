@@ -27,12 +27,14 @@
  *
  * The host runs the worker only while the Polkadot app is in the foreground,
  * so anything here can be acted on minutes or hours late. That is why a try
- * is counted, and marked open, in storage before it starts, and why a try
- * that broadcast and was never confirmed, or was left open by a worker that
+ * is counted, and marked open, in storage before it starts, and marked
+ * `sending` right before its first submit; why a try that broadcast and was
+ * never confirmed, or was left open after its `sending` mark by a worker that
  * stopped, ends the automatic sign-ups for that game (`unconfirmed`): the
  * transaction is mortal, but over a block count (papi's default era, 32
  * blocks and up to 4096) that a suspended device cannot time, and a second
- * signature must never go out while the first may still land.
+ * signature must never go out while the first may still land. A try left open
+ * before its mark signed nothing, and is given back (`cutShort`).
  */
 import type { GameRegistration } from "@individuality/shared-records"
 import type { ChainRead } from "./chain"
@@ -186,7 +188,7 @@ export type AutoSignupWait =
   | "player-tried"
   /** the worker gave up on this game */
   | "stopped"
-  /** a stopped worker left a try open, which may have gone out */
+  /** a stopped worker left a try open that no run has resolved yet (`cutShort`) */
   | "cut-short"
   /** the last try failed and its wait is not over */
   | "backoff"

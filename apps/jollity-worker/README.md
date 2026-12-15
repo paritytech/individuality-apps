@@ -47,6 +47,10 @@ is acted on minutes or hours late.
   stays off, a later sign-up by hand included, until they turn it on again.
   A stored choice the worker cannot read counts as off and is never written
   over; an absent one is a new player's.
+- **Off lives on this device only.** The choice is in host storage, which
+  belongs to this phone's Polkadot app. A storage wipe, a reinstall or a new
+  phone leaves no choice, and the next poll turns it on again for a player
+  who signed up before, the same as for a new player.
 - **Writing it**: Turn on and Turn off are two actions (`jollity.auto-signup.on`
   and `.off`), and each does nothing when the choice already says it, so a
   double tap cannot flip it back. A write that fails leaves the choice dirty:
@@ -60,52 +64,91 @@ is acted on minutes or hours late.
   foot is on the faces with nothing left to tap (Opening soon, and See you
   soon once the player is in) and under the Register button, below a notice
   unless the notice is one that blocks the sign-up. "Signed up automatically."
-  is shown only when the worker's own try broadcast the transaction the chain
-  then shows, never for a sign-up another surface landed first.
+  is shown only when the chain confirmed the worker's own transaction (its
+  watch settled with success), never for a sign-up a re-read found after a
+  refusal or a lost watch, which may be another surface's. Once the worker
+  gave up on the game (any stop below) and the choice is on, the Register face
+  says "You weren't signed up automatically for this game. Sign up to join."
+  in place of the try's own failure notice, from the stop host storage keeps,
+  so it holds after a restart.
 - **When it acts**: the choice is on, the chain runs a game in registration
   whose window closes more than a minute ahead on the chain clock and whose
   draws take entries, the read says the player is out (`false`, never an
   unread `null`), and no sign-up of the chat, the app or Humanity is on its
   way or has landed. Every other state costs the poll nothing: the chain read
   and the records are the ones it reads anyway for the reminders.
-- **Right before it signs** it checks again, from the latest poll's read at
-  no extra cost: the choice is still on, the chain still runs the same game in
-  registration with the window open on the chain clock, and the player is
-  not shown registered. Before the signer it also reads the shared
-  registration record and Humanity's record once more. Before the send, the
-  seat the SDK read must name the same game and be open: the sign-up call
-  takes no game index and goes to whichever game the chain runs. A resend
-  after a nonce refusal checks the same before it signs again.
+- **Right before the signer, and again right before the send**, it checks,
+  from the latest poll's read at no extra cost, that the choice is still on,
+  the chain still runs the same game in registration with the window open on
+  the chain clock, and the player is not shown registered. Each time it also
+  reads the shared registration record and Humanity's record, and signs
+  nothing when another surface's sign-up for the game is on its way, landed or
+  failed, or when either record cannot be read: an unread Humanity record is
+  not evidence that Humanity has nothing on its way. Before the send it reads
+  its own stored try as well, which must still be the open one this run
+  counted: the host may have started another run while this one was frozen.
+  The read and the clock are checked after the reads, since a frozen worker
+  resumes with time gone by. The seat the SDK read must name the same game
+  and be open: the sign-up call takes no game index and goes to whichever game
+  the chain runs. These reads happen only inside a try.
 - **What it never does**: put a prompt in front of the player. Its reminder
   gate is silent (`remindersInPlace(..., silent)`): it never asks the phone
   for the notifications, and it asks the host for the game reminder only on
-  evidence that doing so prompts nothing (the last reminder record is `held`
-  or `unsupported`, or the worker stored `hostHeld` once the host held one).
-  Otherwise it stops that game with `would-ask`. It never opens the app, for
-  an unfunded account or a host with no signer. A player who turns it off
-  while it runs gets nothing signed. A held reminder that answers late sends
-  a sign-up again only when the chat's last word on that game is a tap's
-  failure, never for an automatic try.
+  evidence that doing so prompts nothing: the last reminder record is `held`
+  or `unsupported`, or the choice holds `hostHeld`. The worker sets `hostHeld`
+  when the poll finds the host holding a reminder, when the poll drops a held
+  reminder after a game (before the record is rewritten as `dropped`, which no
+  longer shows the hold), and from a booking made while the host held one. A
+  granted notification permission is no such evidence: the host may still ask
+  for the alarm or the calendar inside its reminder call. Without evidence the
+  game stops as `would-ask`. It never opens the app, for an unfunded account
+  or a host with no signer. A player who turns it off while it runs gets
+  nothing signed. A held reminder that answers late sends a sign-up again only
+  when the chat's last word on that game is a tap's failure, never for an
+  automatic try.
 - **Tries**: at most three per game, counted in the record and marked open
-  before each runs (so a restart cannot add more), five minutes and then ten
-  apart. A try that ended before anything was signed (the sign-up was busy, a
-  recovery failed) gives its try back. Only a real refusal ends the tries for
-  that game: a declined signing, a closed window, an unfunded account, no
-  signer, an unowned username, an outdated host, or a reminder it would have
-  to ask for, or that the host refused or denied. Anything else is a counted
-  retry.
-- **Never a second signature**: a try that broadcast but was never confirmed
-  (the watch ran out, the pool refused it after the broadcast) stops the game
-  as `unconfirmed`, and so does a try a stopped worker left open. The
-  transaction is mortal, but over a count of blocks a suspended phone cannot
-  time (papi's default era, 32 blocks and at most 4096, about 6.8 hours), so
-  the worker does not try that game again at all.
+  before each runs, five minutes and then ten apart. A try that ended before
+  anything was signed (the sign-up was busy, a recovery failed) gives its try
+  back. Only a real refusal ends the tries for that game: a declined signing,
+  a closed window, an unfunded account, no signer, an unowned username, an
+  outdated host, or a reminder it would have to ask for, or that the host
+  refused or denied. Anything else is a counted retry, a try withdrawn by the
+  checks above included.
+- **A try cut short**: right before its first submit the try stores a marker
+  (`sending`) and waits for storage to take it; if it does not, nothing is
+  sent. If the marker's write took longer than a minute (the worker was
+  frozen in it), the checks are stale and nothing is sent either. A run that
+  finds a try left open that it is not running gives the try back when the
+  marker is not there, since nothing was signed, and the usual rules run again
+  after its wait (at most three times a game, then it counts). With the marker
+  it stops the game as `unconfirmed`. A try of this run that is thawed rather
+  than restarted goes on, and runs every check above before it signs.
+- **Never a second signature**: an automatic try never signs again once its
+  first send went out: a nonce refusal after the broadcast ends it withdrawn,
+  with the sent record kept for every surface. A try that broadcast and was
+  never confirmed (the watch ran out, the pool refused it after the
+  broadcast), or a try cut short after its marker, stops the game as
+  `unconfirmed`. So does a submit that was not on the wire three minutes after
+  it started: that is a host call that died, since an automatic signing
+  prompts nothing; it is aborted, which keeps it off the wire, and the worker's
+  sign-up is free again for the player's tap. The transaction is mortal, but
+  over a count of blocks a suspended phone cannot time (papi's default era, 32
+  blocks and at most 4096, about 6.8 hours), so the worker does not try that
+  game again at all. Every step of a try has a deadline, so a host call that
+  died never leaves the worker's sign-up busy for good.
 - **Telemetry**: the `game-signup` journey, `signup-failed`, `draw-skipped`
   and `chat.signup.resend` carry `signup.source` (`tap` or `auto`; an
   interrupted journey says `unknown` when the stored choice cannot be read),
-  `chat.register.blocked` and `chat.reminder.ask` carry `source`, and the
-  worker counts `chat.autosignup.try` (`try`), `chat.autosignup.end`
-  (`outcome`, `stopped`) and `chat.autosignup.choice` (`on`, `by`).
+  and `chat.register.blocked` and the gate's `chat.reminder.ask` carry
+  `source`. The per-session caps of those two counts are now kept per source:
+  their keys gained a suffix (`<reason>:tap` or `<reason>:auto`, and
+  `<outcome>:tap` or `<outcome>:auto` for an ask of the gate; the poll's own
+  asks keep the bare `<outcome>`). A withdrawn automatic journey names why in
+  `signup.withdrawn` (`not-wanted`, `game-moved`, `broadcast`,
+  `marker-unwritten`, `checks-stale`), and one given up on before its broadcast
+  ends `unknown` with `signup.stage` `sign-deadline`. The worker counts
+  `chat.autosignup.try` (`try`), `chat.autosignup.end` (`outcome`, `stopped`)
+  and `chat.autosignup.choice` (`on`, `by`).
 
 ## Entry points
 
