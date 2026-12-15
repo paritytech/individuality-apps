@@ -80,14 +80,21 @@ export interface AutoSignupRecord {
   by: "signed-up" | "player"
   at: number
   game?: AutoSignupGame
+  /**
+   * The worker saw the host hold a reminder of this player's: they granted
+   * what the host asks for, so its reminder call prompts nothing, which is
+   * what lets the silent gate make it (`remindersInPlace` in ./index.ts).
+   * Dropped when an automatic try meets a refusal.
+   */
+  hostHeld?: true
 }
 
 /** The record if it is well formed, else null, so a value an older or newer build left never acts. */
 export function parseAutoSignup(stored: unknown): AutoSignupRecord | null {
   if (typeof stored !== "object" || stored === null) return null
-  const { on, by, at, game } = stored as Record<string, unknown>
+  const { on, by, at, game, hostHeld } = stored as Record<string, unknown>
   if (typeof on !== "boolean" || (by !== "signed-up" && by !== "player") || typeof at !== "number") return null
-  const record: AutoSignupRecord = { on, by, at }
+  const record: AutoSignupRecord = { on, by, at, ...(hostHeld === true ? { hostHeld: true } : {}) }
   if (typeof game === "object" && game !== null) {
     const { index, tries, retryAt, stopped, signedUp } = game as Record<string, unknown>
     if (typeof index === "number" && Number.isInteger(index) && typeof tries === "number" && typeof retryAt === "number") {

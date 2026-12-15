@@ -1217,12 +1217,13 @@ export async function tick(host: WorkerHost, autoClaim?: AutoClaim): Promise<voi
     // One task, so the gate of a tap or the drop of a lost sign-up never runs
     // between the poll's reminder and its booking.
     let records: SignUpView["records"]
+    let hostReminds = false
     await oneAtATime(async () => {
       const current = latest!
       const signUp = await signUpView(host, current, joiningGame !== null && current.running?.index === joiningGame)
       const { view, sentPastItsLifetime } = signUp
       records = signUp.records
-      const hostReminds = await keepReminder(host, view, false, latestObservation, current)
+      hostReminds = await keepReminder(host, view, false, latestObservation, current)
       hostRemindedGame = hostReminds ? (view.running?.gamePlayTime ?? null) : null
       await bookReminders(host, view, hostReminds, false, sentPastItsLifetime)
     })
@@ -1236,7 +1237,7 @@ export async function tick(host: WorkerHost, autoClaim?: AutoClaim): Promise<voi
     if (address) {
       for (const game of games) await settleOutcome(host, people, address, read, game, autoClaim)
       stage = "auto-signup"
-      await keepAutoSignup(host, latest, games, records)
+      await keepAutoSignup(host, latest, games, records, hostReminds)
       stage = "backfill"
       await backfillPastGames(host, people, address, read)
       // After the game cards, so the news of a game lands under its result.
@@ -2453,7 +2454,15 @@ export function keepHostReminder(host: WorkerHost, read: ChainRead, retryNow = f
 
 type ObservedHostReminder = HostReminder & { outSeenObservation?: number }
 
-async function keepReminder(host: WorkerHost, read: ChainRead, retryNow = false, observation?: number, beforeJoining: ChainRead = read): Promise<boolean> {
+async function keepReminder(
+  host: WorkerHost,
+  read: ChainRead,
+  retryNow = false,
+  observation?: number,
+  beforeJoining: ChainRead = read,
+  /** the gate that asks: a tap's, or the silent one of an automatic sign-up; none for the poll */
+  source?: "tap" | "auto",
+): Promise<boolean> {
   const stored = await readJSON<ObservedHostReminder>(host, HOST_REMINDER_KEY)
   // Without the record the worker would ask the host again on every poll.
   if (stored === undefined) return false
@@ -2530,7 +2539,7 @@ async function keepReminder(host: WorkerHost, read: ChainRead, retryNow = false,
   const outcome = await askUnderClaim(ask, store, stored, due.gamePlayTime, joinAtMs(due.gamePlayTime))
   chatCount(
     "chat.reminder.ask",
-    { outcome, retry: String(retryNow) },
+    { outcome, retry: String(retryNow), ...(source ? { source } : {}) },
     { key: outcome, ...(askError ? { detail: { error: askError } } : {}) },
   )
   // The host keeps a reminder it could not replace, which would ring for the old start.
@@ -2653,10 +2662,12 @@ export async function setAutoSignup(host: WorkerHost, on: boolean): Promise<void
  * once per run, the chain read and the records are the ones the poll already
  * has, and only the one state that acts calls anything.
  */
-async function keepAutoSignup(host: WorkerHost, read: ChainRead, games: SeenGame[], records: SignUpView["records"]): Promise<void> {
+async function keepAutoSignup(host: WorkerHost, read: ChainRead, games: SeenGame[], records: SignUpView["records"], hostReminds: boolean): Promise<void> {
   await loadAutoChoice(host)
+  // Once: the host held this player's reminder, so its call prompts nothing.
+  if (autoChoice && hostReminds && !autoChoice.hostHeld) await storeAutoChoice(host, { ...autoChoice, hostHeld: true })
   if (autoChoice === null && signedUpBefore({ read, games, firstGame: firstGameOnChain })) {
-    await storeAutoChoice(host, { on: true, by: "signed-up", at: Date.now() })
+    await storeAutoChoice(host, { on: true, by: "signed-up", at: Date.now(), ...(hostReminds ? { hostHeld: true as const } : {}) })
     chatCount("chat.autosignup.choice", { on: "true", by: "signed-up" }, { key: "signed-up" })
     void workerLog.append(host, "info", "The player has signed up before, so the worker signs them up every week from now on.")
   }
@@ -2804,11 +2815,12 @@ const REFUSALS: Record<ReminderRefusal, { notice: string; needs: SignupNeed }> =
  * A `silent` gate is the one of a sign-up nobody tapped for (./auto-signup.ts),
  * which must not put a prompt in front of the player. It never asks the phone
  * for the notifications, and blocks as `would-ask` where a tap's gate would.
- * It does ask the host for the reminder, which is the call the poll makes for
- * every sign-up that lands, of any surface (`keepReminder`): a player who
- * signed up before had it made then, and the host answered it by asking them
- * for what it needs, so it holds this one with no prompt, or fails it over the
- * prompt they refused, which blocks.
+ * The host may ask the player for the alarm and the calendar inside its
+ * reminder call, so the silent gate makes that call only on evidence that it
+ * prompts nothing: the host already holds this game's reminder, its last
+ * answer held or said it does not remind at all, or the worker saw it hold the
+ * player's reminder before (`hostHeldBefore`, kept on the choice). It asks at
+ * most once per try, and never over a prompt the record says was refused.
  */
 export function remindersInPlace(
   host: WorkerHost,
@@ -2817,8 +2829,9 @@ export function remindersInPlace(
   reportBlocked: (reason: string, needs?: SignupNeed) => void = () => {},
   refreshRead: () => Promise<ChainRead | null> = async () => null,
   silent = false,
+  hostHeldBefore = false,
 ): Promise<string | null> {
-  return oneAtATime(() => reminderGate(host, read, gameProduct, reportBlocked, refreshRead, silent))
+  return oneAtATime(() => reminderGate(host, read, gameProduct, reportBlocked, refreshRead, silent, hostHeldBefore))
 }
 
 async function reminderGate(
@@ -2828,6 +2841,7 @@ async function reminderGate(
   reportBlocked: (reason: string, needs?: SignupNeed) => void,
   refreshRead: () => Promise<ChainRead | null>,
   silent: boolean,
+  hostHeldBefore: boolean,
 ): Promise<string | null> {
   let retried = false
   // Why Register is held back, so a reminder block can be told from a failed sign-up.
@@ -2836,8 +2850,10 @@ async function reminderGate(
     chatCount("chat.register.blocked", { reason, retried: String(retried), source: silent ? "auto" : "tap" }, { key: `${reason}:${silent ? "auto" : "tap"}` })
     return notice
   }
-  // The prompt for the notifications, which a gate nobody tapped for never shows.
-  const wouldAsk = () => blocked("would-ask", cardCopy.NOTIFICATIONS_REQUIRED, "notifications")
+  // A prompt a gate nobody tapped for never shows: the phone's for the
+  // notifications, or one the host may show inside its reminder call.
+  const wouldAsk = (prompt: "notifications" | "host") =>
+    prompt === "notifications" ? blocked("would-ask", cardCopy.NOTIFICATIONS_REQUIRED, "notifications") : blocked("would-ask", cardCopy.SIGN_UP_FAILED)
   const needsNotifications = (reason: string) => blocked(reason, cardCopy.NOTIFICATIONS_REQUIRED, "notifications")
   const needsPrompt = (refused: ReminderRefusal) => blocked(`refused-${refused}`, REFUSALS[refused].notice, REFUSALS[refused].needs)
   let before = read
@@ -2854,23 +2870,35 @@ async function reminderGate(
   if (!joining) return blocked("chain-unread", cardCopy.SIGN_UP_FAILED)
   if (!due) return blocked("no-game-to-join", cardCopy.SIGN_UP_FAILED)
   await answerUnderWay(host, due.gamePlayTime)
-  if (await keepReminder(host, joining, true, undefined, before!)) return null
+  if (silent) {
+    const last = await readJSON<HostReminder>(host, HOST_REMINDER_KEY)
+    if (last === undefined) return blocked("reminder-unread", cardCopy.SIGN_UP_FAILED)
+    const thisGame = last?.gamePlayTime === due.gamePlayTime ? last : null
+    if (thisGame?.refused && Object.hasOwn(REFUSALS, thisGame.refused)) return needsPrompt(thisGame.refused)
+    const inPlace = thisGame?.outcome === "held" || thisGame?.outcome === "starts-in-past"
+    const promptsNothing = hostHeldBefore || last?.outcome === "held" || last?.outcome === "unsupported"
+    if (!inPlace && !promptsNothing) return wouldAsk("host")
+  }
+  const source = silent ? "auto" : "tap"
+  if (await keepReminder(host, joining, true, undefined, before!, source)) return null
   let record = await readJSON<HostReminder>(host, HOST_REMINDER_KEY)
-  if (record?.gamePlayTime === due.gamePlayTime && (record.outcome === "failed" || record.outcome === "denied" || record.outcome === "dropped")) {
+  // A silent gate asks once: a second ask could be the one the host prompts over.
+  if (!silent && record?.gamePlayTime === due.gamePlayTime && (record.outcome === "failed" || record.outcome === "denied" || record.outcome === "dropped")) {
     retried = true
-    if (await keepReminder(host, joining, true, undefined, before!)) return null
+    if (await keepReminder(host, joining, true, undefined, before!, source)) return null
     record = await readJSON<HostReminder>(host, HOST_REMINDER_KEY)
   }
   const otherGame = record && record.gamePlayTime !== due.gamePlayTime
   // The host never answered, or its answer could not be recorded, so the gate asks it again.
   if (!otherGame && (!record || record.outcome === "asking")) {
-    if (notificationPermissionState !== "granted" && silent) return wouldAsk()
+    if (notificationPermissionState !== "granted" && silent) return wouldAsk("notifications")
     if (notificationPermissionState !== "granted") await requestNotificationPermission(host)
     if (notificationPermissionState === "not-granted") return needsNotifications(record ? "ask-asking" : "no-record")
     if (notificationPermissionState !== "granted") return blocked(`permission-${notificationPermissionState}`, cardCopy.SIGN_UP_FAILED)
   }
   if (otherGame || !record || record.outcome === "asking") {
-    if (await keepReminder(host, joining, true, undefined, before!)) return null
+    if (silent) return blocked("reminder-unanswered", cardCopy.SIGN_UP_FAILED)
+    if (await keepReminder(host, joining, true, undefined, before!, source)) return null
     record = await readJSON<HostReminder>(host, HOST_REMINDER_KEY)
     if (!record || record.outcome === "asking" || record.gamePlayTime !== due.gamePlayTime) return blocked("reminder-unanswered", cardCopy.SIGN_UP_FAILED)
   }
@@ -2878,7 +2906,7 @@ async function reminderGate(
   if (record.outcome === "failed") return record.refused && Object.hasOwn(REFUSALS, record.refused) ? needsPrompt(record.refused) : needsNotifications("ask-failed")
   if (record.outcome !== "unsupported") return needsNotifications(`reminders-${record.outcome}`)
   if (gameProduct) return blocked("reminders-unsupported", cardCopy.REMINDERS_UNSUPPORTED, "update")
-  if (silent && notificationPermissionState !== "granted") return wouldAsk()
+  if (silent && notificationPermissionState !== "granted") return wouldAsk("notifications")
   if (!silent) await requestNotificationPermission(host)
   await bookReminders(host, joining, false, true)
   const booked = await bookingRecord(host)
@@ -3099,7 +3127,8 @@ function signupFor(host: WorkerHost): Signup {
       return { engine: engine.value, address }
     },
     account: { name: productAccount(), index: signupAccountIndex() },
-    remindersInPlace: (reportBlocked, { silent }) => remindersInPlace(host, latest, IS_GAME_PRODUCT, reportBlocked, () => freshGameRead(host), silent),
+    remindersInPlace: (reportBlocked, { silent }) =>
+      remindersInPlace(host, latest, IS_GAME_PRODUCT, reportBlocked, () => freshGameRead(host), silent, autoChoice?.hostHeld === true),
     reportInterrupted: () => reportInterruptedSignup(host),
     openApp: () => openGame(host),
     // the names on the prize-draw wheel (#456): linked ahead of Register,

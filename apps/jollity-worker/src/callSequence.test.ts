@@ -137,7 +137,8 @@ function signingAccounts(): WorkerHost["accounts"] {
 }
 
 /** An engine that seats a returning player and runs the sign-up through `register`. */
-async function signupEngineWith(register: (options: RegisterOptions) => Promise<{ ok: true }>) {
+/** `gameIndex` is the game the SDK's seat reads as running, which an automatic try checks against the game it was for. */
+async function signupEngineWith(register: (options: RegisterOptions) => Promise<{ ok: true }>, gameIndex = 7) {
   const engine = {
     // a returning player, as the SDK's seat reads one
     seat: vi.fn().mockResolvedValue({
@@ -146,7 +147,7 @@ async function signupEngineWith(register: (options: RegisterOptions) => Promise<
       registered: false,
       open: true,
       required: 20n,
-      requirement: { blockers: [{ tag: "AlreadyPlaying" }] },
+      requirement: { gameIndex, blockers: [{ tag: "AlreadyPlaying" }] },
       funds: { free: 0n, deposit: 10n, estimatedFee: 5n, decimals: 10, symbol: "PAS" },
     }),
     // a chain with no lite ring a host mints in: nobody takes the free route
@@ -9156,8 +9157,14 @@ describe("Humanity's Membership news in the room works", () => {
 describe("the weekly sign-up signs the player up from the poll", () => {
   const AUTO_KEY = "jollity.wg.autoSignup"
   const ON = { on: true, by: "signed-up", at: 1 }
+  /** A host whose last reminder answer said it does not remind, which it says without asking anyone: the silent gate may ask it. */
+  const answeringHost = (overrides: Partial<WorkerHost> = {}) => {
+    const host = welcomedHost(overrides)
+    host.store.set("jollity.wg.host-reminder", { gamePlayTime: 1, outcome: "unsupported", at: 1 })
+    return host
+  }
   const signingHost = (overrides: Partial<WorkerHost> = {}) =>
-    welcomedHost({ accounts: signingAccounts(), entropy: vi.fn().mockResolvedValue(new Uint8Array(32).fill(3)), ...overrides })
+    answeringHost({ accounts: signingAccounts(), entropy: vi.fn().mockResolvedValue(new Uint8Array(32).fill(3)), ...overrides })
   const autoReads = (host: WorkerHost) => vi.mocked(host.storage.readJSON).mock.calls.filter(([key]) => key === AUTO_KEY).length
   const autoWrites = (host: WorkerHost) => vi.mocked(host.storage.writeJSON).mock.calls.filter(([key]) => key === AUTO_KEY).map(([, value]) => value)
 
@@ -9405,7 +9412,7 @@ describe("the weekly sign-up signs the player up from the poll", () => {
     // Given
     const game = running()
     await withChain(...Array.from({ length: 4 }, () => chainRead({ running: game })))
-    const host = welcomedHost()
+    const host = answeringHost()
     host.store.set(AUTO_KEY, ON)
     const tick = await started(host)
     await vi.waitFor(() => expect(host.store.get(AUTO_KEY)).toMatchObject({ game: { index: game.index, stopped: "no-signer" } }))
@@ -9740,4 +9747,134 @@ describe("the weekly sign-up keeps to the owner's rules on a phone that suspends
       vi.useRealTimers()
     }
   }, 20_000)
+
+  describe("its silent gate asks the host for the reminder only on evidence the player granted it (finding 3)", () => {
+    const unregistered = () => chainRead({ running: running({ registered: false }) })
+    const silentGate = async (host: WorkerHost, hostHeldBefore = false) => {
+      const { remindersInPlace } = await import("./index")
+      const reportBlocked = vi.fn()
+      const notice = await remindersInPlace(host, unregistered(), true, reportBlocked, async () => null, true, hostHeldBefore)
+      return { notice, reportBlocked }
+    }
+
+    it("asks nothing and blocks as would-ask when nothing says the player granted it", async () => {
+      // Given
+      const host = fakeHost()
+      vi.mocked(host.game.remindNextGame).mockResolvedValue("held")
+
+      // When
+      const { notice, reportBlocked } = await silentGate(host)
+
+      // Then
+      expect(notice).not.toBeNull()
+      expect(reportBlocked).toHaveBeenCalledWith("would-ask", undefined)
+      expect(host.game.remindNextGame).not.toHaveBeenCalled()
+      expect(host.permissions.requestDevice).not.toHaveBeenCalled()
+    })
+
+    it("asks nothing when the host's last answer was the hold of an earlier game it since dropped", async () => {
+      // Given: the poll cancelled the earlier game's reminder, so the record reads dropped
+      const host = fakeHost()
+      host.store.set(REMINDER_KEY, { gamePlayTime: nowSeconds() - 86_400, outcome: "dropped", at: 1 })
+
+      // When
+      const { reportBlocked } = await silentGate(host)
+
+      // Then
+      expect(reportBlocked).toHaveBeenCalledWith("would-ask", undefined)
+      expect(host.game.remindNextGame).not.toHaveBeenCalled()
+    })
+
+    it.each([
+      ["the host held the reminder of an earlier game", { outcome: "held" }, false],
+      ["the host does not remind at all, and said so without asking", { outcome: "unsupported" }, false],
+      ["the worker saw the host hold the player's reminder before", { outcome: "dropped" }, true],
+    ] as const)("asks once when %s", async (_case, record, hostHeldBefore) => {
+      // Given
+      const host = fakeHost()
+      host.store.set(REMINDER_KEY, { gamePlayTime: nowSeconds() - 86_400, at: 1, ...record })
+      vi.mocked(host.game.remindNextGame).mockResolvedValue("held")
+
+      // When
+      const { notice } = await silentGate(host, hostHeldBefore)
+
+      // Then
+      expect(notice).toBeNull()
+      expect(host.game.remindNextGame).toHaveBeenCalledTimes(1)
+    })
+
+    it("asks nothing when the host failed this game's reminder over a prompt the player refused", async () => {
+      // Given
+      const game = running()
+      const host = fakeHost()
+      host.store.set(REMINDER_KEY, { gamePlayTime: game.gamePlayTime, outcome: "failed", refused: "alarms", at: 1 })
+
+      // When
+      const { reportBlocked } = await silentGate(host, true)
+
+      // Then
+      expect(reportBlocked).toHaveBeenCalledWith("refused-alarms", "alarms")
+      expect(host.game.remindNextGame).not.toHaveBeenCalled()
+    })
+
+    it("asks once, never again in the same try, when the host does not hold it", async () => {
+      // Given: a tap's gate asks a second time
+      const host = fakeHost()
+      vi.mocked(host.game.remindNextGame).mockResolvedValue("failed")
+
+      // When
+      const { reportBlocked } = await silentGate(host, true)
+
+      // Then
+      expect(host.game.remindNextGame).toHaveBeenCalledTimes(1)
+      expect(reportBlocked).toHaveBeenCalledWith("ask-failed", "notifications")
+    })
+
+    it("asks once when the host's answer could not be recorded", async () => {
+      // Given: the notifications were allowed at the start, and only the claim of the ask reaches storage
+      const game = running()
+      await withChain(...Array.from({ length: 4 }, () => chainRead({ running: game })))
+      const engine = await signupEngineWith(async () => ({ ok: true }))
+      const host = signingHost()
+      host.store.set(AUTO_KEY, ON)
+      answeredBefore(host, game)
+      vi.mocked(host.game.remindNextGame).mockResolvedValue("failed")
+      const write = host.storage.writeJSON
+      host.storage.writeJSON = vi.fn(async (key: string, value: unknown) => {
+        if (key === REMINDER_KEY && (value as { outcome?: string }).outcome !== "asking") throw new Error("storage full")
+        return write(key, value)
+      })
+
+      // When
+      await started(host)
+      await vi.waitFor(() => expect(host.store.get(AUTO_KEY)).toMatchObject({ game: { tries: 1 } }))
+      await vi.waitFor(() => expect(host.store.get(GAME_REGISTRATION_KEY)).toMatchObject({ phase: "failed" }))
+
+      // Then: one ask, and the try is left for its next turn
+      expect(host.game.remindNextGame).toHaveBeenCalledTimes(1)
+      expect(engine.register).not.toHaveBeenCalled()
+    })
+
+    it("remembers on the choice that the host held the player's reminder, and asks for the next game on it", async () => {
+      // Given: the player signed up for game 7 by hand and the host held its reminder; game 8 opens later
+      const landed = running({ registered: true })
+      const next = running({ index: 8, gamePlayTime: landed.gamePlayTime + 7 * 86_400, registrationEnds: landed.gamePlayTime + 7 * 86_400 - 90 })
+      await withChain(chainRead({ running: landed }), chainRead({ running: { ...landed, phase: "settling" } }), ...Array.from({ length: 4 }, () => chainRead({ running: next })))
+      const engine = await signupEngineWith(async () => ({ ok: true }), 8)
+      const host = signingHost()
+      vi.mocked(host.game.remindNextGame).mockResolvedValue("held")
+      vi.mocked(host.game.cancelNextGame).mockResolvedValue("dropped")
+      const tick = await started(host)
+      await vi.waitFor(() => expect(host.store.get(AUTO_KEY)).toMatchObject({ on: true, hostHeld: true }))
+
+      // When: game 7 is over (the poll drops its reminder), then game 8 opens
+      await poll(tick, host)
+      expect(host.store.get(REMINDER_KEY)).toMatchObject({ gamePlayTime: landed.gamePlayTime, outcome: "dropped" })
+      await poll(tick, host)
+
+      // Then
+      await vi.waitFor(() => expect(engine.register).toHaveBeenCalledTimes(1))
+      expect(host.store.get(REMINDER_KEY)).toMatchObject({ gamePlayTime: next.gamePlayTime, outcome: "held" })
+    })
+  })
 })
