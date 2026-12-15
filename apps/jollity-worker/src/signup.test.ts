@@ -49,7 +49,8 @@ function seatOf(spec: ReturnType<typeof facts>, litePerson = false): GameSeat {
     registered: spec.blockers.includes("AlreadyRegistered"),
     open: true,
     required: 20n,
-    requirement: { blockers } as unknown as GameSeat["requirement"],
+    // the game the chain runs, which an automatic sign-up checks against its own
+    requirement: { gameIndex: 7, blockers } as unknown as GameSeat["requirement"],
     funds: { free: spec.free, deposit: 10n, estimatedFee: 5n, decimals: 10, symbol: "PAS" } as GameSeat["funds"],
   }
 }
@@ -2034,6 +2035,52 @@ describe("a sign-up nobody tapped for (the weekly sign-up)", () => {
     expect(engine.seat).toHaveBeenCalled()
     expect(engine.register).not.toHaveBeenCalled()
     expect(end).toEqual({ outcome: "withdrawn", reason: "route" })
+  })
+
+  it.each([
+    ["the chain runs the next game by now", { requirement: { gameIndex: 8, blockers: [] } }],
+    ["the chain closed the game's window", { open: false }],
+  ])("signs nothing for an automatic sign-up when %s (finding 6)", async (_case, moved) => {
+    // Given: the seat read before the send no longer names the open game the try was for
+    const engine = fakeEngine(facts(["AlreadyPlaying"]))
+    engine.seat.mockImplementation(async () => ({ ...seatOf(facts(["AlreadyPlaying"])), ...moved }) as GameSeat)
+    const asked: string[] = []
+    const { signup } = signupWith(engine)
+
+    // When
+    const end = await signup.register(7, { source: "auto", stillWanted: (at) => (asked.push(at), true) })
+
+    // Then
+    expect(asked).toEqual(["signer"])
+    expect(engine.register).not.toHaveBeenCalled()
+    expect(end).toEqual({ outcome: "withdrawn", reason: "route" })
+  })
+
+  it("asks whether an automatic sign-up still stands before the signer and before the send, and waits for the answer (finding 6)", async () => {
+    // Given
+    const engine = fakeEngine(facts(["AlreadyPlaying"]))
+    const asked: string[] = []
+    const { signup } = signupWith(engine)
+
+    // When
+    const end = await signup.register(7, { source: "auto", stillWanted: async (at) => (asked.push(at), true) })
+
+    // Then
+    expect(asked).toEqual(["signer", "send"])
+    expect(end).toMatchObject({ outcome: "sent" })
+  })
+
+  it("never checks a tap against the seat's game", async () => {
+    // Given
+    const engine = fakeEngine(facts(["AlreadyPlaying"]))
+    engine.seat.mockImplementation(async () => ({ ...seatOf(facts(["AlreadyPlaying"])), requirement: { gameIndex: 8, blockers: [] } }) as unknown as GameSeat)
+    const { signup } = signupWith(engine)
+
+    // When
+    await signup.register(7)
+
+    // Then
+    expect(engine.register).toHaveBeenCalledTimes(1)
   })
 
   it("resolves null when a sign-up is already on its way", async () => {

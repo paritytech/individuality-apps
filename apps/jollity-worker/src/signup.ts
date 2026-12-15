@@ -131,9 +131,10 @@ export interface RegisterFrom {
   /**
    * Asked before the signer and again before the sign-up goes out: false
    * withdraws a sign-up nobody tapped for, as when the player turned the
-   * weekly sign-up off while it ran. Nothing is signed then.
+   * weekly sign-up off while it ran, or the game it was for is no longer the
+   * one open. Nothing is signed then.
    */
-  stillWanted?: () => boolean
+  stillWanted?: (at: "signer" | "send") => boolean | Promise<boolean>
 }
 
 /** How a sign-up ended, in the words of its journey: the outcome and the stage or reason it names. */
@@ -255,7 +256,7 @@ interface Trace {
   /** a sign-up nobody tapped for, which asks the player nothing and opens nothing */
   auto?: boolean
   /** see RegisterFrom */
-  stillWanted?: () => boolean
+  stillWanted?: RegisterFrom["stillWanted"]
   /** the reason the end names when it is not the stage, as for a block or a hand-off */
   endReason?: string
   /** how the journey ended, for the caller of register */
@@ -532,12 +533,20 @@ export function createSignup(dependencies: SignupDependencies): Signup {
     return next
   }
 
-  /** A sign-up nobody tapped for, which the player called off while it ran: it ends with nothing signed. */
-  const withdrawn = (trace: Trace, gameIndex: number): Promise<SignupState> | null => {
-    if (!trace.stillWanted || trace.stillWanted()) return null
-    dependencies.log?.("info", `The automatic sign-up for game ${gameIndex} stopped: the player turned it off.`)
+  /**
+   * A sign-up nobody tapped for that is no longer wanted: the player called it
+   * off while it ran, or what it was decided on moved. It ends with nothing
+   * signed. `seat` is the SDK's latest read of the game, which names the game
+   * the sign-up call would go to: one for another game, or one the chain
+   * already closed, is never signed for the game it was decided for.
+   */
+  const withdrawn = async (trace: Trace, gameIndex: number, at: "signer" | "send", seat?: GameSeat): Promise<SignupState | null> => {
+    if (!trace.auto) return null
+    const moved = seat !== undefined && (seat.requirement?.gameIndex !== gameIndex || !seat.open)
+    if (!moved && (!trace.stillWanted || (await trace.stillWanted(at)))) return null
+    dependencies.log?.("info", `The automatic sign-up for game ${gameIndex} stopped before the ${at === "signer" ? "signer" : "send"}: ${moved ? "the chain runs another game, or closed it" : "no longer wanted"}.`)
     trace.journey.markSad("withdrawn")
-    return endJourney(trace, "withdrawn", { kind: "idle" }, { "signup.stage": trace.stage })
+    return endJourney(trace, "withdrawn", { kind: "idle" }, { "signup.stage": trace.stage, "signup.withdrawn": moved ? "game-moved" : "not-wanted" })
   }
 
   const signUp = async (gameIndex: number, trace: Trace): Promise<SignupState> => {
@@ -587,7 +596,7 @@ export function createSignup(dependencies: SignupDependencies): Signup {
         return endJourney(trace, "blocked", { kind: "failed", gameIndex, notice: cardCopy.SIGN_UP_FAILED }, { "signup.stage": "name" })
       }
     }
-    const offBeforeSigner = withdrawn(trace, gameIndex)
+    const offBeforeSigner = await withdrawn(trace, gameIndex, "signer")
     if (offBeforeSigner) return offBeforeSigner
     advance("signer")
     const signer = await within(host.accounts.signer(account.name, account.index), SIGNER_DEADLINE_MS)
@@ -638,7 +647,7 @@ export function createSignup(dependencies: SignupDependencies): Signup {
     trace.route = seat.path
     journey.set({ "signup.route": seat.path })
     if (seat.path === "unfunded") return handoff(gameIndex, trace, seat.path)
-    const offBeforeSending = withdrawn(trace, gameIndex)
+    const offBeforeSending = await withdrawn(trace, gameIndex, "send", seat)
     if (offBeforeSending) return offBeforeSending
     const route = seat.path
     const submit = async () => {

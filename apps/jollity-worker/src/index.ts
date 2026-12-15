@@ -2752,11 +2752,15 @@ async function autoSignUp(host: WorkerHost, signup: Signup, gameIndex: number, c
   const abandon = () => storeAutoChoice(host, { ...(autoChoice ?? choice), game: afterTry(before, claimed, null) })
   // A try whose count storage did not take would run uncounted, so it never runs.
   if (!(await storeAutoChoice(host, { ...choice, game: claimed }))) return void (await abandon())
-  // The player may have turned it off while the try was being counted.
-  if (!autoChoice?.on) return void (await abandon())
+  // The player may have turned it off while the try was being counted, or
+  // tapped Register: a tap on its way, or one that failed for this game
+  // (a refused signing among them), leaves the game to the player.
+  const state = signup.state()
+  const theirs = state.kind === "busy" || (state.kind === "sent" && state.gameIndex === gameIndex) || (state.kind === "failed" && state.gameIndex === gameIndex && !state.auto)
+  if (!autoChoice?.on || theirs) return void (await abandon())
   chatCount("chat.autosignup.try", { try: String(claimed.tries) }, { key: String(claimed.tries) })
   void workerLog.append(host, "info", `Signing up for game ${gameIndex} by itself, try ${claimed.tries}.`)
-  const end = await signup.register(gameIndex, { source: "auto", stillWanted: () => autoChoice?.on === true })
+  const end = await signup.register(gameIndex, { source: "auto", stillWanted: (at) => autoTryStands(host, gameIndex, at) })
   const after = afterTry(before, claimed, end)
   // A tap on the card while the sign-up ran keeps its word, with this game's
   // tries. A refusal takes back what the host's hold said of the player.
@@ -2766,6 +2770,30 @@ async function autoSignUp(host: WorkerHost, signup: Signup, gameIndex: number, c
   const outcome = end?.outcome ?? "not-started"
   chatCount("chat.autosignup.end", { outcome, ...(after.stopped ? { stopped: after.stopped } : {}) }, { key: `${outcome}:${after.stopped ?? ""}` })
   if (after.stopped) void workerLog.append(host, "info", `No more automatic sign-ups for game ${gameIndex}: ${after.stopped}.`)
+}
+
+/**
+ * Whether the automatic try for `gameIndex` still stands, asked right before
+ * the signer and right before the sign-up goes out (./signup.ts). The worker's
+ * latest read costs nothing: the choice is on, the chain still runs that game
+ * in registration, its window is open by the chain clock, and the chain does
+ * not show the player registered. Before the signer it also reads the records
+ * of the app and Humanity once, which costs a read only when acting: a
+ * sign-up of theirs for the game, on its way, landed or failed, leaves it to
+ * the player. Before the send the SDK's seat is checked as well (`withdrawn`
+ * in ./signup.ts), which names the game the sign-up call would go to.
+ */
+async function autoTryStands(host: WorkerHost, gameIndex: number, at: "signer" | "send"): Promise<boolean> {
+  if (autoChoice?.on !== true) return false
+  const read = latest
+  const running = read?.running
+  if (!read || !running || running.index !== gameIndex || running.phase !== "registration" || running.registered === true) return false
+  if (Date.now() + read.clockOffsetMs >= running.registrationEnds * 1000) return false
+  if (at === "send") return true
+  const [stored, humanity] = await Promise.all([readJSON<unknown>(host, GAME_REGISTRATION_KEY), humanityRegistration(host)])
+  if (stored === undefined) return false
+  const theirs = (record: GameRegistration | null) => record !== null && record.gameIndex === gameIndex && record.surface !== "chat"
+  return !theirs(liveGameRegistration(stored, Date.now())) && !theirs(humanity)
 }
 
 /**

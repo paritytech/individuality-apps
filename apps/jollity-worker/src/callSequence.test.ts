@@ -11,7 +11,7 @@
  * stores how the game went once the chain moves past it, draws that with what
  * the app says was seen, and signs up from the chat when Register is pressed.
  */
-import { beforeEach, describe, expect, it, vi } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { GameRegistrationError } from "@parity/product-sdk-individuality"
 import { cardCopy, INTRO } from "./card"
 import { AccountId } from "polkadot-api"
@@ -9192,7 +9192,7 @@ describe("the weekly sign-up signs the player up from the poll", () => {
     const landed = running({ registered: true })
     const next = running({ index: 8, gamePlayTime: landed.gamePlayTime + 7 * 86_400, registrationEnds: landed.gamePlayTime + 7 * 86_400 - 90 })
     await withChain(chainRead({ running: landed }), chainRead({ running: next }), ...Array.from({ length: 4 }, () => chainRead({ running: { ...next, registered: true } })))
-    const engine = await signupEngineWith(async () => ({ ok: true }))
+    const engine = await signupEngineWith(async () => ({ ok: true }), 8)
     const host = signingHost()
     const tick = await started(host)
 
@@ -9902,6 +9902,134 @@ describe("the weekly sign-up keeps to the owner's rules on a phone that suspends
     // Then
     expect(host.store.get(AUTO_KEY)).toMatchObject({ game: { index: game.index, tries: 0 } })
     expect(engine.register).not.toHaveBeenCalled()
+  })
+
+  describe("it checks the game again right before signing (finding 6)", () => {
+    afterEach(async () => {
+      const { linkNameFromChat } = await import("./name-link")
+      vi.mocked(linkNameFromChat).mockImplementation(async () => "already-linked")
+    })
+
+    /** Holds the try at the name link, which runs outside the worker's one-at-a-time tasks, so a poll can read the chain meanwhile. */
+    const heldAtTheName = async () => {
+      const { linkNameFromChat } = await import("./name-link")
+      let link: (() => void) | undefined
+      vi.mocked(linkNameFromChat).mockImplementation(() => new Promise((resolve) => (link = () => resolve("already-linked"))))
+      return { reached: () => link !== undefined, release: () => link!() }
+    }
+
+    it.each<[string, (host: ReturnType<typeof fakeHost>, game: RunningGame) => ChainRead | void]>([
+      ["the chain shows the player registered by now", (_host, game) => chainRead({ running: { ...game, registered: true } })],
+      ["the chain runs a game past its sign-up by now", (_host, game) => chainRead({ running: { ...game, phase: "shuffle" } })],
+      ["the chain runs another game by now", (_host, game) => chainRead({ running: { ...game, index: game.index + 1 } })],
+      ["the window closed by the chain clock", (_host, game) => chainRead({ running: game, clockOffsetMs: (game.registrationEnds + 1) * 1000 - Date.now() })],
+      ["the app started a sign-up for the game", (host, game) => void host.store.set(GAME_REGISTRATION_KEY, { gameIndex: game.index, phase: "registering", surface: "app", at: Date.now(), attempt: 9 })],
+      ["the player's sign-up in the app failed", (host, game) => void host.store.set(GAME_REGISTRATION_KEY, { gameIndex: game.index, phase: "failed", surface: "app", at: Date.now(), attempt: 9 })],
+      [
+        "Humanity's sign-up landed",
+        (host, game) => void vi.mocked(host.storage.readProductJSON).mockResolvedValue({ gameIndex: game.index, phase: "registered", surface: "humanity", at: Date.now(), attempt: 9 }),
+      ],
+    ])("signs nothing when %s", async (_case, move) => {
+      // Given: the try waits on the name link
+      const game = running()
+      const chain = await withChain(chainRead({ running: game }))
+      const engine = await signupEngineWith(async () => ({ ok: true }))
+      const name = await heldAtTheName()
+      const host = signingHost()
+      host.store.set(AUTO_KEY, ON)
+      answeredBefore(host, game)
+      const tick = await started(host)
+      await vi.waitFor(() => expect(name.reached()).toBe(true))
+
+      // When: things move, a poll reads them, and the name link answers
+      const next = move(host, game)
+      vi.mocked(chain.readGame).mockResolvedValue(next ?? chainRead({ running: game }))
+      const reads = vi.mocked(chain.readGame).mock.calls.length
+      await vi.waitFor(async () => {
+        await tick(host)
+        expect(vi.mocked(chain.readGame).mock.calls.length).toBeGreaterThan(reads)
+      })
+      await flush()
+      name.release()
+
+      // Then
+      await vi.waitFor(() => expect(host.store.get(AUTO_KEY)).not.toMatchObject({ game: { open: true } }))
+      expect(host.accounts.signer).not.toHaveBeenCalled()
+      expect(engine.register).not.toHaveBeenCalled()
+      expect(host.store.get(AUTO_KEY)).not.toMatchObject({ game: { stopped: "unconfirmed" } })
+    })
+
+    it("signs up when nothing moved while it waited", async () => {
+      // Given
+      const game = running()
+      const chain = await withChain(...Array.from({ length: 2 }, () => chainRead({ running: game })))
+      const engine = await signupEngineWith(async () => ({ ok: true }))
+      const name = await heldAtTheName()
+      const host = signingHost()
+      host.store.set(AUTO_KEY, ON)
+      answeredBefore(host, game)
+      const tick = await started(host)
+      await vi.waitFor(() => expect(name.reached()).toBe(true))
+
+      // When
+      vi.mocked(chain.readGame).mockResolvedValue(chainRead({ running: game }))
+      await tick(host)
+      name.release()
+
+      // Then
+      await vi.waitFor(() => expect(engine.register).toHaveBeenCalledTimes(1))
+    })
+
+    it("never signs up for the next game when the seat names it, whatever the poll last read", async () => {
+      // Given: the poll reads game 7 open, and the SDK's seat reads game 8
+      const game = running()
+      await withChain(...Array.from({ length: 3 }, () => chainRead({ running: game })))
+      const engine = await signupEngineWith(async () => ({ ok: true }), game.index + 1)
+      const host = signingHost()
+      host.store.set(AUTO_KEY, ON)
+      answeredBefore(host, game)
+
+      // When
+      await started(host)
+      await vi.waitFor(() => expect(host.store.get(AUTO_KEY)).toMatchObject({ game: { index: game.index, tries: 1 } }))
+      await vi.waitFor(() => expect(host.store.get(AUTO_KEY)).not.toMatchObject({ game: { open: true } }))
+
+      // Then
+      expect(engine.seat).toHaveBeenCalled()
+      expect(engine.register).not.toHaveBeenCalled()
+    })
+
+    it("leaves the game to the player when their tap failed while the try was being counted, a refused signing among them", async () => {
+      // Given: host storage takes its time over the count of the try
+      const game = running()
+      await withChain(...Array.from({ length: 4 }, () => chainRead({ running: game })))
+      const engine = await signupEngineWith(async () => {
+        throw new Error("Transaction signing was rejected.")
+      })
+      const host = signingHost()
+      host.store.set(AUTO_KEY, ON)
+      answeredBefore(host, game)
+      let release!: () => void
+      const held = new Promise<void>((resolve) => (release = resolve))
+      const write = host.storage.writeJSON
+      host.storage.writeJSON = vi.fn(async (key: string, value: unknown) => {
+        if (key === AUTO_KEY && (value as { game?: { open?: boolean } }).game?.open) await held
+        return write(key, value)
+      })
+      await started(host)
+      await vi.waitFor(() => expect(vi.mocked(host.storage.writeJSON).mock.calls.some(([key]) => key === AUTO_KEY)).toBe(true))
+
+      // When: the player taps Register and turns the signing down, then the count lands
+      const { press } = await gameCard(host, game.gamePlayTime)
+      press("jollity.register")
+      await vi.waitFor(() => expect(host.store.get(GAME_REGISTRATION_KEY)).toMatchObject({ phase: "failed" }))
+      release()
+
+      // Then: the try never runs, and counts for nothing
+      await vi.waitFor(() => expect(host.store.get(AUTO_KEY)).toMatchObject({ game: { index: game.index, tries: 0 } }))
+      expect(engine.register).toHaveBeenCalledTimes(1)
+      expect(host.accounts.signer).toHaveBeenCalledTimes(1)
+    })
   })
 
   describe("its stored choice (findings 5, 8, 9)", () => {
