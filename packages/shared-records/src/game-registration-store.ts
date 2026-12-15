@@ -42,17 +42,15 @@ export interface GameRegistrationStore {
 /** A store over whatever `open` hands back: null when the product has no storage right now. */
 export function gameRegistrationStore(open: () => Promise<JSONStorage | null>): GameRegistrationStore {
   let writing: Promise<void> = Promise.resolve()
+  const readStored = async (now = Date.now()) => {
+    const storage = await open()
+    if (!storage) return { live: null, stored: null }
+    const stored = storedGameRegistration(await storage.readJSON(GAME_REGISTRATION_KEY))
+    return { live: liveGameRegistration(stored, now), stored }
+  }
   return {
-    async read(now = Date.now()) {
-      const storage = await open()
-      return storage ? liveGameRegistration(await storage.readJSON(GAME_REGISTRATION_KEY), now) : null
-    },
-    async readStored(now = Date.now()) {
-      const storage = await open()
-      if (!storage) return { live: null, stored: null }
-      const value = await storage.readJSON(GAME_REGISTRATION_KEY)
-      return { live: liveGameRegistration(value, now), stored: storedGameRegistration(value) }
-    },
+    read: async (now) => (await readStored(now)).live,
+    readStored,
     write(record) {
       const next = writing.then(async () => {
         const storage = await open()

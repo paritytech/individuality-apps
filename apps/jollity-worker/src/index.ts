@@ -85,7 +85,7 @@ import {
   type ReminderRefusal,
 } from "@individuality/sign-up"
 import { HOST_PILL_LEAD_S, JOIN_LEAD_S, hostPillUp } from "@individuality/sign-up/reminder"
-import { GAME_REGISTRATION_KEY, liveGameRegistration } from "@individuality/shared-records"
+import { GAME_REGISTRATION_KEY, liveGameRegistration, storedGameRegistration } from "@individuality/shared-records"
 import {
   spaPage,
   ANNOUNCED_KEY,
@@ -2580,8 +2580,7 @@ function asJoining(read: ChainRead): ChainRead {
  *
  * A `sent` record of either product past its lifetime leaves the chain the
  * answer, but its sign-up may still land, so no opening notice is pushed for
- * it. Each product stores only its newest record, so a later `failed` or a
- * newer sign-up replaces it.
+ * it until its writer replaces it or the running game changes.
  */
 async function signUpView(host: WorkerHost, read: ChainRead, joining: boolean): Promise<{ view: ChainRead; sentPastItsLifetime: boolean }> {
   const view = (read: ChainRead) => ({ view: read, sentPastItsLifetime: false })
@@ -2593,13 +2592,12 @@ async function signUpView(host: WorkerHost, read: ChainRead, joining: boolean): 
     record.gameIndex === index &&
     record.phase !== "failed" &&
     (record.phase !== "registering" || record.surface === "app")
-  const sentForThisGame = (record: Partial<GameRegistration> | null) => record?.phase === "sent" && record.gameIndex === index
+  const sentForThisGame = (record: GameRegistration | null) => record?.phase === "sent" && record.gameIndex === index
   const [stored, humanity] = await Promise.all([readJSON<unknown>(host, GAME_REGISTRATION_KEY), humanityRegistration(host)])
   if (joins(humanity.live)) return view(asJoining(read))
   if (stored === undefined) return view({ ...read, running: { ...read.running, registered: null } })
   if (joins(liveGameRegistration(stored, Date.now()))) return view(asJoining(read))
-  const raw = stored as Partial<GameRegistration> | null
-  return { view: read, sentPastItsLifetime: sentForThisGame(raw) || sentForThisGame(humanity.stored) }
+  return { view: read, sentPastItsLifetime: sentForThisGame(storedGameRegistration(stored)) || sentForThisGame(humanity.stored) }
 }
 
 /**
