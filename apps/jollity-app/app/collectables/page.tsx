@@ -47,7 +47,6 @@ const NOTHING: Record<NothingWhy, string> = {
     "Your votes didn't arrive before voting closed, so this game has no collectables for you. Join the next one to collect.",
   "no-attestations": "Nobody thought you were human enough this game. Play again and convince them.",
   absent: "Nobody thought you were human enough this game. Play again and convince them.",
-  pocketed: "Everything you earned this game is already in your Pocket.",
   pruned: "You earned collectables in this game, but it is too old to show them any more. Play a new game to collect more.",
   "no-identity": "No player identity here — open Jollity in the Polkadot app to see your collectables.",
   "not-recognised": "Nobody thought you were human enough this game. Play again and convince them.",
@@ -174,7 +173,7 @@ export default function CollectablesPage() {
                       name: picked.name,
                       image: picked.image,
                       rare: picked.rarity === "rare",
-                      choices: (canChangePick(picked) ? picked.choices : picked.choices.slice(0, 1)).map((choice) => ({
+                      choices: (canChangePick(picked) && closing === null ? picked.choices : picked.choices.slice(0, 1)).map((choice) => ({
                         collectionId: choice.collectionId,
                         label: choice.collection,
                         name: choice.name,

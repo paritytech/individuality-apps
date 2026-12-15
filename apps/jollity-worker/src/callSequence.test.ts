@@ -11,7 +11,7 @@
  * stores how the game went once the chain moves past it, draws that with what
  * the app says was seen, and signs up from the chat when Register is pressed.
  */
-import { beforeEach, describe, expect, it, vi } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from "vitest"
 import { GameRegistrationError } from "@parity/product-sdk-individuality"
 import { cardCopy, INTRO } from "./card"
 import { AccountId } from "polkadot-api"
@@ -45,6 +45,9 @@ vi.mock("./chain", () => ({
   connectAssetHub: vi.fn(),
   readEarned: vi.fn(),
   readCollectables: vi.fn(),
+  readCredits: vi.fn(),
+  readDealtCollection: vi.fn(),
+  submitMintClaim: vi.fn(),
 }))
 
 const TEXT_RULES = INTRO.flatMap((rule) => (rule.image ? [] : [rule.text]))
@@ -111,6 +114,7 @@ function fakeHost(overrides: Partial<WorkerHost> = {}): WorkerHost & { store: Ma
       readProductJSON: vi.fn().mockResolvedValue(null) as WorkerHost["storage"]["readProductJSON"],
     },
     preimages: vi.fn().mockResolvedValue(null),
+    nftPurses: vi.fn().mockResolvedValue(null),
     peopleGenesis: vi.fn().mockResolvedValue(null),
     assetHubGenesis: vi.fn().mockResolvedValue(null),
     chainProvider: vi.fn().mockResolvedValue(null),
@@ -186,7 +190,7 @@ function chainRead(overrides: Partial<ChainRead> = {}): ChainRead {
 async function withChain(...reads: ChainRead[]) {
   const chain = await import("./chain")
   // A value a previous test queued and never consumed would serve this test first.
-  for (const read of [chain.readGame, chain.readPastGames, chain.readPrize, chain.readClaimed, chain.readOutcome, chain.readAttendance, chain.readEarned, chain.readCollectables, chain.connectAssetHub]) vi.mocked(read).mockReset()
+  for (const read of [chain.readGame, chain.readPastGames, chain.readPrize, chain.readClaimed, chain.readOutcome, chain.readAttendance, chain.readEarned, chain.readCollectables, chain.connectAssetHub, chain.readCredits, chain.readDealtCollection, chain.submitMintClaim]) vi.mocked(read).mockReset()
   vi.mocked(chain.connect).mockResolvedValue({} as never)
   vi.mocked(chain.playerAddress).mockResolvedValue(ADDRESS)
   vi.mocked(chain.readStanding).mockResolvedValue({ tag: "Candidate", gamesToMembership: null })
@@ -299,9 +303,23 @@ async function renderHandler(host: WorkerHost): Promise<RenderHandler> {
   return vi.mocked(host.renderer.onRender).mock.calls[0]![0]
 }
 
+const beats: ReturnType<typeof setInterval>[] = []
+const startBeat = globalThis.setInterval
+let beatSpy: MockInstance<typeof setInterval>
+
 beforeEach(() => {
   vi.resetModules()
   vi.clearAllMocks()
+  beatSpy = vi.spyOn(globalThis, "setInterval").mockImplementation(((...args: Parameters<typeof setInterval>) => {
+    const beat = startBeat(...args)
+    beats.push(beat)
+    return beat
+  }) as typeof setInterval)
+})
+
+afterEach(() => {
+  for (const beat of beats.splice(0)) clearInterval(beat)
+  beatSpy.mockRestore()
 })
 
 const docked = (gamePlayTime: number) => ({ card: { messageType: "jollity.gamecard", payload: encPayload({ gamePlayTime }) } })
@@ -9150,5 +9168,351 @@ describe("Humanity's Membership news in the room works", () => {
     expect(tree).toContain('"Claimed"')
     expect(tree).not.toContain("Claim username")
     expect(host.navigate).not.toHaveBeenCalled()
+  })
+})
+
+describe("minting the collectibles of a game works", () => {
+  const CREDIT = `0x0a${"11".repeat(31)}`
+  const DAY_MS = 24 * 60 * 60_000
+  const claimable = { hash: CREDIT, awardBlock: 110, awardedAt: 1_700_000_000, gameIndex: 7, leafIndex: 3, proof: [`0x${"ab".repeat(32)}`], state: "claimable" as const }
+  const purses = () => ({
+    listPurses: vi.fn().mockResolvedValue([{ id: 4, name: "jollity" }]),
+    createPurse: vi.fn(),
+    createItems: vi.fn().mockResolvedValue([`0x${"01".repeat(32)}`]),
+  })
+
+  const tracked = (game: RunningGame) => [{ index: game.index, gamePlayTime: game.gamePlayTime, airdropsScheduled: 1, endsAt: game.reportingEnds, registered: true, memberBefore: false }]
+  const mintedAfterClaim = (chain: typeof import("./chain"), gameIndex: number, awardedAt = claimable.awardedAt) =>
+    vi
+      .mocked(chain.readCredits)
+      .mockImplementation(async () => [{ ...claimable, gameIndex, awardedAt, state: vi.mocked(chain.submitMintClaim).mock.calls.length > 0 ? ("claimed" as const) : ("claimable" as const) }])
+
+  beforeEach(() => {
+    vi.stubGlobal("__PRODUCT_DOTNS__", "dim2next.paseo")
+  })
+
+  afterEach(() => {
+    vi.useRealTimers()
+    vi.unstubAllGlobals()
+  })
+
+  it("mints the credit of a game whose card has no tiles yet", async () => {
+    // Given
+    const game = running()
+    const chain = await withChain(chainRead({ running: null }))
+    vi.mocked(chain.connectAssetHub).mockResolvedValue({} as never)
+    vi.mocked(chain.readCollectables).mockResolvedValue({ items: [], pending: 2 })
+    vi.mocked(chain.submitMintClaim).mockResolvedValue({ ok: true })
+    mintedAfterClaim(chain, 7)
+    vi.mocked(chain.readDealtCollection).mockResolvedValue(5)
+    const host = welcomedHost({ accounts: signingAccounts(), nftPurses: vi.fn().mockResolvedValue(purses()) })
+    const key = `jollity.wg.recap:${game.gamePlayTime}`
+    host.store.set("jollity.wg.games", tracked(game))
+    host.store.set(key, { cancelled: false, results: { ...RESULTS, earned: 2, collectables: null }, gamesToMembership: null, gameIndex: 7 })
+
+    // When
+    await started(host)
+
+    // Then
+    await vi.waitFor(() => expect(chain.submitMintClaim).toHaveBeenCalledTimes(1))
+    expect(vi.mocked(chain.submitMintClaim).mock.calls[0]![2]).toMatchObject({ credit: CREDIT, collection: 5, mint_to: `0x${"01".repeat(32)}` })
+    expect(vi.mocked(chain.readDealtCollection).mock.calls[0]!.slice(4)).toEqual([CREDIT, 7])
+    expect(host.store.get(key)).toMatchObject({ results: { collectables: null } })
+  })
+
+  it("asks the host for the PGAS allowance when the pool refuses the fee, and sends the claim again", async () => {
+    // Given
+    const chain = await withChain(nextGameAt(5_000))
+    vi.mocked(chain.connectAssetHub).mockResolvedValue({} as never)
+    vi.mocked(chain.submitMintClaim).mockResolvedValueOnce({ ok: false, error: "Payment" }).mockResolvedValue({ ok: true })
+    vi.mocked(chain.readCredits).mockResolvedValue([{ ...claimable, gameIndex: 6 }])
+    vi.mocked(chain.readDealtCollection).mockResolvedValue(5)
+    const pgasAllowance = vi.fn().mockResolvedValue("Allocated")
+    const host = welcomedHost({ accounts: { ...signingAccounts(), pgasAllowance }, nftPurses: vi.fn().mockResolvedValue(purses()) })
+
+    // When
+    await started(host)
+
+    // Then
+    await vi.waitFor(() => expect(chain.submitMintClaim).toHaveBeenCalledTimes(2))
+    expect(pgasAllowance).toHaveBeenCalledExactlyOnceWith(1)
+    expect(vi.mocked(chain.submitMintClaim).mock.calls[1]![2]).toEqual(vi.mocked(chain.submitMintClaim).mock.calls[0]![2])
+  })
+
+  it("posts the game card while a mint hangs", async () => {
+    // Given
+    const chain = await withChain(nextGameAt(5_000), nextGameAt(5_000))
+    vi.mocked(chain.connectAssetHub).mockResolvedValue({} as never)
+    vi.mocked(chain.readCredits).mockResolvedValue([{ ...claimable, gameIndex: 6 }])
+    vi.mocked(chain.readDealtCollection).mockResolvedValue(5)
+    vi.mocked(chain.submitMintClaim).mockReturnValue(new Promise(() => {}))
+    const host = welcomedHost({ accounts: signingAccounts(), nftPurses: vi.fn().mockResolvedValue(purses()) })
+    const tick = await started(host)
+    await vi.waitFor(() => expect(chain.submitMintClaim).toHaveBeenCalled())
+
+    // When
+    await poll(tick, host)
+
+    // Then
+    expect(vi.mocked(chain.readGame).mock.calls.filter(([from]) => from === host)).toHaveLength(2)
+    expect(host.store.get("jollity.wg.docked")).toBe(5_000)
+  })
+
+  it("lists the purses of the product the worker runs as", async () => {
+    // Given
+    const chain = await withChain(nextGameAt(5_000))
+    vi.mocked(chain.connectAssetHub).mockResolvedValue({} as never)
+    vi.mocked(chain.submitMintClaim).mockResolvedValue({ ok: true })
+    vi.mocked(chain.readCredits).mockResolvedValue([{ ...claimable, gameIndex: 6 }])
+    vi.mocked(chain.readDealtCollection).mockResolvedValue(5)
+    const manager = purses()
+    const host = welcomedHost({ accounts: signingAccounts(), nftPurses: vi.fn().mockResolvedValue(manager) })
+
+    // When
+    await started(host)
+
+    // Then
+    await vi.waitFor(() => expect(chain.submitMintClaim).toHaveBeenCalled())
+    expect(manager.listPurses).toHaveBeenCalledWith({ owner: { tag: "Product", value: "dim2next.paseo" } })
+  })
+
+  it("sends the claim again when the pool refuses its nonce", async () => {
+    // Given
+    const chain = await withChain(nextGameAt(5_000))
+    vi.mocked(chain.connectAssetHub).mockResolvedValue({} as never)
+    vi.mocked(chain.submitMintClaim).mockResolvedValueOnce({ ok: false, error: "Stale" }).mockResolvedValue({ ok: true })
+    vi.mocked(chain.readCredits).mockResolvedValue([{ ...claimable, gameIndex: 6 }])
+    vi.mocked(chain.readDealtCollection).mockResolvedValue(5)
+    const host = welcomedHost({ accounts: signingAccounts(), nftPurses: vi.fn().mockResolvedValue(purses()) })
+
+    // When
+    await started(host)
+
+    // Then
+    await vi.waitFor(() => expect(chain.submitMintClaim).toHaveBeenCalledTimes(2))
+    expect(vi.mocked(chain.submitMintClaim).mock.calls[1]![2]).toEqual(vi.mocked(chain.submitMintClaim).mock.calls[0]![2])
+    expect(workerLogTexts(host).filter((text) => text.startsWith("Minting failed"))).toEqual([])
+  })
+
+  it("mints a credit that turns claimable while the outcome of its game is early, on the next tick", async () => {
+    // Given
+    vi.useFakeTimers({ now: Date.now(), toFake: ["setInterval", "Date"] })
+    const game = running({ phase: "reporting", registered: true })
+    const chain = await withChain(chainRead({ running: game }))
+    vi.mocked(chain.readGame).mockResolvedValue(chainRead({ running: game }))
+    vi.mocked(chain.connectAssetHub).mockResolvedValue({} as never)
+    vi.mocked(chain.readEarned).mockResolvedValue(2)
+    vi.mocked(chain.submitMintClaim).mockResolvedValue({ ok: true })
+    vi.mocked(chain.readCredits).mockResolvedValue([{ ...claimable, state: "earned" }])
+    vi.mocked(chain.readDealtCollection).mockResolvedValue(5)
+    const host = welcomedHost({ accounts: signingAccounts(), nftPurses: vi.fn().mockResolvedValue(purses()) })
+    const key = `jollity.wg.recap:${game.gamePlayTime}`
+    host.store.set("jollity.wg.games", tracked(game))
+    host.store.set(key, { cancelled: false, results: { ...RESULTS, earned: 2, collectables: [OCTOPUS, OCTOPUS] }, gamesToMembership: null, gameIndex: 7, early: true })
+    await started(host)
+    await vi.waitFor(() => expect(chain.readCredits).toHaveBeenCalled())
+    await flush()
+    expect(chain.submitMintClaim).not.toHaveBeenCalled()
+
+    // When
+    mintedAfterClaim(chain, 7)
+    await vi.advanceTimersByTimeAsync(60_000)
+
+    // Then
+    await vi.waitFor(() => expect(chain.submitMintClaim).toHaveBeenCalledTimes(1))
+    expect(host.store.get(key)).toMatchObject({ early: true })
+  })
+
+  it("mints a fresh credit only after the app lists it as in the Pocket book at a close", async () => {
+    // Given
+    vi.useFakeTimers({ now: Date.now(), toFake: ["setInterval", "Date"] })
+    const chain = await withChain(nextGameAt(5_000))
+    vi.mocked(chain.readGame).mockResolvedValue(nextGameAt(5_000))
+    vi.mocked(chain.connectAssetHub).mockResolvedValue({} as never)
+    vi.mocked(chain.submitMintClaim).mockResolvedValue({ ok: true })
+    mintedAfterClaim(chain, 7, Math.floor(Date.now() / 1000))
+    vi.mocked(chain.readDealtCollection).mockResolvedValue(5)
+    const host = welcomedHost({ accounts: signingAccounts(), nftPurses: vi.fn().mockResolvedValue(purses()) })
+    const otherPiece = "22".repeat(32)
+    await started(host)
+
+    // When
+    for (const seen of [{ report: true }, { pocketed: true }, { pocketed: [otherPiece] }]) {
+      host.store.set("jollity.seen:7", { chest: true, draw: true, ...seen })
+      await vi.advanceTimersByTimeAsync(60_000)
+      await flush()
+    }
+
+    // Then
+    expect(vi.mocked(chain.readCredits).mock.calls.length).toBeGreaterThanOrEqual(4)
+    expect(chain.submitMintClaim).not.toHaveBeenCalled()
+
+    // When
+    host.store.set("jollity.seen:7", { chest: false, draw: false, pocketed: [otherPiece, CREDIT.slice(2)] })
+    await vi.advanceTimersByTimeAsync(60_000)
+
+    // Then
+    await vi.waitFor(() => expect(chain.submitMintClaim).toHaveBeenCalledTimes(1))
+    expect(workerLogTexts(host).filter((text) => text.startsWith("Minting failed"))).toEqual([])
+  })
+
+  it.each([
+    ["holds a fresh credit on a phone whose clock runs a day ahead", -DAY_MS, 60_000, 0],
+    ["mints a credit a day old on a phone whose clock runs a day behind", DAY_MS, DAY_MS, 1],
+  ])("%s", async (_case, clockOffset, age, minted) => {
+    // Given
+    vi.useFakeTimers({ now: Date.now(), toFake: ["setInterval", "Date"] })
+    const chain = await withChain(nextGameAt(5_000))
+    vi.mocked(chain.readGame).mockResolvedValue(nextGameAt(5_000))
+    vi.mocked(chain.connectAssetHub).mockResolvedValue({} as never)
+    vi.mocked(chain.submitMintClaim).mockResolvedValue({ ok: true })
+    mintedAfterClaim(chain, 7, Math.floor((Date.now() + clockOffset - age) / 1000))
+    vi.mocked(chain.readDealtCollection).mockResolvedValue(5)
+    const host = welcomedHost({ accounts: signingAccounts(), nftPurses: vi.fn().mockResolvedValue(purses()) })
+    host.store.set("jollity.wg.clockOffset", clockOffset)
+
+    // When
+    await started(host)
+    for (let beat = 0; beat < 2; beat += 1) {
+      await vi.advanceTimersByTimeAsync(60_000)
+      await flush()
+    }
+
+    // Then
+    expect(vi.mocked(chain.readCredits).mock.calls.length).toBeGreaterThanOrEqual(3)
+    expect(chain.submitMintClaim).toHaveBeenCalledTimes(minted)
+  })
+
+  it.each([
+    ["grows at the settle", { results: { ...RESULTS, earned: 1, collectables: [OCTOPUS] }, early: true }, 1],
+    ["grows for a reported player with no results", { results: null, reported: true, earned: 0, early: true }, 0],
+  ] as const)("sends no mint on the polls before the 60 s beat when the count of a game %s", async (_case, stored, before) => {
+    // Given
+    vi.useFakeTimers({ now: Date.now(), toFake: ["setInterval", "Date"] })
+    const game = running({ phase: "reporting", registered: true })
+    const chain = await withChain(chainRead({ running: game }))
+    vi.mocked(chain.connectAssetHub).mockResolvedValue({} as never)
+    vi.mocked(chain.readEarned).mockResolvedValue(before)
+    vi.mocked(chain.readCollectables).mockResolvedValue({ items: [OCTOPUS, OCTOPUS], pending: 0 })
+    vi.mocked(chain.readOutcome).mockResolvedValue({ cancelled: false, results: stored.results ? RESULTS : null, gamesToMembership: null, gameIndex: 7, registered: true, memberBefore: false })
+    vi.mocked(chain.submitMintClaim).mockResolvedValue({ ok: true })
+    vi.mocked(chain.readCredits).mockResolvedValue([{ ...claimable, state: "earned" }])
+    vi.mocked(chain.readDealtCollection).mockResolvedValue(5)
+    const host = welcomedHost({ accounts: signingAccounts(), nftPurses: vi.fn().mockResolvedValue(purses()) })
+    const key = `jollity.wg.recap:${game.gamePlayTime}`
+    host.store.set("jollity.wg.games", tracked(game))
+    host.store.set(key, { cancelled: false, gamesToMembership: null, gameIndex: 7, ...stored })
+    const counted = () => {
+      const outcome = host.store.get(key) as StoredOutcome
+      return outcome.results ? outcome.results.earned : outcome.earned
+    }
+    await started(host)
+    await vi.waitFor(() => expect(chain.readEarned).toHaveBeenCalled())
+    await flush()
+    expect(counted()).toBe(before)
+
+    // When
+    vi.mocked(chain.readGame).mockResolvedValue(chainRead({ running: null }))
+    vi.mocked(chain.readEarned).mockResolvedValue(before + 1)
+    await vi.advanceTimersByTimeAsync(15_000)
+    await vi.waitFor(() => expect(counted()).toBe(before + 1))
+    await flush()
+
+    // When
+    mintedAfterClaim(chain, 7)
+    for (let poll = 0; poll < 2; poll += 1) {
+      await vi.advanceTimersByTimeAsync(15_000)
+      await flush()
+    }
+
+    // Then
+    expect(chain.submitMintClaim).not.toHaveBeenCalled()
+
+    // When
+    await vi.advanceTimersByTimeAsync(15_000)
+
+    // Then
+    await vi.waitFor(() => expect(chain.submitMintClaim).toHaveBeenCalledTimes(1))
+  })
+
+  it("reads the credits once a minute while the poll counts nothing new", async () => {
+    // Given
+    vi.useFakeTimers({ now: Date.now(), toFake: ["setInterval", "Date"] })
+    const chain = await withChain(nextGameAt(5_000))
+    vi.mocked(chain.readGame).mockResolvedValue(nextGameAt(5_000))
+    vi.mocked(chain.connectAssetHub).mockResolvedValue({} as never)
+    vi.mocked(chain.readCredits).mockResolvedValue([{ ...claimable, state: "claimed" }])
+    const host = welcomedHost({ accounts: signingAccounts(), nftPurses: vi.fn().mockResolvedValue(purses()) })
+    await started(host)
+    await vi.waitFor(() => expect(chain.readCredits).toHaveBeenCalledTimes(1))
+
+    // When
+    for (let poll = 0; poll < 20; poll += 1) {
+      await vi.advanceTimersByTimeAsync(15_000)
+      await flush()
+    }
+
+    // Then
+    expect(chain.readCredits).toHaveBeenCalledTimes(6)
+  })
+
+  it("mints while the first poll still waits for the chain", async () => {
+    // Given
+    const chain = await withChain()
+    vi.mocked(chain.readGame).mockReturnValue(new Promise(() => {}))
+    vi.mocked(chain.connectAssetHub).mockResolvedValue({} as never)
+    vi.mocked(chain.submitMintClaim).mockResolvedValue({ ok: true })
+    mintedAfterClaim(chain, 6)
+    vi.mocked(chain.readDealtCollection).mockResolvedValue(5)
+    const host = welcomedHost({ accounts: signingAccounts(), nftPurses: vi.fn().mockResolvedValue(purses()) })
+
+    // When
+    await started(host)
+
+    // Then
+    await vi.waitFor(() => expect(chain.submitMintClaim).toHaveBeenCalledTimes(1))
+  })
+
+  it("gives up on a claim no block holds once its landing deadline passes", async () => {
+    // Given
+    vi.useFakeTimers({ toFake: ["setTimeout"], shouldAdvanceTime: true })
+    const chain = await withChain(nextGameAt(5_000))
+    vi.mocked(chain.connectAssetHub).mockResolvedValue({} as never)
+    vi.mocked(chain.readCredits).mockResolvedValue([{ ...claimable, gameIndex: 6 }])
+    vi.mocked(chain.readDealtCollection).mockResolvedValue(5)
+    vi.mocked(chain.submitMintClaim).mockImplementation(
+      (_hub, _signer, _call, signal) => new Promise((_resolve, reject) => signal?.addEventListener("abort", () => reject(signal.reason as Error))),
+    )
+    const host = welcomedHost({ accounts: signingAccounts(), nftPurses: vi.fn().mockResolvedValue(purses()) })
+    await started(host)
+    await vi.waitFor(() => expect(chain.submitMintClaim).toHaveBeenCalledOnce())
+
+    // When
+    await vi.advanceTimersByTimeAsync(120_000)
+
+    // Then
+    await vi.waitFor(() => expect(workerLogTexts(host)).toContain("Minting failed: the claim did not land in time"))
+  })
+
+  it("mints nothing in a build that bakes no product name", async () => {
+    // Given
+    vi.stubGlobal("__PRODUCT_DOTNS__", "")
+    const chain = await withChain(nextGameAt(5_000))
+    vi.mocked(chain.connectAssetHub).mockResolvedValue({} as never)
+    vi.mocked(chain.submitMintClaim).mockResolvedValue({ ok: true })
+    vi.mocked(chain.readCredits).mockResolvedValue([{ ...claimable, gameIndex: 6 }])
+    vi.mocked(chain.readDealtCollection).mockResolvedValue(5)
+    const manager = purses()
+    const nftPurses = vi.fn().mockResolvedValue(manager)
+    const host = welcomedHost({ accounts: signingAccounts(), nftPurses })
+
+    // When
+    await started(host)
+
+    // Then
+    await vi.waitFor(() => expect(workerLogTexts(host)).toContain("Minting waits: the host has no purses."))
+    expect(nftPurses).not.toHaveBeenCalled()
+    expect(manager.listPurses).not.toHaveBeenCalled()
+    expect(chain.submitMintClaim).not.toHaveBeenCalled()
   })
 })

@@ -1909,7 +1909,7 @@ export function makeSource(
           const chain = await resolveScarcityChain()
           if (!chain) {
             console.warn(`[collectables screen] no Asset Hub to read game ${gameIndex} from`)
-            return { gameIndex, seed, items: [], unprovable: 0, pending: 0, claimed: 0, failed: "no Asset Hub" }
+            return { gameIndex, seed, items: [], unprovable: 0, pending: 0, failed: "no Asset Hub" }
           }
           const read = await readCollectablesPinned(chain, who, gameIndex, {
             latestGame: gameIndex !== null && gameIndex === lastAttended,
@@ -1921,7 +1921,7 @@ export function makeSource(
               ? await engine.player(who).catch(unknownOnFailure(PLAYER_ROW_READ_FAILED))
               : undefined
           // the settle resets the row, so a collectables open across it keeps the votes reporting closed on
-          const empty = read.items.length === 0 && read.pending === 0 && read.claimed === 0 && read.unprovable === 0 && read.partial !== true
+          const empty = read.items.length === 0 && read.pending === 0 && read.unprovable === 0 && read.partial !== true
           if (empty && !attended && lastVotes?.reported === true && !lastVotes.atClose && !lastVotes.recognised)
             return { ...read, seed, attended, reportSent: true, verdict: "failed" as const }
           return { ...read, seed, attended, ...(row ? { reportSent: row.sent_report === true } : {}) }
@@ -1933,7 +1933,7 @@ export function makeSource(
       const failed = describeError(error)
       devLog("chest", "chest read failed", { gameIndex, detail: failed }, "warn")
       console.warn(`[collectables screen] read failed for game ${gameIndex}: ${failed}`)
-      return { gameIndex, seed: collectablesSeed(who, gameIndex), items: [], unprovable: 0, pending: 0, claimed: 0, failed }
+      return { gameIndex, seed: collectablesSeed(who, gameIndex), items: [], unprovable: 0, pending: 0, failed }
     }
   }
 

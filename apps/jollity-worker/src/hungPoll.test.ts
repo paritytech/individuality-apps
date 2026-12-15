@@ -53,6 +53,7 @@ function fakeHost(): WorkerHost & { store: Map<string, unknown> } {
       readProductJSON: vi.fn().mockResolvedValue(null) as WorkerHost["storage"]["readProductJSON"],
     },
     preimages: vi.fn().mockResolvedValue(null),
+    nftPurses: vi.fn().mockResolvedValue(null),
     peopleGenesis: vi.fn().mockResolvedValue(null),
     assetHubGenesis: vi.fn().mockResolvedValue(null),
     chainProvider: vi.fn().mockResolvedValue(null),

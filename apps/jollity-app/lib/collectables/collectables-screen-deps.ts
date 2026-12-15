@@ -8,7 +8,7 @@
  * import none of it.
  */
 import { armCollectablesRereads } from "@/lib/collectables-reread"
-import { readCollectablesPicks, saveCollectablesPick } from "@/lib/collectables-picks"
+import { readCollectablesPicks, saveCollectablesPick, unsavedPicks } from "@/lib/collectables-picks"
 import { devLog } from "@/lib/debug/log-store"
 import { collectablesSeed, getGameSource } from "@/lib/game-source"
 import { describeError } from "@/lib/host/error-detail"
@@ -19,7 +19,7 @@ import { pageHidden, watchPageHidden } from "@/lib/page-lifecycle"
 import { createPayoffScreenRunner } from "@/lib/payoff-screen-runner"
 import { postGameIndex } from "@/lib/post-game"
 import { devUrlParam } from "@/lib/debug/dev-url"
-import { markSeen } from "@/lib/worker-bridge"
+import { markPocketed, markSeen } from "@/lib/worker-bridge"
 import { holdCollectablesFeed, runCollectablesFeed, type CollectablesFeedReads } from "./collectables-feed"
 import type { CollectablesScreenDeps } from "./collectables-screen-host"
 
@@ -104,6 +104,8 @@ export function browserCollectablesScreenDeps(): CollectablesScreenDeps {
         refused()
       }),
     markSeen: (game) => void markSeen(game, "chest"),
+    // the worker mints with the stored picks as soon as it reads this mark, so a piece whose pick is not stored waits
+    pocketed: (game, hashes) => void unsavedPicks().then((unsaved) => markPocketed(game, hashes.filter((hash) => !unsaved.has(hash)))),
     savePick: (hash, collectionId) => void saveCollectablesPick(hash, collectionId),
     timer(ms, onElapsed) {
       const timer = setTimeout(onElapsed, ms)

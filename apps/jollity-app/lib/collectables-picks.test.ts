@@ -24,6 +24,7 @@ vi.mock("./debug/log-store", () => ({ devLog: () => {} }))
 type CollectablesPicksModule = typeof import("./collectables-picks")
 let readCollectablesPicks: CollectablesPicksModule["readCollectablesPicks"]
 let saveCollectablesPick: CollectablesPicksModule["saveCollectablesPick"]
+let unsavedPicks: CollectablesPicksModule["unsavedPicks"]
 let withPicks: CollectablesPicksModule["withPicks"]
 let canChangePick: CollectablesPicksModule["canChangePick"]
 
@@ -72,7 +73,7 @@ beforeEach(async () => {
   )
   vi.clearAllMocks()
   vi.resetModules()
-  ;({ canChangePick, readCollectablesPicks, saveCollectablesPick, withPicks } = await import("./collectables-picks"))
+  ;({ canChangePick, readCollectablesPicks, saveCollectablesPick, unsavedPicks, withPicks } = await import("./collectables-picks"))
 })
 
 describe("collectables pick saving works", () => {
@@ -174,6 +175,53 @@ describe("collectables pick saving works", () => {
     expect(host.values.get("jollity.chest")).toEqual({ [HARE]: { collectionId: 1 } })
   })
 
+  it("names none unsaved once the save in flight has landed", async () => {
+    // Given
+    await readCollectablesPicks()
+    host.writeJSON.mockImplementationOnce(lateWrite)
+    void saveCollectablesPick(HARE, 1)
+    await writeInFlight()
+    expect(host.values.has("jollity.chest")).toBe(false)
+
+    // When
+    const unsaved = await unsavedPicks()
+
+    // Then
+    expect(unsaved).toEqual(new Set())
+    expect(host.values.get("jollity.chest")).toEqual({ [HARE]: { collectionId: 1 } })
+  })
+
+  it("names a pick the host refused as unsaved until a later save stores it", async () => {
+    // Given
+    await readCollectablesPicks()
+    host.writeJSON.mockRejectedValueOnce(new Error("AccessNotGranted"))
+    void saveCollectablesPick(HARE, 1)
+
+    // Then
+    expect(await unsavedPicks()).toEqual(new Set([HARE.slice(2)]))
+
+    // When
+    await saveCollectablesPick(PIZZA, 2)
+
+    // Then
+    expect(await unsavedPicks()).toEqual(new Set())
+    expect(host.values.get("jollity.chest")).toEqual({ [HARE]: { collectionId: 1 }, [PIZZA]: { collectionId: 2 } })
+  })
+
+  it("names a claim picked again as unsaved when only its first pick was stored", async () => {
+    // Given
+    await readCollectablesPicks()
+    await saveCollectablesPick(HARE, 1)
+    host.writeJSON.mockRejectedValueOnce(new Error("AccessNotGranted"))
+
+    // When
+    await saveCollectablesPick(HARE, 2)
+
+    // Then
+    expect(await unsavedPicks()).toEqual(new Set([HARE.slice(2)]))
+    expect(host.values.get("jollity.chest")).toEqual({ [HARE]: { collectionId: 1 } })
+  })
+
   it("reads the picks only after a save in flight has landed", async () => {
     // Given
     await readCollectablesPicks()
@@ -205,6 +253,7 @@ describe("collectables pick saving fails", () => {
     // Then
     expect(host.writeJSON).not.toHaveBeenCalled()
     expect(host.values.get("jollity.chest")).toEqual({ [PIZZA]: { collectionId: 2 } })
+    expect(await unsavedPicks()).toEqual(new Set([HARE.slice(2)]))
   })
 
   it("reads no picks and writes nothing when the host offers no storage", async () => {
@@ -218,6 +267,7 @@ describe("collectables pick saving fails", () => {
     // Then
     expect(picks).toEqual(new Map())
     expect(host.writeJSON).not.toHaveBeenCalled()
+    expect(await unsavedPicks()).toEqual(new Set([HARE.slice(2)]))
   })
 })
 
@@ -348,5 +398,18 @@ describe("dealing a picked collection works", () => {
 
     expect(canChangePick(locked!)).toBe(false)
     expect(canChangePick(item)).toBe(true)
+  })
+
+  it("deals a minted claim in the collection picked for it, and lets nobody change it", () => {
+    // Given
+    const minted: CollectablesItem = { ...dealt(HARE, [choice(0, "Hare"), choice(1, "Pizza")]), state: "claimed" }
+
+    // When
+    const [picked] = withPicks([minted], new Map([[HARE.slice(2), 1]]))
+
+    // Then
+    expect(picked).toMatchObject({ name: "Pizza", collection: "Collection 1", state: "claimed" })
+    expect(canChangePick(picked!)).toBe(false)
+    expect(canChangePick(minted)).toBe(false)
   })
 })

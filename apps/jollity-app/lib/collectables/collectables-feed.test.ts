@@ -7,7 +7,7 @@ import type { GameSource } from "../game-source"
 import { holdCollectablesFeed, resetCollectablesFeedsForTest, type CollectablesFeedEvent, type CollectablesFeedReads } from "./collectables-feed"
 
 const SOURCE = {} as GameSource
-const view = (over: Partial<CollectablesView> = {}): CollectablesView => ({ gameIndex: 7, seed: "p:7", items: [], unprovable: 0, pending: 0, claimed: 0, ...over })
+const view = (over: Partial<CollectablesView> = {}): CollectablesView => ({ gameIndex: 7, seed: "p:7", items: [], unprovable: 0, pending: 0, ...over })
 const claim = (n: number) => ({ ...view(), hash: `0x0${n}` }) as unknown as CollectablesView["items"][number]
 
 function fakeReads() {
