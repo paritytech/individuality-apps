@@ -201,6 +201,10 @@
               "value": true
             },
             {
+              "tag": "MinWidth",
+              "value": 0
+            },
+            {
               "tag": "FillHeight",
               "value": true
             },

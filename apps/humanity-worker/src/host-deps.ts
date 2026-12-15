@@ -17,7 +17,10 @@ import {
   readHumanityCard,
   type HumanityCardResult,
 } from "@humanity/shared/card/read-humanity-card.ts";
-import { resolveGameAccountAddress } from "@humanity/shared/identity/game-account.ts";
+import {
+  getGameAccountDiagnostics,
+  resolveGameAccountAddress,
+} from "@humanity/shared/identity/game-account.ts";
 import {
   parseHumanityUserId,
   resolveHumanityUserId,
@@ -35,7 +38,10 @@ import type { CardRead, MaterialsFallback, PocketCardDeps } from "./pocket-card.
 const logger = loggerFor("worker", "host-deps");
 
 /** The person's card, read exactly as the app's card reads it; `null` when
- *  they have not shared their identity with this product. */
+ *  they have not shared their identity with this product. A host that timed
+ *  out or threw on the game account is a failed read, not a person with no
+ *  account: it throws, so the card keeps what it shows instead of going back
+ *  to its blueprint. */
 function readOwnCard(
   signal: AbortSignal,
 ): Promise<{ identity: HumanityUserId; card: HumanityCardResult } | null> {
@@ -43,6 +49,10 @@ function readOwnCard(
     const identity = await resolveHumanityUserId();
     if (identity == null) return null;
     const gameAccount = await resolveGameAccountAddress();
+    const outcome = gameAccount == null ? getGameAccountDiagnostics()?.outcome : undefined;
+    if (outcome === "timeout" || outcome === "threw") {
+      throw new Error(`The host's game account answer failed (${outcome}).`);
+    }
     const card = await readHumanityCard({
       identity,
       gameAccount,

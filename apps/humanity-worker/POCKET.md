@@ -10,7 +10,8 @@ sheet.
   `card-designs.ts` (materials), all laid out by `card-layout.ts`. **The same modules for both surfaces.**
 - `public/pocket/*.json` are generated from them — `npm run humanity:pocket:faces` from the repo root. Never
   edit them by hand; the sheet must not disagree with the card it offers.
-- `public/pocket/*.png` (the mark, the QR glyph and the wordmark, flat and traced) are rendered from the
+- `public/pocket/*.png` and the wordmark's slices in `public/pocket/*wordmark-slices/` (the mark, the QR glyph
+  and the wordmark, flat and traced) are rendered from the
   SVGs in `assets/pocket/` at the spots `card-layout.ts` gives them — `npm run humanity:pocket:images`.
 
 ## Which face the card shows
@@ -102,6 +103,7 @@ ground token at the opacity that reads as the design's ink over that body. Cauti
 design and keep the greys, edge and ribbon of the app's card.
 
 The candidate's stripe is ten segments on every card (`packages/humanity-shared/src/card/progress-stripe.ts`),
+under the status word, from the name's left edge to short of the QR glyph (`STRIPE_BOX`),
 filled by the share of the threshold covered, the last lit one partway: a point is always the same
 length of it, whatever the threshold. On the flat face the worker eases it: the host shows the card's
 last face before the worker runs, so the worker keeps the share it last drew (`pocket:last-fill` in
@@ -128,7 +130,8 @@ fake here, and has been raised with the host:
   0.14-0.2em), no `text-transform`, no `maxLines`/ellipsis/alignment.
 - **Transforms.** No rotate, skew or offset: the ribbon lies flat instead of crossing the corner at
   33deg and the stripe does not lean. The wordmark bleeds off the left edge only because its image is
-  cut that way.
+  cut that way, and off the right as a row of 12dp slices past the narrowest card (`WORDMARK_SLICES`):
+  Android fits an image wider than its card into the card instead of clipping it.
 - **Layout.** No flex weight or fractional fill, so stripe segments are sized for a 330dp card and
   spread with `SpaceBetween` rather than sharing the width. No per-corner radius, no `Clip`.
 - **Filters and shadows.** No blur (holo), no drop shadow under the card, no inset shadow (the

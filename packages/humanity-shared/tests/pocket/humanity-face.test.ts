@@ -116,6 +116,13 @@ describe("humanityFace", () => {
     );
   });
 
+  it("keeps the slices' layer from widening the card on iOS", () => {
+    const layer = layersOf({ kind: "devicehood" }).find((node) =>
+      JSON.stringify(node).includes("pocket/wordmark-slices/"),
+    );
+    expect(modifier(layer, "MinWidth")).toBe(0);
+  });
+
   it.each(["devicehood", "candidate-low", "member"])("paints a %s card in its design's colour", (name) => {
     const state = STATES[name] as PocketFaceState;
     const design = cardDesignOf(state)!;

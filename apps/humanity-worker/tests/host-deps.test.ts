@@ -14,6 +14,8 @@ const chain = vi.hoisted(() => ({
   consumerArgs: [] as unknown[],
   identity: { primaryUsername: "erin.dot", username: "erin", isUpgraded: false } as unknown,
   truApi: null as unknown,
+  gameAccount: "game-account" as string | null,
+  gameAccountOutcome: "resolved" as string,
 }));
 
 vi.mock("@humanity/shared/chain/host-api.ts", async (importOriginal) => ({
@@ -31,7 +33,8 @@ vi.mock("@humanity/shared/airdrops/chain/airdrop-account.ts", () => ({
 }));
 
 vi.mock("@humanity/shared/identity/game-account.ts", () => ({
-  resolveGameAccountAddress: () => Promise.resolve("game-account"),
+  resolveGameAccountAddress: () => Promise.resolve(chain.gameAccount),
+  getGameAccountDiagnostics: () => ({ outcome: chain.gameAccountOutcome }),
 }));
 
 vi.mock("@humanity/shared/card/read-humanity-card.ts", () => ({
@@ -78,6 +81,8 @@ describe("pocket card face state", () => {
     chain.consumerAtBest = () => Promise.resolve(undefined);
     chain.consumerArgs = [];
     chain.identity = { primaryUsername: "erin.dot", username: "erin", isUpgraded: false };
+    chain.gameAccount = "game-account";
+    chain.gameAccountOutcome = "resolved";
   });
 
   const resolveFace = () => createPocketCardDeps().resolveFace();
@@ -138,8 +143,17 @@ describe("pocket card face state", () => {
   });
 
   it("draws an unavailable account as a card not set up", async () => {
+    chain.gameAccount = null;
+    chain.gameAccountOutcome = "null-answer";
     chain.read = () => Promise.resolve({ kind: "account-unavailable" });
     await expect(resolveFace()).resolves.toEqual({ face: null, floor: false });
+  });
+
+  it.each(["timeout", "threw"])("draws a game account %s as a floor, not a card not set up", async (outcome) => {
+    chain.gameAccount = null;
+    chain.gameAccountOutcome = outcome;
+    chain.read = () => Promise.resolve({ kind: "account-unavailable" });
+    await expect(resolveFace()).resolves.toEqual({ face: null, floor: true });
   });
 
   it("draws a person who has not shared who they are as a card not set up", async () => {

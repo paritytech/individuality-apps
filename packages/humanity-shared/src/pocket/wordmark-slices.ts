@@ -9,7 +9,8 @@
  *
  * The row has no width of its own, so both hosts lay its slices side by side
  * with no gap whatever arrangement it names; it names `SpaceBetween` only to
- * hold to the face rules.
+ * hold to the face rules. The layer takes `minWidth(0)`: SwiftUI's flexible
+ * frame otherwise grows to the row's width, and the card with it.
  */
 import {
   archive,
@@ -18,6 +19,7 @@ import {
   fillWidth,
   height,
   image,
+  minWidth,
   paddingEach,
   row,
   width,
@@ -35,7 +37,7 @@ export function wordmarkSlices(folder: string, strength: Modifier): RendererNode
     }),
   );
   return box([row(slices, { modifiers: [strength], verticalAlignment: "Bottom", horizontalArrangement: "SpaceBetween" })], {
-    modifiers: [fillWidth(), fillHeight(), paddingEach({ top: 0, end: 0, bottom: 0, start: WORDMARK_CROP.width })],
+    modifiers: [fillWidth(), minWidth(0), fillHeight(), paddingEach({ top: 0, end: 0, bottom: 0, start: WORDMARK_CROP.width })],
     contentAlignment: "BottomStart",
   });
 }
