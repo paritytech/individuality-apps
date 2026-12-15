@@ -251,10 +251,6 @@ if [[ "$mode" == game ]]; then
       adb -s "$serial" logcat -c 2>/dev/null || true
       app_pid="$(adb -s "$serial" shell pidof "$package" 2>/dev/null | tr -d '\r' || true)"
       adb -s "$serial" logcat -v threadtime > "$device_log" 2>/dev/null & logcat_pid=$!
-      # The codecs each of Jollity's WebRTC links agreed on, read from the page around the game (codec-watch.mts: codec
-      # names, states and counts, no description, no address, no player): what a red like game 428's needs to show
-      # which codecs the other side answered with. It waits for the game by itself and never changes the run's result.
-      node --import tsx lab/previewnet-poc/ci/codec-watch.mts "$serial" "$package" dim2.paseo "$play_time" "$out/codecs-game.jsonl" > "$out/codec-watch.log" 2>&1 & codec_watch_pid=$!
       start_signup_film
       if (( notified )); then
         # Three parts, because the app may replace Jollity's page while the phone sleeps and product-lab's page follows
@@ -291,13 +287,11 @@ if [[ "$mode" == game ]]; then
       fi
       (( status == 0 )) || device_state
       kill "$logcat_pid" 2>/dev/null || true
-      kill "$codec_watch_pid" 2>/dev/null || true; wait "$codec_watch_pid" 2>/dev/null || true
       keep_game_log
-      tail -1 "$out/codec-watch.log" 2>/dev/null | cut -c1-600 || true
       # A play step that failed because the emulator sent no video (Paseo game 428): its H264 encoder did not start and
       # the links agreed on H264 alone, so there was no codec to fall back to. The job names that case next to the
-      # step's own error (codec-check.mts), shown by the codec watch where it read the links; the step's result stays.
-      (( status == 0 )) || node --import tsx lab/previewnet-poc/ci/codec-check.mts "$out/device-log-game.txt" "$out/lab-game.log" "$out/codecs-game.jsonl" || true
+      # step's own error (codec-check.mts); the step's result stays.
+      (( status == 0 )) || node --import tsx lab/previewnet-poc/ci/codec-check.mts "$out/device-log-game.txt" "$out/lab-game.log" || true
       # The second half of the whole flow: the same person on the same phone opens Scarcity, which lists the
       # items her book held after the game (scarcity-steps.ts). Only when the game lab wrote what the book held.
       if [[ -s "$out/pieces.json" ]]; then
