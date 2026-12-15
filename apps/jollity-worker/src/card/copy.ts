@@ -22,8 +22,16 @@ export const ILL_BE_THERE = "I'll be there"
 export const SLIDE_TO_REGISTER = "Slide to register"
 /** The line under the card of a player who declined the camera. */
 export const CAMERA_OFF = "Camera is off. Turn it on to play."
-/** The button beside the camera line. */
+/** The button beside the camera line, and beside the weekly sign-up while it is off. */
 export const TURN_ON = "Turn on"
+/** The button beside the weekly sign-up while it is on. */
+export const TURN_OFF = "Turn off"
+/** The foot of the card while the worker signs the player up for every game. */
+export const AUTO_SIGNUP_ON = "Auto sign-up is on."
+/** The foot of the card once the player turned it off. */
+export const AUTO_SIGNUP_OFF = "Auto sign-up is off."
+/** The foot of the card of a game the worker signed the player up for without a tap. */
+export const SIGNED_UP_AUTOMATICALLY = "Signed up automatically."
 export const REGISTERED = "Registered"
 export const HOW_TO_PLAY = "How to play"
 /** The disabled button before sign-up opens. It names no time, because the
@@ -51,6 +59,8 @@ export const GAMES_LEFT = (count: number) => `${count} ${count === 1 ? "game" : 
 export const REGISTRATION_CLOSED_NOTICE = "You just missed this one. Stay tuned for the next game."
 /** The notice under I'll be there when a sign-up from the chat did not go through. */
 export const SIGN_UP_FAILED = "Couldn't sign you up."
+/** The same, under I'll be there, for a sign-up the worker started without a tap. */
+export const AUTO_SIGN_UP_FAILED = "Couldn't sign you up automatically."
 /** The notice under I'll be there, here and in the app, while the People chain says nobody owns the username of the player. */
 export const NAME_UNOWNED = "Your username isn't registered. Open your membership card to set it up."
 /** The notice under I'll be there while the host or the phone refuses the reminders of the game. */

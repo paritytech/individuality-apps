@@ -59,6 +59,7 @@ import {
   ACTION_STASH,
   ACTION_TURN_ON_CAMERA,
   ACTION_NOTIFICATION_SETTINGS,
+  ACTION_AUTO_SIGNUP,
 } from "./actions"
 import * as copy from "./copy"
 import { formatCountdown, formatGameDate, formatGameTime, formatPrize, formatPrizeAmount, formatSpokenTime, prizeUnit } from "./format"
@@ -82,6 +83,12 @@ export interface CardUi {
   } | null
   /** Set when the stored answer is a refusal, which draws the camera line. */
   camera?: "off"
+  /**
+   * The player's choice to be signed up for every game, once they made it or
+   * signed up before (src/auto-signup.ts), which draws its line with the tap
+   * that turns it over. `signedUp` says this game's sign-up was the worker's.
+   */
+  autoSignup?: { on: boolean; signedUp: boolean }
 }
 
 export const IDLE_UI: CardUi = { busy: false, notice: null }
@@ -251,7 +258,7 @@ export function gameCardNode(slot: GameSlot, ui: CardUi, nowSeconds: number, opt
       return nil()
 
     case "next":
-      return openingSoon(slot.startAt, { gamesLeft: slot.gamesToMembership, counting: slot.counting })
+      return openingSoon(slot.startAt, { gamesLeft: slot.gamesToMembership, counting: slot.counting, foot: autoFoot(ui) })
 
     case "register": {
       const blocked = ui.notice?.blocked === true
@@ -315,15 +322,17 @@ export function gameCardNode(slot: GameSlot, ui: CardUi, nowSeconds: number, opt
       )
     }
 
-    case "registered":
+    case "registered": {
+      const foot = [ui.camera === "off" ? cameraFoot(ui.busy) : null, autoFoot(ui) ?? null].filter((node) => node !== null)
       return withNotice(
         seeYouSoon(slot.startAt, nowSeconds, {
           gamesLeft: slot.gamesToMembership,
           counting: slot.counting,
-          foot: ui.camera === "off" ? cameraFoot(ui.busy) : undefined,
+          foot: foot.length > 0 ? foot : undefined,
         }),
         ui,
       )
+    }
 
     // The game after, where the chain lists one, since nothing is left to tap
     // for this one. Without it, Registration closed where the date was.
@@ -819,16 +828,26 @@ function cameraFoot(busy: boolean): RenderNode {
   return footRow(CAMERA_OFF, copy.CAMERA_OFF, { label: copy.TURN_ON, action: ACTION_TURN_ON_CAMERA, busy })
 }
 /**
+ * The weekly sign-up and the tap that turns it over, on the faces of a game
+ * ahead with nothing left to tap: before the window opens, and once the player
+ * is in. A game the worker signed them up for says so, so it never surprises.
+ */
+function autoFoot(ui: CardUi): RenderNode | undefined {
+  const auto = ui.autoSignup
+  if (!auto) return undefined
+  const line = !auto.on ? copy.AUTO_SIGNUP_OFF : auto.signedUp ? copy.SIGNED_UP_AUTOMATICALLY : copy.AUTO_SIGNUP_ON
+  return footRow(null, line, { label: auto.on ? copy.TURN_OFF : copy.TURN_ON, action: ACTION_AUTO_SIGNUP, busy: ui.busy })
+}
+/**
  * A picture and a line at the left, and a word that takes a tap at the right edge when there is one.
  *
  * A filled column here would leave the word no width on Android, which measures
  * the children of a row in order, so the flexible spacer does the pushing.
  */
-function footRow(picture: { path: string; size: number }, line: string, tap?: { label: string; action: string; busy: boolean }): RenderNode {
+function footRow(picture: { path: string; size: number } | null, line: string, tap?: { label: string; action: string; busy: boolean }): RenderNode {
   return row(
     [
-      image(picture.path, [width(picture.size), height(picture.size)], "fill"),
-      horizontalSpacer(8),
+      ...(picture ? [image(picture.path, [width(picture.size), height(picture.size)], "fill"), horizontalSpacer(8)] : []),
       column([text(line, { style: "body.small.regular", color: "fg.secondary" })], [width(FOOT_LINE_WIDTH)], { horizontalAlignment: "start" }),
       ...(tap
         ? [
