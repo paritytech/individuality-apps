@@ -171,6 +171,7 @@ import { artWellFor } from "./host-art-well"
 import {
   createWorkerHost,
   footerMessageId,
+  isProductStorageRefused,
   type ActionListener,
   type RenderNode as WireNode,
   type RenderRequest,
@@ -2955,12 +2956,19 @@ async function humanityRegistration(host: WorkerHost): Promise<GameRegistration 
   return (await readHumanityRegistration(host)) ?? null
 }
 
-/** The live record of a sign-up from Humanity, null for none, or undefined when Humanity storage did not answer. */
+/**
+ * The live record of a sign-up from Humanity, null for none, or undefined when
+ * Humanity storage did not answer.
+ *
+ * A read the host refused counts as none: a host that grants no such read
+ * refuses every time, and unknown would keep the weekly sign-up from every
+ * player on it. The chain still refuses a second sign-up of the same game.
+ */
 async function readHumanityRegistration(host: WorkerHost): Promise<GameRegistration | null | undefined> {
   try {
     return await humanityRecords(host).read()
-  } catch {
-    return undefined
+  } catch (error) {
+    return isProductStorageRefused(error) ? null : undefined
   }
 }
 

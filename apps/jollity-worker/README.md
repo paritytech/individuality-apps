@@ -83,8 +83,11 @@ is acted on minutes or hours late.
   the chain clock, and the player is not shown registered. Each time it also
   reads the shared registration record and Humanity's record, and signs
   nothing when another surface's sign-up for the game is on its way, landed or
-  failed, or when either record cannot be read: an unread Humanity record is
-  not evidence that Humanity has nothing on its way. Before the send it reads
+  failed, or when either record got no answer: an unread Humanity record is
+  not evidence that Humanity has nothing on its way. A read of Humanity's
+  storage the host refused counts as no record, since a host that grants no
+  such read refuses every time and would otherwise sign nobody up; the chain
+  still refuses a second sign-up of one game. Before the send it reads
   its own stored try as well, which must still be the open one this run
   counted: the host may have started another run while this one was frozen.
   The read and the clock are checked after the reads, since a frozen worker

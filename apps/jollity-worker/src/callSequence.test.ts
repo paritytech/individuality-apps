@@ -19,7 +19,7 @@ import { NETWORK_CONFIG, PLAYER_NAME_KEY, productAccount, turnPassKey } from "@j
 import { GAME_REGISTRATION_KEY, SENT_TTL_MS, type GameRegistration } from "@individuality/shared-records"
 import type { RegisterOptions } from "@individuality/sign-up"
 import type { ChainRead, PastGames, RunningGame } from "./chain"
-import { footerMessageId, type ActionListener, type RenderHandler, type RoomFooterOutcome, type WorkerHost } from "./host"
+import { footerMessageId, ProductStorageRefused, type ActionListener, type RenderHandler, type RoomFooterOutcome, type WorkerHost } from "./host"
 import { decPayload, encPayload, type GameCardData, type IntroData } from "./renderer"
 import { BOT_ICON, ROOM_ICON, UNSEEN, WORKER_HEARTBEAT_KEY, type Scheduled, type SeenGame, type StoredOutcome } from "./state"
 import { decodeTelemetryEnvelope, telemetryRecords, type TelemetryRecord } from "./testing/telemetry-envelope"
@@ -10148,6 +10148,23 @@ describe("the weekly sign-up keeps to the owner's rules on a phone that suspends
       // Then
       expect(host.accounts.signer).not.toHaveBeenCalled()
       expect(engine.register).not.toHaveBeenCalled()
+    })
+
+    it("signs up on a host that refuses the read of Humanity's record", async () => {
+      // Given
+      const game = running()
+      await withChain(...Array.from({ length: 4 }, () => chainRead({ running: game })))
+      const engine = await signupEngineWith(async () => ({ ok: true }))
+      const host = signingHost()
+      host.store.set(AUTO_KEY, ON)
+      answeredBefore(host, game)
+      vi.mocked(host.storage.readProductJSON).mockRejectedValue(new ProductStorageRefused("AccessNotGranted"))
+
+      // When
+      await started(host)
+
+      // Then
+      await vi.waitFor(() => expect(engine.register).toHaveBeenCalledTimes(1))
     })
 
     it("reads the records once per check and none at all while nothing acts", async () => {
