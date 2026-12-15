@@ -5,6 +5,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 
 import {
   POCKET_FACE_HINT_KEY,
+  clearPocketFaceHint,
   readPocketFaceHint,
   writePocketFaceHint,
 } from "@humanity/shared/pocket/pocket-face-hint.ts";
@@ -29,6 +30,21 @@ describe("pocket face hint", () => {
 
     await writePocketFaceHint({ face: face("dave.01"), readAt: 2_000 });
     expect((await readPocketFaceHint())?.face.name).toBe("dave.01");
+  });
+
+  it("keeps a clear over a face from an earlier read, and a later face over a clear", async () => {
+    await writePocketFaceHint({ face: face("dave"), readAt: 1_000 });
+    await clearPocketFaceHint(500);
+    expect((await readPocketFaceHint())?.face.name).toBe("dave");
+
+    await clearPocketFaceHint(2_000);
+    expect(await readPocketFaceHint()).toBeNull();
+
+    await writePocketFaceHint({ face: face("dave"), readAt: 1_500 });
+    expect(await readPocketFaceHint()).toBeNull();
+
+    await writePocketFaceHint({ face: face("erin"), readAt: 3_000 });
+    expect((await readPocketFaceHint())?.face.name).toBe("erin");
   });
 
   it("reads a malformed or future-dated value as no hint", async () => {

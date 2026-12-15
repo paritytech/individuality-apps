@@ -80,7 +80,7 @@ function StepDots({ n, at, goTo }: { n: number; at: number; goTo: (i: number) =>
 function StepBody({ step }: { step: Step }) {
   if (step.kind === "facts") {
     return (
-      <div className="flex min-h-0 flex-1 flex-col justify-center gap-8 text-left">
+      <div className="flex min-h-0 flex-1 flex-col docklet-clear-8 text-left">
         <div className="text-xs font-semibold tracking-[0.08em] uppercase text-muted-foreground">
           {step.title}
         </div>
@@ -94,7 +94,7 @@ function StepBody({ step }: { step: Step }) {
     )
   }
   return (
-    <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3.5 text-center">
+    <div className="flex min-h-0 flex-1 flex-col items-center docklet-clear-3.5 text-center">
       {/* app container: surface-container + 1px stroke-primary, radius 16 */}
       <div className="aspect-[3/2] w-full max-w-[320px] overflow-hidden rounded-xl border bg-card">
         {/* eslint-disable-next-line @next/next/no-img-element -- static export, local asset */}
@@ -149,7 +149,7 @@ export default function NuxPage() {
   }
 
   return (
-    <div className="flex min-h-dvh flex-1 flex-col gap-3.5 pt-6">
+    <div className="flex min-h-dvh flex-1 flex-col gap-3.5 pt-[calc(1.5rem+env(safe-area-inset-top))]">
       <div className="flex flex-none items-center justify-center px-4">
         <StepDots n={STEPS.length} at={at} goTo={goTo} />
       </div>
@@ -168,7 +168,7 @@ export default function NuxPage() {
       </div>
 
       {/* action footer — only the terminal action; navigation is the swipe */}
-      <footer className="flex min-h-20 flex-col items-center gap-2 px-4 pt-3 pb-6">
+      <footer className="flex min-h-20 flex-col items-center gap-2 px-4 pt-3 pb-6 docklet-lift">
         {isLast ? (
           <Button size="lg" className="w-full max-w-sm" onClick={done}>
             Get started

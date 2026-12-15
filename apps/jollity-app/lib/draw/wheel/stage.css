@@ -32,6 +32,7 @@
      --font-inter), so the scene's fallback face is
      pointed at it and nothing is fetched (the JOLLITY font edit) */
   --font: var(--font-inter), system-ui, -apple-system, sans-serif;
+  --top-inset: env(safe-area-inset-top, 0px); /* read by mount.ts */
 }
 
 /* THE HOLD (components/draw/hold-to-collectables, lib/draw/hold/scene): the way on
@@ -154,9 +155,15 @@
   flex-direction: column;
   align-items: center;
   gap: 12px;
-  padding: 16px 16px calc(24px + env(safe-area-inset-bottom, 0px));
+  padding: 16px 16px calc(24px + var(--docklet-inset));
   pointer-events: none;
+  transition: padding-bottom 300ms ease-out;
   animation: wheel-continue-in 300ms ease-out;
+}
+@media (prefers-reduced-motion: reduce) {
+  .wheel-continue {
+    transition: none;
+  }
 }
 .wheel-continue > * {
   pointer-events: auto;
@@ -176,6 +183,7 @@
    as the draw goes on */
 .wheel-host .wheel-intro {
   --intro-u: calc(100dvh / 844); /* not --u: the scene registers that one as a number (tokens.css) */
+  --intro-head-y: max(var(--intro-u) * 104, env(safe-area-inset-top, 0px) + var(--intro-u) * 48);
   position: fixed;
   inset: 0;
   z-index: 20;
@@ -199,7 +207,7 @@
 }
 /* over the wheel, clear of the wedge's arc (y ≈ 224) */
 .wheel-host .wheel-intro-head {
-  top: calc(var(--intro-u) * 104);
+  top: var(--intro-head-y);
   width: calc(var(--intro-u) * 330);
   font-size: calc(var(--intro-u) * 40);
   font-weight: 600;
@@ -208,7 +216,7 @@
   text-wrap: balance;
 }
 .wheel-host .wheel-intro-chip {
-  top: calc(var(--intro-u) * 182);
+  top: max(var(--intro-u) * 182, var(--intro-head-y) + var(--intro-u) * 67);
   padding: calc(var(--intro-u) * 9) calc(var(--intro-u) * 18);
   border-radius: 999px;
   background: #2c2c2eee;

@@ -36,7 +36,7 @@ import { stretchesFor, warpFor } from "./proto/scenes/wheel/timing.js"
 import { PRIZE } from "./proto/render-utils/prize/config.js"
 import { createLoop as createLoopJs } from "./proto/render-utils/loop.js"
 import { readUrl } from "./proto/render-utils/url.js"
-import { DPR_CAP } from "./proto/render-utils/layout.js"
+import { DPR_CAP, layout } from "./proto/render-utils/layout.js"
 import { keepBakes, releaseBakes } from "./baked-coin"
 import { nameCache, rowLabels, rowName } from "./names"
 import { slotHex, winnersByRule } from "./rule"
@@ -119,6 +119,10 @@ Object.assign(SLIT, {
   tickHoldMs: TICK_HOLD_MS,
   spinStartMaxMs: 60_000,
 })
+
+/** half of the two 18 px lines of the invitation, the tallest thing on the line of names, and 4 px clear over it */
+const NAMES_LINE_ROOM = 22
+const rowDropFor = (topInset: number) => Math.max(0, topInset / layout.scale + NAMES_LINE_ROOM - SLIT.namesY)
 
 /** a colour each for the player's friends on the wheel: the scene's own
  *  family palette, less its blues (yours is the cyan), round again past six */
@@ -690,6 +694,7 @@ function mountStage(host: HTMLElement, draw: WheelDraw, { held = false, onEnded,
     }
     frames += 1
     quality(dt)
+    SLIT.rowDropPx = rowDropFor(parseFloat(getComputedStyle(app).getPropertyValue("--top-inset")) || 0)
     stage.frame(t, dt)
     sayTimeline()
     // drawn and waiting for the coin, then the story's clock started (the coin

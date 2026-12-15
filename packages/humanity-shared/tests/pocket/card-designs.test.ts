@@ -4,7 +4,7 @@
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
-import type { MaterialInstance, RendererNode } from "@parity/truapi";
+import type { MaterialInstance } from "@parity/truapi";
 import { Blake2256 } from "@polkadot-api/substrate-bindings";
 import { describe, expect, it } from "vitest";
 
@@ -12,10 +12,9 @@ import {
   CARD_MATERIAL_IDS,
   cardDesignOf,
   cardLayers,
-  materialsFace,
   type CardArt,
 } from "@humanity/shared/pocket/card-designs.ts";
-import { humanityFace, type PocketFaceState } from "@humanity/shared/pocket/humanity-face.ts";
+import type { PocketFaceState } from "@humanity/shared/pocket/humanity-face.ts";
 
 const MATERIALS = fileURLToPath(new URL("../../src/pocket/materials/", import.meta.url));
 const FILES = { glass: "card-glass.glsl", ink: "card-ink.glsl", coat: "card-coat.glsl" } as const;
@@ -93,20 +92,6 @@ describe("card designs", () => {
     expect(new Set([devicehood, candidate, member]).size).toBe(3);
     expect(cardDesignOf({ kind: "caution", misses: 1, allowedMisses: 3 })).toBeNull();
     expect(cardDesignOf({ kind: "suspended" })).toBeNull();
-  });
-
-  it("draws the plain face under the stack, so a host that falls back shows today's card", () => {
-    const face = { name: "alice.01", state: STATES.member as PocketFaceState };
-    const node = materialsFace(face, ART) as Extract<RendererNode, { tag: "Materials" }>;
-    expect(node.tag).toBe("Materials");
-    expect(node.value.children).toEqual([humanityFace(face)]);
-  });
-
-  it("draws the plain face alone with no design or no art", () => {
-    const caution = { name: "alice.01", state: STATES.caution as PocketFaceState };
-    expect(materialsFace(caution, ART)).toEqual(humanityFace(caution));
-    const member = { name: "alice.01", state: STATES.member as PocketFaceState };
-    expect(materialsFace(member, null)).toEqual(humanityFace(member));
   });
 
   it("places the stripe only when the art carries one", () => {

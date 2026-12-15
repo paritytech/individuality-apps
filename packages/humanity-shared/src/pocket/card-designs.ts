@@ -2,41 +2,35 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 /**
- * The Pocket card as a materials stack, for a host that draws materials.
+ * The Pocket card's designs, and the materials stack that draws each one, for
+ * a host that draws materials.
  *
  * A material is a small shader in the Shaderlab format (`materials/*.glsl`),
  * published to Bulletin and named by the BLAKE2b-256 hash of its file. The
  * host fetches each one by that ID, checks it, and runs the stack over the
- * card on the phone's GPU, following the phone's tilt. Here the stack is one
- * `Materials` node over the whole face, with the plain `humanityFace` as its
- * children: a host that cannot draw a layer, or loses the material, draws
- * exactly the card it would draw without materials.
+ * card on the phone's GPU, following the phone's tilt.
  *
  * Each standing has a design: frosted white plastic for Devicehood, smoky
  * plastic for a Candidate, emerald glass with an inner glow for a member.
- * Caution and Suspended stay plain. The card's art (name, mark, wordmark,
- * stripe, QR glyph) is drawn by the worker as mask images (`CardArt`), since
- * only it has a canvas; this module only places them.
+ * Caution and Suspended have none. A design is the one description of how its
+ * card looks: the layers here draw it with materials, and the flat card
+ * (`humanity-face.ts`) takes its colours from the same design for a host that
+ * draws none. The card's art (name, mark, wordmark, stripe, QR glyph) is drawn
+ * by the worker as mask images (`CardArt`), since only it has a canvas; this
+ * module only places them. Which of the card's faces a host is sent is
+ * `card-face.ts`'s call.
  */
-import type { MaterialInstance, Parameter, RendererNode } from "@parity/truapi";
+import type { MaterialInstance, Parameter } from "@parity/truapi";
 
-import { humanityFace, type PocketFace, type PocketFaceState } from "@humanity/shared/pocket/humanity-face.ts";
+import type { PocketFaceState } from "@humanity/shared/pocket/humanity-face.ts";
+import { ART_WIDTH, CARD_HEIGHT, QR_BOX, STRIPE_BOX } from "@humanity/shared/pocket/card-layout.ts";
 
 /** BLAKE2b-256 of each file in `materials/`; `card-designs.test.ts` hashes the files. */
 export const CARD_MATERIAL_IDS = {
-  glass: "0x3d630f0607dda924b2dca604b6359f0c620f1fd5d0fcc781744db8f65cbb63a1",
+  glass: "0x10fc150a1ab9a3a80d365df7b32d0e8b9894c8c739fc8f1576a7c86ba51c368b",
   ink: "0x2d1b47f136b12dcbe88d4e55a73cf1acba8c11aa4436f09eba83edb54e7fc28b",
   coat: "0x3b440726ddcfb3d1e933b97a998eded76d27e2096ff05065aa39dc5536062977",
 } as const;
-
-/** Pocket cards are this tall in dp; materials place art from the height. */
-export const CARD_HEIGHT = 234;
-/** The card art's canvas, in dp: wider than any Pocket column, drawn from the card's top-left. */
-export const ART_WIDTH = 420;
-/** The QR glyph's box, anchored to the card's top-right corner. */
-export const QR_BOX = { right: 16, top: 16, size: 26 } as const;
-/** The candidate's stripe, stretched between these insets above the wordmark. */
-export const STRIPE_BOX = { left: 16, right: 16, top: 188, height: 7 } as const;
 
 /**
  * The mask images a design reads, as `0x`-prefixed PNG hex, each at most
@@ -46,7 +40,7 @@ export const STRIPE_BOX = { left: 16, right: 16, top: 188, height: 7 } as const;
  *   green the wordmark's raised relief, blue the Polkadot mark.
  * - `qr`: the QR glyph in red, `QR_BOX.size` dp square.
  * - `stripe`: the candidate's ten segments in red, the lit ones full and the
- *   rest faint, drawn `STRIPE_BOX.height` dp tall and stretched to the card.
+ *   rest faint, drawn `STRIPE_BOX.height` dp tall and stretched across `STRIPE_BOX`.
  */
 export interface CardArt {
   art: string;
@@ -54,10 +48,13 @@ export interface CardArt {
   stripe?: string;
 }
 
+/** An unlit stripe segment, as a share of the stripe's ink, on every card that draws one. */
+export const STRIPE_UNLIT = 0.22;
+
 /** Light follows tilt eased in around the resting pose, never flat, with a slow idle drift. */
 const TILT = { amount: 0.7, rangeDegrees: 22, restPitchDegrees: 40, tail: 0.18, drift: 0.04 } as const;
 
-interface Body {
+export interface Body {
   tint: string;
   tint2: string;
   arc: number;
@@ -65,7 +62,6 @@ interface Body {
   film: number;
   frost: number;
   relief: number;
-  thickness: number;
 }
 
 export interface Design {
@@ -82,7 +78,7 @@ export interface Design {
 
 /** Devicehood: milky, frosted white plastic, printed. */
 const FROSTED_PLASTIC: Design = {
-  body: { tint: "#ECEDEF", tint2: "#D3D6DB", arc: 0, glow: ["#FFFFFF", 0], film: 0, frost: 1, relief: 0.8, thickness: 2.5 },
+  body: { tint: "#ECEDEF", tint2: "#D3D6DB", arc: 0, glow: ["#FFFFFF", 0], film: 0, frost: 1, relief: 0.8 },
   ink: "#3A3D44",
   mark: { colour: "#9CA1AA", foil: false },
   qr: "#9CA1AA",
@@ -92,7 +88,7 @@ const FROSTED_PLASTIC: Design = {
 
 /** Candidate: smoky grey translucent plastic, printed. */
 const SMOKY_PLASTIC: Design = {
-  body: { tint: "#CDD0D5", tint2: "#A2A7AF", arc: 0, glow: ["#FFFFFF", 0], film: 0, frost: 0.6, relief: 1.2, thickness: 3 },
+  body: { tint: "#CDD0D5", tint2: "#A2A7AF", arc: 0, glow: ["#FFFFFF", 0], film: 0, frost: 0.6, relief: 1.2 },
   ink: "#24262B",
   mark: { colour: "#5E636C", foil: false },
   qr: "#6E737C",
@@ -102,7 +98,7 @@ const SMOKY_PLASTIC: Design = {
 
 /** Member: emerald glass with an inner glow, a silver foil mark. Later tenures get their own designs. */
 const EMERALD_GLASS: Design = {
-  body: { tint: "#E2F1E8", tint2: "#9CC9B0", arc: 0.5, glow: ["#BFF5D8", 0.4], film: 0, frost: 0, relief: 2.2, thickness: 4 },
+  body: { tint: "#E2F1E8", tint2: "#9CC9B0", arc: 0.5, glow: ["#BFF5D8", 0.4], film: 0, frost: 0, relief: 2.2 },
   ink: "#10291D",
   mark: { colour: "#C2CBC6", foil: true },
   qr: "#55806A",
@@ -110,7 +106,7 @@ const EMERALD_GLASS: Design = {
   coat: 0.3,
 };
 
-/** The design a standing wears, or null for one drawn plain. */
+/** The design a standing wears, or null for one drawn flat. */
 export function cardDesignOf(state: PocketFaceState): Design | null {
   switch (state.kind) {
     case "not-enrolled":
@@ -168,7 +164,6 @@ function glassLayer(art: string, body: Body): MaterialInstance {
       float(body.film),
       float(body.frost),
       float(body.relief),
-      float(body.thickness),
       float(ART_WIDTH),
       float(CARD_HEIGHT),
       ...tilt(),
@@ -254,16 +249,4 @@ export function cardLayers(design: Design, art: CardArt): MaterialInstance[] {
         ]),
     coatLayer(design.coat),
   ];
-}
-
-/**
- * The face for a host that draws materials: the design's stack over the plain
- * face, which is what any fallback shows. A standing with no design is the
- * plain face alone.
- */
-export function materialsFace(face: PocketFace, art: CardArt | null): RendererNode {
-  const plain = humanityFace(face);
-  const design = cardDesignOf(face.state);
-  if (design === null || art === null) return plain;
-  return { tag: "Materials", value: { props: { layers: cardLayers(design, art) }, children: [plain] } };
 }

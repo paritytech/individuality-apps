@@ -206,8 +206,8 @@ export default function PermissionsPage() {
   if (!view.visible) return null
 
   return (
-    <div className="flex min-h-dvh flex-1 flex-col pt-6">
-      <main className="flex min-h-0 flex-1 flex-col items-center justify-center gap-4 px-6 text-center">
+    <div className="flex min-h-dvh flex-1 flex-col pt-[calc(1.5rem+env(safe-area-inset-top))]">
+      <main className="flex min-h-0 flex-1 flex-col items-center docklet-clear-4 px-6 text-center">
         <div className="text-xs font-semibold tracking-[0.08em] uppercase text-muted-foreground">
           One-time setup
         </div>
@@ -255,7 +255,7 @@ export default function PermissionsPage() {
         </div>
       </main>
 
-      <footer className="flex flex-col items-center gap-3 px-4 pt-3 pb-6">
+      <footer className="flex flex-col items-center gap-3 px-4 pt-3 pb-6 docklet-lift">
         <span
           role="status"
           className={
