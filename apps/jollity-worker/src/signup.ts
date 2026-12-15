@@ -145,6 +145,12 @@ export interface SignupEnd {
   broadcast?: true
   /** How a `sent` sign-up was found on the chain (`signup.landed_by`): `already-registered` is one this sign-up did not put there. */
   landedBy?: string
+  /**
+   * The chain confirmed this sign-up's own transaction: its watch settled
+   * with success. A re-read that finds the player in after a refusal or a
+   * lost watch says nothing of whose sign-up landed, and never sets it.
+   */
+  confirmed?: true
 }
 
 export interface Signup {
@@ -267,6 +273,8 @@ interface Trace {
   end?: SignupEnd
   /** the transaction went out, so a failure after it says nothing of whether it landed */
   wired?: boolean
+  /** the watch of this sign-up's own transaction settled with success */
+  confirmed?: boolean
   /** reads the seat again, set once the sign-up has an engine */
   reread?: () => Promise<GameSeat>
 }
@@ -405,7 +413,13 @@ export function createSignup(dependencies: SignupDependencies): Signup {
   const endJourney = <T extends SignupState>(trace: Trace, outcome: string, next: T, attrs?: Record<string, string>, waitMs?: number, keepSentRecord = false): Promise<T> => {
     const reason = trace.endReason ?? attrs?.["signup.stage"]
     const landedBy = attrs?.["signup.landed_by"]
-    trace.end = { outcome, ...(reason ? { reason } : {}), ...(trace.wired ? { broadcast: true } : {}), ...(landedBy ? { landedBy } : {}) }
+    trace.end = {
+      outcome,
+      ...(reason ? { reason } : {}),
+      ...(trace.wired ? { broadcast: true } : {}),
+      ...(landedBy ? { landedBy } : {}),
+      ...(trace.confirmed && next.kind === "sent" ? { confirmed: true } : {}),
+    }
     if (trace.auto && next.kind === "failed") next = { ...next, auto: true } as T
     const ended = () => {
       // `sent` on the card is a sign-up the chain holds; on the wire it was `show`n at the broadcast.
@@ -735,6 +749,7 @@ export function createSignup(dependencies: SignupDependencies): Signup {
       }
       if (result.ok) {
         dependencies.linkName?.()
+        trace.confirmed = true
         return endJourney(trace, "sent", { kind: "sent", gameIndex })
       }
       const permanent = classifyPermanent(result.error)

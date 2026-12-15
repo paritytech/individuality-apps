@@ -1113,8 +1113,8 @@ describe("a sign-up that fails after the broadcast reads the chain before it is 
       const { signup, linkName, host } = signupWith(engine)
       const signingUp = signup.register(7, from)
       await vi.advanceTimersByTimeAsync(60_000)
-      await signingUp
-      return { signup, engine, linkName, host }
+      const end = await signingUp
+      return { signup, engine, linkName, host, end }
     } finally {
       vi.useRealTimers()
     }
@@ -1273,6 +1273,21 @@ describe("a sign-up that fails after the broadcast reads the chain before it is 
     expect(engine.register).toHaveBeenCalledTimes(2)
     expect(signup.state()).toEqual({ kind: "idle", unsettled: 7 })
     expect(sent.filter((record) => record.tags["failure.kind"] === "signup-failed")).toEqual([])
+  })
+
+  it.each<[string, (options: RegisterOptions) => Promise<RegisterResult>, ReturnType<typeof facts>]>([
+    ["a Stale refusal after the broadcast and a re-read", async (options) => (options.onBroadcast!(), poolRefusal("Stale")), facts(["AlreadyPlaying", "AlreadyRegistered"])],
+    ["a Tracking stopped result and a re-read", async (options) => (options.onBroadcast!(), { ok: false, error: "Tracking stopped" }), facts(["AlreadyPlaying", "AlreadyRegistered"])],
+  ])("never says its own transaction landed when the chain holds the player after %s (verification 6)", async (_case, register, after) => {
+    const { signup, end } = await run(register, after, undefined, { source: "auto" })
+    await flush()
+    expect(signup.state()).toEqual({ kind: "sent", gameIndex: 7 })
+    expect(end).toEqual({ outcome: "sent", broadcast: true, landedBy: "reread" })
+  })
+
+  it("says its own transaction landed only when the chain confirmed it (verification 6)", async () => {
+    const { end } = await run(async (options) => (options.onBroadcast!(), { ok: true }), facts(["AlreadyPlaying"]), undefined, { source: "auto" })
+    expect(end).toEqual({ outcome: "sent", broadcast: true, confirmed: true })
   })
 
   it("ends sent, and links the name, when the chain holds the player after a Tracking stopped result", async () => {
@@ -2053,8 +2068,8 @@ describe("a sign-up nobody tapped for (the weekly sign-up)", () => {
     await flush()
 
     // Then: the gate of the automatic one is silent, and the journeys carry their source
-    expect(auto).toEqual({ outcome: "sent" })
-    expect(tap).toEqual({ outcome: "sent" })
+    expect(auto).toEqual({ outcome: "sent", confirmed: true })
+    expect(tap).toEqual({ outcome: "sent", confirmed: true })
     expect(gates).toEqual([{ silent: true }, { silent: false }])
     expect(engine.register).toHaveBeenCalledTimes(2)
     expect(journeys().map((journey) => journey.tags["signup.source"])).toEqual(["auto", "tap"])

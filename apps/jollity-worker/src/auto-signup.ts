@@ -85,7 +85,7 @@ export interface AutoSignupGame {
   retryAt: number
   /** Set once the worker gave up on this game. */
   stopped?: AutoSignupStop
-  /** A try of this worker put the sign-up on the wire and the chain then held the player, so the card says it was automatic. */
+  /** The chain confirmed the transaction of a try of this worker, so the card says the sign-up was automatic. */
   signedUp?: boolean
   /**
    * Set when the try is counted and cleared when it ends. One that stays set
@@ -251,15 +251,17 @@ export function claimTry(choice: AutoSignupRecord, gameIndex: number, nowMs: num
  * - a try whose transaction went out and did not end with the chain holding the
  *   player stops the game as `unconfirmed`: it may still land, and the owner's
  *   rule is never a second signature while a first may still land;
- * - one the chain holds after its own broadcast marks the game signed up, so
- *   the card can say so; a sign-up the chain held already marks nothing;
+ * - one whose own transaction the chain confirmed marks the game signed up,
+ *   so the card can say so; a sign-up a re-read found (after a refusal, a lost
+ *   watch, or one the chain held already) may be another surface's, and marks
+ *   nothing;
  * - a stop when the same try would fail again or would have to ask the player,
  *   else the wait `claimTry` set.
  */
 export function afterTry(before: AutoSignupGame | undefined, claimed: AutoSignupGame, end: SignupEnd | null): AutoSignupGame {
   const ended = closed(claimed)
   if (end === null || end.outcome === "not-started") return { ...closed(before ?? { index: claimed.index, tries: 0, retryAt: 0 }), retryAt: claimed.retryAt }
-  if (end.outcome === "sent") return end.broadcast && end.landedBy !== "already-registered" ? { ...ended, signedUp: true } : ended
+  if (end.outcome === "sent") return end.confirmed ? { ...ended, signedUp: true } : ended
   if (end.broadcast) return { ...ended, stopped: "unconfirmed" }
   // the player turned it off in the middle, which the choice already says
   if (end.outcome === "withdrawn") return ended

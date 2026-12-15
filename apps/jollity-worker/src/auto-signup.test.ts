@@ -163,8 +163,7 @@ describe("one try leaves", () => {
   const ended = { index: claimed.index, tries: claimed.tries, retryAt: claimed.retryAt }
 
   it.each<[string, Parameters<typeof afterTry>[2], object]>([
-    ["a sign-up this try put on the wire and the chain holds, for the card to say", { outcome: "sent", broadcast: true }, { signedUp: true }],
-    ["one the re-read after the watch found on the chain", { outcome: "sent", broadcast: true, landedBy: "watch-timeout" }, { signedUp: true }],
+    ["a sign-up whose own transaction the chain confirmed, for the card to say", { outcome: "sent", broadcast: true, confirmed: true }, { signedUp: true }],
     // finding 2: the transaction may still land, so no further signature for this game
     ["a sign-up on the wire the chain has not answered for", { outcome: "unknown", reason: "watch-timeout", broadcast: true }, { stopped: "unconfirmed" }],
     ["a sign-up on the wire whose re-read failed", { outcome: "unknown", reason: "reread-failed", broadcast: true }, { stopped: "unconfirmed" }],
@@ -191,6 +190,10 @@ describe("one try leaves", () => {
   it.each<[string, Parameters<typeof afterTry>[2]]>([
     ["a sign-up the chain held before this try sent anything (finding 7)", { outcome: "sent", landedBy: "already-registered" }],
     ["one the chain refused as already registered after the broadcast (finding 7)", { outcome: "sent", broadcast: true, landedBy: "already-registered" }],
+    // verification 6: the chain holds the player, but maybe by another surface's sign-up
+    ["one the re-read after the watch found on the chain", { outcome: "sent", broadcast: true, landedBy: "watch-timeout" }],
+    ["one a re-read found after a Stale refusal", { outcome: "sent", broadcast: true, landedBy: "reread" }],
+    ["one a re-read found after a failure that followed the broadcast", { outcome: "sent", broadcast: true, landedBy: "reread" }],
   ])("no mark that it signed up for %s", (_case, end) => {
     expect(afterTry(undefined, claimed, end)).toEqual(ended)
   })
@@ -226,7 +229,7 @@ describe("one try leaves", () => {
     const closed = { index: 7, tries: AUTO_SIGNUP_TRIES, retryAt: NOW }
     const last = { ...closed, open: true as const }
     expect(afterTry(undefined, last, { outcome: "failed", reason: "register" })).toEqual({ ...closed, stopped: "tries-spent" })
-    expect(afterTry(undefined, last, { outcome: "sent", broadcast: true })).toEqual({ ...closed, signedUp: true })
+    expect(afterTry(undefined, last, { outcome: "sent", broadcast: true, confirmed: true })).toEqual({ ...closed, signedUp: true })
   })
 })
 
