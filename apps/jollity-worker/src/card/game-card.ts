@@ -87,9 +87,11 @@ export interface CardUi {
   /**
    * The player's choice to be signed up for every game, once they made it or
    * signed up before (src/auto-signup.ts), which draws its line with the tap
-   * that turns it over. `signedUp` says this game's sign-up was the worker's.
+   * that turns it over. `signedUp` says this game's sign-up was the worker's,
+   * and `stopped` that the worker gave up signing them up for this game, from
+   * what host storage keeps, so it holds after a restart.
    */
-  autoSignup?: { on: boolean; signedUp: boolean }
+  autoSignup?: { on: boolean; signedUp: boolean; stopped?: boolean }
 }
 
 export const IDLE_UI: CardUi = { busy: false, notice: null }
@@ -264,10 +266,15 @@ export function gameCardNode(slot: GameSlot, ui: CardUi, nowSeconds: number, opt
     case "register": {
       const blocked = ui.notice?.blocked === true
       const off = Boolean(ui.notice?.registerOff)
-      const notice = ui.notice ? registerFoot(ui.notice, ui.busy) : undefined
-      // The weekly sign-up under the notice, where a try that stopped would
-      // otherwise say nothing; a blocked notice keeps the foot to itself.
-      const auto = blocked ? undefined : autoFoot(ui, false)
+      // While it is on, a game the worker gave up on says so, so the player
+      // knows it is theirs to sign up for; the line says more than the try's
+      // own failure, and stands for it.
+      const stopped = ui.autoSignup?.on === true && ui.autoSignup.stopped === true ? text(copy.AUTO_SIGNUP_STOPPED, { style: "body.small.regular", color: "fg.secondary" }) : undefined
+      const shownNotice = ui.notice && !(stopped && ui.notice.text === copy.AUTO_SIGN_UP_FAILED) ? ui.notice : null
+      const notice = shownNotice ? registerFoot(shownNotice, ui.busy) : undefined
+      // The weekly sign-up under the notice; a blocked notice keeps the foot to
+      // itself but for the line of a stop.
+      const auto = blocked ? (stopped ? [stopped] : undefined) : autoFoot(ui, false, stopped)
       const foot = notice && auto ? [notice, ...auto] : (notice ?? auto)
       const date = options.registerCountdown ? formatCountdown(slot.startAt, nowSeconds) : formatGameTime(slot.startAt)
       // The slide stands in for the label, the time and the button: it says the
@@ -302,7 +309,7 @@ export function gameCardNode(slot: GameSlot, ui: CardUi, nowSeconds: number, opt
         {
           gamesLeft: slot.gamesToMembership,
           counting: slot.counting,
-          foot: notice && blocked && ui.camera === "off" ? [notice, cameraFoot(ui.busy)] : foot,
+          foot: notice && blocked && ui.camera === "off" ? [notice, ...(stopped ? [stopped] : []), cameraFoot(ui.busy)] : foot,
           footPadding: blocked ? BLOCKED_FOOT_PADDING : undefined,
         },
       )
@@ -839,13 +846,14 @@ function cameraFoot(busy: boolean): RenderNode {
  * own (`registered`), so it never surprises, and Turn off sits beside the
  * line about the games ahead, so it never reads as calling this one off.
  */
-function autoFoot(ui: CardUi, registered: boolean): RenderNode[] | undefined {
+function autoFoot(ui: CardUi, registered: boolean, stopped?: RenderNode): RenderNode[] | undefined {
   const auto = ui.autoSignup
   if (!auto) return undefined
   const toggle = auto.on
     ? footRow(null, copy.AUTO_SIGNUP_ON, { label: copy.TURN_OFF, action: ACTION_AUTO_SIGNUP_OFF, busy: ui.busy })
     : footRow(null, copy.AUTO_SIGNUP_OFF, { label: copy.TURN_ON, action: ACTION_AUTO_SIGNUP_ON, busy: ui.busy })
-  return registered && auto.signedUp ? [text(copy.SIGNED_UP_AUTOMATICALLY, { style: "body.small.regular", color: "fg.secondary" }), toggle] : [toggle]
+  if (registered && auto.signedUp) return [text(copy.SIGNED_UP_AUTOMATICALLY, { style: "body.small.regular", color: "fg.secondary" }), toggle]
+  return stopped ? [stopped, toggle] : [toggle]
 }
 /**
  * A picture and a line at the left, and a word that takes a tap at the right edge when there is one.

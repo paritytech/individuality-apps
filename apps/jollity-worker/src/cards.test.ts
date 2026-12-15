@@ -927,6 +927,29 @@ describe("the weekly sign-up on the card", () => {
     expect(strings(gameCardNode(open, { ...IDLE_UI, autoSignup: auto }, PLAY - 86_400, { slide: true }))).toContain(cardCopy.AUTO_SIGNUP_ON)
   })
 
+  it("tells the player under I'll be there that this game's automatic sign-up stopped, and to sign up themselves (verification 2)", () => {
+    const stopped = { on: true, signedUp: false, stopped: true }
+    expect(cardCopy.AUTO_SIGNUP_STOPPED).toBe("You weren't signed up automatically for this game. Sign up to join.")
+    // from the stored state alone, as after a restart
+    const plain = gameCardNode(open, { ...IDLE_UI, autoSignup: stopped }, PLAY - 86_400)
+    expect(strings(plain)).toEqual(expect.arrayContaining([cardCopy.AUTO_SIGNUP_STOPPED, cardCopy.AUTO_SIGNUP_ON, cardCopy.TURN_OFF]))
+    expect(actions(plain)).toEqual(expect.arrayContaining(["jollity.register", "jollity.auto-signup.off"]))
+    expect(strings(gameCardNode(open, { ...IDLE_UI, autoSignup: stopped }, PLAY - 86_400, { slide: true }))).toContain(cardCopy.AUTO_SIGNUP_STOPPED)
+    // the line says more than the try's own failure, and stands for it
+    const failed = gameCardNode(open, { ...signupUi({ kind: "failed", gameIndex: 7, notice: cardCopy.SIGN_UP_FAILED, auto: true }, 7), autoSignup: stopped }, PLAY - 86_400)
+    expect(strings(failed)).toContain(cardCopy.AUTO_SIGNUP_STOPPED)
+    expect(strings(failed)).not.toContain(cardCopy.AUTO_SIGN_UP_FAILED)
+    // a blocked notice keeps what it waits on, with the line under it
+    const blocked = gameCardNode(open, { ...signupUi({ kind: "failed", gameIndex: 7, notice: cardCopy.NOTIFICATIONS_REQUIRED, needs: "notifications", auto: true }, 7), autoSignup: stopped }, PLAY - 86_400)
+    expect(strings(blocked)).toEqual(expect.arrayContaining([cardCopy.NOTIFICATIONS_REQUIRED, cardCopy.AUTO_SIGNUP_STOPPED]))
+  })
+
+  it("says nothing of a stop while the try runs, once the player turned it off, or once they are in", () => {
+    expect(strings(gameCardNode(open, { ...IDLE_UI, autoSignup: { on: true, signedUp: false } }, PLAY - 86_400))).not.toContain(cardCopy.AUTO_SIGNUP_STOPPED)
+    expect(strings(gameCardNode(open, { ...IDLE_UI, autoSignup: { on: false, signedUp: false, stopped: true } }, PLAY - 86_400))).not.toContain(cardCopy.AUTO_SIGNUP_STOPPED)
+    expect(strings(gameCardNode(registered, { ...IDLE_UI, autoSignup: { on: true, signedUp: false, stopped: true } }, PLAY - 86_400))).not.toContain(cardCopy.AUTO_SIGNUP_STOPPED)
+  })
+
   it("keeps the camera line beside it", () => {
     const node = gameCardNode(registered, { ...IDLE_UI, camera: "off", autoSignup: { on: true, signedUp: false } }, PLAY - 86_400)
     expect(strings(node)).toEqual(expect.arrayContaining([cardCopy.CAMERA_OFF, cardCopy.AUTO_SIGNUP_ON]))

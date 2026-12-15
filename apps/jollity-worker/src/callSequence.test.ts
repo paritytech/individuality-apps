@@ -10175,6 +10175,64 @@ describe("the weekly sign-up keeps to the owner's rules on a phone that suspends
     })
   })
 
+  describe("the card tells the player when this game's automatic sign-up stopped (verification 2)", () => {
+    it("says so once the try stopped, here where the gate would have asked", async () => {
+      // Given: nothing says the host's reminder ask prompts nothing
+      const game = running()
+      await withChain(...Array.from({ length: 4 }, () => chainRead({ running: game })))
+      const engine = await signupEngineWith(async () => ({ ok: true }))
+      const host = signingHost()
+      host.store.set(AUTO_KEY, ON)
+
+      // When
+      await started(host)
+      await vi.waitFor(() => expect(host.store.get(AUTO_KEY)).toMatchObject({ game: { stopped: "reminders" } }))
+      const { card } = await gameCard(host, game.gamePlayTime)
+
+      // Then
+      expect(engine.register).not.toHaveBeenCalled()
+      expect(card()).toContain(cardCopy.AUTO_SIGNUP_STOPPED)
+      expect(card()).toContain(cardCopy.AUTO_SIGNUP_ON)
+    })
+
+    it.each(["tries-spent", "unconfirmed", "declined"] as const)("says so after a restart, from the stored %s stop alone", async (stopped) => {
+      // Given: the last run gave up on the game
+      const game = running()
+      await withChain(...Array.from({ length: 4 }, () => chainRead({ running: game })))
+      await signupEngineWith(async () => ({ ok: true }))
+      const host = signingHost()
+      host.store.set(AUTO_KEY, { ...ON, game: { index: game.index, tries: 3, retryAt: 0, stopped } })
+      answeredBefore(host, game)
+
+      // When
+      await started(host)
+      const { card } = await gameCard(host, game.gamePlayTime)
+
+      // Then
+      await vi.waitFor(() => expect(card()).toContain(cardCopy.AUTO_SIGNUP_STOPPED))
+    })
+
+    it("says nothing of an earlier game's stop", async () => {
+      // Given: the window closes too soon for a try, so the card offers I'll be there with nothing running
+      const game = running({ registrationEnds: nowSeconds() + 30 })
+      await withChain(...Array.from({ length: 4 }, () => chainRead({ running: game })))
+      const engine = await signupEngineWith(async () => ({ ok: true }))
+      const host = signingHost()
+      host.store.set(AUTO_KEY, { ...ON, game: { index: game.index - 1, tries: 3, retryAt: 0, stopped: "tries-spent" } })
+      answeredBefore(host, game)
+
+      // When
+      await started(host)
+      const { card } = await gameCard(host, game.gamePlayTime)
+
+      // Then
+      expect(engine.register).not.toHaveBeenCalled()
+      expect(card()).toContain(cardCopy.ILL_BE_THERE)
+      expect(card()).toContain(cardCopy.AUTO_SIGNUP_ON)
+      expect(card()).not.toContain(cardCopy.AUTO_SIGNUP_STOPPED)
+    })
+  })
+
   describe("it frees itself from a host call that died (verification 4)", () => {
     it("stops the game, and frees the sign-up for the player's tap, when the host never puts the sign-up on the wire", async () => {
       // Given: the signing's host call never answers

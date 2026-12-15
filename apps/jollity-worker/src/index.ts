@@ -627,7 +627,8 @@ function renderGameCardHandler(
     const ui = signupUiWithHumanity(state, humanity, index, slot.kind, nameGateFor(host).unowned())
     const unopened = ui.notice?.settings && settingsUnopened ? cardCopy.openFailed(cardCopy.NOTIFICATION_SETTINGS) : ui.notice ? null : openFailed
     const shown = unopened === null ? ui : { ...ui, notice: { text: unopened, tone: "fg.error" as const } }
-    const autoSignup = autoChoice ? { on: autoChoice.on, signedUp: autoChoice.game?.index === index && autoChoice.game?.signedUp === true } : undefined
+    const thisGame = autoChoice?.game?.index === index ? autoChoice?.game : undefined
+    const autoSignup = autoChoice ? { on: autoChoice.on, signedUp: thisGame?.signedUp === true, stopped: thisGame?.stopped !== undefined } : undefined
     const node = toWire(
       gameCardNode(slot, { ...shown, busy: shown.busy || cameraAsk !== undefined || registerReread !== undefined || signupAfterAsk, camera, ...(autoSignup ? { autoSignup } : {}) }, deviceNowSeconds(), {
         docked: req.messageId === footerMessageId(ROOM_ID),

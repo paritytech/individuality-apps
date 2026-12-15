@@ -30,6 +30,8 @@ export const TURN_OFF = "Turn off"
 export const AUTO_SIGNUP_ON = "Auto sign-up for future games is on."
 /** The foot of the card once the player turned it off. */
 export const AUTO_SIGNUP_OFF = "Auto sign-up is off."
+/** Under I'll be there, above the weekly sign-up's line, once the worker gave up signing the player up for this game by itself. */
+export const AUTO_SIGNUP_STOPPED = "You weren't signed up automatically for this game. Sign up to join."
 /** A line of its own on the card of a game the worker signed the player up for without a tap, above the weekly sign-up's. */
 export const SIGNED_UP_AUTOMATICALLY = "Signed up automatically."
 export const REGISTERED = "Registered"
