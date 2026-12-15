@@ -1917,3 +1917,140 @@ describe("the chat's submission of a sign-up (the SDK's submit capability)", () 
     expect(await result).toEqual({ ok: false, code: "Aborted" })
   })
 })
+
+describe("a sign-up nobody tapped for (the weekly sign-up)", () => {
+  const sent: TelemetryRecord[] = []
+  beforeEach(() => {
+    sent.length = 0
+    configureTelemetry({
+      dsn: "https://k@o1.ingest.de.sentry.io/1",
+      product: "dim2.paseo",
+      fetchImpl: async (_url, init) => {
+        sent.push(...decodeTelemetryEnvelope(init.body))
+      },
+    })
+  })
+  afterEach(() => resetTelemetry())
+  const journeys = () => telemetryRecords(sent, "journey.game-signup", "transaction")
+
+  it("goes like a tap's, tells its journey apart, and says it landed", async () => {
+    // Given
+    const engine = fakeEngine(facts(["AlreadyPlaying"]))
+    const gates: { silent: boolean }[] = []
+    const { signup } = signupWith(engine, fakeHost(), async (_blocked, options) => {
+      gates.push(options)
+      return null
+    })
+
+    // When
+    const auto = await signup.register(7, { source: "auto" })
+    const tap = await signup.register(8)
+    await flush()
+
+    // Then: the gate of the automatic one is silent, and the journeys carry their source
+    expect(auto).toEqual({ outcome: "sent" })
+    expect(tap).toEqual({ outcome: "sent" })
+    expect(gates).toEqual([{ silent: true }, { silent: false }])
+    expect(engine.register).toHaveBeenCalledTimes(2)
+    expect(journeys().map((journey) => journey.tags["signup.source"])).toEqual(["auto", "tap"])
+  })
+
+  it("opens nothing for an account that cannot pay or a host with no signer, and names why", async () => {
+    // Given
+    const broke = signupWith(fakeEngine(facts([], 0n)))
+    const signerless = signupWith(fakeEngine(facts(["AlreadyPlaying"])), fakeHost({ signer: null }))
+
+    // When
+    const unfunded = await broke.signup.register(7, { source: "auto" })
+    const noSigner = await signerless.signup.register(7, { source: "auto" })
+
+    // Then
+    expect(broke.openApp).not.toHaveBeenCalled()
+    expect(signerless.openApp).not.toHaveBeenCalled()
+    expect(unfunded).toEqual({ outcome: "handoff", reason: "unfunded" })
+    expect(noSigner).toEqual({ outcome: "handoff", reason: "no-signer" })
+  })
+
+  it("names the reminder block it met, and marks its failure as its own for the card", async () => {
+    // Given: the silent gate would have to ask for the notifications
+    const engine = fakeEngine(facts(["AlreadyPlaying"]))
+    const { signup } = signupWith(engine, fakeHost(), async (blocked) => {
+      blocked("would-ask", "notifications")
+      return cardCopy.NOTIFICATIONS_REQUIRED
+    })
+
+    // When
+    const end = await signup.register(7, { source: "auto" })
+
+    // Then
+    expect(end).toEqual({ outcome: "blocked", reason: "would-ask" })
+    expect(engine.register).not.toHaveBeenCalled()
+    expect(signup.state()).toEqual({ kind: "failed", gameIndex: 7, notice: cardCopy.NOTIFICATIONS_REQUIRED, needs: "notifications", auto: true })
+  })
+
+  it("names a signing the player turned down", async () => {
+    // Given
+    const engine = fakeEngine(facts(["AlreadyPlaying"]), async () => {
+      throw new Error("Transaction signing was rejected.")
+    })
+    const { signup } = signupWith(engine)
+
+    // When
+    const end = await signup.register(7, { source: "auto" })
+
+    // Then
+    expect(end).toEqual({ outcome: "failed", reason: "signing-refused" })
+  })
+
+  it("signs nothing when the player turned it off before the signer, and clears its record", async () => {
+    // Given
+    const engine = fakeEngine(facts(["AlreadyPlaying"]))
+    const host = fakeHost()
+    const { signup } = signupWith(engine, host)
+
+    // When
+    const end = await signup.register(7, { source: "auto", stillWanted: () => false })
+    await flush()
+
+    // Then
+    expect(end).toEqual({ outcome: "withdrawn", reason: "reminders" })
+    expect(host.accounts.signer).not.toHaveBeenCalled()
+    expect(engine.register).not.toHaveBeenCalled()
+    expect(signup.state()).toEqual({ kind: "idle" })
+    expect(marks(host).at(-1)).toBeNull()
+  })
+
+  it("signs nothing when the player turned it off while the route was read", async () => {
+    // Given: still wanted at the signer, no longer once the seat is read
+    const engine = fakeEngine(facts(["AlreadyPlaying"]))
+    let asked = 0
+    const { signup } = signupWith(engine)
+
+    // When
+    const end = await signup.register(7, { source: "auto", stillWanted: () => ++asked === 1 })
+
+    // Then
+    expect(asked).toBe(2)
+    expect(engine.seat).toHaveBeenCalled()
+    expect(engine.register).not.toHaveBeenCalled()
+    expect(end).toEqual({ outcome: "withdrawn", reason: "route" })
+  })
+
+  it("resolves null when a sign-up is already on its way", async () => {
+    // Given: a tap whose gate has not answered yet
+    let open!: (value: string | null) => void
+    const engine = fakeEngine(facts(["AlreadyPlaying"]))
+    const { signup } = signupWith(engine, fakeHost(), () => new Promise((resolve) => (open = resolve)))
+    const tap = signup.register(7)
+    await flush()
+
+    // When
+    const auto = await signup.register(7, { source: "auto" })
+    open(null)
+    await tap
+
+    // Then
+    expect(auto).toBeNull()
+    expect(engine.register).toHaveBeenCalledTimes(1)
+  })
+})

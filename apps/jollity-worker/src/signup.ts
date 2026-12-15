@@ -83,8 +83,8 @@ export type SignupState =
   | { kind: "busy"; gameIndex: number; step: SignupStep }
   /** On the wire, so the card shows the player registered before the chain does. */
   | { kind: "sent"; gameIndex: number }
-  /** `needs` names what the player has to allow or set up before a tap can sign up. */
-  | { kind: "failed"; gameIndex: number; notice: string; needs?: SignupNeed }
+  /** `needs` names what the player has to allow or set up before a tap can sign up. `auto` marks a sign-up the worker started without a tap. */
+  | { kind: "failed"; gameIndex: number; notice: string; needs?: SignupNeed; auto?: true }
 
 /** What a gate of the sign-up can wait on the player for: the reminders, the
  *  notifications, the alarms or the calendar the host named as refused, a
@@ -101,8 +101,12 @@ export interface SignupDependencies {
   connect: () => Promise<{ engine: SignupEngine; address: string } | null>
   /** The product account that signs, the one the app plays as. */
   account: { name: string; index: number }
-  /** Null once the reminders of the game are in place, else the notice that keeps Register from signing up. */
-  remindersInPlace: (blocked: (reason: string, needs?: SignupNeed) => void) => Promise<string | null>
+  /**
+   * Null once the reminders of the game are in place, else the notice that
+   * keeps Register from signing up. `silent` is a sign-up nobody tapped for:
+   * the gate never asks the player anything then, and blocks where it would.
+   */
+  remindersInPlace: (blocked: (reason: string, needs?: SignupNeed) => void, options: { silent: boolean }) => Promise<string | null>
   /** Reports a stopped worker's older attempt before this worker can replace its record. */
   reportInterrupted: () => Promise<boolean>
   /** Opens the app, for a sign-up only the app can make. */
@@ -121,11 +125,28 @@ export interface SignupDependencies {
   log?: (kind: "info" | "error", text: string) => void
 }
 
+/** Who started a sign-up: the player's tap (the default), or the poll for a player who takes part every week (./auto-signup.ts). */
+export interface RegisterFrom {
+  source?: "tap" | "auto"
+  /**
+   * Asked before the signer and again before the sign-up goes out: false
+   * withdraws a sign-up nobody tapped for, as when the player turned the
+   * weekly sign-up off while it ran. Nothing is signed then.
+   */
+  stillWanted?: () => boolean
+}
+
+/** How a sign-up ended, in the words of its journey: the outcome and the stage or reason it names. */
+export interface SignupEnd {
+  outcome: string
+  reason?: string
+}
+
 export interface Signup {
   state(): SignupState
   subscribe(listener: () => void): () => void
-  /** Signs up for the game, unless a sign-up is already on its way. */
-  register(gameIndex: number): Promise<void>
+  /** Signs up for the game, unless a sign-up is already on its way, and resolves how it ended, or null when it did not start. */
+  register(gameIndex: number, from?: RegisterFrom): Promise<SignupEnd | null>
 }
 
 /**
@@ -227,6 +248,14 @@ interface Trace {
   route?: string
   /** when the player tapped Register, device clock ms */
   startedAt?: number
+  /** a sign-up nobody tapped for, which asks the player nothing and opens nothing */
+  auto?: boolean
+  /** see RegisterFrom */
+  stillWanted?: () => boolean
+  /** the reason the end names when it is not the stage, as for a block or a hand-off */
+  endReason?: string
+  /** how the journey ended, for the caller of register */
+  end?: SignupEnd
   /** the transaction went out, so a failure after it says nothing of whether it landed */
   wired?: boolean
   /** reads the seat again, set once the sign-up has an engine */
@@ -359,6 +388,9 @@ export function createSignup(dependencies: SignupDependencies): Signup {
   }
 
   const endJourney = <T extends SignupState>(trace: Trace, outcome: string, next: T, attrs?: Record<string, string>, waitMs?: number, keepSentRecord = false): Promise<T> => {
+    const reason = trace.endReason ?? attrs?.["signup.stage"]
+    trace.end = { outcome, ...(reason ? { reason } : {}) }
+    if (trace.auto && next.kind === "failed") next = { ...next, auto: true } as T
     const ended = () => {
       // `sent` on the card is a sign-up the chain holds; on the wire it was `show`n at the broadcast.
       if (next.kind === "sent") mark(next.gameIndex, "registered")
@@ -485,12 +517,22 @@ export function createSignup(dependencies: SignupDependencies): Signup {
     trace.journey.set({ "signup.handoff_reason": why, ...(why === "unfunded" ? { "journey.expected": "true" } : {}) })
     trace.journey.markSad(`handoff-${why}`)
     const next: SignupState = { kind: "idle", handedOff: gameIndex }
+    trace.endReason = why
     // Opening the app cannot wait on storage indefinitely. If this cap wins,
     // suspension may leave the marker unfinished and the next worker may
     // conservatively report this handoff again as interrupted.
     await endJourney(trace, "handoff", next, undefined, HANDOFF_MARKER_WAIT_MS)
-    await dependencies.openApp()
+    // Nobody tapped for an automatic sign-up, so nothing opens in front of the player.
+    if (!trace.auto) await dependencies.openApp()
     return next
+  }
+
+  /** A sign-up nobody tapped for, which the player called off while it ran: it ends with nothing signed. */
+  const withdrawn = (trace: Trace, gameIndex: number): Promise<SignupState> | null => {
+    if (!trace.stillWanted || trace.stillWanted()) return null
+    dependencies.log?.("info", `The automatic sign-up for game ${gameIndex} stopped: the player turned it off.`)
+    trace.journey.markSad("withdrawn")
+    return endJourney(trace, "withdrawn", { kind: "idle" }, { "signup.stage": trace.stage })
   }
 
   const signUp = async (gameIndex: number, trace: Trace): Promise<SignupState> => {
@@ -502,13 +544,17 @@ export function createSignup(dependencies: SignupDependencies): Signup {
     }
     let blockedReason = "reminders-blocked"
     let blockedNeed: SignupNeed | undefined
-    const blocked = await dependencies.remindersInPlace((reason, needs) => {
-      blockedReason = reason
-      blockedNeed = needs
-    })
+    const blocked = await dependencies.remindersInPlace(
+      (reason, needs) => {
+        blockedReason = reason
+        blockedNeed = needs
+      },
+      { silent: trace.auto === true },
+    )
     if (blocked) {
       // Not a failure of the sign-up itself: chat.register.blocked says why.
       journey.markSad(blockedReason)
+      trace.endReason = blockedReason
       return endJourney(
         trace,
         "blocked",
@@ -526,14 +572,18 @@ export function createSignup(dependencies: SignupDependencies): Signup {
       if (name === "not-linked" && dependencies.nameUnowned?.()) {
         dependencies.log?.("error", "Nobody owns the username on the People chain: nothing signed, the link checks again later.")
         journey.markSad("name-unowned")
+        trace.endReason = "name-unowned"
         return endJourney(trace, "blocked", { kind: "failed", gameIndex, notice: cardCopy.NAME_UNOWNED, needs: "username" }, { "signup.stage": "name" })
       }
       if (name === "not-linked") {
         dependencies.log?.("error", "The name is not linked yet: nothing signed, the link goes on in the background.")
         journey.markSad("name-not-linked")
+        trace.endReason = "name-not-linked"
         return endJourney(trace, "blocked", { kind: "failed", gameIndex, notice: cardCopy.SIGN_UP_FAILED }, { "signup.stage": "name" })
       }
     }
+    const offBeforeSigner = withdrawn(trace, gameIndex)
+    if (offBeforeSigner) return offBeforeSigner
     advance("signer")
     const signer = await within(host.accounts.signer(account.name, account.index), SIGNER_DEADLINE_MS)
     const entropy = signer ? await within(host.entropy(COMMUNICATION_ENTROPY_CONTEXT), SIGNUP_STEP_DEADLINE_MS) : null
@@ -583,6 +633,8 @@ export function createSignup(dependencies: SignupDependencies): Signup {
     trace.route = seat.path
     journey.set({ "signup.route": seat.path })
     if (seat.path === "unfunded") return handoff(gameIndex, trace, seat.path)
+    const offBeforeSending = withdrawn(trace, gameIndex)
+    if (offBeforeSending) return offBeforeSending
     const route = seat.path
     const submit = async () => {
       // trace.wired is not reset on a resend: once a send of this journey went
@@ -694,7 +746,8 @@ export function createSignup(dependencies: SignupDependencies): Signup {
       listeners.add(listener)
       return () => listeners.delete(listener)
     },
-    async register(gameIndex) {
+    async register(gameIndex, from = {}) {
+      const auto = from.source === "auto"
       const cannotStart = (): boolean => {
         if (current.kind === "busy") {
           // A tap while a sign-up is on its way does nothing, and used to leave no trace.
@@ -703,7 +756,7 @@ export function createSignup(dependencies: SignupDependencies): Signup {
         }
         return current.kind === "sent" && current.gameIndex === gameIndex
       }
-      if (cannotStart()) return
+      if (cannotStart()) return null
       // Feedback is immediate, but the durable busy record waits until the
       // previous worker's record has been recovered.
       show({ kind: "busy", gameIndex, step: "reminders" })
@@ -714,13 +767,13 @@ export function createSignup(dependencies: SignupDependencies): Signup {
         // retries the recovery rather than caching this failure.
         interruptedRecovery = undefined
         show({ kind: "idle" })
-        return
+        return { outcome: "not-started", reason: "recovery-failed" }
       }
       attempts += 1
       const startedAt = Date.now()
       attemptId = startedAt
-      const journey = chatJourney("game-signup", { "signup.attempt": String(attempts) })
-      const trace: Trace = { journey, attempt: attemptId, stage: "reminders" }
+      const journey = chatJourney("game-signup", { "signup.attempt": String(attempts), "signup.source": auto ? "auto" : "tap" })
+      const trace: Trace = { journey, attempt: attemptId, stage: "reminders", ...(auto ? { auto } : {}), ...(from.stillWanted ? { stillWanted: from.stillWanted } : {}) }
       trace.startedAt = startedAt
       mark(gameIndex, "registering")
       try {
@@ -728,12 +781,13 @@ export function createSignup(dependencies: SignupDependencies): Signup {
       } catch (error) {
         const text = describeError(error)
         const settled = await settledAfterFailure(trace, gameIndex, text, null, trace.route)
-        if (settled) return
+        if (settled) return trace.end ?? null
         dependencies.log?.("error", `The sign-up from the chat failed: ${messageOf(error)}`)
         const reason = signupFailureReason(text, trace.stage)
         reportSignupFailure(reason, trace.route ?? "unknown", describeErrorChain(error))
         await endJourney(trace, "failed", { kind: "failed", gameIndex, notice: cardCopy.SIGN_UP_FAILED }, { "signup.stage": reason, ...expectedAttrs(reason) })
       }
+      return trace.end ?? null
     },
   }
 }
