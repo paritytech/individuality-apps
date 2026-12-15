@@ -26,11 +26,11 @@ export const CAMERA_OFF = "Camera is off. Turn it on to play."
 export const TURN_ON = "Turn on"
 /** The button beside the weekly sign-up while it is on. */
 export const TURN_OFF = "Turn off"
-/** The foot of the card while the worker signs the player up for every game. */
-export const AUTO_SIGNUP_ON = "Auto sign-up is on."
+/** The foot of the card while the worker signs the player up for every game. It names the games ahead, so Turn off never reads as calling off this game's sign-up. */
+export const AUTO_SIGNUP_ON = "Auto sign-up for future games is on."
 /** The foot of the card once the player turned it off. */
 export const AUTO_SIGNUP_OFF = "Auto sign-up is off."
-/** The foot of the card of a game the worker signed the player up for without a tap. */
+/** A line of its own on the card of a game the worker signed the player up for without a tap, above the weekly sign-up's. */
 export const SIGNED_UP_AUTOMATICALLY = "Signed up automatically."
 export const REGISTERED = "Registered"
 export const HOW_TO_PLAY = "How to play"

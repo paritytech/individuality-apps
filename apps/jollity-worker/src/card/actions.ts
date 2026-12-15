@@ -16,8 +16,10 @@ export const ACTION_STASH = "jollity.stash"
 /** Asks the host for the camera again, which iOS answers without a prompt once it was declined. */
 export const ACTION_TURN_ON_CAMERA = "jollity.turn-on-camera"
 export const ACTION_NOTIFICATION_SETTINGS = "jollity.notification-settings"
-/** Turns the weekly sign-up on or off, whichever it is not. */
-export const ACTION_AUTO_SIGNUP = "jollity.auto-signup"
+/** Turns the weekly sign-up on, and does nothing while it is on, so a second tap never undoes the first. */
+export const ACTION_AUTO_SIGNUP_ON = "jollity.auto-signup.on"
+/** Turns the weekly sign-up off, and does nothing while it is off. */
+export const ACTION_AUTO_SIGNUP_OFF = "jollity.auto-signup.off"
 
 export const MESSAGE_WELCOME = "jollity.welcome"
 export const MESSAGE_GAME_CARD = "jollity.gamecard"

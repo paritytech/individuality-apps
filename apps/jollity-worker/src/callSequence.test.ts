@@ -9488,7 +9488,7 @@ describe("the weekly sign-up signs the player up from the poll", () => {
     const { press, card } = await gameCard(host, game.gamePlayTime)
 
     // When
-    press("jollity.auto-signup")
+    press("jollity.auto-signup.off")
     answer("unsupported")
 
     // Then
@@ -9540,7 +9540,7 @@ describe("the weekly sign-up signs the player up from the poll", () => {
     await vi.waitFor(() => expect(host.store.get(GAME_REGISTRATION_KEY)).toMatchObject({ phase: "failed" }))
 
     // When: the player turns the weekly sign-up on, and the poll runs
-    press("jollity.auto-signup")
+    press("jollity.auto-signup.on")
     await vi.waitFor(() => expect(host.store.get(AUTO_KEY)).toMatchObject({ on: true }))
     await poll(tick, host)
 
@@ -9548,7 +9548,7 @@ describe("the weekly sign-up signs the player up from the poll", () => {
     expect(engine.register).toHaveBeenCalledTimes(1)
   })
 
-  it("says on the card when it is on and off, and the tap turns it over", async () => {
+  it("says on the card when it is on and off, and each tap turns it the way it says", async () => {
     // Given: a player registered for the game by hand
     const game = running({ registered: true })
     await withChain(...Array.from({ length: 3 }, () => chainRead({ running: game })))
@@ -9558,7 +9558,7 @@ describe("the weekly sign-up signs the player up from the poll", () => {
     await vi.waitFor(() => expect(card()).toContain(cardCopy.AUTO_SIGNUP_ON))
 
     // When
-    press("jollity.auto-signup")
+    press("jollity.auto-signup.off")
 
     // Then
     await vi.waitFor(() => expect(card()).toContain(cardCopy.AUTO_SIGNUP_OFF))
@@ -9566,7 +9566,7 @@ describe("the weekly sign-up signs the player up from the poll", () => {
     expect(host.store.get(AUTO_KEY)).toMatchObject({ on: false, by: "player" })
 
     // When
-    press("jollity.auto-signup")
+    press("jollity.auto-signup.on")
 
     // Then
     await vi.waitFor(() => expect(card()).toContain(cardCopy.AUTO_SIGNUP_ON))
@@ -9636,7 +9636,7 @@ describe("the weekly sign-up signs the player up from the poll", () => {
     const { press } = await gameCard(host, game.gamePlayTime)
 
     // When
-    press("jollity.auto-signup")
+    press("jollity.auto-signup.off")
     release()
     await flush()
     await flush()
@@ -9902,6 +9902,190 @@ describe("the weekly sign-up keeps to the owner's rules on a phone that suspends
     // Then
     expect(host.store.get(AUTO_KEY)).toMatchObject({ game: { index: game.index, tries: 0 } })
     expect(engine.register).not.toHaveBeenCalled()
+  })
+
+  describe("its stored choice (findings 5, 8, 9)", () => {
+    const autoWrites = (host: WorkerHost) => vi.mocked(host.storage.writeJSON).mock.calls.filter(([key]) => key === AUTO_KEY).map(([, value]) => value)
+    /** Fails the writes of the choice that match, while `failing` says so. */
+    const failingWrites = (host: WorkerHost, matches: (value: { on?: boolean; game?: { open?: boolean } }) => boolean) => {
+      const control = { failing: true }
+      const write = host.storage.writeJSON
+      host.storage.writeJSON = vi.fn(async (key: string, value: unknown) => {
+        if (key === AUTO_KEY && control.failing && matches(value as { on?: boolean })) throw new Error("storage full")
+        return write(key, value)
+      })
+      return control
+    }
+
+    it("writes the player's off again on the next poll when its write failed, then no more, and signs nothing meanwhile (finding 5)", async () => {
+      // Given: the choice is on and a game is open, but the last try's wait is not over
+      const game = running()
+      await withChain(...Array.from({ length: 8 }, () => chainRead({ running: game })))
+      const engine = await signupEngineWith(async () => ({ ok: true }))
+      const host = signingHost()
+      host.store.set(AUTO_KEY, { ...ON, game: { index: game.index, tries: 1, retryAt: Date.now() + 3_600_000 } })
+      answeredBefore(host, game)
+      const writes = failingWrites(host, (value) => value.on === false)
+      const tick = await started(host)
+      const { press } = await gameCard(host, game.gamePlayTime)
+
+      // When: the player turns it off and the write fails
+      press("jollity.auto-signup.off")
+      await vi.waitFor(() => expect(autoWrites(host)).toHaveLength(1))
+      expect(host.store.get(AUTO_KEY)).toMatchObject({ on: true })
+      writes.failing = false
+      await poll(tick, host)
+
+      // Then: the next poll stores it
+      expect(host.store.get(AUTO_KEY)).toMatchObject({ on: false, by: "player" })
+      expect(autoWrites(host)).toHaveLength(2)
+
+      // When
+      await poll(tick, host)
+      await poll(tick, host)
+
+      // Then: nothing more is written, and nothing was signed
+      expect(autoWrites(host)).toHaveLength(2)
+      expect(engine.register).not.toHaveBeenCalled()
+    })
+
+    it("never runs a try whose count storage did not take, and runs it once the count is kept (finding 5)", async () => {
+      // Given: the first count of a try fails to write
+      const game = running()
+      await withChain(...Array.from({ length: 8 }, () => chainRead({ running: game })))
+      const engine = await signupEngineWith(async () => ({ ok: true }))
+      const host = signingHost()
+      host.store.set(AUTO_KEY, ON)
+      answeredBefore(host, game)
+      const writes = failingWrites(host, (value) => value.game?.open === true)
+
+      // When
+      const tick = await started(host)
+      await vi.waitFor(() => expect(autoWrites(host).length).toBeGreaterThanOrEqual(2))
+      await flush()
+
+      // Then: nothing signed, and nothing counted
+      expect(engine.register).not.toHaveBeenCalled()
+      expect(host.accounts.signer).not.toHaveBeenCalled()
+      expect(host.store.get(AUTO_KEY)).toMatchObject({ game: { index: game.index, tries: 0 } })
+
+      // When: storage takes writes again, and the wait is over
+      writes.failing = false
+      vi.useFakeTimers({ toFake: ["Date"] })
+      try {
+        vi.setSystemTime(Date.now() + 5 * 60_000)
+        await poll(tick, host)
+
+        // Then
+        await vi.waitFor(() => expect(host.store.get(AUTO_KEY)).toMatchObject({ game: { tries: 1, signedUp: true } }))
+        expect(engine.register).toHaveBeenCalledTimes(1)
+      } finally {
+        vi.useRealTimers()
+      }
+    })
+
+    it("stops writing and acting for the run after the choice failed to write a few times in a row (finding 5)", async () => {
+      // Given: storage takes no write of the choice
+      const game = running()
+      await withChain(...Array.from({ length: 10 }, () => chainRead({ running: game })))
+      const engine = await signupEngineWith(async () => ({ ok: true }))
+      const host = signingHost()
+      host.store.set(AUTO_KEY, ON)
+      answeredBefore(host, game)
+      failingWrites(host, () => true)
+
+      // When
+      const tick = await started(host)
+      for (let i = 0; i < 6; i++) await poll(tick, host)
+      await flush()
+
+      // Then: bounded writes, and nothing signed
+      expect(autoWrites(host).length).toBeLessThanOrEqual(4)
+      expect(engine.register).not.toHaveBeenCalled()
+    })
+
+    it("does nothing for a second tap of the same action (finding 8)", async () => {
+      // Given
+      const game = running({ registered: true })
+      await withChain(...Array.from({ length: 3 }, () => chainRead({ running: game })))
+      const host = signingHost()
+      host.store.set(AUTO_KEY, ON)
+      await started(host)
+      const { press, card } = await gameCard(host, game.gamePlayTime)
+
+      // When: a double tap of Turn off
+      press("jollity.auto-signup.off")
+      press("jollity.auto-signup.off")
+      await vi.waitFor(() => expect(card()).toContain(cardCopy.AUTO_SIGNUP_OFF))
+      await flush()
+
+      // Then: off, written once
+      expect(host.store.get(AUTO_KEY)).toMatchObject({ on: false, by: "player" })
+      expect(autoWrites(host)).toHaveLength(1)
+    })
+
+    it("keeps a game whose try may still land from a second signature when the player turns it off and on (finding 2)", async () => {
+      // Given: the last try for the open game went out unconfirmed
+      const game = running()
+      await withChain(...Array.from({ length: 6 }, () => chainRead({ running: game })))
+      const engine = await signupEngineWith(async () => ({ ok: true }))
+      const host = signingHost()
+      host.store.set(AUTO_KEY, { ...ON, game: { index: game.index, tries: 1, retryAt: 0, stopped: "unconfirmed" } })
+      answeredBefore(host, game)
+      const tick = await started(host)
+      const { press, card } = await gameCard(host, game.gamePlayTime)
+
+      // When
+      press("jollity.auto-signup.off")
+      await vi.waitFor(() => expect(host.store.get(AUTO_KEY)).toMatchObject({ on: false }))
+      press("jollity.auto-signup.on")
+      await vi.waitFor(() => expect(host.store.get(AUTO_KEY)).toMatchObject({ on: true }))
+      await poll(tick, host)
+
+      // Then
+      expect(host.store.get(AUTO_KEY)).toMatchObject({ game: { stopped: "unconfirmed" } })
+      expect(engine.register).not.toHaveBeenCalled()
+      expect(card()).toContain(cardCopy.AUTO_SIGNUP_ON)
+    })
+
+    it.each([
+      ["a value a newer build wrote", { on: true, by: "schedule", at: 1 }],
+      ["a value that is no choice at all", "on"],
+    ])("reads %s as off, draws no line, and never writes over it (finding 9)", async (_case, stored) => {
+      // Given: the player has signed up before, which would turn an absent choice on
+      const game = running({ registered: true })
+      await withChain(...Array.from({ length: 4 }, () => chainRead({ running: game })))
+      const engine = await signupEngineWith(async () => ({ ok: true }))
+      const host = signingHost()
+      host.store.set(AUTO_KEY, stored)
+
+      // When
+      const tick = await started(host)
+      await poll(tick, host)
+      await poll(tick, host)
+      const { card } = await gameCard(host, game.gamePlayTime)
+
+      // Then: one read for the run, no write, nothing signed, no line
+      expect(vi.mocked(host.storage.readJSON).mock.calls.filter(([key]) => key === AUTO_KEY)).toHaveLength(1)
+      expect(autoWrites(host)).toEqual([])
+      expect(host.store.get(AUTO_KEY)).toEqual(stored)
+      expect(engine.register).not.toHaveBeenCalled()
+      expect(card()).not.toContain(cardCopy.AUTO_SIGNUP_ON)
+      expect(card()).not.toContain(cardCopy.AUTO_SIGNUP_OFF)
+    })
+
+    it("turns an absent choice on once the player signed up before (finding 9)", async () => {
+      // Given
+      const game = running({ registered: true })
+      await withChain(...Array.from({ length: 3 }, () => chainRead({ running: game })))
+      const host = signingHost()
+
+      // When
+      await started(host)
+
+      // Then
+      await vi.waitFor(() => expect(host.store.get(AUTO_KEY)).toMatchObject({ on: true, by: "signed-up" }))
+    })
   })
 
   describe("its silent gate asks the host for the reminder only on evidence the player granted it (finding 3)", () => {

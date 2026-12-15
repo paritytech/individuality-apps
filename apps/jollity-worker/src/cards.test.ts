@@ -885,23 +885,46 @@ describe("the weekly sign-up on the card", () => {
   }
   const registered = gameSlot({ game: { id: "7", status: "scheduled", startAt: PLAY }, registered: true, results: null, nowSeconds: PLAY - 86_400, member: false, window: { opensAt: PLAY - 2 * 86_400, closesAt: PLAY - 90 } })
   const opening = gameSlot({ game: { id: "7", status: "scheduled", startAt: PLAY }, registered: false, results: null, nowSeconds: PLAY - 86_400, member: false, window: { opensAt: PLAY - 3600, closesAt: PLAY - 90 } })
+  const open = gameSlot({ game: { id: "7", status: "scheduled", startAt: PLAY }, registered: false, results: null, nowSeconds: PLAY - 86_400, member: false, window: { opensAt: PLAY - 2 * 86_400, closesAt: PLAY - 90 } })
 
   it.each([
-    ["a game the worker signed the player up for", { on: true, signedUp: true }, cardCopy.SIGNED_UP_AUTOMATICALLY, cardCopy.TURN_OFF],
-    ["a game the player signed up for, with the choice on", { on: true, signedUp: false }, cardCopy.AUTO_SIGNUP_ON, cardCopy.TURN_OFF],
-    ["a game the player signed up for, with the choice off", { on: false, signedUp: true }, cardCopy.AUTO_SIGNUP_OFF, cardCopy.TURN_ON],
-  ])("says so on %s, with the tap that turns it over", (_case, autoSignup, line, tap) => {
+    ["a game the worker signed the player up for", { on: true, signedUp: true }, [cardCopy.SIGNED_UP_AUTOMATICALLY, cardCopy.AUTO_SIGNUP_ON, cardCopy.TURN_OFF], "jollity.auto-signup.off"],
+    ["a game the player signed up for, with the choice on", { on: true, signedUp: false }, [cardCopy.AUTO_SIGNUP_ON, cardCopy.TURN_OFF], "jollity.auto-signup.off"],
+    ["a game the worker signed up for, with the choice off since", { on: false, signedUp: true }, [cardCopy.SIGNED_UP_AUTOMATICALLY, cardCopy.AUTO_SIGNUP_OFF, cardCopy.TURN_ON], "jollity.auto-signup.on"],
+    ["a game the player signed up for, with the choice off", { on: false, signedUp: false }, [cardCopy.AUTO_SIGNUP_OFF, cardCopy.TURN_ON], "jollity.auto-signup.on"],
+  ])("says so on %s, with the one tap that turns it the other way (finding 8)", (_case, autoSignup, lines, action) => {
     const node = gameCardNode(registered, { ...IDLE_UI, autoSignup }, PLAY - 86_400)
     expect(registered.kind).toBe("registered")
-    expect(strings(node)).toEqual(expect.arrayContaining([line, tap]))
-    expect(actions(node)).toContain("jollity.auto-signup")
+    expect(strings(node)).toEqual(expect.arrayContaining(lines))
+    if (!autoSignup.signedUp) expect(strings(node)).not.toContain(cardCopy.SIGNED_UP_AUTOMATICALLY)
+    expect(actions(node).filter((name) => name.startsWith("jollity.auto-signup"))).toEqual([action])
+  })
+
+  it("names the games ahead beside Turn off, so it never reads as calling this game off", () => {
+    expect(cardCopy.AUTO_SIGNUP_ON).toBe("Auto sign-up for future games is on.")
+    expect(cardCopy.AUTO_SIGNUP_OFF).toBe("Auto sign-up is off.")
+    expect(cardCopy.SIGNED_UP_AUTOMATICALLY).toBe("Signed up automatically.")
   })
 
   it("says so before the window opens, and draws nothing for a player who never chose", () => {
     expect(opening.kind).toBe("next")
     expect(strings(gameCardNode(opening, { ...IDLE_UI, autoSignup: { on: true, signedUp: false } }, PLAY - 86_400))).toContain(cardCopy.AUTO_SIGNUP_ON)
-    expect(actions(gameCardNode(opening, IDLE_UI, PLAY - 86_400))).not.toContain("jollity.auto-signup")
-    expect(actions(gameCardNode(registered, IDLE_UI, PLAY - 86_400))).not.toContain("jollity.auto-signup")
+    expect(actions(gameCardNode(opening, IDLE_UI, PLAY - 86_400)).join()).not.toContain("jollity.auto-signup")
+    expect(actions(gameCardNode(registered, IDLE_UI, PLAY - 86_400)).join()).not.toContain("jollity.auto-signup")
+  })
+
+  it("says so under I'll be there, below a notice of a try that stopped, and keeps a blocked notice's foot to itself (finding 8)", () => {
+    expect(open.kind).toBe("register")
+    const auto = { on: true, signedUp: false }
+    const plain = gameCardNode(open, { ...IDLE_UI, autoSignup: auto }, PLAY - 86_400)
+    expect(strings(plain)).toContain(cardCopy.AUTO_SIGNUP_ON)
+    expect(actions(plain)).toEqual(expect.arrayContaining(["jollity.register", "jollity.auto-signup.off"]))
+    const failed = gameCardNode(open, { ...signupUi({ kind: "failed", gameIndex: 7, notice: cardCopy.SIGN_UP_FAILED, auto: true }, 7), autoSignup: auto }, PLAY - 86_400)
+    expect(strings(failed)).toEqual(expect.arrayContaining([cardCopy.AUTO_SIGN_UP_FAILED, cardCopy.AUTO_SIGNUP_ON]))
+    const blocked = gameCardNode(open, { ...signupUi({ kind: "failed", gameIndex: 7, notice: cardCopy.NOTIFICATIONS_REQUIRED, needs: "notifications" }, 7), autoSignup: auto }, PLAY - 86_400)
+    expect(strings(blocked)).toContain(cardCopy.NOTIFICATIONS_REQUIRED)
+    expect(strings(blocked)).not.toContain(cardCopy.AUTO_SIGNUP_ON)
+    expect(strings(gameCardNode(open, { ...IDLE_UI, autoSignup: auto }, PLAY - 86_400, { slide: true }))).toContain(cardCopy.AUTO_SIGNUP_ON)
   })
 
   it("keeps the camera line beside it", () => {

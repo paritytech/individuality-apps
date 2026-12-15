@@ -35,7 +35,8 @@ import {
   ACTION_USERNAME,
   ACTION_STASH,
   ACTION_NOTIFICATION_SETTINGS,
-  ACTION_AUTO_SIGNUP,
+  ACTION_AUTO_SIGNUP_ON,
+  ACTION_AUTO_SIGNUP_OFF,
   IDLE_UI,
   INTRO,
   MESSAGE_GAME_CARD,
@@ -394,15 +395,29 @@ let signupAfterLateHold: ((gameIndex: number) => void) | null = null
 // Set by main() to the chat's sign-up, which the poll's automatic sign-up runs.
 let chatSignup: Signup | null = null
 // The player's choice to take part every week (./auto-signup.ts): undefined
-// until host storage answers, null while it was never made. Read once per run
-// of the worker; the card and the poll change it here and in storage together.
+// until host storage answers (or while what it holds cannot be read), null
+// while it was never made. Read once per run of the worker; the card and the
+// poll change it here and in storage together.
 let autoChoice: AutoSignupRecord | null | undefined
+// Host storage holds a choice this build cannot read, as one a newer build
+// wrote: it reads as off, and the worker never writes over it.
+let autoChoiceUnreadable = false
+// The one read of the choice on its way, which every caller waits on.
+let autoChoiceLoading: Promise<void> | undefined
 const autoChoiceListeners = new Set<() => void>()
 // The last write of the choice, which the next one waits for.
 let autoChoiceWrites: Promise<void> = Promise.resolve()
-// Failed reads of the choice in this run, of at most AUTO_CHOICE_READS.
+// Storage does not hold the choice as it is here, since its last write
+// failed: the next poll writes it again, and nothing acts on it until storage
+// holds it. `autoChoicePending` counts the writes on their way.
+let autoChoiceDirty = false
+let autoChoicePending = 0
+// Failed reads of the choice in this run, of at most AUTO_CHOICE_READS, and
+// writes failed in a row, of at most AUTO_CHOICE_WRITES.
 let autoChoiceReadFailures = 0
+let autoChoiceWriteFailures = 0
 const AUTO_CHOICE_READS = 3
+const AUTO_CHOICE_WRITES = 3
 // The first game the chain holds for the player, from the backfill's read:
 // undefined until read, null for none.
 let firstGameOnChain: number | null | undefined
@@ -793,9 +808,9 @@ function renderGameCardHandler(
         })
         return
       }
-      case ACTION_AUTO_SIGNUP:
-        // the line the player tapped says which way it goes
-        if (autoChoice) void setAutoSignup(host, !autoChoice.on)
+      case ACTION_AUTO_SIGNUP_ON:
+      case ACTION_AUTO_SIGNUP_OFF:
+        void setAutoSignup(host, actionId === ACTION_AUTO_SIGNUP_ON)
         return
       case ACTION_OPEN_GAME:
         opening(openGame(host), cardCopy.openFailed("Jollity"))
@@ -2616,39 +2631,72 @@ async function recordLateHold(host: WorkerHost, beforeJoining: ChainRead, gamePl
  * failed read is tried again on the next poll, a few times: a host that gives
  * the worker no storage (the iOS release runtime) could keep no tries either,
  * so the weekly sign-up stays off there rather than cost every poll a read.
+ *
+ * Absent (null) is a choice never made. A value this build cannot parse, as
+ * one a newer build wrote, is unreadable: it reads as off for the run, and
+ * nothing writes over it.
+ *
+ * Nothing writes the choice before this read has answered, so the read never
+ * lands over a newer word: every writer loads first, and the card draws no
+ * line to tap until the choice is read.
  */
-async function loadAutoChoice(host: WorkerHost): Promise<void> {
-  if (autoChoice !== undefined || autoChoiceReadFailures >= AUTO_CHOICE_READS) return
-  const stored = await readJSON<unknown>(host, AUTO_SIGNUP_KEY)
-  if (stored === undefined) autoChoiceReadFailures++
-  // A tap on the card while the read ran is the newer word.
-  if (stored === undefined || autoChoice !== undefined) return
-  autoChoice = parseAutoSignup(stored)
-  for (const listener of autoChoiceListeners) listener()
+function loadAutoChoice(host: WorkerHost): Promise<void> {
+  if (autoChoice !== undefined || autoChoiceUnreadable || autoChoiceReadFailures >= AUTO_CHOICE_READS) return Promise.resolve()
+  autoChoiceLoading ??= (async () => {
+    const stored = await readJSON<unknown>(host, AUTO_SIGNUP_KEY)
+    if (stored === undefined) {
+      autoChoiceReadFailures++
+      return
+    }
+    const parsed = stored === null ? null : parseAutoSignup(stored)
+    if (stored !== null && parsed === null) {
+      autoChoiceUnreadable = true
+      void workerLog.append(host, "error", "The stored weekly sign-up choice cannot be read by this build: it stays off, and the worker leaves it as it is.")
+      return
+    }
+    autoChoice = parsed
+    for (const listener of autoChoiceListeners) listener()
+  })().finally(() => (autoChoiceLoading = undefined))
+  return autoChoiceLoading
 }
 
 /**
  * The choice, here and in host storage, with every card drawn again. The
  * writes go one after the other, so a slow one (the count of a try) never
- * lands over the player's newer word.
+ * lands over the player's newer word. Resolves whether storage took it.
  */
 function storeAutoChoice(host: WorkerHost, next: AutoSignupRecord): Promise<boolean> {
   autoChoice = next
+  autoChoicePending++
   for (const listener of autoChoiceListeners) listener()
-  const written = autoChoiceWrites.then(() => tryWriteJSON(host, AUTO_SIGNUP_KEY, next))
+  const written = autoChoiceWrites.then(async () => {
+    const stored = await tryWriteJSON(host, AUTO_SIGNUP_KEY, next)
+    autoChoicePending--
+    autoChoiceWriteFailures = stored ? 0 : autoChoiceWriteFailures + 1
+    // a failed write leaves storage behind; only the newest that went through says it caught up
+    if (!stored) autoChoiceDirty = true
+    else if (autoChoice === next) autoChoiceDirty = false
+    return stored
+  })
   autoChoiceWrites = written.then(() => undefined)
   return written
 }
 
 /**
- * The player's tap on the card. Their word stands from then on, and only
- * another tap changes it. Turning it on gives the game at hand a fresh start,
- * as a tap of I'll be there would.
+ * The player's tap on the card: one action turns it on, the other off, so a
+ * second tap of the same never undoes the first. Their word stands from then
+ * on, and only another tap changes it. Turning it on gives the game at hand a
+ * fresh start, as a tap of I'll be there would, except after a try that may
+ * still land, which keeps the game from a second signature.
  */
 export async function setAutoSignup(host: WorkerHost, on: boolean): Promise<void> {
   await loadAutoChoice(host)
-  const game = on ? undefined : autoChoice?.game
-  await storeAutoChoice(host, { on, by: "player", at: Date.now(), ...(game ? { game } : {}) })
+  // unread, or unreadable: nothing to turn, and nothing to write over
+  if (!autoChoice || autoChoice.on === on) return
+  const game = autoChoice.game
+  const kept = on ? (game && (game.open || game.stopped === "unconfirmed") ? game : undefined) : game
+  const { hostHeld } = autoChoice
+  await storeAutoChoice(host, { on, by: "player", at: Date.now(), ...(kept ? { game: kept } : {}), ...(hostHeld ? { hostHeld } : {}) })
   chatCount("chat.autosignup.choice", { on: String(on), by: "player" }, { key: `player:${on}` })
   void workerLog.append(host, "info", `The player turned the weekly sign-up ${on ? "on" : "off"}.`)
 }
@@ -2664,6 +2712,12 @@ export async function setAutoSignup(host: WorkerHost, on: boolean): Promise<void
  */
 async function keepAutoSignup(host: WorkerHost, read: ChainRead, games: SeenGame[], records: SignUpView["records"], hostReminds: boolean): Promise<void> {
   await loadAutoChoice(host)
+  if (autoChoiceUnreadable) return
+  // A write that failed, the player's off or the count of a try, goes again,
+  // a few times in a row at most, and nothing acts until storage holds it.
+  if (autoChoiceDirty && autoChoicePending === 0 && autoChoice && autoChoiceWriteFailures < AUTO_CHOICE_WRITES) await storeAutoChoice(host, autoChoice)
+  // a write on its way (the count of a try) is waited out by the next poll
+  if (autoChoiceDirty || autoChoicePending > 0) return
   // Once: the host held this player's reminder, so its call prompts nothing.
   if (autoChoice && hostReminds && !autoChoice.hostHeld) await storeAutoChoice(host, { ...autoChoice, hostHeld: true })
   if (autoChoice === null && signedUpBefore({ read, games, firstGame: firstGameOnChain })) {
@@ -2693,18 +2747,22 @@ async function keepAutoSignup(host: WorkerHost, read: ChainRead, games: SeenGame
  */
 async function autoSignUp(host: WorkerHost, signup: Signup, gameIndex: number, choice: AutoSignupRecord): Promise<void> {
   const claimed = claimTry(choice, gameIndex, Date.now())
-  await storeAutoChoice(host, { ...choice, game: claimed })
+  const before = choice.game?.index === gameIndex ? choice.game : undefined
+  // A try that does not run spends only its wait; the player's word on the card stands.
+  const abandon = () => storeAutoChoice(host, { ...(autoChoice ?? choice), game: afterTry(before, claimed, null) })
+  // A try whose count storage did not take would run uncounted, so it never runs.
+  if (!(await storeAutoChoice(host, { ...choice, game: claimed }))) return void (await abandon())
   // The player may have turned it off while the try was being counted.
-  if (!autoChoice?.on) return
+  if (!autoChoice?.on) return void (await abandon())
   chatCount("chat.autosignup.try", { try: String(claimed.tries) }, { key: String(claimed.tries) })
   void workerLog.append(host, "info", `Signing up for game ${gameIndex} by itself, try ${claimed.tries}.`)
   const end = await signup.register(gameIndex, { source: "auto", stillWanted: () => autoChoice?.on === true })
-  const before = choice.game?.index === gameIndex ? choice.game : undefined
   const after = afterTry(before, claimed, end)
   // A tap on the card while the sign-up ran keeps its word, with this game's
   // tries. A refusal takes back what the host's hold said of the player.
-  const { hostHeld: _hostHeld, ...unheld } = autoChoice ?? choice
-  await storeAutoChoice(host, { ...(after.stopped === "reminders" ? unheld : (autoChoice ?? choice)), game: after })
+  const kept: AutoSignupRecord = { ...(autoChoice ?? choice), game: after }
+  if (after.stopped === "reminders") delete kept.hostHeld
+  await storeAutoChoice(host, kept)
   const outcome = end?.outcome ?? "not-started"
   chatCount("chat.autosignup.end", { outcome, ...(after.stopped ? { stopped: after.stopped } : {}) }, { key: `${outcome}:${after.stopped ?? ""}` })
   if (after.stopped) void workerLog.append(host, "info", `No more automatic sign-ups for game ${gameIndex}: ${after.stopped}.`)

@@ -247,11 +247,8 @@ export function claimTry(choice: AutoSignupRecord, gameIndex: number, nowMs: num
  *   else the wait `claimTry` set.
  */
 export function afterTry(before: AutoSignupGame | undefined, claimed: AutoSignupGame, end: SignupEnd | null): AutoSignupGame {
-  const { open: _open, ...ended } = claimed
-  if (end === null || end.outcome === "not-started") {
-    const { open: _was, ...kept } = before ?? { index: claimed.index, tries: 0, retryAt: 0 }
-    return { ...kept, retryAt: claimed.retryAt }
-  }
+  const ended = closed(claimed)
+  if (end === null || end.outcome === "not-started") return { ...closed(before ?? { index: claimed.index, tries: 0, retryAt: 0 }), retryAt: claimed.retryAt }
   if (end.outcome === "sent") return end.broadcast && end.landedBy !== "already-registered" ? { ...ended, signedUp: true } : ended
   if (end.broadcast) return { ...ended, stopped: "unconfirmed" }
   // the player turned it off in the middle, which the choice already says
@@ -259,6 +256,13 @@ export function afterTry(before: AutoSignupGame | undefined, claimed: AutoSignup
   const stop = stopFor(end)
   if (stop) return { ...ended, stopped: stop }
   return ended.tries >= AUTO_SIGNUP_TRIES ? { ...ended, stopped: "tries-spent" } : ended
+}
+
+/** The game with its try ended. */
+function closed(game: AutoSignupGame): AutoSignupGame {
+  const ended = { ...game }
+  delete ended.open
+  return ended
 }
 
 /** The blocks of the reminder gate that are a refusal: the player said no, or the gate would have to ask them. */

@@ -160,7 +160,7 @@ describe("one try leaves", () => {
   })
 
   const claimed = claimTry(ON, 7, NOW)
-  const { open: _open, ...ended } = claimed
+  const ended = { index: claimed.index, tries: claimed.tries, retryAt: claimed.retryAt }
 
   it.each<[string, Parameters<typeof afterTry>[2], object]>([
     ["a sign-up this try put on the wire and the chain holds, for the card to say", { outcome: "sent", broadcast: true }, { signedUp: true }],
@@ -221,8 +221,8 @@ describe("one try leaves", () => {
   })
 
   it("gives up once every try failed", () => {
-    const last = { index: 7, tries: AUTO_SIGNUP_TRIES, retryAt: NOW, open: true as const }
-    const { open: _, ...closed } = last
+    const closed = { index: 7, tries: AUTO_SIGNUP_TRIES, retryAt: NOW }
+    const last = { ...closed, open: true as const }
     expect(afterTry(undefined, last, { outcome: "failed", reason: "register" })).toEqual({ ...closed, stopped: "tries-spent" })
     expect(afterTry(undefined, last, { outcome: "sent", broadcast: true })).toEqual({ ...closed, signedUp: true })
   })

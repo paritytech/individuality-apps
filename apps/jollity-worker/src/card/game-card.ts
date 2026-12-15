@@ -59,7 +59,8 @@ import {
   ACTION_STASH,
   ACTION_TURN_ON_CAMERA,
   ACTION_NOTIFICATION_SETTINGS,
-  ACTION_AUTO_SIGNUP,
+  ACTION_AUTO_SIGNUP_ON,
+  ACTION_AUTO_SIGNUP_OFF,
 } from "./actions"
 import * as copy from "./copy"
 import { formatCountdown, formatGameDate, formatGameTime, formatPrize, formatPrizeAmount, formatSpokenTime, prizeUnit } from "./format"
@@ -258,12 +259,16 @@ export function gameCardNode(slot: GameSlot, ui: CardUi, nowSeconds: number, opt
       return nil()
 
     case "next":
-      return openingSoon(slot.startAt, { gamesLeft: slot.gamesToMembership, counting: slot.counting, foot: autoFoot(ui) })
+      return openingSoon(slot.startAt, { gamesLeft: slot.gamesToMembership, counting: slot.counting, foot: autoFoot(ui, false) })
 
     case "register": {
       const blocked = ui.notice?.blocked === true
       const off = Boolean(ui.notice?.registerOff)
       const notice = ui.notice ? registerFoot(ui.notice, ui.busy) : undefined
+      // The weekly sign-up under the notice, where a try that stopped would
+      // otherwise say nothing; a blocked notice keeps the foot to itself.
+      const auto = blocked ? undefined : autoFoot(ui, false)
+      const foot = notice && auto ? [notice, ...auto] : (notice ?? auto)
       const date = options.registerCountdown ? formatCountdown(slot.startAt, nowSeconds) : formatGameTime(slot.startAt)
       // The slide stands in for the label, the time and the button: it says the
       // time on its second line. A blocked or greyed-out sign-up keeps the
@@ -279,7 +284,7 @@ export function gameCardNode(slot: GameSlot, ui: CardUi, nowSeconds: number, opt
               loading: ui.busy,
             }),
           ],
-          { gamesLeft: slot.gamesToMembership, counting: slot.counting, foot: notice },
+          { gamesLeft: slot.gamesToMembership, counting: slot.counting, foot },
         )
       if (ui.busy && !blocked && !off) {
         const progress = { gamesLeft: slot.gamesToMembership, counting: slot.counting }
@@ -297,7 +302,7 @@ export function gameCardNode(slot: GameSlot, ui: CardUi, nowSeconds: number, opt
         {
           gamesLeft: slot.gamesToMembership,
           counting: slot.counting,
-          foot: notice && blocked && ui.camera === "off" ? [notice, cameraFoot(ui.busy)] : notice,
+          foot: notice && blocked && ui.camera === "off" ? [notice, cameraFoot(ui.busy)] : foot,
           footPadding: blocked ? BLOCKED_FOOT_PADDING : undefined,
         },
       )
@@ -323,7 +328,7 @@ export function gameCardNode(slot: GameSlot, ui: CardUi, nowSeconds: number, opt
     }
 
     case "registered": {
-      const foot = [ui.camera === "off" ? cameraFoot(ui.busy) : null, autoFoot(ui) ?? null].filter((node) => node !== null)
+      const foot = [...(ui.camera === "off" ? [cameraFoot(ui.busy)] : []), ...(autoFoot(ui, true) ?? [])]
       return withNotice(
         seeYouSoon(slot.startAt, nowSeconds, {
           gamesLeft: slot.gamesToMembership,
@@ -828,15 +833,19 @@ function cameraFoot(busy: boolean): RenderNode {
   return footRow(CAMERA_OFF, copy.CAMERA_OFF, { label: copy.TURN_ON, action: ACTION_TURN_ON_CAMERA, busy })
 }
 /**
- * The weekly sign-up and the tap that turns it over, on the faces of a game
- * ahead with nothing left to tap: before the window opens, and once the player
- * is in. A game the worker signed them up for says so, so it never surprises.
+ * The weekly sign-up and the tap that turns it on or off, on the faces of a
+ * game ahead: before the window opens, under I'll be there, and once the
+ * player is in. A game the worker signed them up for says so on a line of its
+ * own (`registered`), so it never surprises, and Turn off sits beside the
+ * line about the games ahead, so it never reads as calling this one off.
  */
-function autoFoot(ui: CardUi): RenderNode | undefined {
+function autoFoot(ui: CardUi, registered: boolean): RenderNode[] | undefined {
   const auto = ui.autoSignup
   if (!auto) return undefined
-  const line = !auto.on ? copy.AUTO_SIGNUP_OFF : auto.signedUp ? copy.SIGNED_UP_AUTOMATICALLY : copy.AUTO_SIGNUP_ON
-  return footRow(null, line, { label: auto.on ? copy.TURN_OFF : copy.TURN_ON, action: ACTION_AUTO_SIGNUP, busy: ui.busy })
+  const toggle = auto.on
+    ? footRow(null, copy.AUTO_SIGNUP_ON, { label: copy.TURN_OFF, action: ACTION_AUTO_SIGNUP_OFF, busy: ui.busy })
+    : footRow(null, copy.AUTO_SIGNUP_OFF, { label: copy.TURN_ON, action: ACTION_AUTO_SIGNUP_ON, busy: ui.busy })
+  return registered && auto.signedUp ? [text(copy.SIGNED_UP_AUTOMATICALLY, { style: "body.small.regular", color: "fg.secondary" }), toggle] : [toggle]
 }
 /**
  * A picture and a line at the left, and a word that takes a tap at the right edge when there is one.
