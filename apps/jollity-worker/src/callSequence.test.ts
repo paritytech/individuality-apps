@@ -10791,5 +10791,126 @@ describe("the weekly sign-up keeps to the owner's rules on a phone that suspends
       await vi.waitFor(() => expect(engine.register).toHaveBeenCalledTimes(1))
       expect(host.store.get(REMINDER_KEY)).toMatchObject({ gamePlayTime: next.gamePlayTime, outcome: "held" })
     })
+
+    describe("it keeps the host's hold as evidence when the poll drops the reminder after a game (verification 5)", () => {
+      /** The player's last game, over, its reminder still held by the host as an older build left it, and the next game open. */
+      const afterTheGame = async () => {
+        const played = running({ registered: true, gamePlayTime: nowSeconds() - 3600, phase: "settling" })
+        const next = running({ index: 8 })
+        await withChain(chainRead({ running: played }), ...Array.from({ length: 6 }, () => chainRead({ running: next })))
+        const engine = await signupEngineWith(async () => ({ ok: true }), 8)
+        const host = signingHost()
+        host.store.set(REMINDER_KEY, { gamePlayTime: played.gamePlayTime, startsAt: played.gamePlayTime * 1000, outcome: "held", at: 1 })
+        host.store.set("jollity.wg.games", [{ index: 7, gamePlayTime: played.gamePlayTime, airdropsScheduled: 0, endsAt: 0, registered: true, memberBefore: null }])
+        vi.mocked(host.game.remindNextGame).mockResolvedValue("held")
+        vi.mocked(host.game.cancelNextGame).mockResolvedValue("dropped")
+        return { engine, host, next }
+      }
+
+      it("on a choice the player has, and signs up for the next game on it", async () => {
+        // Given
+        const { engine, host } = await afterTheGame()
+        host.store.set(AUTO_KEY, ON)
+
+        // When: the first poll drops the held reminder of the game played
+        const tick = await started(host)
+
+        // Then: the hold is kept on the choice before the record reads dropped
+        expect(host.store.get(REMINDER_KEY)).toMatchObject({ outcome: "dropped" })
+        expect(host.store.get(AUTO_KEY)).toMatchObject({ on: true, hostHeld: true })
+
+        // When: the next poll finds game 8 open
+        await poll(tick, host)
+
+        // Then
+        await vi.waitFor(() => expect(engine.register).toHaveBeenCalledTimes(1))
+        expect(host.game.remindNextGame).toHaveBeenCalledTimes(1)
+        // the one ask is the worker's start's, as on main: the try asked nothing
+        expect(host.permissions.requestDevice).toHaveBeenCalledTimes(1)
+      })
+
+      it("before the record reads dropped, so a worker stopped right after keeps it", async () => {
+        // Given: the poll gets no further than the reminders, as when the phone suspends the worker there
+        const { host } = await afterTheGame()
+        host.store.set(AUTO_KEY, ON)
+        const { playerAddress } = await import("./chain")
+        vi.mocked(playerAddress).mockResolvedValue(null as never)
+
+        // When
+        await started(host)
+
+        // Then
+        expect(host.store.get(REMINDER_KEY)).toMatchObject({ outcome: "dropped" })
+        expect(host.store.get(AUTO_KEY)).toMatchObject({ on: true, hostHeld: true })
+      })
+
+      it("on the choice it turns on for a player who never had one", async () => {
+        // Given
+        const { host } = await afterTheGame()
+
+        // When
+        await started(host)
+
+        // Then
+        await vi.waitFor(() => expect(host.store.get(AUTO_KEY)).toMatchObject({ on: true, by: "signed-up", hostHeld: true }))
+      })
+
+      it("from the booking of a game the host reminded the player of, once the reminder record reads dropped", async () => {
+        // Given: an older build dropped the reminder already; its booking still says the host held it
+        const { engine, host } = await afterTheGame()
+        const dropped = host.store.get(REMINDER_KEY) as { gamePlayTime: number }
+        host.store.set(REMINDER_KEY, { gamePlayTime: dropped.gamePlayTime, outcome: "dropped", at: 2 })
+        host.store.set("jollity.wg.notifs", { gamePlayTime: dropped.gamePlayTime, registered: true, hostReminds: true, ids: [], moments: {}, stale: [], complete: true })
+        host.store.set(AUTO_KEY, ON)
+
+        // When
+        const tick = await started(host)
+        await poll(tick, host)
+
+        // Then
+        await vi.waitFor(() => expect(engine.register).toHaveBeenCalledTimes(1))
+        expect(host.store.get(AUTO_KEY)).toMatchObject({ hostHeld: true })
+      })
+
+      it("but not from a dropped record alone, which says nothing of a hold", async () => {
+        // Given
+        const { engine, host } = await afterTheGame()
+        const dropped = host.store.get(REMINDER_KEY) as { gamePlayTime: number }
+        host.store.set(REMINDER_KEY, { gamePlayTime: dropped.gamePlayTime, startsAt: 1, outcome: "dropped", at: 2 })
+        host.store.set(AUTO_KEY, ON)
+
+        // When
+        const tick = await started(host)
+        await poll(tick, host)
+        await vi.waitFor(() => expect(host.store.get(AUTO_KEY)).toMatchObject({ game: { index: 8, stopped: "reminders" } }))
+
+        // Then
+        expect(engine.register).not.toHaveBeenCalled()
+        expect(host.game.remindNextGame).not.toHaveBeenCalled()
+        expect(host.store.get(AUTO_KEY)).not.toHaveProperty("hostHeld")
+      })
+
+      it("and forgets it once a try meets a refusal, for the rest of the run too", async () => {
+        // Given: the host refuses the next game's reminder over the alarm the player turned off
+        const { engine, host } = await afterTheGame()
+        host.store.set(AUTO_KEY, ON)
+        vi.mocked(host.game.remindNextGame).mockResolvedValue("failed")
+        const fail = host.game.remindNextGame
+        host.game.remindNextGame = vi.fn(async (startsAt: number, onError?: (text: string) => void) => {
+          onError?.("HostFailure: alarms are turned off")
+          return fail(startsAt, onError)
+        })
+
+        // When
+        const tick = await started(host)
+        await poll(tick, host)
+        await vi.waitFor(() => expect(host.store.get(AUTO_KEY)).toMatchObject({ game: { index: 8, stopped: "reminders" } }))
+        await poll(tick, host)
+
+        // Then
+        expect(engine.register).not.toHaveBeenCalled()
+        expect(host.store.get(AUTO_KEY)).not.toHaveProperty("hostHeld")
+      })
+    })
   })
 })

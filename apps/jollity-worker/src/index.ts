@@ -418,6 +418,10 @@ let autoChoicePending = 0
 // writes failed in a row, of at most AUTO_CHOICE_WRITES.
 let autoChoiceReadFailures = 0
 let autoChoiceWriteFailures = 0
+// This run saw evidence that the host held a reminder of this player's (a
+// held record the poll dropped, a booking made while the host held one), kept
+// on the choice as `hostHeld` once it can be written. Cleared by a refusal.
+let hostHeldSeen = false
 // An automatic try of this run is on its way, from its count to its end. A
 // try left open that no run is running was cut short (`cutShort`).
 let autoTryRunning = false
@@ -2211,6 +2215,8 @@ async function bookRemindersUnderActivity(host: WorkerHost, read: ChainRead, hos
   // Without the booking the worker cannot cancel what it booked before, so a
   // failed read books nothing rather than book it all twice.
   if (booked === undefined) return
+  // A booking made while the host held the game's reminder: evidence that it held one.
+  if (booked?.hostReminds === true && !hostHeldSeen) await noteHostHeld(host)
   // A sign-up on the wire can land well after its record lapses, so its
   // opening notice stays if the host has it and is never pushed again.
   const silenced = sentPastItsLifetime && read.running ? `opens:${read.running.gamePlayTime}` : null
@@ -2708,6 +2714,20 @@ export async function setAutoSignup(host: WorkerHost, on: boolean): Promise<void
 }
 
 /**
+ * Keeps on the choice that the host held a reminder of this player's, before
+ * the record that shows it is rewritten: the player granted what the host
+ * asks for, so its reminder call prompts nothing (`remindersInPlace`). Reads
+ * the choice only on such evidence, once per run. A choice never made takes
+ * it when the poll turns it on; one that cannot be written now takes it on a
+ * later poll, from this run's memory.
+ */
+async function noteHostHeld(host: WorkerHost): Promise<void> {
+  hostHeldSeen = true
+  await loadAutoChoice(host)
+  if (autoChoice && !autoChoice.hostHeld && !autoChoiceDirty && autoChoicePending === 0) await storeAutoChoice(host, { ...autoChoice, hostHeld: true })
+}
+
+/**
  * The poll's part in taking part every week (./auto-signup.ts): the choice
  * turns on the first time the poll finds a sign-up of the player's own, and
  * while it is on, the game the chain opens is signed up for without a tap.
@@ -2725,9 +2745,10 @@ async function keepAutoSignup(host: WorkerHost, read: ChainRead, games: SeenGame
   // a write on its way (the count of a try) is waited out by the next poll
   if (autoChoiceDirty || autoChoicePending > 0) return
   // Once: the host held this player's reminder, so its call prompts nothing.
-  if (autoChoice && hostReminds && !autoChoice.hostHeld) await storeAutoChoice(host, { ...autoChoice, hostHeld: true })
+  const held = hostReminds || hostHeldSeen
+  if (autoChoice && held && !autoChoice.hostHeld) await storeAutoChoice(host, { ...autoChoice, hostHeld: true })
   if (autoChoice === null && signedUpBefore({ read, games, firstGame: firstGameOnChain })) {
-    await storeAutoChoice(host, { on: true, by: "signed-up", at: Date.now(), ...(hostReminds ? { hostHeld: true as const } : {}) })
+    await storeAutoChoice(host, { on: true, by: "signed-up", at: Date.now(), ...(held ? { hostHeld: true as const } : {}) })
     chatCount("chat.autosignup.choice", { on: "true", by: "signed-up" }, { key: "signed-up" })
     void workerLog.append(host, "info", "The player has signed up before, so the worker signs them up every week from now on.")
   }
@@ -2796,7 +2817,10 @@ async function autoTry(host: WorkerHost, signup: Signup, gameIndex: number, choi
   // A tap on the card while the sign-up ran keeps its word, with this game's
   // tries. A refusal takes back what the host's hold said of the player.
   const kept: AutoSignupRecord = { ...(autoChoice ?? choice), game: after }
-  if (after.stopped === "reminders") delete kept.hostHeld
+  if (after.stopped === "reminders") {
+    delete kept.hostHeld
+    hostHeldSeen = false
+  }
   await storeAutoChoice(host, kept)
   const outcome = end?.outcome ?? "not-started"
   chatCount("chat.autosignup.end", { outcome, ...(after.stopped ? { stopped: after.stopped } : {}) }, { key: `${outcome}:${after.stopped ?? ""}` })
@@ -2973,8 +2997,11 @@ const REFUSALS: Record<ReminderRefusal, { notice: string; needs: SignupNeed }> =
  * reminder call, so the silent gate makes that call only on evidence that it
  * prompts nothing: the host already holds this game's reminder, its last
  * answer held or said it does not remind at all, or the worker saw it hold the
- * player's reminder before (`hostHeldBefore`, kept on the choice). It asks at
- * most once per try, and never over a prompt the record says was refused.
+ * player's reminder before (`hostHeldBefore`, kept on the choice, see
+ * `noteHostHeld`). It asks at most once per try, and never over a prompt the
+ * record says was refused. The notifications the worker's start asks for are
+ * no such evidence: granted, they say nothing of the alarm or the calendar
+ * the host may ask for inside its reminder call.
  */
 export function remindersInPlace(
   host: WorkerHost,
@@ -3142,6 +3169,9 @@ async function cancelHostReminder(
     ...(cancelError ? { detail: { error: cancelError } } : {}),
   })
   const dropped = outcome === "dropped" || outcome === "unsupported"
+  // The record is the only evidence that the host held this player's
+  // reminder, which a dropped record no longer shows: keep it first.
+  if (stored?.outcome === "held") await noteHostHeld(host)
   // An ask that landed during the cancel wrote a newer record, which this
   // one must not overwrite.
   const latestRecord = await readJSON<HostReminder>(host, HOST_REMINDER_KEY)

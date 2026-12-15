@@ -112,8 +112,11 @@ export interface AutoSignupRecord {
   /**
    * The worker saw the host hold a reminder of this player's: they granted
    * what the host asks for, so its reminder call prompts nothing, which is
-   * what lets the silent gate make it (`remindersInPlace` in ./index.ts).
-   * Dropped when an automatic try meets a refusal.
+   * what lets the silent gate make it (`remindersInPlace` in ./index.ts). Set
+   * when the poll finds the host holding one, when it drops a held one after
+   * a game (before the record reads `dropped`, which no longer shows the
+   * hold), and from a booking made while the host held one. Dropped when an
+   * automatic try meets a refusal.
    */
   hostHeld?: true
 }
