@@ -74,7 +74,8 @@ export default {
     // bundled with the app, and asks this worker to draw it only once this
     // record lists the card (the Android host's `PublishedPocketCards.find`).
     // `preview` is a path in this worker's published folder, shown until the
-    // worker draws; a host refuses a URL there.
+    // worker draws; a host refuses a URL there. It is the card's blueprint,
+    // the card while it is being prepared.
     //
     // bulletin-deploy (0.19.x) writes only `$v`, `kind`, `appVersion`,
     // `entrypoint` and `includes`, and drops `pocket` without a word, so
@@ -88,7 +89,7 @@ export default {
       entrypoint: "index.js",
       includes: { chat: false, pocket: true },
       pocket: {
-        cards: [{ id: "humanity", title: "Humanity", preview: "pocket/devicehood.json" }],
+        cards: [{ id: "humanity", title: "Humanity", preview: "pocket/blueprint.json" }],
       },
     },
   ],
