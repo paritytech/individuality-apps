@@ -99,6 +99,7 @@ import {
   INTRO_KEY,
   IS_GAME_PRODUCT,
   NOTIFICATIONS_KEY,
+  PRODUCT_DOTNS,
   RECAP_KEY,
   REMINDER_PATH,
   ROOM_ICON,
@@ -120,12 +121,13 @@ import {
   type SeenGame,
   type StoredOutcome,
 } from "./state"
-import { connect, connectAssetHub, playerAddress, readAttendance, readClaimed, readCollectables, readGame, readOutcome, readNameReady, readStanding, readEarned, readPastGames, readPrize, type ChainRead, type Standing, type PastGames, type People, type RunningGame } from "./chain"
+import { connect, connectAssetHub, playerAddress, readAttendance, readClaimed, readCollectables, readCredits, readDealtCollection, readGame, readOutcome, readNameReady, readStanding, readEarned, readPastGames, readPrize, submitMintClaim, type ChainRead, type Standing, type PastGames, type People, type RunningGame } from "./chain"
 import { decPayload, drawsSlideToConfirm, encPayload, toWire, type GameCardData, type IntroData } from "./renderer"
 import { runMigrations } from "./migrations"
 import { learnUsername, readNameSet } from "./username"
-import { createSignup, reportInterruptedSignup, signupEngine, type Signup, type SignupEngine, type SignupNeed, type SignupState } from "./signup"
+import { createSignup, reportInterruptedSignup, signingRefused, signupEngine, type Signup, type SignupEngine, type SignupNeed, type SignupState } from "./signup"
 import { createClaims, type Claims } from "./claim"
+import { createMinting, type Minting } from "./mint"
 import { linkNameFromChat } from "./name-link"
 import type { NameGate } from "@individuality/name-link"
 import { createNameGate } from "./name-gate"
@@ -169,6 +171,9 @@ const TAG = "[jollity-chat]"
 // A card held this long is a blank card to the player.
 const HELD_REPORT_MS = 10_000
 const POLL_MS = 15_000
+const MINT_TICK_MS = 60_000
+// An Asset Hub block holds a claim within seconds, so a watch this long has lost it and the next tick reads the credit again.
+const MINT_LANDING_MS = 120_000
 const MIN = 60_000
 // A membership read is four storage reads, and the card only needs it to know
 // whether a missed game pauses one, so once a minute is enough.
@@ -1092,8 +1097,11 @@ async function bootFooter(host: WorkerHost): Promise<string> {
   return outcome
 }
 
-function startLoop(host: WorkerHost, dailyDollar: DailyDollar, autoClaim: AutoClaim) {
-  void tick(host, autoClaim)
+function startLoop(host: WorkerHost, dailyDollar: DailyDollar, autoClaim: AutoClaim, minting: Minting) {
+  void tick(host, autoClaim).then(() => {
+    void minting.tick()
+    setInterval(() => void minting.tick(), MINT_TICK_MS)
+  })
   setInterval(() => void tick(host, autoClaim), POLL_MS)
   // Humanity's Daily Dollar runs beside the game, on its own beat, so a slow
   // registration never holds a game card back.
@@ -1195,10 +1203,12 @@ export async function tick(host: WorkerHost, autoClaim?: AutoClaim): Promise<voi
     if (next) nameGateFor(host).request()
 
     const games = await rememberGame(host, latest)
+    for (const game of games ?? []) if (!cardWaiting.has(game.index)) cardWaiting.set(game.index, true)
     if (address) {
-      for (const game of games) await settleOutcome(host, people, address, read, game, autoClaim)
+      for (const game of games ?? []) await settleOutcome(host, people, address, read, game, autoClaim)
       stage = "backfill"
       await backfillPastGames(host, people, address, read)
+      if (games && backfillCheckedFor !== null) outcomesSettled = true
       // After the game cards, so the news of a game lands under its result.
       // A member whose name could not be read waits for the next read, so the
       // news never offers a claim to someone who already has their name.
@@ -1257,11 +1267,12 @@ async function trimGames(host: WorkerHost, games: SeenGame[]): Promise<SeenGame[
 /**
  * The games seen running, newest last, with the one running now added and its
  * sign-up kept current, since a player can sign up after its card was posted.
- * A failed read leaves the stored list alone and tracks nothing this poll.
+ * A failed read leaves the stored list alone and answers undefined, so the
+ * poll tracks nothing.
  */
-async function rememberGame(host: WorkerHost, read: ChainRead): Promise<SeenGame[]> {
+async function rememberGame(host: WorkerHost, read: ChainRead): Promise<SeenGame[] | undefined> {
   const stored = await readJSON<SeenGame[]>(host, GAMES_KEY)
-  if (stored === undefined) return []
+  if (stored === undefined) return undefined
   const games = stored ?? []
   const running = read.running
   if (!running) return games
@@ -1339,6 +1350,7 @@ async function settleOutcome(
     const refresh = stored.early ? "early" : undefined
     const counted = (refresh && (results || stored.reported)) || needsCount(stored) ? await recordEarned(host, people, address, game.index, key, refresh) : null
     const current = counted ?? stored
+    cardWaiting.set(game.index, waitsForTiles(current))
     if (!results || !stillOpen(stored)) return
     let reading: Awaited<ReturnType<typeof readPrize>>
     try {
@@ -1456,11 +1468,28 @@ const COLLECTABLES_RETRY_MS = 60_000
 const earnedRetryAt = new Map<number, number>()
 /** The games whose last count or collectables read failed: an early refresh waits out their retry too. */
 const earnedFailed = new Set<number>()
+/**
+ * Whether the card of each game the poll has tracked still waits for its
+ * collectibles, whose credits wait to be minted until then.
+ *
+ * An entry stays after its game leaves the tracked list, so a card that has
+ * not stored its tiles yet holds its credits until a card sync stores them or
+ * the worker starts again.
+ */
+const cardWaiting = new Map<number, boolean>()
+/** Whether a poll has read the outcome of every game it tracks and posted every past card, before which no credit is known to be free of a card. */
+let outcomesSettled = false
+
+/** Whether a card still waits for its collectibles: an early outcome can still earn more until the settle. */
+function waitsForTiles(outcome: StoredOutcome): boolean {
+  return outcome.early === true || needsCount(outcome)
+}
 
 /** Counts the collectibles of one game outside the poll, for the card that shows them. */
 async function countEarned(host: WorkerHost, gameIndex: number, key: string) {
   const [people, address] = await Promise.all([within(connect(host)).catch(() => null), playerAddress(host).catch(() => null)])
-  if (people && address) await recordEarned(host, people, address, gameIndex, key)
+  const counted = people && address ? await recordEarned(host, people, address, gameIndex, key) : null
+  if (counted && cardWaiting.has(gameIndex)) cardWaiting.set(gameIndex, waitsForTiles(counted))
 }
 
 /** Whether the card of these results still has its collectibles to read: the count, then the pictures of a game that earned some. */
@@ -1866,6 +1895,7 @@ async function backfillGame(host: WorkerHost, index: number, playedAt: number, p
   const key = `${RECAP_KEY}:${playedAt}`
   const newest = index === past.lastAttended
   if (!(await tryWriteJSON(host, BACKFILL_KEY, index))) countMemoryClaim("card")
+  if (newest) cardWaiting.set(index, true)
   try {
     const recorded = newest
       ? await tryWriteJSON(host, GAMES_KEY, await trimGames(host, [...tracked, backfillRow(index, playedAt)]))
@@ -2936,6 +2966,44 @@ function signupFor(host: WorkerHost): Signup {
   })
 }
 
+/** Mints the collectibles of the game account into the jollity purse, over the account the sign-up uses. */
+function mintingFor(host: WorkerHost): Minting {
+  const account = { name: productAccount(), index: signupAccountIndex() }
+  const chains = async () => {
+    const [people, hub, address] = await Promise.all([within(connect(host)), within(connectAssetHub(host)), playerAddress(host)])
+    return people && hub && address ? { people, hub, address } : null
+  }
+  return createMinting({
+    productId: PRODUCT_DOTNS,
+    purses: async () => (PRODUCT_DOTNS ? host.nftPurses() : null),
+    async credits() {
+      const chain = await chains()
+      return chain ? within(readCredits(chain.people, chain.hub, chain.address)) : null
+    },
+    async collection(hash, gameIndex) {
+      const chain = await chains()
+      return chain ? within(readDealtCollection(host, chain.people, chain.hub, chain.address, hash, gameIndex), COLLECTABLES_DEADLINE_MS) : null
+    },
+    cardWaits: (gameIndex) => !outcomesSettled || cardWaiting.get(gameIndex) === true,
+    signer: () => within(host.accounts.signer(account.name, account.index, { txExtVersion: 1 })).catch(() => null),
+    async submit(signer, call) {
+      const hub = await within(connectAssetHub(host))
+      if (!hub) return { ok: false, error: "no Asset Hub" }
+      const landing = new AbortController()
+      const deadline = setTimeout(() => landing.abort(new Error("the claim did not land in time")), MINT_LANDING_MS)
+      try {
+        return await submitMintClaim(hub, signer, call, landing.signal)
+      } finally {
+        clearTimeout(deadline)
+      }
+    },
+    ...(host.accounts.pgasAllowance ? { allowance: () => host.accounts.pgasAllowance!(account.index) } : {}),
+    declined: signingRefused,
+    sleep: (ms) => new Promise<void>((resolve) => setTimeout(resolve, ms)),
+    log: (kind, text) => void workerLog.append(host, kind, text),
+  })
+}
+
 /** The claim of a won prize from the card, over the client and the account the sign-up uses. */
 function claimsFor(host: WorkerHost): Claims {
   let engine: { people: People; value: GameEngine } | undefined
@@ -3022,6 +3090,7 @@ export async function main(host: WorkerHost): Promise<void> {
   signupAfterLateHold = (gameIndex) => void signup.register(gameIndex)
   const claims = claimsFor(host)
   const autoClaim = autoClaimFor(claims)
+  const minting = mintingFor(host)
   artWellFor(host)
   const dailyDollar = createDailyDollar({ host, connect: () => connect(host), now: () => Math.floor(Date.now() / 1000) })
   let joined: number | null = null
@@ -3066,13 +3135,13 @@ export async function main(host: WorkerHost): Promise<void> {
       // waits for.
       await requestNotificationPermission(host)
       await migrated
-      startLoop(host, dailyDollar, autoClaim)
+      startLoop(host, dailyDollar, autoClaim, minting)
     })
     .catch((e) => {
       console.error(TAG, "registerRoom", e)
       chatFailure("host-call-failed", "registerRoom", { error: describeError(e) })
       void reportStart(host, "failed", Promise.resolve("skipped"))
-      void runMigrations(host).finally(() => startLoop(host, dailyDollar, autoClaim))
+      void runMigrations(host).finally(() => startLoop(host, dailyDollar, autoClaim, minting))
     })
 
   host.renderer.onRender((req, send, onAction) => {

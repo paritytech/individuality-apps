@@ -51,6 +51,7 @@ vi.mock("@parity/product-sdk-host", () => {
     getHostChainInfo: vi.fn(),
     getHostLocalStorage: vi.fn(),
     getHostProvider: vi.fn(),
+    getNftPurseManager: vi.fn(),
     getNotificationManager: vi.fn(),
     getPaymentManager: vi.fn(),
     getRendererManager: vi.fn(),
@@ -833,6 +834,35 @@ describe("a device permission fails", () => {
 
     // Then
     expect(answer).toBeUndefined()
+  })
+})
+
+describe("the NFT purses of the host", () => {
+  it("hands over the purse manager of the host", async () => {
+    // Given
+    const sdk = await import("@parity/product-sdk-host")
+    const manager = { listPurses: vi.fn(), createPurse: vi.fn(), createItems: vi.fn() }
+    vi.mocked(sdk.getNftPurseManager).mockResolvedValue(manager as never)
+    const { createWorkerHost } = await import("./host")
+
+    // When
+    const purses = await createWorkerHost().nftPurses()
+
+    // Then
+    expect(purses).toBe(manager)
+  })
+
+  it("answers null when the host call throws", async () => {
+    // Given
+    const sdk = await import("@parity/product-sdk-host")
+    vi.mocked(sdk.getNftPurseManager).mockRejectedValue(new Error("host gone"))
+    const { createWorkerHost } = await import("./host")
+
+    // When
+    const purses = await createWorkerHost().nftPurses()
+
+    // Then
+    expect(purses).toBeNull()
   })
 })
 

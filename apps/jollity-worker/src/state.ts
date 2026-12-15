@@ -87,6 +87,9 @@ export const REMINDER_PATH = "/?jollity-notification=reminder"
  */
 export const SPA_URL = __PRODUCT_DOTNS__ || "/"
 
+/** The DotNS name of this product, which the host runs the worker as, or empty for a build that is never deployed. */
+export const PRODUCT_DOTNS = __PRODUCT_DOTNS__
+
 /**
  * Whether truapi takes `name` for the game product, the one product its game
  * service answers.

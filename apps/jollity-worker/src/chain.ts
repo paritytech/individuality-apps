@@ -36,10 +36,12 @@ import {
   type PersonhoodState,
   type PrizeStatusChain,
 } from "@parity/product-sdk-individuality"
-import type { NftsChain, NftsCreditsChain } from "@parity/product-sdk-nfts"
+import type { Claim, NftsChain, NftsCreditsChain } from "@parity/product-sdk-nfts"
+import type { CommonSignerTxCreator } from "@polkadot-api/signers-common"
 import type { SlotCollectable, SlotPrize, Votes } from "./card"
 import { chainGenesis, productAccount, signupAccountIndex, stashProduct } from "@jollity/protocol"
 import {
+  CollectablesReadError,
   JOLLITY_PICKS_KEY,
   STASH_PICKS_KEY,
   manifestPicture,
@@ -50,8 +52,10 @@ import {
 import { deriveAttendance, type AttendanceRow, type AttendanceView } from "@individuality/game-outcome"
 import { readGameCredits } from "@individuality/game-outcome/chain"
 import { CLAIM_RECOGNITIONS, prizeClaimEligibility, type ClaimStanding } from "@individuality/prize"
+import { submitToBestBlock, type DispatchResult } from "@individuality/people-chain"
 import { playEndsSeconds, registrationOpensSeconds } from "@individuality/shared-records"
 import type { WorkerHost } from "./host"
+import type { MintCall } from "./mint"
 import {
   CLOCK_OFFSET_KEY,
   CallDeadlineError,
@@ -303,6 +307,60 @@ export async function readCollectables(
   } catch {
     return null
   }
+}
+
+/**
+ * Every credit of the game account, or null when the read fails.
+ *
+ * Both chains are read at the best block, since the mint counts a claim done
+ * once a best block holds it: at the finalized block of Asset Hub a claim that
+ * just landed still reads as claimable and would be sent again.
+ */
+export async function readCredits(people: People, hub: PolkadotClient, address: string): Promise<Claim[] | null> {
+  const nfts = await import("@parity/product-sdk-nfts")
+  const claims = await nfts.getClaims(nftsChain(people, hub), { claimant: { tag: "Account", address }, individualityAt: "best", at: "best" })
+  return claims.ok ? claims.value.claims : null
+}
+
+/**
+ * The collection the collectables screen of the game deals a credit in, under
+ * the picks of Scarcity and then of Jollity, or null while it deals none or
+ * the collectables or the picks of Jollity cannot be read.
+ *
+ * Unread Scarcity picks count as none, since a host that grants no read of
+ * another product refuses them on every call.
+ */
+export async function readDealtCollection(
+  host: WorkerHost,
+  people: People,
+  hub: PolkadotClient,
+  address: string,
+  hash: string,
+  gameIndex: number,
+): Promise<number | null> {
+  const [view, jollity, stash] = await Promise.all([
+    readCollectablesPinned(nftsChain(people, hub), address, gameIndex, { loadArt: async () => "" }).catch((error: unknown) => {
+      if (error instanceof CollectablesReadError) return null
+      throw error
+    }),
+    host.storage.readJSON(JOLLITY_PICKS_KEY).then(
+      (picks) => ({ picks }),
+      () => null,
+    ),
+    host.storage.readProductJSON(stashProduct(), STASH_PICKS_KEY).catch(() => null),
+  ])
+  if (!view || !jollity) return null
+  const item = withPicks(view.items, parseCollectablesPicks(jollity.picks), parseCollectablesPicks(stash)).find((each) => each.hash === hash)
+  return item?.choices[0]?.collectionId ?? null
+}
+
+/** Sends one `NftClaims.claim` of the game account and resolves once a best block holds it, or rejects when `signal` aborts the watch. */
+export function submitMintClaim(hub: PolkadotClient, signer: CommonSignerTxCreator, call: MintCall, signal?: AbortSignal): Promise<DispatchResult> {
+  const api = hub.getUnsafeApi() as unknown as {
+    tx: { NftClaims: { claim(args: Record<string, unknown>): { createSubmitAndWatch(signer: CommonSignerTxCreator): Parameters<typeof submitToBestBlock>[0] } } }
+  }
+  const tx = api.tx.NftClaims.claim({ claimant: Enum("Account"), ...call, mint_to: AccountId().dec(call.mint_to) })
+  return submitToBestBlock(tx.createSubmitAndWatch(signer), signal)
 }
 
 let player: string | null = null

@@ -102,7 +102,8 @@ apps/jollity-worker/    ② CHAT, @jollity/worker: the chat extension the
 │                              host runs under QuickJS
 ├── src/                       index, state, renderer, host (the SDK doorway),
 │                              chain (the reads), signup (Register, with the
-│                              prize draw)
+│                              prize draw), mint (mints earned collectibles
+│                              into the jollity purse of the host)
 ├── src/card/                  the card it posts, also @jollity/worker/card
 ├── src/migrations/            one-off rewrites of the stored state, numbered
 │                              NNN-<name>.ts, each run once per phone at boot
