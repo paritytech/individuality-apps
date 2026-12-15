@@ -9182,10 +9182,10 @@ describe("minting the collectibles of a game works", () => {
   })
 
   const tracked = (game: RunningGame) => [{ index: game.index, gamePlayTime: game.gamePlayTime, airdropsScheduled: 1, endsAt: game.reportingEnds, registered: true, memberBefore: false }]
-  const mintedAfterClaim = (chain: typeof import("./chain"), gameIndex: number) =>
+  const mintedAfterClaim = (chain: typeof import("./chain"), gameIndex: number, awardedAt = claimable.awardedAt) =>
     vi
       .mocked(chain.readCredits)
-      .mockImplementation(async () => [{ ...claimable, gameIndex, state: vi.mocked(chain.submitMintClaim).mock.calls.length > 0 ? ("claimed" as const) : ("claimable" as const) }])
+      .mockImplementation(async () => [{ ...claimable, gameIndex, awardedAt, state: vi.mocked(chain.submitMintClaim).mock.calls.length > 0 ? ("claimed" as const) : ("claimable" as const) }])
 
   beforeEach(() => {
     vi.stubGlobal("__PRODUCT_DOTNS__", "dim2next.paseo")
@@ -9330,10 +9330,7 @@ describe("minting the collectibles of a game works", () => {
     vi.mocked(chain.readGame).mockResolvedValue(nextGameAt(5_000))
     vi.mocked(chain.connectAssetHub).mockResolvedValue({} as never)
     vi.mocked(chain.submitMintClaim).mockResolvedValue({ ok: true })
-    const awardedAt = Math.floor(Date.now() / 1000)
-    vi.mocked(chain.readCredits).mockImplementation(async () => [
-      { ...claimable, awardedAt, state: vi.mocked(chain.submitMintClaim).mock.calls.length > 0 ? "claimed" : "claimable" },
-    ])
+    mintedAfterClaim(chain, 7, Math.floor(Date.now() / 1000))
     vi.mocked(chain.readDealtCollection).mockResolvedValue(5)
     const host = welcomedHost({ accounts: signingAccounts(), nftPurses: vi.fn().mockResolvedValue(purses()) })
     const otherPiece = "22".repeat(32)
@@ -9369,10 +9366,7 @@ describe("minting the collectibles of a game works", () => {
     vi.mocked(chain.readGame).mockResolvedValue(nextGameAt(5_000))
     vi.mocked(chain.connectAssetHub).mockResolvedValue({} as never)
     vi.mocked(chain.submitMintClaim).mockResolvedValue({ ok: true })
-    const awardedAt = Math.floor((Date.now() + clockOffset - age) / 1000)
-    vi.mocked(chain.readCredits).mockImplementation(async () => [
-      { ...claimable, awardedAt, state: vi.mocked(chain.submitMintClaim).mock.calls.length > 0 ? "claimed" : "claimable" },
-    ])
+    mintedAfterClaim(chain, 7, Math.floor((Date.now() + clockOffset - age) / 1000))
     vi.mocked(chain.readDealtCollection).mockResolvedValue(5)
     const host = welcomedHost({ accounts: signingAccounts(), nftPurses: vi.fn().mockResolvedValue(purses()) })
     host.store.set("jollity.wg.clockOffset", clockOffset)

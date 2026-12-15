@@ -30,7 +30,7 @@
  *      nothing after it ends on its reason. A wait that follows the voting
  *      notice keeps its Continue. One that comes before the notice is up
  *      waits as any other, on the collect and backstop waits.
- *  C6. Nothing for this game (too old to prove, or why it is empty; no
+ *  C6. Nothing for this game (too old to prove, or why it is empty, or no
  *      player): the reason and Continue, and the payoff hears
  *      collectables-result.
  *  C7. Claims that come while the game settles (`came`) and the settle's own
