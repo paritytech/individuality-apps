@@ -8,8 +8,8 @@
  * It is the materials card without the light. Every part sits where the
  * materials card's art puts it (`card-layout.ts`): the Polkadot mark in the
  * top-left corner, the name and the status word beside it, the QR glyph in
- * the top-right corner, a candidate's stripe, and the wordmark large and
- * bleeding off the bottom. Its colours are the standing's design
+ * the top-right corner, a candidate's stripe under the status word, and the
+ * wordmark large and bleeding off the bottom. Its colours are the standing's design
  * (`card-designs.ts`), the same one the materials draw, so a host that falls
  * back from one to the other shows the same card, only flat. Caution and
  * Suspended have no design and keep their own greys, edge and ribbon.
@@ -339,7 +339,7 @@ function print(file: string, size: { width: number; height: number }, strength: 
 /**
  * The stripe, by `segmentFills`: ten segments that fill by the share of the
  * threshold covered, the last lit one partway, in the design's stripe ink with
- * the unlit ones faint. The art stretches the segments across the card; the
+ * the unlit ones faint. The art stretches the segments across the stripe's box; the
  * vocabulary has no weights, so each is sized for the narrowest card and the
  * row spreads them across whatever width the host gives it. A partial fill is
  * a lit bar of whole dp inside the unlit track, so a tween has one step per dp

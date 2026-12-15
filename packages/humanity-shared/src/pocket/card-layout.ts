@@ -46,8 +46,11 @@ export const STATUS = { left: 69, baseline: 56, size: 10, tracking: 1.6, top: 44
 /** The QR glyph's box (`assets/pocket/qr-code.svg`, a 24-unit icon), anchored to the top-right corner. */
 export const QR_BOX = { right: 16, top: 16, size: 26 } as const;
 
-/** A candidate's stripe, stretched between these insets above the wordmark. */
-export const STRIPE_BOX = { left: 16, right: 16, top: 188, height: 7 } as const;
+/**
+ * A candidate's stripe, under the status word: from the name's left edge,
+ * stretched across the card to short of the QR glyph's column.
+ */
+export const STRIPE_BOX = { left: NAME.left, right: QR_BOX.right + QR_BOX.size + 16, top: 66, height: 7 } as const;
 /** The stripe's ten segments share this width on the narrowest card. */
 export const STRIPE_WIDTH = CARD_MIN_WIDTH - STRIPE_BOX.left - STRIPE_BOX.right;
 export const STRIPE_GAP = 4;

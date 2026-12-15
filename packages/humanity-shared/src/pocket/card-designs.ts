@@ -40,7 +40,7 @@ export const CARD_MATERIAL_IDS = {
  *   green the wordmark's raised relief, blue the Polkadot mark.
  * - `qr`: the QR glyph in red, `QR_BOX.size` dp square.
  * - `stripe`: the candidate's ten segments in red, the lit ones full and the
- *   rest faint, drawn `STRIPE_BOX.height` dp tall and stretched to the card.
+ *   rest faint, drawn `STRIPE_BOX.height` dp tall and stretched across `STRIPE_BOX`.
  */
 export interface CardArt {
   art: string;
