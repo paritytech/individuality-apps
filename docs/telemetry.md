@@ -32,7 +32,8 @@ When a DSN is set:
   events of one kind per page session. There is no switch to leave the player's identity out while
   telemetry is on; Humanity has one (`VITE_SENTRY_SEND_IDENTITY`).
 - **Journeys** (sign-up, joining a game, the game itself, the payoff) as transactions with their
-  timings. A game's `rtc.reconnect` span (a link that dropped after it had connected) always
+  timings. A sign-up from the chat worker carries `signup.source`: `tap` for the card's Register,
+  `auto` for the weekly sign-up the worker makes by itself (`apps/jollity-worker/README.md`). A game's `rtc.reconnect` span (a link that dropped after it had connected) always
   ends, with `rtc.outcome` `reconnected` (the link came back), `retired` (the roster dropped the
   peer, as at a round boundary) or `unrecovered` (the mesh closed first). The last two carry
   `away.reason` (`said`, `timeout` or `none`: why the far phone was away) and `rtc.turn_servers`
