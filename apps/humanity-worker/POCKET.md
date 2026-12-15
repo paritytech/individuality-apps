@@ -168,8 +168,12 @@ not draw materials.
   `card-face.ts` lays them in one `Materials` node over the blueprint, which a host draws while it loads
   them. A host that reports them failing gets the flat card from then on.
 - `src/card-art.ts` draws what the card shows (name, status, mark, wordmark, QR glyph, a candidate's stripe)
-  with a canvas, as inline PNG masks under the host's 64 KiB limit. The name and status are set in the flat
-  card's type, Inter Regular at the flat card's sizes (`assets/pocket/inter-400.woff2`), so the two looks match.
+  with a canvas, as inline PNG masks under the host's 64 KiB limit. The name and status are set in Inter
+  (`assets/pocket/inter-400.woff2` and `inter-500.woff2`), the font the phone draws the flat card's text in.
+- **The materials card is the design; the flat card follows it.** Change a look on the materials card
+  first, then bring the flat card as close as the host's renderer nodes allow. Never shrink the materials
+  card to what the flat card can draw: where the flat card falls short (its text comes only in the SDK's
+  presets, so the name is 16 there against the art's 21), the gap stays and is noted in `card-layout.ts`.
 - The materials are `packages/humanity-shared/src/pocket/materials/*.glsl`, named by their BLAKE2b-256,
   which the tests check. The host fetches them from the network's Bulletin by that ID, so **each network
   needs them published, and renewed before Bulletin's retention (about 14 days) runs out**; a missing one

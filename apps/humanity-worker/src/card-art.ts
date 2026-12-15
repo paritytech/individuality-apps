@@ -39,6 +39,7 @@ import markSvg from "../assets/pocket/polkadot-mark.svg?raw";
 import qrSvg from "../assets/pocket/qr-code.svg?raw";
 import wordmarkSvg from "../assets/pocket/wordmark-dark.svg?raw";
 import interRegular from "../assets/pocket/inter-400.woff2?inline";
+import interMedium from "../assets/pocket/inter-500.woff2?inline";
 
 const logger = loggerFor("worker", "card-art");
 
@@ -47,30 +48,40 @@ const MAX_PNG_BYTES = 62 * 1024;
 /** Pixels per dp, tried in order until the art fits. */
 const SCALES = [2, 1.75, 1.5] as const;
 /**
- * The flat card's type: the phone draws its text presets in Inter Regular, so
- * the art carries the same font (`assets/pocket/inter-400.woff2`, Latin-1)
- * rather than the WebView's sans-serif, which is Roboto on Android and SF on
- * iOS. A name outside Latin-1 falls back to the WebView's font per glyph.
+ * The card's type is Inter, the font the phone draws the flat card's text
+ * presets in, so both looks share one face: the art carries it
+ * (`assets/pocket/inter-400.woff2` and `inter-500.woff2`, Latin-1) rather than
+ * the WebView's sans-serif, which is Roboto on Android and SF on iOS. A name
+ * outside Latin-1 falls back to the WebView's font per glyph.
  */
 const FONT_FAMILY = "Humanity Inter";
 const FONT = `"${FONT_FAMILY}", sans-serif`;
 
-/** Loads the card's font once into the WebView's font set; false where it cannot, and the art draws in sans-serif. */
+/** Loads the card's fonts once into the WebView's font set; false where it cannot, and the art draws in sans-serif. */
 let fontLoad: Promise<boolean> | null = null;
 function loadFont(): Promise<boolean> {
   fontLoad ??= (async () => {
     const fonts = (globalThis as { fonts?: FontFaceSet }).fonts ?? globalThis.document?.fonts;
     if (fonts === undefined || typeof FontFace === "undefined") return false;
-    const base64 = interRegular.slice(interRegular.indexOf(",") + 1);
-    const bytes = Uint8Array.from(atob(base64), (char) => char.charCodeAt(0));
-    const face = new FontFace(FONT_FAMILY, bytes, { weight: "400" });
-    fonts.add(await face.load());
+    const faces = await Promise.all(
+      (
+        [
+          [interRegular, "400"],
+          [interMedium, "500"],
+        ] as const
+      ).map(([dataUrl, weight]) => new FontFace(FONT_FAMILY, bytesOf(dataUrl), { weight }).load()),
+    );
+    for (const face of faces) fonts.add(face);
     return true;
   })().catch((error: unknown) => {
     logger.warn("card font not loaded, the art draws in sans-serif: {error}", { error: String(error) });
     return false;
   });
   return fontLoad;
+}
+
+function bytesOf(dataUrl: string): Uint8Array<ArrayBuffer> {
+  return Uint8Array.from(atob(dataUrl.slice(dataUrl.indexOf(",") + 1)), (char) => char.charCodeAt(0));
 }
 
 type Ctx = OffscreenCanvasRenderingContext2D;
@@ -151,7 +162,7 @@ function fit(ctx: Ctx, text: string, room: number): string {
 const words =
   (face: PocketFace): Draw =>
   (ctx) => {
-    ctx.font = `400 ${NAME.size}px ${FONT}`;
+    ctx.font = `500 ${NAME.size}px ${FONT}`;
     ctx.letterSpacing = `${NAME.tracking}px`;
     ctx.fillText(fit(ctx, face.name, NAME_ROOM), NAME.left, NAME.baseline);
     ctx.font = `400 ${STATUS.size}px ${FONT}`;
