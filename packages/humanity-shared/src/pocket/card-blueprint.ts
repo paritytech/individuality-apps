@@ -11,7 +11,8 @@
  * not shared who they are. It shows nothing about anyone, only the card's
  * construction: a drafting grid with guide circles, a ruler along the top,
  * and the card's own parts traced in outline where `card-layout.ts` puts them
- * (the Polkadot mark, the QR glyph, the wordmark bleeding off the bottom), so
+ * (the Polkadot mark, the QR glyph, the wordmark bleeding off the bottom
+ * and sides), so
  * the real card lands on its own drawing.
  *
  * Lines and circles are Boxes in `FgPrimary` at low opacity, so they follow
@@ -52,6 +53,7 @@ import {
   QR_BOX,
   WORDMARK_CROP,
 } from "@humanity/shared/pocket/card-layout.ts";
+import { wordmarkSlices } from "@humanity/shared/pocket/wordmark-slices.ts";
 
 /** How strongly each kind of line is drawn, 0 to 1. */
 const INK = {
@@ -162,6 +164,7 @@ function parts(): RendererNode[] {
     });
   return [
     layer(traced("blueprint-wordmark.png", WORDMARK_CROP, INK.wordmark), "BottomStart"),
+    wordmarkSlices("blueprint-wordmark-slices", alpha(INK.wordmark)),
     layer(traced("blueprint-mark.png", MARK, INK.mark), "TopStart", [
       paddingEach({ top: MARK.top, end: 0, bottom: 0, start: MARK.left }),
     ]),

@@ -12,16 +12,19 @@
  * layout as the materials card's canvas art (`card-art.ts`), so all three
  * cards put each part in the same place:
  *
- * - `mark.png`, `qr.png`, `wordmark.png`: the flat card's, filled in the
- *   ground's near-black; the face sets each one's strength with opacity.
- * - `blueprint-mark.png`, `blueprint-qr.png`, `blueprint-wordmark.png`: the
- *   blueprint's, the same shapes traced in a 1dp white line.
+ * - `mark.png`, `qr.png`, `wordmark.png` and `wordmark-slices/`: the flat
+ *   card's, filled in the ground's near-black; the face sets each one's
+ *   strength with opacity.
+ * - `blueprint-mark.png`, `blueprint-qr.png`, `blueprint-wordmark.png` and
+ *   `blueprint-wordmark-slices/`: the blueprint's, the same shapes traced in
+ *   a 1dp white line.
  *
  * Each is rendered at 3x. Re-run after editing an SVG or the layout:
  *
  *   npm run humanity:pocket:images
  */
-import { readFileSync } from "node:fs";
+import { mkdirSync, readFileSync } from "node:fs";
+import { dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import sharp from "sharp";
@@ -31,6 +34,7 @@ import {
   QR_BOX,
   WORDMARK,
   WORDMARK_CROP,
+  WORDMARK_SLICES,
 } from "../../../packages/humanity-shared/src/pocket/card-layout.ts";
 
 const ASSETS = fileURLToPath(new URL("../../humanity-worker/assets/pocket/", import.meta.url));
@@ -64,6 +68,7 @@ async function render(
   const svg =
     `<svg xmlns="http://www.w3.org/2000/svg" width="${width * DENSITY}" height="${height * DENSITY}" viewBox="0 0 ${width} ${height}">` +
     `<g transform="translate(${x} ${y}) scale(${scale})">${shapes}</g></svg>`;
+  mkdirSync(dirname(`${OUT}${name}`), { recursive: true });
   await sharp(Buffer.from(svg)).png({ compressionLevel: 9, palette: false }).toFile(`${OUT}${name}`);
   console.log(`wrote ${name}`);
 }
@@ -80,33 +85,18 @@ const qrAt = { x: 0, y: 0, scale: QR_BOX.size / 24 };
 // at the card's left edge, just above the wordmark's top.
 const wordmarkAt = { x: WORDMARK.left, y: WORDMARK.top - WORDMARK_CROP.top, scale: WORDMARK.height / 90.5553 };
 
-/**
- * The rightmost x a path reaches. The wordmark's paths use absolute commands
- * only (M, L, C, H, V, Z), so every x is the first of a pair, or an H's value.
- */
-function rightEdge(d: string): number {
-  let right = -Infinity;
-  for (const [, command, args] of d.matchAll(/([MLCHVZ])([^MLCHVZ]*)/g)) {
-    const numbers = (args?.match(/-?\d*\.?\d+(?:e-?\d+)?/g) ?? []).map(Number);
-    if (command === "H") right = Math.max(right, ...numbers);
-    else if (command !== "V") right = Math.max(right, ...numbers.filter((_, index) => index % 2 === 0));
-  }
-  return right;
-}
-
-// A card wider than the crop shows the crop's right edge, and a host draws an
-// image no wider than its card and centred in it, so the image cannot bleed
-// off the right the way the materials' art does. Only the letters that fit
-// whole are drawn, so no card shows a letter cut short.
-const wholeLetters = wordmark.filter(
-  (d) => WORDMARK.left + rightEdge(d) * wordmarkAt.scale <= WORDMARK_CROP.width,
-);
-
 await render("mark.png", markBox, mark, markAt, { fill: INK });
 // The glyph is a 2-unit stroke icon, as the canvas draws it.
 await render("qr.png", qrBox, qr, qrAt, { stroke: INK, line: 2 * (QR_BOX.size / 24), round: true });
-await render("wordmark.png", WORDMARK_CROP, wholeLetters, wordmarkAt, { fill: INK });
+await render("wordmark.png", WORDMARK_CROP, wordmark, wordmarkAt, { fill: INK });
 
 await render("blueprint-mark.png", markBox, mark, markAt, { stroke: LINE, line: 1 });
 await render("blueprint-qr.png", qrBox, qr, qrAt, { stroke: LINE, line: 1, round: true });
-await render("blueprint-wordmark.png", WORDMARK_CROP, wholeLetters, wordmarkAt, { stroke: LINE, line: 1 });
+await render("blueprint-wordmark.png", WORDMARK_CROP, wordmark, wordmarkAt, { stroke: LINE, line: 1 });
+
+// The rest of the wordmark, past the crop, a slice at a time (`WORDMARK_SLICES`).
+for (const slice of WORDMARK_SLICES) {
+  const at = { ...wordmarkAt, x: wordmarkAt.x - slice.start };
+  await render(`wordmark-slices/${slice.file}`, slice, wordmark, at, { fill: INK });
+  await render(`blueprint-wordmark-slices/${slice.file}`, slice, wordmark, at, { stroke: LINE, line: 1 });
+}

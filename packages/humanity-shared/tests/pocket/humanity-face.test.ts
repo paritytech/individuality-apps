@@ -5,7 +5,7 @@ import type { RendererNode } from "@parity/product-sdk/renderer";
 import { describe, expect, it } from "vitest";
 
 import { cardDesignOf } from "@humanity/shared/pocket/card-designs.ts";
-import { MARK, NAME, QR_BOX, STATUS, STRIPE_BOX } from "@humanity/shared/pocket/card-layout.ts";
+import { MARK, NAME, QR_BOX, STATUS, STRIPE_BOX, WORDMARK_CROP, WORDMARK_SLICES } from "@humanity/shared/pocket/card-layout.ts";
 import { humanityFace, type PocketFaceState } from "@humanity/shared/pocket/humanity-face.ts";
 
 import { androidVerdict, hostLayoutProblems, imagesIn, missingImages } from "./face-rules.ts";
@@ -108,6 +108,14 @@ describe("humanityFace", () => {
     }
   });
 
+  it("draws the rest of the wordmark past the narrowest card, in a row of slices", () => {
+    const slices = imagesOf({ kind: "devicehood" }).filter(({ path }) => path.startsWith("pocket/wordmark-slices/"));
+    expect(slices.map(({ path }) => path.split("/").pop())).toEqual(WORDMARK_SLICES.map(({ file }) => file));
+    expect(slices.map(({ padding }) => (padding as { start: number }).start)).toEqual(
+      WORDMARK_SLICES.map(() => WORDMARK_CROP.width),
+    );
+  });
+
   it.each(["devicehood", "candidate-low", "member"])("paints a %s card in its design's colour", (name) => {
     const state = STATES[name] as PocketFaceState;
     const design = cardDesignOf(state)!;
@@ -139,8 +147,11 @@ describe("humanityFace", () => {
   });
 
   it("puts a candidate's stripe where the materials card does, and only a candidate's", () => {
+    // The one Row that is not the wordmark's slices.
     const stripeLayer = (state: PocketFaceState) =>
-      layersOf(state).find((layer) => layer.value?.children?.[0]?.tag === "Row");
+      layersOf(state).find(
+        (layer) => layer.value?.children?.[0]?.tag === "Row" && layer.value.children[0].value?.children?.[0]?.tag !== "Image",
+      );
 
     expect(modifier(stripeLayer({ kind: "candidate", score: 4, threshold: 10 }), "Padding")).toEqual({
       top: STRIPE_BOX.top,

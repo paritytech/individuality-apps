@@ -79,6 +79,7 @@ import {
   STRIPE_WIDTH,
   WORDMARK_CROP,
 } from "@humanity/shared/pocket/card-layout.ts";
+import { wordmarkSlices } from "@humanity/shared/pocket/wordmark-slices.ts";
 
 /** Where a person stands, in the only detail the face shows. */
 export type PocketFaceState =
@@ -396,6 +397,7 @@ export function humanityFace({ name, state, fill: shown }: PocketFace): Renderer
       ...body(material.body),
       ...hairlines(),
       layer(print("wordmark.png", WORDMARK_CROP, material.wordmark), "BottomStart"),
+      wordmarkSlices("wordmark-slices", opacity(alphaOf(material.wordmark))),
       at(print("mark.png", MARK, material.mark), MARK.top, MARK.left),
       at(inkText(name, "TitleMediumRegular", material.ink), NAME.top, NAME.left),
       at(inkText(faceStatusLabel(state).toUpperCase(), "BodySmallRegular", material.ink2), STATUS.top, STATUS.left),

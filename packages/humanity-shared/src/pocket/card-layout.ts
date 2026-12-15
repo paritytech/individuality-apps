@@ -59,10 +59,14 @@ export const STRIPE_GAP = 4;
  */
 export const WORDMARK = { left: -30, top: CARD_HEIGHT - 100, height: 118 } as const;
 
+/** The wordmark's drawn width: its SVG's 420.362 units at its drawn height. */
+const WORDMARK_WIDTH = Math.ceil((420.362 * WORDMARK.height) / 90.5553);
+
 /**
- * The part of the wordmark a card shows, as the flat card and the blueprint
- * draw it: one image from just above the wordmark's tallest letter down to the
- * card's bottom, from the card's left edge across the narrowest card.
+ * The part of the wordmark every card shows, as the flat card and the
+ * blueprint draw it: one image from just above the wordmark's tallest letter
+ * down to the card's bottom, from the card's left edge across the narrowest
+ * card.
  */
 const WORDMARK_CROP_TOP = WORDMARK.top - 4;
 export const WORDMARK_CROP = {
@@ -70,3 +74,25 @@ export const WORDMARK_CROP = {
   width: CARD_MIN_WIDTH,
   height: CARD_HEIGHT - WORDMARK_CROP_TOP,
 } as const;
+
+/**
+ * The rest of the wordmark, past the crop: slices `width` dp wide, laid side
+ * by side in a row that starts at the crop's right edge.
+ *
+ * A card wider than the narrowest shows more of the wordmark, and the Android
+ * host fits an image into the space its card leaves it rather than letting it
+ * run off the edge: one image wider than the card would be squeezed whole. A
+ * row of narrow slices fits instead: every slice the card has room for is
+ * drawn in place, and the one the card's right edge cuts through is squeezed
+ * by at most its own width, where the card clips anyway.
+ */
+const SLICE_WIDTH = 12;
+export const WORDMARK_SLICES = Array.from(
+  { length: Math.ceil((WORDMARK.left + WORDMARK_WIDTH - WORDMARK_CROP.width) / SLICE_WIDTH) },
+  (_, index) => ({
+    file: `${String(index).padStart(2, "0")}.png`,
+    start: WORDMARK_CROP.width + index * SLICE_WIDTH,
+    width: SLICE_WIDTH,
+    height: WORDMARK_CROP.height,
+  }),
+);
