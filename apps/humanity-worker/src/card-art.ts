@@ -7,9 +7,9 @@
  * `@humanity/shared/pocket/card-layout.ts` puts it.
  *
  * Materials read images, not renderer nodes, so the worker draws what the
- * card shows (the name and status in the system's sans-serif, the Polkadot
- * mark, the wordmark, the QR glyph, a candidate's stripe) with a canvas, one
- * mask per colour channel, and hands the PNGs to the stack inline. Drawing it
+ * card shows (the name and status, the Polkadot mark, the wordmark, the QR
+ * glyph, a candidate's stripe) with a canvas, one mask per colour channel,
+ * and hands the PNGs to the stack inline. Drawing it
  * here, rather than as faces' Text and Image nodes, is also what keeps the
  * mark and wordmark at their real proportions.
  *
@@ -38,6 +38,7 @@ import { loggerFor } from "@humanity/shared/logging/logger.ts";
 import markSvg from "../assets/pocket/polkadot-mark.svg?raw";
 import qrSvg from "../assets/pocket/qr-code.svg?raw";
 import wordmarkSvg from "../assets/pocket/wordmark-dark.svg?raw";
+import interRegular from "../assets/pocket/inter-400.woff2?inline";
 
 const logger = loggerFor("worker", "card-art");
 
@@ -45,8 +46,32 @@ const logger = loggerFor("worker", "card-art");
 const MAX_PNG_BYTES = 62 * 1024;
 /** Pixels per dp, tried in order until the art fits. */
 const SCALES = [2, 1.75, 1.5] as const;
-/** What the WebView has: Roboto on Android, SF on iOS. The card ships no font of its own. */
-const FONT = "sans-serif";
+/**
+ * The flat card's type: the phone draws its text presets in Inter Regular, so
+ * the art carries the same font (`assets/pocket/inter-400.woff2`, Latin-1)
+ * rather than the WebView's sans-serif, which is Roboto on Android and SF on
+ * iOS. A name outside Latin-1 falls back to the WebView's font per glyph.
+ */
+const FONT_FAMILY = "Humanity Inter";
+const FONT = `"${FONT_FAMILY}", sans-serif`;
+
+/** Loads the card's font once into the WebView's font set; false where it cannot, and the art draws in sans-serif. */
+let fontLoad: Promise<boolean> | null = null;
+function loadFont(): Promise<boolean> {
+  fontLoad ??= (async () => {
+    const fonts = (globalThis as { fonts?: FontFaceSet }).fonts ?? globalThis.document?.fonts;
+    if (fonts === undefined || typeof FontFace === "undefined") return false;
+    const base64 = interRegular.slice(interRegular.indexOf(",") + 1);
+    const bytes = Uint8Array.from(atob(base64), (char) => char.charCodeAt(0));
+    const face = new FontFace(FONT_FAMILY, bytes, { weight: "400" });
+    fonts.add(await face.load());
+    return true;
+  })().catch((error: unknown) => {
+    logger.warn("card font not loaded, the art draws in sans-serif: {error}", { error: String(error) });
+    return false;
+  });
+  return fontLoad;
+}
 
 type Ctx = OffscreenCanvasRenderingContext2D;
 type Draw = (ctx: Ctx) => void;
@@ -122,13 +147,14 @@ function fit(ctx: Ctx, text: string, room: number): string {
   return `${cut}\u2026`;
 }
 
-/** The name beside the mark, and the status word under it a shade lighter. */
+/** The name beside the mark, and the status word under it a shade lighter, in the flat card's type. */
 const words =
   (face: PocketFace): Draw =>
   (ctx) => {
-    ctx.font = `500 ${NAME.size}px ${FONT}`;
+    ctx.font = `400 ${NAME.size}px ${FONT}`;
+    ctx.letterSpacing = `${NAME.tracking}px`;
     ctx.fillText(fit(ctx, face.name, NAME_ROOM), NAME.left, NAME.baseline);
-    ctx.font = `500 ${STATUS.size}px ${FONT}`;
+    ctx.font = `400 ${STATUS.size}px ${FONT}`;
     ctx.letterSpacing = `${STATUS.tracking}px`;
     ctx.fillStyle = "rgba(255,255,255,0.7)";
     ctx.fillText(faceStatusLabel(face.state).toUpperCase(), STATUS.left, STATUS.baseline);
@@ -203,6 +229,7 @@ export function createCardArt(): CardArtSource {
     if (last?.key === key) return last.art;
     const state = face.state;
     const art = (async (): Promise<CardArt | null> => {
+      await loadFont();
       const [main, glyph, bar] = await Promise.all([
         png(ART_WIDTH, CARD_HEIGHT, [words(face), wordmark, mark], 0.8),
         png(QR_BOX.size, QR_BOX.size, [qr]),

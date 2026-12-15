@@ -8,7 +8,6 @@
 // @control {"name":"film","label":"Thin-film iridescence","type":"float","default":0,"min":0,"max":1}
 // @control {"name":"frost","label":"Frosted, matte plastic","type":"float","default":0,"min":0,"max":1}
 // @control {"name":"relief","label":"Raised glass","type":"float","default":2.2,"min":0,"max":4}
-// @control {"name":"thickness","label":"Edge thickness (dp)","type":"float","default":11,"min":0,"max":24}
 // @control {"name":"artWidth","label":"Art width (dp)","type":"float","default":420,"min":100,"max":1000}
 // @control {"name":"cardHeight","label":"Card height (dp)","type":"float","default":234,"min":50,"max":1000}
 // @control {"name":"tiltAmount","label":"Tilt response","type":"float","default":0.7,"min":0,"max":1.5}
@@ -19,7 +18,7 @@
 // A thick glass or plastic card. The body is a tinted field that can carry an
 // iridescent arc, window sheen, an inner glow or a thin-film hue shift; frost
 // turns it into matte, milky plastic. Raised artwork refracts the field, and the
-// card shows a side face along its edges that tilt brings into view.
+// card's edge catches the light in a hairline bevel.
 // First stage: it ignores its input.
 vec2 lightFromTilt() {
   vec2 x = vec2(sl_tilt.x * 90.0, sl_tilt.y * 90.0 - p_restPitch) / p_tiltRange;
@@ -69,18 +68,12 @@ vec4 material(vec2 uv) {
   float hy = texture(sp_art, art + vec2(0.0, tap.y)).g - texture(sp_art, art - vec2(0.0, tap.y)).g;
   vec2 slope = vec2(hx, hy) * p_relief * 0.6;
 
-  // The slab: distance in from the rounded edge, and which way the edge faces.
+  // The card: distance in from the rounded edge, and which way the edge faces.
   vec2 q = uv * size / dp;
   vec2 card = size / dp;
   vec2 k = abs(q - card * 0.5) - (card * 0.5 - 24.0);
   float inside = 24.0 - length(max(k, 0.0)) - min(max(k.x, k.y), 0.0);
   vec2 outward = normalize(sign(q - card * 0.5) * max(k, 0.0) + 0.0001);
-  // The side face shows more on the edges turned away from the light.
-  float away = 0.5 + 0.5 * clamp(dot(outward, normalize(light + vec2(0.0001))), -1.0, 1.0);
-  float side = p_thickness * (0.35 + 0.65 * away);
-  float onSide = 1.0 - smoothstep(side - 1.6, side + 1.6, inside);
-  float bevel = pow(1.0 - clamp((inside - side) / 6.0, 0.0, 1.0), 2.0) * (1.0 - onSide);
-  slope += outward * bevel * 0.6;
 
   vec2 bend = slope * 0.03;
   vec3 c = field(uv - bend, light, aspect);
@@ -102,23 +95,19 @@ vec4 material(vec2 uv) {
   // Frosted plastic has no glass in its letters: they are moulded plastic, lit by their slope.
   letter = mix(letter, c * (0.9 + 0.16 * ndl), p_frost);
   c = mix(c, letter * (0.85 + 0.25 * ndl), raised * 0.9);
-  c += vec3(spec) * (raised * 0.9 + bevel * 1.2) * (1.0 - p_frost * 0.7);
+  c += vec3(spec) * raised * 0.9 * (1.0 - p_frost * 0.7);
 
-  // Inner glow: light caught inside the glass along the rim and the raised art.
-  float rimGlow = exp(-max(inside - side, 0.0) / 9.0);
-  float lean = 0.6 + 0.4 * dot(outward, -normalize(light + vec2(0.0001)));
+  // Inner glow: light caught inside the glass along the raised art.
   float breathe = 0.9 + 0.1 * sin(sl_time * 0.8);
-  c += p_glow.rgb * p_glow.a * (rimGlow * lean + raised * 0.35) * breathe;
+  c += p_glow.rgb * p_glow.a * raised * 0.35 * breathe;
 
   // Frost: matte, milky plastic with a fine powdery surface.
   float powder = texture(r_noise, floor(q * 3.0) / 1024.0) - 0.5;
   c = mix(c, mix(c, vec3(dot(c, vec3(0.33))) * 1.04, 0.35) + powder * 0.03, p_frost);
 
-  // The side face: the slab's edge, darker and lit along its top.
-  vec3 sideTone = mix(p_tint2 * 0.62, p_tint2 * 0.85, clamp(dot(outward, -normalize(lightDir.xy)) * 0.5 + 0.5, 0.0, 1.0));
-  c = mix(c, mix(c, sideTone, 0.5), onSide);
-  float seamOffset = inside - side;
-  float seam = exp(-seamOffset * seamOffset / 1.2);
-  c += vec3(seam * 0.12 * (1.0 - p_frost * 0.5));
+  // The bevel: a hairline along the edge, bright where it faces the light.
+  float lip = exp(-inside * inside / 0.7);
+  float facing = clamp(dot(outward, normalize(lightDir.xy)), 0.0, 1.0);
+  c += vec3(lip * (0.1 + 0.55 * facing)) * (1.0 - p_frost * 0.4);
   return vec4(clamp(c, 0.0, 1.0), 1.0);
 }
