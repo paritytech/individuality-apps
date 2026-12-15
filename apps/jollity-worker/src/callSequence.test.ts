@@ -9702,3 +9702,42 @@ describe("the weekly sign-up signs the player up from the poll", () => {
     }
   })
 })
+
+describe("the weekly sign-up keeps to the owner's rules on a phone that suspends the worker", () => {
+  const AUTO_KEY = "jollity.wg.autoSignup"
+  const REMINDER_KEY = "jollity.wg.host-reminder"
+  const ON = { on: true, by: "signed-up", at: 1 }
+  const signingHost = (overrides: Partial<WorkerHost> = {}) =>
+    welcomedHost({ accounts: signingAccounts(), entropy: vi.fn().mockResolvedValue(new Uint8Array(32).fill(3)), ...overrides })
+  /** A host that answered the reminder of an earlier game without asking anyone: evidence an ask prompts nothing. */
+  const answeredBefore = (host: ReturnType<typeof fakeHost>, game: RunningGame) =>
+    host.store.set(REMINDER_KEY, { gamePlayTime: game.gamePlayTime - 7 * 86_400, outcome: "unsupported", at: 1 })
+  const fakeClock = () => vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] })
+
+  it("never turns a late held answer to its own reminder ask into a tap's sign-up (finding 1)", async () => {
+    // Given: the choice is on, and the host answers the reminder held only after the ask's deadline
+    const game = running()
+    await withChain(chainRead({ running: null }), ...Array.from({ length: 6 }, () => chainRead({ running: game })))
+    const engine = await signupEngineWith(async () => ({ ok: true }))
+    const host = signingHost()
+    host.store.set(AUTO_KEY, ON)
+    answeredBefore(host, game)
+    vi.mocked(host.game.remindNextGame).mockImplementation(() => new Promise((resolve) => setTimeout(() => resolve("held"), 80_000)))
+    const tick = await started(host)
+    fakeClock()
+    try {
+      // When: the poll that finds the game open runs the automatic try, and the late held lands
+      void tick(host)
+      for (let step = 0; step < 25; step++) await vi.advanceTimersByTimeAsync(10_000)
+
+      // Then: the late answer is recorded, and nothing is signed or opened for it
+      expect(workerLogTexts(host).some((t) => t.includes("held after its deadline"))).toBe(true)
+      expect(host.store.get(REMINDER_KEY)).toMatchObject({ gamePlayTime: game.gamePlayTime, outcome: "held" })
+      expect(engine.register).not.toHaveBeenCalled()
+      expect(host.accounts.signer).not.toHaveBeenCalled()
+      expect(host.navigate).not.toHaveBeenCalled()
+    } finally {
+      vi.useRealTimers()
+    }
+  }, 20_000)
+})

@@ -2696,6 +2696,18 @@ async function autoSignUp(host: WorkerHost, signup: Signup, gameIndex: number, c
   if (after.stopped) void workerLog.append(host, "info", `No more automatic sign-ups for game ${gameIndex}: ${after.stopped}.`)
 }
 
+/**
+ * Whether a held answer that came after its ask's deadline sends the sign-up
+ * again: only when the chat's last word on that game is a tap's that failed,
+ * which is the sign-up the player asked for. An automatic try's late answer
+ * leaves the game to the automatic sign-up's own rules (./auto-signup.ts),
+ * whose next try finds the reminder held; it never becomes a tap's sign-up,
+ * whose gate may ask and whose hand-off opens the app.
+ */
+export function lateHoldRestarts(state: SignupState, gameIndex: number): boolean {
+  return state.kind === "failed" && state.gameIndex === gameIndex && state.auto !== true
+}
+
 /** The read with the player registered for the game it is about, for a sign-up under way. */
 function asJoining(read: ChainRead): ChainRead {
   return isUpcoming(read.running) ? { ...read, running: { ...read.running, registered: true } } : read
@@ -3182,7 +3194,9 @@ export async function main(host: WorkerHost): Promise<void> {
     hostInfoReady = Promise.resolve()
   }
   const signup = signupFor(host)
-  signupAfterLateHold = (gameIndex) => void signup.register(gameIndex)
+  signupAfterLateHold = (gameIndex) => {
+    if (lateHoldRestarts(signup.state(), gameIndex)) void signup.register(gameIndex)
+  }
   chatSignup = signup
   const claims = claimsFor(host)
   const autoClaim = autoClaimFor(claims)
