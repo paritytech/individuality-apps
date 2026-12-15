@@ -1,5 +1,9 @@
 # @humanity/app
 
+## 0.27.0
+
+- **Pocket card:** the materials card no longer has the glossy 3D edge; a hairline bevel catches the light instead. Its name and status are set in Inter, the font the flat card's text is drawn in, with the status at the flat card's size, and the name back at 21 in Inter Medium (#291, #292).
+
 ## 0.26.0
 
 - **Pocket card:** until the card is ready it shows a blueprint (a drafting sheet of the card) instead of a flat card that looked broken; a reset device no longer shows the last person's card. Where the host draws no materials, the flat card now follows the materials' layout and colours. A candidate's progress stripe sits under the status word, and the whole "Polkadot" wordmark runs off the card's edge (#281).
