@@ -688,6 +688,37 @@ describe("the face of a blocked sign-up works", () => {
     expect(plain.notice).toEqual({ text: notice, tone: "fg.error" })
   })
 
+  it("draws the bell line with Settings when the host named the notifications as refused", () => {
+    // When
+    const ui = signupUi({ kind: "failed", gameIndex: 7, notice: cardCopy.NOTIFICATIONS_REQUIRED, needs: "notifications-refused" }, 7, "register")
+
+    // Then
+    expect(ui.notice).toEqual({ text: cardCopy.NOTIFICATIONS_REQUIRED, blocked: true, settings: true, tone: "fg.error" })
+  })
+
+  it("greys Settings out while the sign-up is busy", () => {
+    // Given
+    const refused = signupUi({ kind: "failed", gameIndex: 7, notice: cardCopy.NOTIFICATIONS_REQUIRED, needs: "notifications-refused" }, 7, "register")
+    const buttons = (node: RenderNode): RenderNode[] =>
+      node.tag === "Nil" || node.tag === "String" ? [] : [...(node.tag === "Button" ? [node] : []), ...node.value.children.flatMap(buttons)]
+
+    // When
+    const node = gameCardNode({ kind: "register", startAt: PLAY, closesAt: PLAY - 300 }, { ...refused, busy: true }, PLAY - 1200)
+
+    // Then
+    expect(buttons(node).map((button) => button.tag === "Button" && button.value.props)).toContainEqual(
+      expect.objectContaining({ clickAction: "jollity.notification-settings", enabled: false }),
+    )
+  })
+
+  it.each(["alarms", "calendar"] as const)("draws the bell line with no Settings when the sign-up needs the %s", (needs) => {
+    // When
+    const ui = signupUi({ kind: "failed", gameIndex: 7, notice: "Enable it to join game.", needs }, 7, "register")
+
+    // Then
+    expect(ui.notice).toEqual({ text: "Enable it to join game.", blocked: true, tone: "fg.error" })
+  })
+
   it("turns Register off under a username nobody owns", () => {
     // When
     const unowned = signupUi({ kind: "failed", gameIndex: 7, notice: cardCopy.NAME_UNOWNED, needs: "username" }, 7, "register", true)

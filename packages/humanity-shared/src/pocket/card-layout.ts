@@ -1,0 +1,101 @@
+// Copyright 2026 Parity Technologies (UK) Ltd.
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+/**
+ * Where everything sits on the Pocket card, in dp from its top-left corner.
+ *
+ * The card is drawn three ways (`card-face.ts`): as a blueprint while it is
+ * being prepared, with materials (shaders) where the host draws them, and
+ * flat where it does not or they fail. All three read their geometry from
+ * here, so the mark, the name, the QR glyph and the wordmark sit in the same
+ * place whichever one is showing, and a swap from one to the next moves
+ * nothing.
+ *
+ * The materials card is the reference: its art is a canvas drawing
+ * (`apps/humanity-worker/src/card-art.ts`) that places each part at exactly
+ * these numbers. The flat card and the blueprint are renderer trees, which
+ * place text by its box rather than its baseline and images by whole dp, so
+ * they carry their own offsets for the same spots (`NAME.top`, `STATUS.top`).
+ */
+
+/** Pocket cards are this tall on every host; their width is the column's. */
+export const CARD_HEIGHT = 234;
+/** The host clips the face to these corners. */
+export const CARD_RADIUS = 24;
+/** The narrowest Pocket column: anything fixed-width is laid out for it. */
+export const CARD_MIN_WIDTH = 330;
+/** The card art's canvas: wider than any Pocket column, drawn from the card's top-left. */
+export const ART_WIDTH = 420;
+/** The inset of everything from the card's edges. */
+export const EDGE = 16;
+
+/**
+ * The Polkadot mark in the top-left corner (`assets/pocket/polkadot-mark.svg`,
+ * 58x65), drawn 44dp tall.
+ */
+export const MARK = { left: 16, top: 14, width: 39, height: 44, scale: 44 / 65 } as const;
+
+/**
+ * The name beside the mark and the status word under it. `baseline` and
+ * `size` are the canvas's; `top` is where a renderer `Text` in the face's
+ * preset starts so that its baseline lands near the canvas's.
+ */
+export const NAME = { left: 68, baseline: 38, size: 21, top: 20 } as const;
+export const STATUS = { left: 69, baseline: 56, size: 10, tracking: 1.6, top: 44 } as const;
+
+/** The QR glyph's box (`assets/pocket/qr-code.svg`, a 24-unit icon), anchored to the top-right corner. */
+export const QR_BOX = { right: 16, top: 16, size: 26 } as const;
+
+/**
+ * A candidate's stripe, under the status word: from the name's left edge,
+ * stretched across the card to short of the QR glyph's column.
+ */
+export const STRIPE_BOX = { left: NAME.left, right: QR_BOX.right + QR_BOX.size + 16, top: 66, height: 7 } as const;
+/** The stripe's ten segments share this width on the narrowest card. */
+export const STRIPE_WIDTH = CARD_MIN_WIDTH - STRIPE_BOX.left - STRIPE_BOX.right;
+export const STRIPE_GAP = 4;
+
+/**
+ * The Polkadot wordmark (`assets/pocket/wordmark-dark.svg`, 420.362x90.5553),
+ * large and bleeding off the card's left edge and bottom: `left` and `top` are
+ * where its box starts, `height` is its drawn height.
+ */
+export const WORDMARK = { left: -30, top: CARD_HEIGHT - 100, height: 118 } as const;
+
+/** The wordmark's drawn width: its SVG's 420.362 units at its drawn height. */
+const WORDMARK_WIDTH = Math.ceil((420.362 * WORDMARK.height) / 90.5553);
+
+/**
+ * The part of the wordmark every card shows, as the flat card and the
+ * blueprint draw it: one image from just above the wordmark's tallest letter
+ * down to the card's bottom, from the card's left edge across the narrowest
+ * card.
+ */
+const WORDMARK_CROP_TOP = WORDMARK.top - 4;
+export const WORDMARK_CROP = {
+  top: WORDMARK_CROP_TOP,
+  width: CARD_MIN_WIDTH,
+  height: CARD_HEIGHT - WORDMARK_CROP_TOP,
+} as const;
+
+/**
+ * The rest of the wordmark, past the crop: slices `width` dp wide, laid side
+ * by side in a row that starts at the crop's right edge.
+ *
+ * A card wider than the narrowest shows more of the wordmark, and the Android
+ * host fits an image into the space its card leaves it rather than letting it
+ * run off the edge: one image wider than the card would be squeezed whole. A
+ * row of narrow slices fits instead: every slice the card has room for is
+ * drawn in place, and the one the card's right edge cuts through is squeezed
+ * by at most its own width, where the card clips anyway.
+ */
+const SLICE_WIDTH = 12;
+export const WORDMARK_SLICES = Array.from(
+  { length: Math.ceil((WORDMARK.left + WORDMARK_WIDTH - WORDMARK_CROP.width) / SLICE_WIDTH) },
+  (_, index) => ({
+    file: `${String(index).padStart(2, "0")}.png`,
+    start: WORDMARK_CROP.width + index * SLICE_WIDTH,
+    width: SLICE_WIDTH,
+    height: WORDMARK_CROP.height,
+  }),
+);

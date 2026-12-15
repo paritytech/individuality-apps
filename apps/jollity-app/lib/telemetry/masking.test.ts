@@ -327,7 +327,7 @@ describe("masking-safe reminder vocabulary", () => {
     [
       "reminder.ask", "register.blocked", "outcome", "surface", "app", "reason", "held", "asking", "unrecorded", "dropped",
       "starts-in-past", "ask-failed", "ask-asking", "reminders-denied", "chain-unread", "no-game-to-join",
-      "reminder-unanswered", "permission-failed", "permission-timed-out",
+      "reminder-unanswered", "permission-failed", "permission-timed-out", "refused-alarms", "refused-notifications", "refused-calendar",
     ].map((word) => [word]),
   )("%s", (word) => {
     expect(isMaskSafe(word)).toBe(true)

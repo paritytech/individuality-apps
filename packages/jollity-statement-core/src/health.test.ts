@@ -7,6 +7,7 @@ import {
   NET_GRACE_MS,
   RECOVERY_GRACE_MS,
   SIGNAL_GRACE_MS,
+  INBOUND_SILENT_MS,
   SUBMIT_STALL_MS,
   classifyLadder,
   classifySignalHealth,
@@ -46,6 +47,13 @@ function stats(over: Partial<SignalStats> = {}): SignalStats {
 const PAST_GRACE = SIGNAL_GRACE_MS + 1
 
 describe("classifySignalHealth", () => {
+  it("does not read the gap between two refreshes as a stall (#244)", () => {
+    // two failures earlier in the room; the hello's last refresh went 16 s ago, on a slow store
+    const failedBefore = { submitsFailed: 2, lastError: "timeout" }
+    expect(classifySignalHealth(stats({ ...failedBefore, lastSubmitOkAt: NOW - 19_000 }), PAST_GRACE, NOW)).toBe("ok")
+    expect(classifySignalHealth(stats({ ...failedBefore, lastSubmitOkAt: NOW - SUBMIT_STALL_MS - 1 }), PAST_GRACE, NOW)).toBe("submit-rejected-other")
+  })
+
   it("is warming with no transport, and inside the grace window", () => {
     expect(classifySignalHealth(null, 99_999, NOW)).toBe("warming")
     expect(classifySignalHealth(stats(), SIGNAL_GRACE_MS - 1, NOW)).toBe("warming")
@@ -112,7 +120,7 @@ describe("classifySignalHealth", () => {
 
   it("reports inbound-dead for a down subscription, and for prolonged silence", () => {
     expect(classifySignalHealth(stats({ subActive: false }), PAST_GRACE, NOW)).toBe("inbound-dead")
-    expect(classifySignalHealth(stats({ framesRecv: 0 }), SUBMIT_STALL_MS + 1, NOW)).toBe("inbound-dead")
+    expect(classifySignalHealth(stats({ framesRecv: 0 }), INBOUND_SILENT_MS + 1, NOW)).toBe("inbound-dead")
   })
 })
 

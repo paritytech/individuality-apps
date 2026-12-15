@@ -5,13 +5,18 @@ import { describe, expect, it } from "vitest"
 import { CLAIM_REFUSALS, CLAIM_RETRY_MS, claimWithRetry, type ClaimStatus } from "./claim"
 import type { DispatchResult } from "@individuality/people-chain"
 
-function run(statuses: ClaimStatus[], sends: (DispatchResult | Error)[]) {
+function run(statuses: (ClaimStatus | Error)[], sends: (DispatchResult | Error)[]) {
   const sent: number[] = []
   const slept: number[] = []
   const retried: number[] = []
+  const readsAtSleep: number[] = []
   let read = 0
   const outcome = claimWithRetry({
-    status: async () => statuses[Math.min(read++, statuses.length - 1)],
+    status: async () => {
+      const next = statuses[Math.min(read++, statuses.length - 1)]
+      if (next instanceof Error) throw next
+      return next
+    },
     send: async () => {
       const next = sends[sent.length]!
       sent.push(sent.length)
@@ -19,10 +24,13 @@ function run(statuses: ClaimStatus[], sends: (DispatchResult | Error)[]) {
       return next
     },
     declined: (detail) => /user rejected/i.test(detail),
-    sleep: async (ms) => void slept.push(ms),
+    sleep: async (ms) => {
+      slept.push(ms)
+      readsAtSleep.push(read)
+    },
     onRetry: (attempt) => void retried.push(attempt),
   })
-  return { outcome, sent, slept, retried }
+  return { outcome, sent, slept, retried, readsAtSleep }
 }
 
 describe("claimWithRetry", () => {
@@ -45,8 +53,9 @@ describe("claimWithRetry", () => {
   })
 
   it("names the rule a refusal broke when the read after it tells", async () => {
-    const { outcome } = run(["claimable", { closed: "NotMember" }], [{ ok: false, error: "NotEligibleForAirdrop" }])
+    const { outcome, slept } = run(["claimable", { closed: "NotMember" }], [{ ok: false, error: "NotEligibleForAirdrop" }])
     expect(await outcome).toEqual({ kind: "refused", detail: "NotMember" })
+    expect(slept).toEqual([])
   })
 
   it("sends again after a nonce refusal", async () => {
@@ -94,6 +103,64 @@ describe("claimWithRetry", () => {
   it("reads a refusal again before calling it one", async () => {
     const { outcome } = run(["claimable", "claimed"], [{ ok: false, error: "AlreadyClaimed" }])
     expect(await outcome).toEqual({ kind: "claimed" })
+  })
+
+  it("reads a refusal again when the read after it fails", async () => {
+    // When
+    const { outcome, sent, slept, retried, readsAtSleep } = run(["claimable", undefined, "claimed"], [{ ok: false, error: "NoSuchWinner" }])
+
+    // Then
+    expect(await outcome).toEqual({ kind: "claimed" })
+    expect(sent).toHaveLength(1)
+    expect(slept).toEqual([CLAIM_RETRY_MS[0]])
+    expect(retried).toEqual([])
+    expect(readsAtSleep).toEqual([2])
+  })
+
+  it("reads a refusal again when the read after it rejects", async () => {
+    // Given
+    const interrupted = new Error("The host channel was interrupted")
+
+    // When
+    const { outcome, sent, slept } = run(["claimable", interrupted, "claimed"], [{ ok: false, error: "NoSuchWinner" }])
+
+    // Then
+    expect(await outcome).toEqual({ kind: "claimed" })
+    expect(sent).toHaveLength(1)
+    expect(slept).toEqual([CLAIM_RETRY_MS[0]])
+  })
+
+  it("keeps the chain's word when every read after a refusal fails", async () => {
+    // When
+    const { outcome, sent, slept, retried } = run(["claimable", undefined], [{ ok: false, error: "NoSuchWinner" }])
+
+    // Then
+    expect(await outcome).toEqual({ kind: "refused", detail: "NoSuchWinner" })
+    expect(sent).toHaveLength(1)
+    expect(slept).toEqual([...CLAIM_RETRY_MS])
+    expect(retried).toEqual([])
+  })
+
+  it("keeps the chain's word when every read after a refusal rejects", async () => {
+    // Given
+    const interrupted = new Error("The host channel was interrupted")
+
+    // When
+    const { outcome, sent, slept } = run(["claimable", interrupted], [{ ok: false, error: "NoSuchWinner" }])
+
+    // Then
+    expect(await outcome).toEqual({ kind: "refused", detail: "NoSuchWinner" })
+    expect(sent).toHaveLength(1)
+    expect(slept).toEqual([...CLAIM_RETRY_MS])
+  })
+
+  it("does not wait on a refusal whose read answers", async () => {
+    // When
+    const { outcome, slept } = run(["claimable"], [{ ok: false, error: "NoSuchWinner" }])
+
+    // Then
+    expect(await outcome).toEqual({ kind: "refused", detail: "NoSuchWinner" })
+    expect(slept).toEqual([])
   })
 
   it("ends on a refusal the status read does not explain", async () => {

@@ -3,8 +3,8 @@
 
 /**
  * The beat label (ROOM_BEAT): one heartbeat per phone replaces the free hello reads. A beat is due at
- * once after a boot, then one period after the last (8 s while a link forms or is down, 16 s once every
- * link is up); time does not pass a due beat; the beat reaches every peer at one instant.
+ * once after a boot, then one hello period after the last (16 s whatever the links, statement-core rule 9,
+ * #244); time does not pass a due beat; the beat reaches every peer at one instant.
  */
 import { describe, expect, it } from "vitest"
 import { beatDue, beatDueAt, candidateLabels, defaultRoomBeat, initialRoom, step } from "./model"
@@ -45,11 +45,11 @@ describe("the beat label", () => {
     expect(step(after, "beat:1")).toBeNull()
   })
 
-  it("is rearmed one heartbeat later while a link is not up, and heard by every peer at that instant", () => {
+  it("is rearmed one hello period later while a link is not up, and heard by every peer at that instant", () => {
     let at = room
     for (const label of ["beat:0", "beat:1", "beat:2"]) at = step(at, label)!.room
     expect(beatDue(at)).toBe(false)
-    expect(beatDueAt(at, 0)).toBe(at.now + 8_000)
+    expect(beatDueAt(at, 0)).toBe(at.now + 16_000)
     expect(at.halves[1]![0]!.facts.lastSignalAt).toBe(at.now)
     expect(at.halves[2]![0]!.facts.lastSignalAt).toBe(at.now)
   })

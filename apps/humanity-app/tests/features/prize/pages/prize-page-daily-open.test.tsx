@@ -11,6 +11,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, render } from "@testing-library/react";
 import {
   RouterProvider,
+  Outlet,
   createMemoryHistory,
   createRootRoute,
   createRoute,
@@ -65,6 +66,7 @@ vi.mock("@features/card/hooks/use-humanity-card.ts", () => ({
       usernameUpgradeSupported: true,
       accountAddress: ACCOUNT,
       primaryUsername: mocks.username,
+      playerIdentities: { accountAddress: ACCOUNT },
       state: { kind: "member", activeWeeks: 3, lastAttendedGame: 42, attendanceHistory: 0xff, window: 8 },
       snapshot: { isUpgradedIdentity: false, participant: { recognition: "NotRecognized" } },
     },
@@ -139,6 +141,7 @@ vi.mock("@features/prize/components/DailyPrizeScreen.tsx", async () => {
 });
 
 import { __resetAutoClaimForTests } from "@features/airdrops/hooks/use-auto-claim-draws.ts";
+import { WeeklyGameSession } from "@features/card/hooks/weekly-game-session.tsx";
 import { PrizePage } from "@features/prize/pages/PrizePage.tsx";
 import { HumanityActionSessionProvider } from "@shared/navigation/humanity-action-session.tsx";
 import { __resetOpenScratchIntentForTests } from "@shared/navigation/open-scratch-intent.ts";
@@ -150,7 +153,7 @@ function drawing(): AirdropParticipation {
 }
 
 function mount() {
-  const root = createRootRoute();
+  const root = createRootRoute({ component: () => <WeeklyGameSession enabled register><Outlet /></WeeklyGameSession> });
   const home = createRoute({
     getParentRoute: () => root,
     path: "/",

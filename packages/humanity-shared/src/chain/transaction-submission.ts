@@ -99,7 +99,9 @@ export interface WatchTransactionSubmissionOptions<
    *  soon as the transaction is found in a best block, which a reorg can
    *  still revert — the caller trades that for latency. */
   settleOn?: Mode;
-  /** Only with `settleOn: "bestBlock"`: keep watching after a successful
+  /** Keep a failed best-block dispatch provisional until finalized evidence arrives. */
+  provisionalDispatchFailure?: boolean;
+  /** Only with `settleOn: "bestBlock"`: keep watching after a provisional
    *  inclusion and call this once with the finalized dispatch outcome. Not
    *  called when finality is not seen within `finalityTimeoutMs` of the
    *  inclusion, or the stream errors or closes first. */
@@ -128,9 +130,8 @@ export interface TransactionUnknownResult {
 export type TransactionSubmissionResult<
   Mode extends SettleMode = "finalized",
 > =
-  | (Mode extends "bestBlock"
-      ? TransactionIncludedResult
-      : TransactionFinalizedResult)
+  | TransactionFinalizedResult
+  | (Mode extends "bestBlock" ? TransactionIncludedResult : never)
   | TransactionUnknownResult;
 
 /**
@@ -241,7 +242,7 @@ export async function watchTransactionSubmission<
     status: "finalized" | "included",
     event: { txHash: string; ok: boolean; events?: readonly unknown[]; dispatchError?: unknown },
   ) => {
-    if (!event.ok) {
+    if (!event.ok && (status === "finalized" || !options.provisionalDispatchFailure)) {
       rejectOnce(
         new TransactionSubmissionError(
           "finalized-error",
@@ -252,11 +253,13 @@ export async function watchTransactionSubmission<
       );
       return;
     }
-    const result = {
+    const result = event.ok ? {
       status,
       txHash: event.txHash,
       events: event.events,
-    } as TransactionSubmissionResult<Mode>;
+    } as TransactionSubmissionResult<Mode> : {
+      status: "unknown" as const, txHash: event.txHash, detail: dispatchErrorText(event),
+    };
     if (status !== "included" || onFinalized == null) {
       settleOnce(result);
       return;
@@ -266,7 +269,7 @@ export async function watchTransactionSubmission<
     following = true;
     clearTimers();
     finalityTimer = setTimeout(stopFollowing, finalityTimeoutMs);
-    closeSpans(true, status, status);
+    closeSpans(event.ok, event.ok ? status : dispatchErrorText(event), result.status);
     resolve(result);
   };
 

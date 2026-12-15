@@ -56,6 +56,10 @@ export type HumanityCardQuery = QueryView<HumanityCardResult>;
  */
 export type HumanityCardQueryWithFinalized = HumanityCardQuery & {
   finalizedData: HumanityCardResult | undefined;
+  /** A live card belonging to the connected identity. The older timestamp
+   * lets a new foreground visit wait until both reads have answered. */
+  signedInAt?: number;
+  signedInCard?: ResolvedHumanityCard;
 };
 
 /**
@@ -227,7 +231,12 @@ export function useHumanityCard(enabled = true): HumanityCardQueryWithFinalized 
   // last shown, the overlay and the cached snapshot included.
   useEffect(() => setIdentityContext(identity), [identity]);
   useEffect(() => setCardContext(data, gameAccount), [data, gameAccount]);
-  const result: HumanityCardQueryWithFinalized =
-    data === resolved.data ? { ...resolved, finalizedData: resolved.data } : { ...resolved, data, finalizedData: resolved.data };
-  return result;
+  const signedInCard =
+    enabled && identity && identityQuery.isSuccess && identityQuery.isFetchedAfterMount &&
+    cardQuery.isSuccess && cardQuery.isFetchedAfterMount && cardData?.kind === "card" &&
+    gameAccount === cardData.playerIdentities.accountAddress ? cardData : undefined;
+  return {
+    ...resolved, data, finalizedData: resolved.data, signedInCard,
+    signedInAt: signedInCard ? Math.min(identityQuery.dataUpdatedAt, cardQuery.dataUpdatedAt) : undefined,
+  };
 }

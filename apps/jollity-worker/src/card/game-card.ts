@@ -58,6 +58,7 @@ import {
   ACTION_USERNAME,
   ACTION_STASH,
   ACTION_TURN_ON_CAMERA,
+  ACTION_NOTIFICATION_SETTINGS,
 } from "./actions"
 import * as copy from "./copy"
 import { formatCountdown, formatGameDate, formatGameTime, formatPrize, formatPrizeAmount, formatSpokenTime, prizeUnit } from "./format"
@@ -73,6 +74,8 @@ export interface CardUi {
     text: string
     /** The host or the phone refuses the reminders of the game, which draws the bell line in the foot. */
     blocked?: true
+    /** The player refused the notifications, so the bell line takes a tap that opens their settings. */
+    settings?: true
     tone: "fg.secondary" | "fg.warning" | "fg.error"
     /** I'll be there stays greyed out and takes no tap while the notice holds */
     registerOff?: boolean
@@ -253,7 +256,7 @@ export function gameCardNode(slot: GameSlot, ui: CardUi, nowSeconds: number, opt
     case "register": {
       const blocked = ui.notice?.blocked === true
       const off = Boolean(ui.notice?.registerOff)
-      const notice = ui.notice ? registerFoot(ui.notice) : undefined
+      const notice = ui.notice ? registerFoot(ui.notice, ui.busy) : undefined
       const date = options.registerCountdown ? formatCountdown(slot.startAt, nowSeconds) : formatGameTime(slot.startAt)
       // The slide stands in for the label, the time and the button: it says the
       // time on its second line. A blocked or greyed-out sign-up keeps the
@@ -808,9 +811,9 @@ function liveNow(): RenderNode {
 function footLine(line: string, ink: ColorToken): RenderNode {
   return text(line, { style: "body.medium.regular", color: ink })
 }
-function registerFoot(notice: NonNullable<CardUi["notice"]>): RenderNode {
+function registerFoot(notice: NonNullable<CardUi["notice"]>, busy: boolean): RenderNode {
   if (!notice.blocked) return footLine(notice.text, notice.tone)
-  return footRow(BELL_OFF, notice.text)
+  return footRow(BELL_OFF, notice.text, notice.settings ? { label: copy.SETTINGS, action: ACTION_NOTIFICATION_SETTINGS, busy } : undefined)
 }
 function cameraFoot(busy: boolean): RenderNode {
   return footRow(CAMERA_OFF, copy.CAMERA_OFF, { label: copy.TURN_ON, action: ACTION_TURN_ON_CAMERA, busy })

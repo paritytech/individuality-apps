@@ -39,39 +39,12 @@
             },
             {
               "tag": "Opacity",
-              "value": 204
+              "value": 193
             },
             {
               "tag": "Background",
               "value": {
                 "color": "FgPrimary"
-              }
-            }
-          ],
-          "props": {},
-          "children": []
-        }
-      },
-      {
-        "tag": "Box",
-        "value": {
-          "modifiers": [
-            {
-              "tag": "FillWidth",
-              "value": true
-            },
-            {
-              "tag": "FillHeight",
-              "value": true
-            },
-            {
-              "tag": "Opacity",
-              "value": 43
-            },
-            {
-              "tag": "Background",
-              "value": {
-                "color": "FgWarning"
               }
             }
           ],
@@ -191,21 +164,76 @@
           },
           "children": [
             {
-              "tag": "Box",
+              "tag": "Image",
               "value": {
                 "modifiers": [
                   {
-                    "tag": "Padding",
-                    "value": {
-                      "top": 0,
-                      "end": 0,
-                      "bottom": 50,
-                      "start": 0
-                    }
+                    "tag": "Width",
+                    "value": 330
+                  },
+                  {
+                    "tag": "Height",
+                    "value": 104
+                  },
+                  {
+                    "tag": "Opacity",
+                    "value": 18
                   }
                 ],
                 "props": {
-                  "contentAlignment": "TopStart"
+                  "source": {
+                    "tag": "Archive",
+                    "value": "pocket/wordmark.png"
+                  },
+                  "fit": "Contain"
+                }
+              }
+            }
+          ]
+        }
+      },
+      {
+        "tag": "Box",
+        "value": {
+          "modifiers": [
+            {
+              "tag": "FillWidth",
+              "value": true
+            },
+            {
+              "tag": "MinWidth",
+              "value": 0
+            },
+            {
+              "tag": "FillHeight",
+              "value": true
+            },
+            {
+              "tag": "Padding",
+              "value": {
+                "top": 0,
+                "end": 0,
+                "bottom": 0,
+                "start": 330
+              }
+            }
+          ],
+          "props": {
+            "contentAlignment": "BottomStart"
+          },
+          "children": [
+            {
+              "tag": "Row",
+              "value": {
+                "modifiers": [
+                  {
+                    "tag": "Opacity",
+                    "value": 18
+                  }
+                ],
+                "props": {
+                  "verticalAlignment": "Bottom",
+                  "horizontalArrangement": "SpaceBetween"
                 },
                 "children": [
                   {
@@ -214,23 +242,349 @@
                       "modifiers": [
                         {
                           "tag": "Width",
-                          "value": 221
+                          "value": 12
                         },
                         {
                           "tag": "Height",
-                          "value": 48
-                        },
-                        {
-                          "tag": "Opacity",
-                          "value": 36
+                          "value": 104
                         }
                       ],
                       "props": {
                         "source": {
                           "tag": "Archive",
-                          "value": "pocket/wordmark-dark.png"
+                          "value": "pocket/wordmark-slices/00.png"
                         },
-                        "fit": "Contain"
+                        "fit": "Fill"
+                      }
+                    }
+                  },
+                  {
+                    "tag": "Image",
+                    "value": {
+                      "modifiers": [
+                        {
+                          "tag": "Width",
+                          "value": 12
+                        },
+                        {
+                          "tag": "Height",
+                          "value": 104
+                        }
+                      ],
+                      "props": {
+                        "source": {
+                          "tag": "Archive",
+                          "value": "pocket/wordmark-slices/01.png"
+                        },
+                        "fit": "Fill"
+                      }
+                    }
+                  },
+                  {
+                    "tag": "Image",
+                    "value": {
+                      "modifiers": [
+                        {
+                          "tag": "Width",
+                          "value": 12
+                        },
+                        {
+                          "tag": "Height",
+                          "value": 104
+                        }
+                      ],
+                      "props": {
+                        "source": {
+                          "tag": "Archive",
+                          "value": "pocket/wordmark-slices/02.png"
+                        },
+                        "fit": "Fill"
+                      }
+                    }
+                  },
+                  {
+                    "tag": "Image",
+                    "value": {
+                      "modifiers": [
+                        {
+                          "tag": "Width",
+                          "value": 12
+                        },
+                        {
+                          "tag": "Height",
+                          "value": 104
+                        }
+                      ],
+                      "props": {
+                        "source": {
+                          "tag": "Archive",
+                          "value": "pocket/wordmark-slices/03.png"
+                        },
+                        "fit": "Fill"
+                      }
+                    }
+                  },
+                  {
+                    "tag": "Image",
+                    "value": {
+                      "modifiers": [
+                        {
+                          "tag": "Width",
+                          "value": 12
+                        },
+                        {
+                          "tag": "Height",
+                          "value": 104
+                        }
+                      ],
+                      "props": {
+                        "source": {
+                          "tag": "Archive",
+                          "value": "pocket/wordmark-slices/04.png"
+                        },
+                        "fit": "Fill"
+                      }
+                    }
+                  },
+                  {
+                    "tag": "Image",
+                    "value": {
+                      "modifiers": [
+                        {
+                          "tag": "Width",
+                          "value": 12
+                        },
+                        {
+                          "tag": "Height",
+                          "value": 104
+                        }
+                      ],
+                      "props": {
+                        "source": {
+                          "tag": "Archive",
+                          "value": "pocket/wordmark-slices/05.png"
+                        },
+                        "fit": "Fill"
+                      }
+                    }
+                  },
+                  {
+                    "tag": "Image",
+                    "value": {
+                      "modifiers": [
+                        {
+                          "tag": "Width",
+                          "value": 12
+                        },
+                        {
+                          "tag": "Height",
+                          "value": 104
+                        }
+                      ],
+                      "props": {
+                        "source": {
+                          "tag": "Archive",
+                          "value": "pocket/wordmark-slices/06.png"
+                        },
+                        "fit": "Fill"
+                      }
+                    }
+                  },
+                  {
+                    "tag": "Image",
+                    "value": {
+                      "modifiers": [
+                        {
+                          "tag": "Width",
+                          "value": 12
+                        },
+                        {
+                          "tag": "Height",
+                          "value": 104
+                        }
+                      ],
+                      "props": {
+                        "source": {
+                          "tag": "Archive",
+                          "value": "pocket/wordmark-slices/07.png"
+                        },
+                        "fit": "Fill"
+                      }
+                    }
+                  },
+                  {
+                    "tag": "Image",
+                    "value": {
+                      "modifiers": [
+                        {
+                          "tag": "Width",
+                          "value": 12
+                        },
+                        {
+                          "tag": "Height",
+                          "value": 104
+                        }
+                      ],
+                      "props": {
+                        "source": {
+                          "tag": "Archive",
+                          "value": "pocket/wordmark-slices/08.png"
+                        },
+                        "fit": "Fill"
+                      }
+                    }
+                  },
+                  {
+                    "tag": "Image",
+                    "value": {
+                      "modifiers": [
+                        {
+                          "tag": "Width",
+                          "value": 12
+                        },
+                        {
+                          "tag": "Height",
+                          "value": 104
+                        }
+                      ],
+                      "props": {
+                        "source": {
+                          "tag": "Archive",
+                          "value": "pocket/wordmark-slices/09.png"
+                        },
+                        "fit": "Fill"
+                      }
+                    }
+                  },
+                  {
+                    "tag": "Image",
+                    "value": {
+                      "modifiers": [
+                        {
+                          "tag": "Width",
+                          "value": 12
+                        },
+                        {
+                          "tag": "Height",
+                          "value": 104
+                        }
+                      ],
+                      "props": {
+                        "source": {
+                          "tag": "Archive",
+                          "value": "pocket/wordmark-slices/10.png"
+                        },
+                        "fit": "Fill"
+                      }
+                    }
+                  },
+                  {
+                    "tag": "Image",
+                    "value": {
+                      "modifiers": [
+                        {
+                          "tag": "Width",
+                          "value": 12
+                        },
+                        {
+                          "tag": "Height",
+                          "value": 104
+                        }
+                      ],
+                      "props": {
+                        "source": {
+                          "tag": "Archive",
+                          "value": "pocket/wordmark-slices/11.png"
+                        },
+                        "fit": "Fill"
+                      }
+                    }
+                  },
+                  {
+                    "tag": "Image",
+                    "value": {
+                      "modifiers": [
+                        {
+                          "tag": "Width",
+                          "value": 12
+                        },
+                        {
+                          "tag": "Height",
+                          "value": 104
+                        }
+                      ],
+                      "props": {
+                        "source": {
+                          "tag": "Archive",
+                          "value": "pocket/wordmark-slices/12.png"
+                        },
+                        "fit": "Fill"
+                      }
+                    }
+                  },
+                  {
+                    "tag": "Image",
+                    "value": {
+                      "modifiers": [
+                        {
+                          "tag": "Width",
+                          "value": 12
+                        },
+                        {
+                          "tag": "Height",
+                          "value": 104
+                        }
+                      ],
+                      "props": {
+                        "source": {
+                          "tag": "Archive",
+                          "value": "pocket/wordmark-slices/13.png"
+                        },
+                        "fit": "Fill"
+                      }
+                    }
+                  },
+                  {
+                    "tag": "Image",
+                    "value": {
+                      "modifiers": [
+                        {
+                          "tag": "Width",
+                          "value": 12
+                        },
+                        {
+                          "tag": "Height",
+                          "value": 104
+                        }
+                      ],
+                      "props": {
+                        "source": {
+                          "tag": "Archive",
+                          "value": "pocket/wordmark-slices/14.png"
+                        },
+                        "fit": "Fill"
+                      }
+                    }
+                  },
+                  {
+                    "tag": "Image",
+                    "value": {
+                      "modifiers": [
+                        {
+                          "tag": "Width",
+                          "value": 12
+                        },
+                        {
+                          "tag": "Height",
+                          "value": 104
+                        }
+                      ],
+                      "props": {
+                        "source": {
+                          "tag": "Archive",
+                          "value": "pocket/wordmark-slices/15.png"
+                        },
+                        "fit": "Fill"
                       }
                     }
                   }
@@ -255,8 +609,8 @@
             {
               "tag": "Padding",
               "value": {
-                "top": 12,
-                "end": 16,
+                "top": 14,
+                "end": 0,
                 "bottom": 0,
                 "start": 16
               }
@@ -267,167 +621,26 @@
           },
           "children": [
             {
-              "tag": "Box",
-              "value": {
-                "modifiers": [],
-                "props": {
-                  "contentAlignment": "TopStart"
-                },
-                "children": [
-                  {
-                    "tag": "Image",
-                    "value": {
-                      "modifiers": [
-                        {
-                          "tag": "Width",
-                          "value": 44
-                        },
-                        {
-                          "tag": "Height",
-                          "value": 45
-                        }
-                      ],
-                      "props": {
-                        "source": {
-                          "tag": "Archive",
-                          "value": "pocket/card-mark.webp"
-                        },
-                        "fit": "Contain"
-                      }
-                    }
-                  },
-                  {
-                    "tag": "Box",
-                    "value": {
-                      "modifiers": [
-                        {
-                          "tag": "Padding",
-                          "value": {
-                            "top": 3,
-                            "end": 0,
-                            "bottom": 0,
-                            "start": 52
-                          }
-                        }
-                      ],
-                      "props": {
-                        "contentAlignment": "TopStart"
-                      },
-                      "children": [
-                        {
-                          "tag": "Text",
-                          "value": {
-                            "modifiers": [],
-                            "props": {
-                              "style": "TitleMediumRegular",
-                              "color": "BgSurfaceMain"
-                            },
-                            "children": [
-                              {
-                                "tag": "String",
-                                "value": {
-                                  "text": "alice.01"
-                                }
-                              }
-                            ]
-                          }
-                        },
-                        {
-                          "tag": "Box",
-                          "value": {
-                            "modifiers": [
-                              {
-                                "tag": "Padding",
-                                "value": {
-                                  "top": 22,
-                                  "end": 0,
-                                  "bottom": 0,
-                                  "start": 0
-                                }
-                              }
-                            ],
-                            "props": {
-                              "contentAlignment": "TopStart"
-                            },
-                            "children": [
-                              {
-                                "tag": "Text",
-                                "value": {
-                                  "modifiers": [
-                                    {
-                                      "tag": "Opacity",
-                                      "value": 120
-                                    }
-                                  ],
-                                  "props": {
-                                    "style": "BodySmallRegular",
-                                    "color": "BgSurfaceMain"
-                                  },
-                                  "children": [
-                                    {
-                                      "tag": "String",
-                                      "value": {
-                                        "text": "CANDIDATE"
-                                      }
-                                    }
-                                  ]
-                                }
-                              }
-                            ]
-                          }
-                        }
-                      ]
-                    }
-                  }
-                ]
-              }
-            }
-          ]
-        }
-      },
-      {
-        "tag": "Box",
-        "value": {
-          "modifiers": [
-            {
-              "tag": "FillWidth",
-              "value": true
-            },
-            {
-              "tag": "FillHeight",
-              "value": true
-            },
-            {
-              "tag": "Padding",
-              "value": {
-                "top": 22,
-                "end": 22,
-                "bottom": 0,
-                "start": 0
-              }
-            }
-          ],
-          "props": {
-            "contentAlignment": "TopEnd"
-          },
-          "children": [
-            {
               "tag": "Image",
               "value": {
                 "modifiers": [
                   {
                     "tag": "Width",
-                    "value": 24
+                    "value": 39
                   },
                   {
                     "tag": "Height",
-                    "value": 24
+                    "value": 44
+                  },
+                  {
+                    "tag": "Opacity",
+                    "value": 129
                   }
                 ],
                 "props": {
                   "source": {
                     "tag": "Archive",
-                    "value": "pocket/qr-code.png"
+                    "value": "pocket/mark.png"
                   },
                   "fit": "Contain"
                 }
@@ -451,15 +664,174 @@
             {
               "tag": "Padding",
               "value": {
-                "top": 0,
-                "end": 16,
-                "bottom": 8,
-                "start": 16
+                "top": 20,
+                "end": 0,
+                "bottom": 0,
+                "start": 68
               }
             }
           ],
           "props": {
-            "contentAlignment": "BottomStart"
+            "contentAlignment": "TopStart"
+          },
+          "children": [
+            {
+              "tag": "Text",
+              "value": {
+                "modifiers": [
+                  {
+                    "tag": "Opacity",
+                    "value": 200
+                  }
+                ],
+                "props": {
+                  "style": "TitleMediumRegular",
+                  "color": "BgSurfaceMain"
+                },
+                "children": [
+                  {
+                    "tag": "String",
+                    "value": {
+                      "text": "alice.01"
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      },
+      {
+        "tag": "Box",
+        "value": {
+          "modifiers": [
+            {
+              "tag": "FillWidth",
+              "value": true
+            },
+            {
+              "tag": "FillHeight",
+              "value": true
+            },
+            {
+              "tag": "Padding",
+              "value": {
+                "top": 44,
+                "end": 0,
+                "bottom": 0,
+                "start": 69
+              }
+            }
+          ],
+          "props": {
+            "contentAlignment": "TopStart"
+          },
+          "children": [
+            {
+              "tag": "Text",
+              "value": {
+                "modifiers": [
+                  {
+                    "tag": "Opacity",
+                    "value": 140
+                  }
+                ],
+                "props": {
+                  "style": "BodySmallRegular",
+                  "color": "BgSurfaceMain"
+                },
+                "children": [
+                  {
+                    "tag": "String",
+                    "value": {
+                      "text": "CANDIDATE"
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      },
+      {
+        "tag": "Box",
+        "value": {
+          "modifiers": [
+            {
+              "tag": "FillWidth",
+              "value": true
+            },
+            {
+              "tag": "FillHeight",
+              "value": true
+            },
+            {
+              "tag": "Padding",
+              "value": {
+                "top": 16,
+                "end": 16,
+                "bottom": 0,
+                "start": 0
+              }
+            }
+          ],
+          "props": {
+            "contentAlignment": "TopEnd"
+          },
+          "children": [
+            {
+              "tag": "Image",
+              "value": {
+                "modifiers": [
+                  {
+                    "tag": "Width",
+                    "value": 26
+                  },
+                  {
+                    "tag": "Height",
+                    "value": 26
+                  },
+                  {
+                    "tag": "Opacity",
+                    "value": 106
+                  }
+                ],
+                "props": {
+                  "source": {
+                    "tag": "Archive",
+                    "value": "pocket/qr.png"
+                  },
+                  "fit": "Contain"
+                }
+              }
+            }
+          ]
+        }
+      },
+      {
+        "tag": "Box",
+        "value": {
+          "modifiers": [
+            {
+              "tag": "FillWidth",
+              "value": true
+            },
+            {
+              "tag": "FillHeight",
+              "value": true
+            },
+            {
+              "tag": "Padding",
+              "value": {
+                "top": 66,
+                "end": 58,
+                "bottom": 0,
+                "start": 68
+              }
+            }
+          ],
+          "props": {
+            "contentAlignment": "TopStart"
           },
           "children": [
             {
@@ -482,7 +854,7 @@
                       "modifiers": [
                         {
                           "tag": "Width",
-                          "value": 26
+                          "value": 16
                         },
                         {
                           "tag": "Height",
@@ -499,7 +871,7 @@
                             "modifiers": [
                               {
                                 "tag": "Width",
-                                "value": 26
+                                "value": 16
                               },
                               {
                                 "tag": "Height",
@@ -507,7 +879,7 @@
                               },
                               {
                                 "tag": "Opacity",
-                                "value": 23
+                                "value": 48
                               },
                               {
                                 "tag": "Background",
@@ -515,7 +887,7 @@
                                   "color": "BgSurfaceMain",
                                   "shape": {
                                     "tag": "Rounded",
-                                    "value": 2
+                                    "value": 1
                                   }
                                 }
                               }
@@ -530,19 +902,23 @@
                             "modifiers": [
                               {
                                 "tag": "Width",
-                                "value": 26
+                                "value": 16
                               },
                               {
                                 "tag": "Height",
                                 "value": 7
                               },
                               {
+                                "tag": "Opacity",
+                                "value": 217
+                              },
+                              {
                                 "tag": "Background",
                                 "value": {
-                                  "color": "FgWarning",
+                                  "color": "BgSurfaceMain",
                                   "shape": {
                                     "tag": "Rounded",
-                                    "value": 2
+                                    "value": 1
                                   }
                                 }
                               }
@@ -560,7 +936,7 @@
                       "modifiers": [
                         {
                           "tag": "Width",
-                          "value": 26
+                          "value": 16
                         },
                         {
                           "tag": "Height",
@@ -577,7 +953,7 @@
                             "modifiers": [
                               {
                                 "tag": "Width",
-                                "value": 26
+                                "value": 16
                               },
                               {
                                 "tag": "Height",
@@ -585,7 +961,7 @@
                               },
                               {
                                 "tag": "Opacity",
-                                "value": 23
+                                "value": 48
                               },
                               {
                                 "tag": "Background",
@@ -593,7 +969,7 @@
                                   "color": "BgSurfaceMain",
                                   "shape": {
                                     "tag": "Rounded",
-                                    "value": 2
+                                    "value": 1
                                   }
                                 }
                               }
@@ -608,19 +984,23 @@
                             "modifiers": [
                               {
                                 "tag": "Width",
-                                "value": 26
+                                "value": 16
                               },
                               {
                                 "tag": "Height",
                                 "value": 7
                               },
                               {
+                                "tag": "Opacity",
+                                "value": 217
+                              },
+                              {
                                 "tag": "Background",
                                 "value": {
-                                  "color": "FgWarning",
+                                  "color": "BgSurfaceMain",
                                   "shape": {
                                     "tag": "Rounded",
-                                    "value": 2
+                                    "value": 1
                                   }
                                 }
                               }
@@ -638,7 +1018,7 @@
                       "modifiers": [
                         {
                           "tag": "Width",
-                          "value": 26
+                          "value": 16
                         },
                         {
                           "tag": "Height",
@@ -655,7 +1035,7 @@
                             "modifiers": [
                               {
                                 "tag": "Width",
-                                "value": 26
+                                "value": 16
                               },
                               {
                                 "tag": "Height",
@@ -663,7 +1043,7 @@
                               },
                               {
                                 "tag": "Opacity",
-                                "value": 23
+                                "value": 48
                               },
                               {
                                 "tag": "Background",
@@ -671,7 +1051,7 @@
                                   "color": "BgSurfaceMain",
                                   "shape": {
                                     "tag": "Rounded",
-                                    "value": 2
+                                    "value": 1
                                   }
                                 }
                               }
@@ -686,19 +1066,23 @@
                             "modifiers": [
                               {
                                 "tag": "Width",
-                                "value": 26
+                                "value": 16
                               },
                               {
                                 "tag": "Height",
                                 "value": 7
                               },
                               {
+                                "tag": "Opacity",
+                                "value": 217
+                              },
+                              {
                                 "tag": "Background",
                                 "value": {
-                                  "color": "FgWarning",
+                                  "color": "BgSurfaceMain",
                                   "shape": {
                                     "tag": "Rounded",
-                                    "value": 2
+                                    "value": 1
                                   }
                                 }
                               }
@@ -716,7 +1100,7 @@
                       "modifiers": [
                         {
                           "tag": "Width",
-                          "value": 26
+                          "value": 16
                         },
                         {
                           "tag": "Height",
@@ -733,7 +1117,7 @@
                             "modifiers": [
                               {
                                 "tag": "Width",
-                                "value": 26
+                                "value": 16
                               },
                               {
                                 "tag": "Height",
@@ -741,7 +1125,7 @@
                               },
                               {
                                 "tag": "Opacity",
-                                "value": 23
+                                "value": 48
                               },
                               {
                                 "tag": "Background",
@@ -749,7 +1133,7 @@
                                   "color": "BgSurfaceMain",
                                   "shape": {
                                     "tag": "Rounded",
-                                    "value": 2
+                                    "value": 1
                                   }
                                 }
                               }
@@ -764,54 +1148,7 @@
                             "modifiers": [
                               {
                                 "tag": "Width",
-                                "value": 26
-                              },
-                              {
-                                "tag": "Height",
-                                "value": 7
-                              },
-                              {
-                                "tag": "Background",
-                                "value": {
-                                  "color": "FgWarning",
-                                  "shape": {
-                                    "tag": "Rounded",
-                                    "value": 2
-                                  }
-                                }
-                              }
-                            ],
-                            "props": {},
-                            "children": []
-                          }
-                        }
-                      ]
-                    }
-                  },
-                  {
-                    "tag": "Box",
-                    "value": {
-                      "modifiers": [
-                        {
-                          "tag": "Width",
-                          "value": 26
-                        },
-                        {
-                          "tag": "Height",
-                          "value": 7
-                        }
-                      ],
-                      "props": {
-                        "contentAlignment": "CenterStart"
-                      },
-                      "children": [
-                        {
-                          "tag": "Box",
-                          "value": {
-                            "modifiers": [
-                              {
-                                "tag": "Width",
-                                "value": 26
+                                "value": 16
                               },
                               {
                                 "tag": "Height",
@@ -819,7 +1156,7 @@
                               },
                               {
                                 "tag": "Opacity",
-                                "value": 23
+                                "value": 217
                               },
                               {
                                 "tag": "Background",
@@ -827,7 +1164,7 @@
                                   "color": "BgSurfaceMain",
                                   "shape": {
                                     "tag": "Rounded",
-                                    "value": 2
+                                    "value": 1
                                   }
                                 }
                               }
@@ -845,7 +1182,7 @@
                       "modifiers": [
                         {
                           "tag": "Width",
-                          "value": 26
+                          "value": 16
                         },
                         {
                           "tag": "Height",
@@ -862,7 +1199,7 @@
                             "modifiers": [
                               {
                                 "tag": "Width",
-                                "value": 26
+                                "value": 16
                               },
                               {
                                 "tag": "Height",
@@ -870,7 +1207,7 @@
                               },
                               {
                                 "tag": "Opacity",
-                                "value": 23
+                                "value": 48
                               },
                               {
                                 "tag": "Background",
@@ -878,7 +1215,7 @@
                                   "color": "BgSurfaceMain",
                                   "shape": {
                                     "tag": "Rounded",
-                                    "value": 2
+                                    "value": 1
                                   }
                                 }
                               }
@@ -896,7 +1233,7 @@
                       "modifiers": [
                         {
                           "tag": "Width",
-                          "value": 26
+                          "value": 16
                         },
                         {
                           "tag": "Height",
@@ -913,7 +1250,7 @@
                             "modifiers": [
                               {
                                 "tag": "Width",
-                                "value": 26
+                                "value": 16
                               },
                               {
                                 "tag": "Height",
@@ -921,7 +1258,7 @@
                               },
                               {
                                 "tag": "Opacity",
-                                "value": 23
+                                "value": 48
                               },
                               {
                                 "tag": "Background",
@@ -929,7 +1266,7 @@
                                   "color": "BgSurfaceMain",
                                   "shape": {
                                     "tag": "Rounded",
-                                    "value": 2
+                                    "value": 1
                                   }
                                 }
                               }
@@ -947,7 +1284,7 @@
                       "modifiers": [
                         {
                           "tag": "Width",
-                          "value": 26
+                          "value": 16
                         },
                         {
                           "tag": "Height",
@@ -964,7 +1301,7 @@
                             "modifiers": [
                               {
                                 "tag": "Width",
-                                "value": 26
+                                "value": 16
                               },
                               {
                                 "tag": "Height",
@@ -972,7 +1309,7 @@
                               },
                               {
                                 "tag": "Opacity",
-                                "value": 23
+                                "value": 48
                               },
                               {
                                 "tag": "Background",
@@ -980,7 +1317,7 @@
                                   "color": "BgSurfaceMain",
                                   "shape": {
                                     "tag": "Rounded",
-                                    "value": 2
+                                    "value": 1
                                   }
                                 }
                               }
@@ -998,7 +1335,7 @@
                       "modifiers": [
                         {
                           "tag": "Width",
-                          "value": 26
+                          "value": 16
                         },
                         {
                           "tag": "Height",
@@ -1015,7 +1352,7 @@
                             "modifiers": [
                               {
                                 "tag": "Width",
-                                "value": 26
+                                "value": 16
                               },
                               {
                                 "tag": "Height",
@@ -1023,7 +1360,7 @@
                               },
                               {
                                 "tag": "Opacity",
-                                "value": 23
+                                "value": 48
                               },
                               {
                                 "tag": "Background",
@@ -1031,7 +1368,7 @@
                                   "color": "BgSurfaceMain",
                                   "shape": {
                                     "tag": "Rounded",
-                                    "value": 2
+                                    "value": 1
                                   }
                                 }
                               }
@@ -1049,7 +1386,7 @@
                       "modifiers": [
                         {
                           "tag": "Width",
-                          "value": 26
+                          "value": 16
                         },
                         {
                           "tag": "Height",
@@ -1066,7 +1403,7 @@
                             "modifiers": [
                               {
                                 "tag": "Width",
-                                "value": 26
+                                "value": 16
                               },
                               {
                                 "tag": "Height",
@@ -1074,7 +1411,7 @@
                               },
                               {
                                 "tag": "Opacity",
-                                "value": 23
+                                "value": 48
                               },
                               {
                                 "tag": "Background",
@@ -1082,7 +1419,58 @@
                                   "color": "BgSurfaceMain",
                                   "shape": {
                                     "tag": "Rounded",
-                                    "value": 2
+                                    "value": 1
+                                  }
+                                }
+                              }
+                            ],
+                            "props": {},
+                            "children": []
+                          }
+                        }
+                      ]
+                    }
+                  },
+                  {
+                    "tag": "Box",
+                    "value": {
+                      "modifiers": [
+                        {
+                          "tag": "Width",
+                          "value": 16
+                        },
+                        {
+                          "tag": "Height",
+                          "value": 7
+                        }
+                      ],
+                      "props": {
+                        "contentAlignment": "CenterStart"
+                      },
+                      "children": [
+                        {
+                          "tag": "Box",
+                          "value": {
+                            "modifiers": [
+                              {
+                                "tag": "Width",
+                                "value": 16
+                              },
+                              {
+                                "tag": "Height",
+                                "value": 7
+                              },
+                              {
+                                "tag": "Opacity",
+                                "value": 48
+                              },
+                              {
+                                "tag": "Background",
+                                "value": {
+                                  "color": "BgSurfaceMain",
+                                  "shape": {
+                                    "tag": "Rounded",
+                                    "value": 1
                                   }
                                 }
                               }

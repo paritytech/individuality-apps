@@ -8,8 +8,11 @@
  * 3004000 in the same release as `@parity/product-sdk-individuality`, so the
  * typed API and the SDK reads over it cannot drift apart.
  *
- * Paseo and previewnet run the same runtime, code hash `0x69e7126f…`, and the
- * two descriptor sets carry the same checksums, so the paseo one serves both.
+ * Paseo and previewnet no longer run the same runtime: on 30 November 2026
+ * Paseo Next V2 is at spec 3004000 and previewnet, relaunched on 26 November,
+ * at 3006000. The paseo descriptor set still serves both: papi checks each
+ * entry against the live chain's metadata when it is used and refuses one
+ * that does not fit, and the entries the game uses fit on both.
  */
 import {
   createClient,

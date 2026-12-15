@@ -130,7 +130,7 @@ export interface RtcReading {
 
 interface PeerRound {
   id: string
-  /** a stats report of this round carried the peer (a peer seeded from the last room may never be) */
+  /** a stats report of this round carried the peer (a peer seeded from the previous round may never be) */
   reported: boolean
   /** gone from the stats report: no more in-app time accrues until it is back (#39) */
   dropped: boolean
@@ -256,8 +256,11 @@ let pairOf: PairOf = noPair
 /** a peer's role attributes (rtc.role), passed in by the trace */
 type RoleOf = (peer: string) => Record<string, string>
 let roleOf: RoleOf = () => ({})
-/** the funnel stamps of each link, by `<0-based round>|<peer>`: a room opens
- *  per group, so a link's stamps belong to the round its room opened for */
+/** the funnel stamps of each link, by `<0-based round>|<peer>`: the round
+ *  being played when the stage was reached, or else the round the mesh opened
+ *  for. A mesh stamps a stage once per co-player and a game keeps one mesh
+ *  across rounds unless the page reopens it, so a later round can carry a link
+ *  an earlier round stamped */
 let stamps = new Map<string, Partial<Record<FunnelStage, number>>>()
 /** the co-players on standby now: a LATER round's group, linked early and held
  *  back on purpose (#1069), so no part of this round's blame */
@@ -495,15 +498,20 @@ function codecAttrs(codec: PeerRound["codec"]): Record<string, string> {
   }
 }
 
-/** A funnel stage a link reached (lib/webrtc/funnel.ts), in ms from its room's
- *  opening, filed under the 0-based round the room opened for. The first
- *  stamp of a stage stands, as in the funnel. */
+/** A funnel stage a link reached (lib/webrtc/funnel.ts), in ms from the mesh
+ *  opening, filed under the 0-based round the caller names. The first stamp
+ *  of a stage stands, as in the funnel. */
 export function noteLinkStage(id: string, round: number, stage: FunnelStage, ms: number): void {
   const key = `${round}|${id}`
   if (standbyIds.has(id)) standbyLinks.add(key)
   const stages = stamps.get(key) ?? {}
   stages[stage] ??= ms
   stamps.set(key, stages)
+}
+
+function stampedBefore(id: string, round: number): boolean {
+  for (let earlier = 0; earlier < round; earlier++) if (stamps.has(`${earlier}|${id}`)) return true
+  return false
 }
 
 /** The mesh's roster of standby co-players (outside the playing round's group) */
@@ -669,6 +677,7 @@ function emitLinkRow(peer: PeerRound, closing: number, attrs: Record<string, str
     seen: seenPeers.has(peer.id),
     links: peer.links.size,
     freezeMs: frozenMs ?? 0,
+    stampedEarlier: stampedBefore(peer.id, closing),
   })
   // a standby link holds its video back on purpose: not a loss, whatever its funnel reached
   const rowAttrs = { ...attrs, ...roleOf(peer.id), ...row.attrs, ...(standby ? { "rtc.outcome": "standby" } : {}) }
@@ -760,11 +769,11 @@ function peerPointAttrs(peer: PeerRound, roundNo: number): Record<string, string
 }
 
 /** the links of the closing round that no stats reading measured: peers the
- *  round knew without a single rate, and links its room stamped a funnel
+ *  round knew without a single rate, and links the round stamped a funnel
  *  stage for that no report ever carried */
 function unmeasuredLinks(closing: number, measured: readonly PeerRound[]): PeerRound[] {
   const known = new Set([...measured, ...peers.values()].map((peer) => peer.id))
-  // a peer seeded from the previous room that this round's reports never carried is not this round's link
+  // a peer seeded from the previous round that no report of this round carried is not a link of this round
   const out = [...peers.values()].filter((peer) => !measured.includes(peer) && (peer.reported || stamps.has(`${closing}|${peer.id}`)))
   const prefix = `${closing}|`
   for (const key of stamps.keys()) {

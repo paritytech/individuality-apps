@@ -57,5 +57,5 @@ export type CurrentGameResult =
  * registered, then flip to registered when the fresh read lands.
  */
 export function offersRegister(game: CurrentGameResult | null | undefined): boolean {
-  return game?.kind === "game" && game.registered === false;
+  return game?.kind === "game" && game.registered !== true;
 }

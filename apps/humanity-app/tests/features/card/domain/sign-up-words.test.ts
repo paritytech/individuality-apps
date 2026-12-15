@@ -27,7 +27,7 @@ describe("signUpWords", () => {
   it("keeps holding, with a line, while a slow or cut-off sign-up is retried", () => {
     expect(signUpWords("slow")).toMatchObject({ registering: true, note: expect.stringContaining("longer than usual") });
     expect(signUpWords("host-chain")).toMatchObject({ registering: true, note: expect.stringContaining("Polkadot app") });
-    expect(signUpWords("network")).toMatchObject({ registering: true, note: expect.stringContaining("network") });
+    expect(signUpWords("network")).toMatchObject({ registering: true, note: expect.stringContaining("connection") });
     expect(signUpWords("name-unowned")).toMatchObject({ registering: true, note: expect.stringContaining("isn't registered") });
   });
 

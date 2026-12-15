@@ -21,10 +21,12 @@ import {
   ASK_UNDER_WAY_MS,
   askUnderClaim,
   askUnderWay,
+  reminderRefusal,
   remindNextGame,
   type GameReminderOutcome,
   type HostReminder,
   type HostReminderStore,
+  type ReminderRefusal,
 } from "@individuality/sign-up"
 import { devLog } from "../debug/log-store"
 import { withTimeout } from "../with-timeout"
@@ -35,6 +37,9 @@ const TIMEOUT_MS = 10_000
 const ANSWER_POLL_MS = 1_000
 
 export type AppReminderOutcome = GameReminderOutcome | "asking" | "unrecorded"
+
+/** What an ask answered, with the prompt the player refused when the host failed this ask over one. */
+export type AppReminderAnswer = { outcome: AppReminderOutcome; refused?: ReminderRefusal }
 
 /** Hears the answer of the host to a real ask, never to a stored answer that is reused, and why it was not held. */
 export type ReminderAskListener = (outcome: AppReminderOutcome, error?: string) => void
@@ -62,19 +67,24 @@ export async function holdGameReminder(
   startsAtMs: number,
   onAsked?: ReminderAskListener,
   { timeoutMs = TIMEOUT_MS, askOverClaim = false } = {},
-): Promise<AppReminderOutcome | null> {
-  const ask = async (): Promise<AppReminderOutcome | "no-host"> => {
+): Promise<AppReminderAnswer | null> {
+  const ask = async (): Promise<AppReminderAnswer | "no-host"> => {
     const sdk = await import("@parity/product-sdk-host")
     const [truApi, store] = await Promise.all([sdk.getTruApi(), reminderStore()])
     if (!truApi) return "no-host"
-    if (!store) return "unrecorded"
+    if (!store) return { outcome: "unrecorded" }
     const stored = await store.read()
     if (stored?.gamePlayTime === gamePlayTime && (stored.outcome === "held" || (!askOverClaim && askUnderWay(stored, gamePlayTime)))) {
-      return stored.outcome
+      return { outcome: stored.outcome }
     }
     let askError: string | undefined
+    let refused: ReminderRefusal | undefined
     const asked = await askUnderClaim(
-      (startsAt) => remindNextGame(truApi, startsAt, (text) => (askError = text)),
+      async (startsAt) => {
+        const outcome = await remindNextGame(truApi, startsAt, (text) => (askError = text))
+        refused = reminderRefusal(askError)
+        return { outcome, refused }
+      },
       store,
       stored,
       gamePlayTime,
@@ -82,14 +92,14 @@ export async function holdGameReminder(
     )
     if (askError) devLog("reminder", `game reminder answered ${asked}`, { detail: askError }, "warn")
     onAsked?.(asked, askError)
-    return asked
+    return { outcome: asked, ...(refused && { refused }) }
   }
   try {
-    const outcome = (await withTimeout(ask(), timeoutMs)) ?? "failed"
-    return outcome === "no-host" ? null : outcome
+    const answer = (await withTimeout(ask(), timeoutMs)) ?? { outcome: "failed" as const }
+    return answer === "no-host" ? null : answer
   } catch (error) {
     devLog("reminder", "game reminder ask failed", { detail: describeError(error) }, "warn")
-    return "unrecorded"
+    return { outcome: "unrecorded" }
   }
 }
 
@@ -121,9 +131,9 @@ async function answerUnderWay(gamePlayTime: number): Promise<void> {
  * does, and asks once more on a failed or denied answer, since the host may
  * give up on the call while it asks the player for the alarm.
  */
-export async function reminderForSignup(gamePlayTime: number, startsAtMs: number, onAsked?: ReminderAskListener): Promise<AppReminderOutcome | null> {
+export async function reminderForSignup(gamePlayTime: number, startsAtMs: number, onAsked?: ReminderAskListener): Promise<AppReminderAnswer | null> {
   await answerUnderWay(gamePlayTime)
   const ask = () => holdGameReminder(gamePlayTime, startsAtMs, onAsked, { timeoutMs: ASK_UNDER_WAY_MS, askOverClaim: true })
-  const outcome = await ask()
-  return outcome === "failed" || outcome === "denied" ? ask() : outcome
+  const answer = await ask()
+  return answer?.outcome === "failed" || answer?.outcome === "denied" ? ask() : answer
 }

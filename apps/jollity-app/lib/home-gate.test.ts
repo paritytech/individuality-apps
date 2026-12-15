@@ -59,6 +59,7 @@ describe("homeGate", () => {
     // the last turn is over
     expect(homeGate(false, "stale", live(true, 2), 2, OUT)).toBeNull()
     expect(homeGate(false, "stale", { kind: "processing" }, 0, OUT)).toBeNull()
+    expect(homeGate(false, "stale", { kind: "cancelled", gameAt: 0 }, 0, OUT)).toBeNull()
   })
   it("a player who cannot sign up any more is not gated", () => {
     expect(homeGate(false, "stale", { kind: "starting", gameAt: 1000, registered: false, withinHour: true }, 0, OUT)).toBeNull()
@@ -83,6 +84,7 @@ describe("buildCheckWanted", () => {
     expect(buildCheckWanted(waiting, HANDOVER - 1, OUT)).toBe(true)
     expect(buildCheckWanted(waiting, HANDOVER, OUT)).toBe(true)
     expect(buildCheckWanted(live(true), 0, OUT)).toBe(true)
+    expect(buildCheckWanted({ kind: "cancelled", gameAt: 0 }, 0, OUT)).toBe(true)
   })
   it("stops for a device in the game, a game it cannot go into, and while it is processed", () => {
     expect(buildCheckWanted(waiting, HANDOVER - 1, IN)).toBe(true)

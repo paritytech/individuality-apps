@@ -26,8 +26,8 @@ vi.mock("@tanstack/react-router", () => ({
   useNavigate: () => mocks.navigate,
   useSearch: () => ({}),
 }));
-vi.mock("@features/card/hooks/use-humanity-card.ts", () => ({
-  useHumanityCard: () => ({ data: mocks.card, isPending: false, error: null }),
+vi.mock("@features/card/hooks/weekly-game-session.tsx", () => ({
+  useWeeklyGameSession: () => ({ rawCard: { data: mocks.card, isPending: false, error: null } }),
 }));
 vi.mock("@features/card/hooks/use-username-upgrade-action.ts", () => ({
   useUsernameUpgradeAction: () => mocks.upgrade,

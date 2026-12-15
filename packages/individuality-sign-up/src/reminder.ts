@@ -18,6 +18,37 @@
 
 export type GameReminderOutcome = "held" | "dropped" | "unsupported" | "starts-in-past" | "denied" | "failed"
 
+/** The prompt of the phone the player refused, which left the host no way to hold the reminder. */
+export type ReminderRefusal = "alarms" | "notifications" | "calendar"
+
+/**
+ * The words the Polkadot app on iOS and Android gives as the reason of a host failure, one for each prompt.
+ *
+ * They are the same on both, in `ReminderRefusal.reason` of RustProductExecutionBridge.swift and in
+ * RealProductGameOsAccess.kt of trinity-user-agents. An older host says
+ * "alarms and notifications are both turned off", which names no single prompt.
+ */
+const REFUSAL_REASONS: [string, ReminderRefusal][] = [
+  ["HostFailure: alarms are turned off", "alarms"],
+  ["HostFailure: notifications are not allowed", "notifications"],
+  ["HostFailure: calendar access is turned off", "calendar"],
+]
+
+/** Which prompt the refusal of the host, as `remindNextGame` hands it to `onError`, says the player refused. */
+export function reminderRefusal(refusal: string | undefined): ReminderRefusal | undefined {
+  return REFUSAL_REASONS.find(([reason]) => reason === refusal)?.[1]
+}
+
+/**
+ * The link `navigateTo` takes to open the notification settings the phone keeps for the Polkadot app.
+ *
+ * A host from before this link takes it as an external link and may open nothing while it answers ok.
+ */
+export const NOTIFICATION_SETTINGS_URL = "polkadotapp://settings/notifications"
+
+/** What the host answered an ask, with the prompt the player refused when it names one. */
+export type ReminderAnswer = { outcome: GameReminderOutcome; refused?: ReminderRefusal }
+
 /**
  * How long an ask stays under way after its claim, which is as long as a host call gets to answer.
  *
@@ -82,6 +113,8 @@ export type HostReminder = {
   retryAt?: number
   /** A held reminder of a player one poll read as not registered. */
   outSeen?: boolean
+  /** The prompt the player refused, when the host failed the ask over one. */
+  refused?: ReminderRefusal
 }
 
 /** Whether the record shows an ask for the game that a host call may still answer. */
@@ -178,10 +211,11 @@ export function cancelNextGame(truApi: GameReminderClient, onError?: ReminderErr
  * `startsAtMs`. Without a recorded claim it asks nothing and answers
  * "unrecorded", since a start the record cannot keep would reach the host
  * again as a different one. The answer is recorded only while the claim is
- * still the latest word, so a late answer never overwrites a newer record.
+ * still the latest word, so a late answer never overwrites a newer record,
+ * with the prompt the player refused when the answer names one.
  */
 export async function askUnderClaim(
-  ask: (startsAtMs: number) => Promise<GameReminderOutcome>,
+  ask: (startsAtMs: number) => Promise<ReminderAnswer>,
   store: HostReminderStore,
   stored: HostReminder | null,
   gamePlayTime: number,
@@ -194,11 +228,11 @@ export async function askUnderClaim(
   } catch {
     return "unrecorded"
   }
-  const outcome = await ask(startsAt)
+  const { outcome, refused } = await ask(startsAt)
   try {
     const latest = await store.read()
     if (latest?.outcome === "asking" && latest.gamePlayTime === gamePlayTime && latest.at === claim.at) {
-      await store.write({ gamePlayTime, startsAt, outcome, at: Date.now() })
+      await store.write({ gamePlayTime, startsAt, outcome, at: Date.now(), ...(refused && { refused }) })
     }
   } catch {
     /* The claim stays, and the next ask sends the same start. */

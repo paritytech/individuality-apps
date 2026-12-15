@@ -394,11 +394,11 @@ right after the countdown ran out."
   draws one tile per held seat, so a group of one shows the player's own tile
   alone, and an empty chair still hosts its turns with no host (a larger
   group wraps its turns around its players instead). The player has nobody to
-  connect to and no verdict to cast. A cancelled game reads as `processing`
-  on the home (`wrapping-up`), the same as a game past its last turn. Either
-  way the player registered, the countdown ran out, and there was no game for
-  them; the screens do not yet say so in words (§7). Read the real player
-  count from the game/shuffle state, not from your own optimism.
+  connect to and no verdict to cast. A game in `Cancelling` reads as
+  `cancelled` on the home, which shows "Game cancelled", with the time of the
+  next game when the queue holds one, only while the chain holds the game in
+  that state. Read the real
+  player count from the game/shuffle state, not from your own optimism.
 - **After the game** the `Players` record stays with `registered: false` and
   `first_game` set; `Score.Participants` carries `score`, `recognition`
   (`NotRecognized` until the threshold) and `last_attended_game`. Reaching the
@@ -426,23 +426,31 @@ comments say "mobile parity", they mean a format kept byte-compatible with
 those clients (the statement codec, the key derivation, the data-channel
 frames).
 
-1. **Addressing**: every label is `<namespace>|jollity:rtc-v5:<room>:<what>`
+1. **Addressing**: every label is `<namespace>|jollity:rtc-v6:<room>:<what>`
    (namespace = the product's DotNS host, room = `g<gameIndex>`: ONE room for
    the whole game), and a statement's topic or channel is the SHA-256 of that
-   label. **One statement per phone** (`bundle: true`, rule 7 of the
-   transport's header): every frame below that a phone wants live rides one
-   bundle `{t: "b", from, sid, f: {p, "d:<peer>", "c:<peer>"}}` on its channel
-   `bundle:<me>` under its own topic `from:<me>`, replaced (debounced) whenever
-   any frame in it changes. A receiver reads the hello (`p`) and only the
-   frames addressed to it, each through the same gates as before. The node
-   keeps one statement per channel, so a newer bundle overwrites the older.
-   A bundle that carries more than a hello goes deflated (`deflateBundles`:
-   a `0x01` byte, then deflate-raw of the JSON; a hello alone stays plain).
+   label. The wire's settings are statement-core's `JOLLITY_WIRE`, which the
+   load-test bots import too. **One statement per co-player** (`bundle:
+   "per-peer"`, rule 7b of the transport's header, #244): the frames a phone
+   wants live for one co-player ride one bundle
+   `{t: "b", from, sid, to, f: {p, "d:<peer>", "c:<peer>"}}` on the pair's
+   channel `<me>-><peer>:b` under that co-player's topic `inbox:<peer>`,
+   replaced (debounced) whenever one of them changes, so only that co-player
+   downloads it. It leads with our hello (`p`, without the view), so a
+   receiver switches to a reload's session before it reads the desc. The
+   hello alone, with the view, goes on the channel `presence:<me>` under our
+   own topic `from:<me>`. A bundle of 1 KB or more goes deflated
+   (`deflateBundles`: a `0x01` byte, then deflate-raw of the JSON). v5 put
+   every co-player's frames into one bundle under `from:<me>`, which each of
+   them downloaded whole: at 1,500 players that bundle was most of what the
+   RPC nodes sent.
    **Each phone listens to its roster alone** (rule 8, #1959): it subscribes to
-   `from:<peer>` for every co-player of every round still to play, and drops a
-   statement from anyone else. On one shared room topic every phone would
-   receive every bundle of the game; in a 300-player load test the RPC lost
-   95% of them that way.
+   `from:<peer>` for every co-player of every round still to play, plus its
+   own `inbox:<me>`, and drops a statement from anyone else. On one shared
+   room topic every phone would receive every bundle of the game; in a
+   300-player load test the RPC lost 95% of them that way. A subscription
+   that hears no co-player for 40 s is opened again (rule 10), the wait
+   doubling while it stays silent.
    **The game's session**: a phone links during the pre-game countdown to every co-player of
    every round still to play. The round's group sends video both ways; a later
    round's co-players are linked on STANDBY, their video slot negotiated but
@@ -450,24 +458,31 @@ frames).
    closed at the round change. A network change repairs each link in place
    (ICE restart, or a fresh connection that offers), never the room.
 2. **Frames** (JSON, field `t`; every one carries `from` and `sid`):
-   - **hello**: presence, `{name, view?}`, resent every 8 s as the
-     heartbeat. A peer silent for 45 s is forgotten.
-   - **bye**: sent on a clean close, alone in a final bundle.
-   - **d**: one description per negotiation generation, `{name, gen, desc}`,
-     re-announced on every heartbeat until the generation moves on. It already
-     carries the candidates gathered before it went out.
-   - **c**: the trickle stragglers, `{gen, cands[]}`, coalesced and debounced
-     (700 ms) into the pair's single candidate slot, which each flush
-     overwrites with the cumulative list.
+   - **hello**: presence, `{name, view?}`, resent every 16 s. A peer silent
+     for 45 s is forgotten.
+   - **bye**: sent on a clean close, alone.
+   - **d**: one description per negotiation generation, `{name, gen, desc}`.
+     It already carries the candidates gathered before it went out.
+   - **c**: the trickle stragglers, `{gen, cands[]}`, the cumulative list for
+     the generation, riding the co-player's bundle with its desc.
+   Nothing the store holds is sent again unchanged (rule 9, #244): a frame
+   goes again when it changed, when its last submit failed, when the store's
+   copy is 16 s old (its TTL is 30 s), or, for a co-player heard but not
+   linked, when that co-player's hello comes and ours went 8 s ago. A desc
+   the co-player answered, or one to a linked co-player, leaves the store; a
+   co-player never heard keeps our desc for a minute, then gets it again when
+   its hello comes. While submits time out the heartbeat slows (8, 16, 32 s).
    In the app `d` and `c` carry only a sealed blob (`s`): deflate, then
    AES-GCM under the pair key, the P-256 ECDH of the player's registered
    secret and the peer's identifier on chain (`Game.CommunicationIdentifiers`),
-   through HKDF with the label scheme `jollity:rtc-v5` as its info, and with
+   through HKDF with the label scheme `jollity:rtc-v6` as its info, and with
    the header `t|from|to|gen|sid|z` (`z` the compression flag, 0 when absent)
    as additional data. An unchanged re-announce re-sends the same blob. Nothing directed
    goes or is taken in the clear; a peer with no identifier gets no frames.
-   Presence stays in the clear. There is no ACK: loss is healed by the heartbeat
-   re-announce, and submits are capped in flight, one per channel.
+   Presence stays in the clear. There is no ACK: loss is healed by the
+   refresh and by the re-announce a co-player's hello brings, and submits are
+   capped in flight (two, a frame the store does not hold yet first), one per
+   channel.
 3. **Generation (`gen`)**: an offer mints `<sid>.<n>`; the answer and the
    candidates carry the gen of the offer they answer (the mesh echoes it, so a
    slow answer to an old offer cannot be taken for the new one), and a
@@ -581,10 +596,7 @@ around and where.
 - **Reads the SDK does not offer yet** stay in `@jollity/game-chain` (for
   example the draws' winning tickets, `fetchAirdropDraw`); per the dependency
   order at the top, they move onto the SDK when it gains them.
-- **Too few players has no screen of its own.** A cancelled game reads as
-  "wrapping up" on the home, and a group of one plays its turns with nobody
+- **A group of one has no screen of its own.** It plays its turns with nobody
   to connect to (see "TOO FEW PLAYERS" in §4). The on-chain minimum is not
   enforced on a testnet runtime (the `T::TESTNET` branch), so under-minimum
-  games happen there routinely. A "not enough players — no game this round"
-  path should drive off the real player count and the `Cancelling` state,
-  never off local optimism.
+  games happen there routinely.

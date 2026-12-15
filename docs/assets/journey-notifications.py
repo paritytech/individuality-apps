@@ -59,11 +59,11 @@ with d.frag("loop", "[ every poll, POLL_MS = 15 s ]"):
     d.selfcall("worker", "no Now: the stored offset; no offset at all: no read, nothing booked this poll")
 
     d.call("worker", "storage", 'readJSON(host, "jollity.wg.host-reminder")')
-    d.ret("storage", "worker", "stored: { gamePlayTime, startsAt, outcome, at, retryAt?, outSeen? } | null")
+    d.ret("storage", "worker", "stored: { gamePlayTime, startsAt, outcome, at, refused?, retryAt?, outSeen? } | null")
     with d.frag("alt", "[ running.registered === null ]") as f:
         d.selfcall("worker", "the sign-up is unread: ask nothing, cancel nothing")
         f.divider("[ registeredStart(read): registered for a game still to play ]")
-        with d.frag("opt", '[ stored is not "held" for this game, and no retry wait holds it back ]'):
+        with d.frag("opt", '[ stored is not "held" for this game, and no retry wait or refusal ("denied", or refused set) holds it back ]'):
             d.call("worker", "storage",
                    'writeJSON(host, "jollity.wg.host-reminder", { gamePlayTime, startsAt, outcome: "asking", at })')
             d.call("worker", "host", "host.game.remindNextGame(stored.startsAt ?? joinAtMs(gamePlayTime))",
@@ -72,7 +72,7 @@ with d.frag("loop", "[ every poll, POLL_MS = 15 s ]"):
             d.ret("host", "worker", '"held" | "starts-in-past" | "unsupported" | "denied" | "failed"')
             with d.frag("opt", "[ no answer within CALL_DEADLINE_MS (45 s) ]"):
                 d.selfcall("worker", 'outcome = "failed"; a "held" that comes later runs recordLateHold')
-            d.call("worker", "storage", 'writeJSON(host, "jollity.wg.host-reminder", { gamePlayTime, startsAt, outcome, at })',
+            d.call("worker", "storage", 'writeJSON(host, "jollity.wg.host-reminder", { gamePlayTime, startsAt, outcome, at, refused? })',
                    note="only while its own claim is still the latest record")
             with d.frag("opt", '[ outcome !== "held" && stored.outcome === "held" ]'):
                 d.call("worker", "host", "host.game.cancelNextGame()")
@@ -81,7 +81,7 @@ with d.frag("loop", "[ every poll, POLL_MS = 15 s ]"):
             d.call("worker", "host", "host.game.cancelNextGame()")
             d.ret("host", "worker", '"dropped" | "unsupported" | "failed" | ...')
             d.call("worker", "storage",
-                   'writeJSON(host, "jollity.wg.host-reminder", { gamePlayTime, outcome: "dropped" | "held", at, retryAt? })')
+                   'writeJSON(host, "jollity.wg.host-reminder", { gamePlayTime, outcome: "dropped" | "held", at, refused?, retryAt? })')
 
     d.call("worker", "storage", 'readJSON(host, "jollity.wg.games")')
     d.ret("storage", "worker", "[{ index, gamePlayTime, endsAt, ... }] (the previous game's end)")

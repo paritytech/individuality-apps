@@ -111,8 +111,24 @@ describe("homeScreen: the status", () => {
     ["registered in a running game with turns left", live(true), "loading"],
     ["the waiting room", { kind: "waiting", gameAt: NOW + 200 }, "waiting-room"],
     ["the result being processed", { kind: "processing" }, "wrapping-up"],
+    ["a game the chain cancels", { kind: "cancelled", gameAt: NOW - 30 }, "cancelled"],
   ])("%s", (_case, status, expected) => {
     expect(kind(status)).toBe(expected)
+  })
+
+  it("names the cancelled game and the next one, or the cancelled game alone", () => {
+    // Given
+    const withNext: GameStatus = { kind: "cancelled", gameAt: NOW - 30, nextGameAt: GAME_AT }
+    const alone: GameStatus = { kind: "cancelled", gameAt: NOW - 30 }
+
+    // When
+    const screens = [homeScreen(input(withNext), NOW), homeScreen(input(alone), NOW)]
+
+    // Then
+    expect(screens).toEqual([
+      { kind: "cancelled", gameAt: NOW - 30, nextGameAt: GAME_AT },
+      { kind: "cancelled", gameAt: NOW - 30 },
+    ])
   })
 
   it("shows a player who never signed up the one missed screen, closed or running", () => {
@@ -163,6 +179,18 @@ describe("homeSituation: what the hooks key off", () => {
   it("keeps a restart card's situation: the hooks do not see the card", () => {
     // the same status under a card keeps the waiting room's wake lock and camera
     expect(homeSituation({ kind: "waiting", gameAt: GAME_AT }, NOW).inWaiting).toBe(true)
+  })
+})
+
+describe("the chain-health phase of homeSituation works", () => {
+  it.each<[string, GameStatus, string]>([
+    ["a running game", live(true), "round"],
+    ["the result being processed", { kind: "processing" }, "post-game"],
+    ["a game the chain cancels", { kind: "cancelled", gameAt: NOW - 30, nextGameAt: GAME_AT }, "pre-game"],
+    ["registration open", registration(), "pre-game"],
+    ["the waiting room", { kind: "waiting", gameAt: GAME_AT }, "pre-game"],
+  ])("%s", (_case, status, expected) => {
+    expect(homeSituation(status, NOW).healthPhase).toBe(expected)
   })
 })
 

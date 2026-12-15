@@ -115,17 +115,21 @@ describe("statementTransport — F4: a PEER_TTL forget keeps the live negotiatio
     await until(() => handlers.onPeerLeft.mock.calls.length > 0, "the TTL forget to fire")
     expect(handlers.onPeerLeft).toHaveBeenCalledWith("peer") // the TTL fired
 
-    // the heartbeat keeps re-announcing our offer after the forget, so a
-    // peer that comes back after the store slot expired can still read it
+    // past UNHEARD_KEEP_MS our offer is no longer refreshed for a peer we do
+    // not hear (#244), and its store slot expires; the peer comes back, and
+    // its hello brings our offer again at once (rule 9), so it can read it
+    for (let beat = 0; beat < 3; beat++) {
+      await settle()
+      await vi.advanceTimersByTimeAsync(8_000)
+    }
     const ours = () => fake.frames().filter((f) => f.t === "d" && f.gen === gen).length
     const before = ours()
-    await vi.advanceTimersByTimeAsync(8_000)
+    fake.push({ t: "hello", from: "peer", name: "Peer" })
     // the re-announce is submitted after real async work (sha256): wait for it, do not count on a fixed settle (#372)
-    await until(() => ours() > before, "the heartbeat to re-announce our offer")
+    await until(() => ours() > before, "the peer's hello to bring our offer again")
     expect(ours()).toBeGreaterThan(before)
 
-    // the peer comes back and answers OUR offer, with OUR gen
-    fake.push({ t: "hello", from: "peer", name: "Peer" })
+    // and it answers OUR offer, with OUR gen
     fake.push({ t: "d", from: "peer", name: "Peer", gen, desc: { type: "answer", sdp: "a2" } })
     await until(() => descsDelivered(handlers).includes("a2"), "the answer to be delivered")
     expect(descsDelivered(handlers)).toContain("a2")
@@ -213,7 +217,7 @@ describe("statementTransport — F4: a PEER_TTL forget keeps the live negotiatio
     transport.close()
   })
 
-  it("a TTL forget keeps out: our offer is still re-announced", async () => {
+  it("a TTL forget keeps out: our offer is refreshed while young, then sent again when the peer is heard (#244)", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] })
     const fake = fakeStore()
     const { transport, handlers } = await open(fake)
@@ -223,20 +227,26 @@ describe("statementTransport — F4: a PEER_TTL forget keeps the live negotiatio
     await until(() => fake.frames().some((f) => f.t === "d"), "our offer to be submitted")
     const gen = fake.frames().find((f) => f.t === "d")!.gen as string
     const ours = () => fake.frames().filter((f) => f.t === "d" && f.gen === gen).length
-    // Each heartbeat re-announces our offer once. Its submit lands after real async work (sha256), so wait for
-    // every beat's re-announce before the next beat: one still in flight would either be counted in the wrong
-    // window or have the next beat's identical frame coalesced into it (#372).
-    const beat = async () => {
+    /** our offer's submits over `beats` heartbeats; each beat's digests settle before the clock moves (#372) */
+    const over = async (beats: number) => {
       const was = ours()
-      await vi.advanceTimersByTimeAsync(8_000)
-      await until(() => ours() > was, "the heartbeat to re-announce our offer")
+      for (let i = 0; i < beats; i++) {
+        await settle()
+        await vi.advanceTimersByTimeAsync(8_000)
+      }
       await settle()
+      return ours() - was
     }
-    for (let i = 0; i < 7; i++) await beat()
+    // heard, then silent: the store's copy is refreshed every REFRESH_MS (16 s),
+    // not every beat, until the TTL forget at 48 s
+    expect(await over(7)).toBe(3)
     expect(handlers.onPeerLeft).toHaveBeenCalledWith("peer") // the TTL fired
-    const before = ours()
-    for (let i = 0; i < 3; i++) await beat()
-    expect(ours()).toBe(before + 3)
+    // unheard and past UNHEARD_KEEP_MS (60 s): it costs nothing more
+    expect(await over(5)).toBe(0)
+    // heard again: our offer goes again at once, out kept, gen unchanged
+    fake.push({ t: "hello", from: "peer", name: "Peer" })
+    await until(() => ours() > 4, "the peer's hello to bring our offer again")
+    expect(ours()).toBe(5)
     transport.close()
   })
 })

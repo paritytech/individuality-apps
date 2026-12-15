@@ -26,8 +26,8 @@ const TARGET = {
   suggestedUsername: "marlow",
 } as const;
 
-vi.mock("@features/card/hooks/use-humanity-card.ts", () => ({
-  useHumanityCard: () => ({
+vi.mock("@features/card/hooks/weekly-game-session.tsx", () => ({
+  useWeeklyGameSession: () => ({ rawCard: {
     data: {
       kind: "card",
       accountAddress: ACCOUNT,
@@ -37,7 +37,7 @@ vi.mock("@features/card/hooks/use-humanity-card.ts", () => ({
     },
     isPending: false,
     error: null,
-  }),
+  } }),
 }));
 vi.mock("@features/card/hooks/use-username-upgrade-action.ts", () => ({
   useUsernameUpgradeAction: () => ({

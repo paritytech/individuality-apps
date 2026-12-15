@@ -13,6 +13,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MemoryStorage } from "../prize/chain/pending-daily-claim.fixtures.ts";
 
 vi.mock("@humanity/shared/chain/connection.ts", () => ({ getProviderDiagnostics: () => ({}) }));
+vi.mock("@humanity/shared/chain/host-genesis.ts", () => ({ discoverHostGenesis: async () => {} }));
 vi.mock("@humanity/shared/identity/game-account.ts", () => ({ getGameAccountDiagnostics: () => ({}) }));
 vi.mock("@humanity/shared/chain/resources-alias.ts", () => ({ getResourcesAliasDiagnostics: () => ({}) }));
 vi.mock("@humanity/shared/chain/host-api.ts", () => ({ isInsideContainerSync: () => false }));

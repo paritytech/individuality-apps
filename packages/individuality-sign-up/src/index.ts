@@ -53,15 +53,19 @@ export {
   ASK_UNDER_WAY_MS,
   JOIN_LEAD_S,
   joinAtMs,
+  NOTIFICATION_SETTINGS_URL,
   askUnderClaim,
   askUnderWay,
   cancelNextGame,
   remindNextGame,
+  reminderRefusal,
   type GameReminderClient,
   type GameReminderOutcome,
   type HostReminder,
   type HostReminderStore,
+  type ReminderAnswer,
   type ReminderErrorListener,
+  type ReminderRefusal,
 } from "./reminder"
 export { drawTicketCanPay, gamesToMembership, type ScoreStanding } from "./draw-ticket"
 // the retry policy, and its machine for a surface that models or tests it

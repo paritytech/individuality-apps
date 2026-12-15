@@ -21,7 +21,7 @@ vi.mock("@humanity/shared/logging/logger.ts", () => ({
   loggerFor: () => ({ info: vi.fn(), debug: vi.fn(), warning: vi.fn(), error: vi.fn() }),
 }));
 
-import { ownGameRegistration, readGameRegistration } from "@features/card/chain/game-registration-read.ts";
+import { readBlockingGameRegistration, readGameRegistration } from "@features/card/chain/game-registration-read.ts";
 
 const NOW = 1_800_000_000_000;
 
@@ -90,6 +90,24 @@ describe("readGameRegistration", () => {
     expect(mocks.own.readJSON).toHaveBeenCalledWith(GAME_REGISTRATION_KEY);
   });
 
+  it("ignores only the current attempt, even when its record is newer than Jollity’s", async () => {
+    const now = Date.now();
+    const own = { gameIndex: 7, phase: "registering", surface: "humanity", at: now, attempt: 21 };
+    const chat = { gameIndex: 7, phase: "sent", surface: "chat", at: now - 500, attempt: 21 };
+    mocks.own.readJSON.mockResolvedValue(own);
+    mocks.read.mockResolvedValue(ok(stored(chat)));
+    expect(await readBlockingGameRegistration(7, 21)).toEqual(chat);
+    expect(await readBlockingGameRegistration(7)).toEqual(own);
+    expect(await readBlockingGameRegistration(8, 21)).toBeNull();
+  });
+
+  it("refuses to sign when a host store is missing or returned an unreadable record", async () => {
+    mocks.getTruApi.mockResolvedValueOnce(null);
+    await expect(readBlockingGameRegistration(7)).rejects.toThrow();
+    mocks.read.mockResolvedValueOnce(ok(stored({ phase: "sent" })));
+    await expect(readBlockingGameRegistration(7)).rejects.toThrow();
+  });
+
   it("keeps one store's record when the other refuses or fails", async () => {
     const own = { gameIndex: 1304, phase: "sent", surface: "humanity", at: NOW - 100, attempt: 9 };
     mocks.read.mockResolvedValueOnce(refused("AccessNotGranted"));
@@ -100,12 +118,5 @@ describe("readGameRegistration", () => {
     mocks.read.mockResolvedValueOnce(ok(stored(fromChat)));
     mocks.own.readJSON.mockRejectedValueOnce(new Error("no storage"));
     await expect(readGameRegistration(NOW)).resolves.toEqual(fromChat);
-  });
-
-  it("writes this home's record to its own storage only", async () => {
-    const own = { gameIndex: 1304, phase: "registering", surface: "humanity", at: NOW, attempt: 9 } as const;
-    await ownGameRegistration.write(own);
-    expect(mocks.own.writeJSON).toHaveBeenCalledWith(GAME_REGISTRATION_KEY, own);
-    expect(mocks.read).not.toHaveBeenCalled();
   });
 });

@@ -19,7 +19,7 @@ import { power3InOut, power3Out } from "@shared/motion/ease.ts";
 import type { HumanityCardState } from "@humanity/shared/card/humanity-card-state.ts";
 import type { CurrentGameResult } from "@features/card/domain/current-game.ts";
 import type { SuspensionRecovery } from "@features/card/domain/suspension-recovery.ts";
-import { useRegisterForGame } from "@features/card/hooks/use-register-for-game.ts";
+import type { RegisterForGameState } from "@features/card/hooks/use-register-for-game.ts";
 import { useDebugStore } from "@features/debug/debug-store.ts";
 import { MemberCard } from "./MemberCard.tsx";
 import { DailyDollarTile, NameClaimRow, UnderCard } from "./home-blocks.tsx";
@@ -90,20 +90,14 @@ export interface MemberHomeScreenProps {
   /** Whether a cautioned member's last-day sheet may lay over the home, and
    *  whether answering it is remembered (fixture screens do not). */
   cautionSheet?: { enabled: boolean; persist?: boolean };
-  /** The DIM2 account "Register" signs up: the game account the card reads,
-   *  not the signer. Null when unresolved. */
-  seatAccount?: string | null;
+  /** The live registration session. Fixtures only draw the button. */
+  signUp?: RegisterForGameState;
   /** For a suspended member, whether their games already cover the way back;
    *  picks the line under the card. */
   suspendedRecovery?: SuspensionRecovery;
   /** Where the automatic `Score.register` stands, as one quiet line, or
    *  null when there is nothing to say (`useAutoRegisterPersonhood`). */
   membershipNote?: string | null;
-  /** A sign-up of the seat account for the game on screen is on its way,
-   *  Jollity's or this home's own from before a reload
-   *  (`useGameRegistration`): the block shows the sign-up instead of offering
-   *  a second one. */
-  signUpUnderWay?: boolean;
 }
 
 /** The card rises into place first, then the page builds beneath it: the
@@ -133,10 +127,9 @@ export function MemberHomeScreen({
   onFlip,
   hints = { enabled: false },
   cautionSheet = { enabled: false },
-  seatAccount = null,
+  signUp,
   suspendedRecovery = "unknown",
   membershipNote = null,
-  signUpUnderWay = false,
 }: MemberHomeScreenProps) {
   const cardWrapRef = useRef<HTMLDivElement>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
@@ -151,12 +144,6 @@ export function MemberHomeScreen({
   const shownGame = gameUnavailable ? null : game;
   const scheduled = shownGame != null && shownGame.kind === "game" ? shownGame : null;
   const now = useNowSeconds(scheduled?.gameDateSeconds);
-  // `seatAccount` is the DIM2 account the sign-up registers; the lite proof
-  // behind its bind is this product's own. A landed sign-up refreshes the
-  // game read, and the block turns to "Registered" — no hand-off. A sign-up
-  // this home cannot carry (no host sign-up, or a name it cannot link) is
-  // handed to DIM2.
-  const signUp = useRegisterForGame(seatAccount, shownGame, openGame);
   // Whether the entrance has finished moving things into place: a tip
   // measured before then would point at where a block was, not where it is.
   const [settled, setSettled] = useState(false);
@@ -250,7 +237,7 @@ export function MemberHomeScreen({
     kind === "devicehood",
   );
   const register = () => {
-    if (gameView.mode === "registration-open") signUp.register();
+    if (gameView.mode === "registration-open") signUp?.register();
     else openGame();
   };
   const hint = useOnboardingHint(
@@ -355,11 +342,12 @@ export function MemberHomeScreen({
             tone={kind === "caution" ? "caution" : undefined}
             chip={caution == null ? undefined : cautionChip(caution)}
             note={kind === "caution" ? CAUTION_GAME_NOTE : undefined}
+            registrationNote={signUp ? "After you play, we’ll try to register you for the next game when you open Humanity during sign-up." : undefined}
             onOpenGame={() => hint.retireId("register")}
             onRegister={register}
-            registering={signUp.registering || signUpUnderWay}
-            registeringLabel={signUp.registeringLabel}
-            registerError={signUp.error}
+            registering={signUp?.registering}
+            registeringLabel={signUp?.registeringLabel}
+            registerError={signUp?.error}
           />
         )}
 

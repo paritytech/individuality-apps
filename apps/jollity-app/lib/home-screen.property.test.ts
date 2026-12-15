@@ -72,9 +72,14 @@ describe("home screen properties", () => {
     ))
   })
 
-  it("never invents a game time on restart screens for statuses without one", () => {
+  it("shows the restart screen alone over a status that is not about a game the player can join", () => {
     fc.assert(fc.property(
-      fc.constantFrom<GameStatus>({ kind: "loading" }, { kind: "none" }, { kind: "processing" }),
+      fc.constantFrom<GameStatus>(
+        { kind: "loading" },
+        { kind: "none" },
+        { kind: "processing" },
+        { kind: "cancelled", gameAt: 1_000, nextGameAt: 2_000 },
+      ),
       fc.boolean(),
       fc.nat(),
       (status, reconnecting, consecutiveLost) => {

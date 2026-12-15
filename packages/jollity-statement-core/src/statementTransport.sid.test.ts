@@ -300,9 +300,10 @@ describe("statementTransport — sessions: a wrong clock never locks a player ou
     fake.push(hello(BOOT_B), offer(BOOT_B, `${BOOT_B}.1`, "b1"))
     await settle()
     expect(delivered(handlers)).toEqual(["a1"])
-    // B keeps beating every 8 s; A says nothing more
+    // B says hello every 16 s (REFRESH_MS); A says nothing more, and past
+    // SESSION_SILENT_MS (40 s, 2.5 hellos) it has gone silent
     for (let beat = 0; beat < 3; beat++) {
-      clock.ms += 8_000
+      clock.ms += 16_000
       fake.push(hello(BOOT_B), offer(BOOT_B, `${BOOT_B}.1`, "b1"))
       await settle()
     }
@@ -360,12 +361,12 @@ describe("statementTransport — sessions: only a hello switches, and only a hel
     fake.push(hello(BOOT_A), offer(BOOT_A, `${BOOT_A}.1`, "a1"))
     await settle()
     // A's page is gone (no bye); its offer is re-read off the store twice
-    for (const at of [10_000, 18_000]) {
+    for (const at of [20_000, 38_000]) {
       clock.ms = at
       fake.push(offer(BOOT_A, `${BOOT_A}.1`, "a1"))
       await settle()
     }
-    clock.ms = 21_000 // 21 s after A's last hello, though 3 s after its last re-read
+    clock.ms = 41_000 // 41 s after A's last hello (past SESSION_SILENT_MS), though 3 s after its last re-read
     fake.push(hello(WRONG), offer(WRONG, `${WRONG}.1`, "w1"))
     await settle()
     expect(handlers.onPeerSession.mock.calls).toEqual([["peer", WRONG]])

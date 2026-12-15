@@ -3,6 +3,7 @@
 
 import type { NextConfig } from "next";
 import { resolveLocalNetwork } from "../../packages/jollity-protocol/src/local-network.mjs";
+import { descriptorAliases } from "./lib/build/descriptor-aliases.mjs";
 
 import { existsSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -41,7 +42,7 @@ if (!process.env.JOLLITY_ROOT_ENV_CHECKED) {
 }
 
 const nextConfig: NextConfig = {
-  turbopack: { root: workspaceRoot },
+  turbopack: { root: workspaceRoot, resolveAlias: descriptorAliases(process.env.NEXT_PUBLIC_NETWORK_NAME) },
   outputFileTracingRoot: workspaceRoot,
   // Static export — the deploy manifest (deploy/bulletin-deploy.config.ts) ships
   // out/ as the app executable; there is no server in the Polkadot host.

@@ -26,6 +26,7 @@
  * strings here are for the debug sheet and the exported log.
  */
 
+import { HEARTBEAT_MS, REFRESH_MS } from "./signalPacing"
 import type { SignalStats } from "./transport"
 
 // ── the signalling channel ────────────────────────────────────────────────
@@ -37,8 +38,14 @@ import type { SignalStats } from "./transport"
  *  healthy slow start as a dead signer. */
 export const SIGNAL_GRACE_MS = 9_000
 /** "no successful submit for this long" is what makes a failure a STALL rather
- *  than a blip whose retry is still in flight. */
-export const SUBMIT_STALL_MS = 15_000
+ *  than a blip whose retry is still in flight. A refresh and a beat: a room
+ *  whose frames are all in the store submits only its hello's refresh, every
+ *  REFRESH_MS (statementTransport rule 9, #244), so a healthy gap between two
+ *  accepted submits is that long. */
+export const SUBMIT_STALL_MS = REFRESH_MS + HEARTBEAT_MS
+/** Nothing at all received this long after the transport began: the
+ *  subscription is dead (a new one is handed the live statements at once). */
+export const INBOUND_SILENT_MS = 15_000
 /** Don't blame the local network until the mesh's own first retry window has
  *  passed — an unreachable peer inside it is still ambiguous. */
 export const NET_GRACE_MS = 18_000
@@ -88,7 +95,7 @@ export function classifySignalHealth(
     return "submit-rejected-other"
   }
   if (!s.subActive) return "inbound-dead"
-  if (s.framesRecv === 0 && elapsedMs > SUBMIT_STALL_MS) return "inbound-dead"
+  if (s.framesRecv === 0 && elapsedMs > INBOUND_SILENT_MS) return "inbound-dead"
   return "ok"
 }
 

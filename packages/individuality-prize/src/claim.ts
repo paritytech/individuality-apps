@@ -9,7 +9,10 @@
  * Every send is preceded by a status read, so a claim that already landed is
  * never sent again, since a second claim is refused and a refusal costs a fee.
  * A call that never reached the chain is sent again by itself, after each wait
- * of `CLAIM_RETRY_MS`. A closed signing sheet and a refusal end it at once.
+ * of `CLAIM_RETRY_MS`. A closed signing sheet ends it at once, and so does a
+ * refusal whose read answers. A read that fails after a refusal is read again
+ * after each wait, since a host coming back to the front rejects every call in
+ * flight.
  */
 import { isNonceRefusal, type DispatchResult } from "@individuality/people-chain"
 
@@ -94,7 +97,12 @@ export async function claimWithRetry(deps: ClaimDependencies): Promise<ClaimOutc
     detail = result.error
     if (deps.declined(result.error)) return { kind: "cancelled", detail }
     if (result.landingUnknown || isNonceRefusal(result.error)) continue
-    const after = await status()
+    let after = await status()
+    for (const wait of CLAIM_RETRY_MS) {
+      if (after !== undefined) break
+      await deps.sleep(wait)
+      after = await status()
+    }
     if (after === "claimed") return { kind: "claimed" }
     return { kind: "refused", detail: typeof after === "object" ? after.closed : detail }
   }

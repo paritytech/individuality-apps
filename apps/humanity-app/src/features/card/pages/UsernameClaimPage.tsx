@@ -5,7 +5,7 @@ import { useEffect, useState } from "react";
 import { useNavigate, useSearch } from "@tanstack/react-router";
 
 import { UsernameClaimScreen } from "@features/card/components/UsernameClaimScreen.tsx";
-import { useHumanityCard } from "@features/card/hooks/use-humanity-card.ts";
+import { useWeeklyGameSession } from "@features/card/hooks/weekly-game-session.tsx";
 import { useUsernameUpgradeAction } from "@features/card/hooks/use-username-upgrade-action.ts";
 import { useUsernameAvailability } from "@features/card/hooks/use-username-availability.ts";
 import { useFullPersonhood } from "@features/card/hooks/use-full-personhood.ts";
@@ -41,7 +41,7 @@ export function UsernameClaimPage() {
 function LiveClaimPage() {
   const navigate = useNavigate();
   const { dismiss } = useHumanityActionSession();
-  const cardQuery = useHumanityCard();
+  const { rawCard: cardQuery } = useWeeklyGameSession();
   const card = cardQuery.data;
   const checkRing =
     card?.kind === "card" && usernameClaimTarget(card).kind === "not-ready";

@@ -50,7 +50,7 @@ describe("the game reminder of the app works", () => {
     const outcome = await holdGameReminder(GAME, 1_700_000_000_000)
 
     // Then
-    expect(outcome).toBe("held")
+    expect(outcome).toEqual({ outcome: "held" })
     expect(sdk.store.get(KEY)).toMatchObject({ gamePlayTime: GAME, startsAt: 1_700_000_000_000, outcome: "held" })
   })
 
@@ -77,8 +77,20 @@ describe("the game reminder of the app works", () => {
     const outcome = await holdGameReminder(GAME, 1_700_000_000_000, onAsked)
 
     // Then
-    expect(outcome).toBe("failed")
+    expect(outcome).toEqual({ outcome: "failed" })
     expect(onAsked).toHaveBeenCalledWith("failed", "HostFailure: notifications are off")
+  })
+
+  it("records the prompt the player refused when the host fails the ask over one", async () => {
+    // Given
+    sdk.api = answering(() => Promise.resolve({ isOk: () => false, error: { tag: "HostFailure", value: { reason: "calendar access is turned off" } } }))
+
+    // When
+    const answer = await holdGameReminder(GAME, 1_700_000_000_000)
+
+    // Then
+    expect(answer).toEqual({ outcome: "failed", refused: "calendar" })
+    expect(sdk.store.get(KEY)).toMatchObject({ outcome: "failed", refused: "calendar" })
   })
 
   it.each(["held", "asking"] as const)("asks nothing for a game the record shows %s, so the host hears one start", async (outcome) => {
@@ -91,7 +103,7 @@ describe("the game reminder of the app works", () => {
     const answer = await holdGameReminder(GAME, 1_700_000_003_000)
 
     // Then
-    expect(answer).toBe(outcome)
+    expect(answer).toEqual({ outcome })
     expect(remind).not.toHaveBeenCalled()
   })
 
@@ -105,7 +117,7 @@ describe("the game reminder of the app works", () => {
     const answer = await holdGameReminder(GAME, 1_700_000_003_000)
 
     // Then
-    expect(answer).toBe("held")
+    expect(answer).toEqual({ outcome: "held" })
     expect(remind).toHaveBeenCalledWith({ startsAt: 1_700_000_000_000n })
   })
 
@@ -149,7 +161,7 @@ describe("the game reminder of the app works", () => {
     await vi.advanceTimersByTimeAsync(0)
 
     // Then
-    expect(outcome).toBe("failed")
+    expect(outcome).toEqual({ outcome: "failed" })
     expect(sdk.store.get(KEY)).toMatchObject({ gamePlayTime: GAME, outcome: "held" })
   })
 })
@@ -163,7 +175,7 @@ describe("the game reminder of the app fails", () => {
     const outcome = await holdGameReminder(GAME, 1_700_000_000_000)
 
     // Then
-    expect(outcome).toBe("unsupported")
+    expect(outcome).toEqual({ outcome: "unsupported" })
     expect(sdk.store.get(KEY)).toMatchObject({ gamePlayTime: GAME, outcome: "unsupported" })
   })
 
@@ -177,7 +189,7 @@ describe("the game reminder of the app fails", () => {
     const outcome = await holdGameReminder(GAME, 1_700_000_000_000)
 
     // Then
-    expect(outcome).toBe("unrecorded")
+    expect(outcome).toEqual({ outcome: "unrecorded" })
     expect(remind).not.toHaveBeenCalled()
   })
 
@@ -202,7 +214,7 @@ describe("the game reminder of the app fails", () => {
     await vi.advanceTimersByTimeAsync(10_100)
 
     // Then
-    expect(await pending).toBe("failed")
+    expect(await pending).toEqual({ outcome: "failed" })
   })
 })
 
@@ -219,7 +231,7 @@ describe("the reminder gate of a sign-up from the app works", () => {
     const outcome = await reminderForSignup(GAME, 1_700_000_000_000, onAsked)
 
     // Then
-    expect(outcome).toBe("held")
+    expect(outcome).toEqual({ outcome: "held" })
     expect(remind).toHaveBeenCalledTimes(2)
     expect(onAsked.mock.calls).toEqual([
       ["failed", "HostFailure: the player is still deciding"],
@@ -236,7 +248,7 @@ describe("the reminder gate of a sign-up from the app works", () => {
     const outcome = await reminderForSignup(GAME, 1_700_000_000_000)
 
     // Then
-    expect(outcome).toBe("denied")
+    expect(outcome).toEqual({ outcome: "denied" })
     expect(remind).toHaveBeenCalledTimes(2)
   })
 
@@ -251,7 +263,7 @@ describe("the reminder gate of a sign-up from the app works", () => {
     const answer = await reminderForSignup(GAME, 1_700_000_000_000, onAsked)
 
     // Then
-    expect(answer).toBe(outcome)
+    expect(answer).toEqual({ outcome })
     expect(remind).toHaveBeenCalledTimes(1)
     expect(onAsked).toHaveBeenCalledWith(outcome, outcome === "unsupported" ? "Unsupported" : "Domain.V1: StartsInPast")
   })
@@ -270,7 +282,7 @@ describe("the reminder gate of a sign-up from the app works", () => {
     await vi.advanceTimersByTimeAsync(2_000)
 
     // Then
-    expect(await pending).toBe("held")
+    expect(await pending).toEqual({ outcome: "held" })
     expect(remind).not.toHaveBeenCalled()
   })
 
@@ -287,7 +299,24 @@ describe("the reminder gate of a sign-up from the app works", () => {
     await vi.advanceTimersByTimeAsync(31_000)
 
     // Then
-    expect(await pending).toBe("held")
+    expect(await pending).toEqual({ outcome: "held" })
+    expect(remind).toHaveBeenCalledTimes(2)
+  })
+
+  it("names no refused prompt when the second ask times out after the first named one", async () => {
+    // Given
+    vi.useFakeTimers()
+    const remind = vi.fn()
+      .mockResolvedValueOnce({ isOk: () => false, error: { tag: "HostFailure", value: { reason: "notifications are not allowed" } } })
+      .mockImplementationOnce(() => new Promise(() => {}))
+    sdk.api = answering(remind)
+
+    // When
+    const pending = reminderForSignup(GAME, 1_700_000_000_000)
+    await vi.advanceTimersByTimeAsync(2 * 45_000 + 1_000)
+
+    // Then
+    expect(await pending).toEqual({ outcome: "failed" })
     expect(remind).toHaveBeenCalledTimes(2)
   })
 
@@ -304,7 +333,7 @@ describe("the reminder gate of a sign-up from the app works", () => {
 
     // Then
     expect(remind).toHaveBeenCalledTimes(1)
-    expect(await pending).toBe("held")
+    expect(await pending).toEqual({ outcome: "held" })
   })
 
   it("reads the record no more once its wait gives up, while its own ask is still out", async () => {

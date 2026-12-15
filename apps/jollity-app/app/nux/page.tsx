@@ -29,7 +29,7 @@ const STEPS: Step[] = [
   },
   {
     kind: "illus",
-    img: "/how-to-play/intro-why.png",
+    img: "/how-to-play/intro-why.webp",
     eyebrow: "Proof of personhood",
     title: "A game for real humans",
     body: "Why gestures? It's very difficult for bots to convincingly copy them live. Playing helps everyone know who the real humans are.",
@@ -43,7 +43,7 @@ const STEPS: Step[] = [
   },
   {
     kind: "illus",
-    img: "/how-to-play/intro-tap.png",
+    img: "/how-to-play/intro-tap.webp",
     stepno: 2,
     title: "Tap the humans",
     body: "Accept the other players who also copied. Leave out anything that looks like AI — that's how humans verify humans.",

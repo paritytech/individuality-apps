@@ -19,7 +19,9 @@ Jollity app, its chat worker and Humanity's card all run the same flow.
   - the seat and its funds: `namedSeat`, `SeatUnfundedError`, `shortfall`,
     `formatAmount`, `BIND_TIMEOUT_MS`, `readSequence`;
   - the game reminder: `remindNextGame`, `cancelNextGame`, `askUnderWay`,
-    `askUnderClaim`, `joinAtMs`, `JOIN_LEAD_S`;
+    `askUnderClaim`, `joinAtMs`, `JOIN_LEAD_S`, `reminderRefusal`, which
+    reads the prompt a player refused from the failure of the host, and
+    `NOTIFICATION_SETTINGS_URL`;
   - draw tickets: `drawResult`, `drawTicketCanPay`, `gamesToMembership`;
   - the communication key: `freshCommunicationKey`, `communicationKeyFrom`,
     `communicationKeyRecord`, `reusableCommunicationKey` and related helpers;

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { useNavigate } from "@tanstack/react-router";
 
+import type { RegisterForGameState } from "@features/card/hooks/use-register-for-game.ts";
 import { MemberHomeScreen } from "@features/card/components/MemberHomeScreen.tsx";
 import { cardQrPayload } from "@features/card/domain/card-qr.ts";
 import { PromotionScreen } from "@features/card/components/PromotionScreen.tsx";
@@ -12,6 +13,7 @@ import { usernameClaimTarget } from "@humanity/shared/card/username-claim.ts";
 import { suspensionRecovery } from "@features/card/domain/suspension-recovery.ts";
 
 interface PrizeLiveHomeBlockProps {
+  signUp: RegisterForGameState;
   cardResult: Extract<HumanityCardResult, { kind: "card" }>;
   game: CurrentGameResult | null;
   gamePending: boolean;
@@ -22,12 +24,11 @@ interface PrizeLiveHomeBlockProps {
   promotion: CardPromotionResult;
   /** The automatic registration's quiet line, from the page above. */
   membershipNote: string | null;
-  /** A sign-up of this account for the game on screen, Jollity's or this home's, is on its way or has landed. */
-  signUpUnderWay: boolean;
 }
 
 export function PrizeLiveHomeBlock({
   cardResult,
+  signUp,
   game,
   gamePending,
   gameUnavailable,
@@ -35,7 +36,6 @@ export function PrizeLiveHomeBlock({
   openDaily,
   promotion: { promotion, dismiss },
   membershipNote,
-  signUpUnderWay,
 }: PrizeLiveHomeBlockProps) {
   const { accountAddress, primaryUsername } = cardResult;
   const navigate = useNavigate();
@@ -63,7 +63,7 @@ export function PrizeLiveHomeBlock({
         game={game}
         gamePending={gamePending}
         gameUnavailable={gameUnavailable}
-        seatAccount={cardResult.playerIdentities.accountAddress}
+        signUp={signUp}
         onOpenPrize={openDaily}
         dailyPrizeAvailable={dailyPrizeAvailable}
         usernameClaim={usernameClaim}
@@ -72,7 +72,6 @@ export function PrizeLiveHomeBlock({
         cautionSheet={{ enabled: promotion == null }}
         suspendedRecovery={recovery}
         membershipNote={membershipNote}
-        signUpUnderWay={signUpUnderWay}
       />
       {promotion !== null && (
         <PromotionScreen

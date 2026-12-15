@@ -1,6 +1,6 @@
 {
   "name": "@humanity/app",
-  "version": "0.24.0",
+  "version": "0.26.0",
   "private": true,
   "license": "GPL-3.0-or-later",
   "author": "Parity Technologies <admin@parity.io>",
@@ -25,6 +25,7 @@
     "setup": "tsx scripts/setup.ts",
     "dev:host": "node scripts/dev-host.mjs",
     "pocket:faces": "tsx scripts/write-pocket-faces.mts",
+    "pocket:images": "tsx scripts/render-pocket-images.mts",
     "pocket:publish": "tsx scripts/publish-pocket-cards.mts"
   },
   "dependencies": {

@@ -5,10 +5,14 @@
  * #457: a connected link needs little of the store (header, rule 6).
  *
  * The mesh says which of its links are up (`setLinked`). A linked peer gets no
- * heartbeat re-announce of our desc and candidates, except for FRESH_DESC_MS
- * after a desc that went by the store; the hello slows to STABLE_HELLO_MS once
- * every link is up; a linked peer is never forgotten for hello silence, and its
- * session stays live while the link is up.
+ * re-announce of our desc and candidates, except for FRESH_DESC_MS after a
+ * desc that went by the store while the link was up (an ICE restart; a desc
+ * the link came up on is not refreshed, statementTransport.pacing.test.ts);
+ * a linked peer is never forgotten for hello
+ * silence, and its session stays live while the link is up. Since #244 (rule
+ * 9) the hello goes every REFRESH_MS whatever the links, and a peer that is
+ * not linked gets our desc again when its hello comes and ours went
+ * REANNOUNCE_MIN_MS ago, not on every beat.
  */
 import { createHash } from "node:crypto"
 import { afterEach, describe, expect, it, vi } from "vitest"
@@ -64,6 +68,9 @@ const until = async (cond: () => boolean, what: string, maxMs = 4_000) => {
   }
 }
 
+/** A 64 s window holds 7 or 8 sends 8 s apart, by where it starts. */
+const everyEightSecondsFor64 = (n: number) => n >= 7 && n <= 8
+
 afterEach(() => {
   vi.useRealTimers()
   vi.restoreAllMocks()
@@ -112,14 +119,19 @@ describe("statementTransport — a room whose links are up needs little of the s
     return { fake, handlers, transport, over, reload: (to: string) => void (sid = to) }
   }
 
-  it("re-announces our description every beat while the link forms, and stops once it is up", async () => {
+  it("re-announces our description on the peer's hellos while the link forms, and stops once it is up", async () => {
     const { transport, over } = await room()
-    expect(await over(64_000)).toEqual({ hello: 8, desc: 8 }) // forming: every 8 s
+    // forming: the peer's hello (every 4 s here) brings our desc again once it is 8 s old
+    const forming = await over(64_000)
+    expect(forming.hello).toBe(4)
+    expect(forming.desc).toSatisfy(everyEightSecondsFor64)
     transport.setLinked?.("peer", true)
     await over(32_000) // past FRESH_DESC_MS of the offer
     expect(await over(64_000)).toEqual({ hello: 4, desc: 0 }) // up: a hello every 16 s, nothing else
     transport.setLinked?.("peer", false)
-    expect(await over(64_000)).toEqual({ hello: 8, desc: 8 }) // dropped: back to every beat
+    const dropped = await over(64_000) // dropped: on the peer's hellos again
+    expect(dropped.hello).toBe(4)
+    expect(dropped.desc).toSatisfy(everyEightSecondsFor64)
     transport.close()
   })
 
@@ -128,13 +140,13 @@ describe("statementTransport — a room whose links are up needs little of the s
     transport.setLinked?.("peer", true)
     await over(40_000)
     transport.send("peer", { rtc: { desc: { type: "offer", sdp: "v=0 restart" } } })
-    expect((await over(24_000)).desc).toBeGreaterThanOrEqual(3) // sent, then re-announced
+    expect((await over(24_000)).desc).toBe(2) // sent, then refreshed before its TTL
     await over(16_000) // its FRESH_DESC_MS runs out
     expect((await over(40_000)).desc).toBe(0) // then quiet again
     transport.close()
   })
 
-  it("keeps the hello at every beat while one link of several is still down", async () => {
+  it("says hello every REFRESH_MS whether a link of several is still down or not", async () => {
     const { fake, transport, over } = await room()
     // a second peer we offer to, its link never up (heard once: an offer of
     // ours outlives its hellos, a peer we only heard is forgotten in 45 s)
@@ -142,7 +154,7 @@ describe("statementTransport — a room whose links are up needs little of the s
     transport.send("other", { rtc: { desc: { type: "offer", sdp: "v=0 other" } } })
     transport.setLinked?.("peer", true)
     await over(32_000)
-    expect((await over(64_000)).hello).toBe(8)
+    expect((await over(64_000)).hello).toBe(4)
     transport.close()
   })
 
@@ -157,7 +169,7 @@ describe("statementTransport — a room whose links are up needs little of the s
     transport.close()
   })
 
-  it("forgets the link when the peer reloads: the new boot's link is re-announced to every beat", async () => {
+  it("forgets the link when the peer reloads: the new boot's link is re-announced on its hellos", async () => {
     const { handlers, transport, over, reload } = await room()
     transport.setLinked?.("peer", true)
     await over(40_000)
@@ -167,7 +179,9 @@ describe("statementTransport — a room whose links are up needs little of the s
     // the mesh rebuilds the link and offers again; it is not up yet
     transport.send("peer", { rtc: { desc: { type: "offer", sdp: "v=0 rebuilt" } } })
     await over(32_000) // past FRESH_DESC_MS: a stale link would have gone quiet here
-    expect(await over(64_000)).toEqual({ hello: 8, desc: 8 })
+    const rebuilt = await over(64_000)
+    expect(rebuilt.hello).toBe(4)
+    expect(rebuilt.desc).toSatisfy(everyEightSecondsFor64)
     transport.close()
   })
 })
@@ -199,9 +213,10 @@ describe("statementTransport — a linked peer's session stays live however slow
     fake.push(hello(LIVE))
     await settle()
     transport.setLinked?.("peer", true)
-    // 25 s with no hello: the live boot, all its links up, says hello every
-    // 16 s, so one late or lost hello is no sign it left
-    clock.ms = 25_000
+    // 45 s with no hello, past SESSION_SILENT_MS: the live boot says hello
+    // every 16 s, so silence is a sign it left, but not while our link to it
+    // is up
+    clock.ms = 45_000
     fake.push(hello(WRONG))
     await settle()
     expect(handlers.onPeerSession).not.toHaveBeenCalled()

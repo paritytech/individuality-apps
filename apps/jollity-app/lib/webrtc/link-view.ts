@@ -16,9 +16,9 @@
  *   2  linked, but no video decoding
  *   3  video decoding on the current link
  *
- * The row rides twice: on the hello the statement store re-sends every 8 s, or
- * every 16 s once every link is up (statementTransport `setView`,
- * STABLE_HELLO_MS), which arrives while the link is DOWN, the case
+ * The row rides twice: on the hello the statement store re-sends every 16 s
+ * (statementTransport `setView`, rule 9: the view rides the next refresh),
+ * which arrives while the link is DOWN, the case
  * that matters most, and as a frame on every open data channel every 4 s, which
  * the store's delay does not touch. Both carry the same string,
  * `<tag>:<codes>`: the tag is a short hash of the member list, so a phone whose

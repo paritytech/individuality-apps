@@ -4,11 +4,16 @@
 /**
  * People chains, each verified against its live endpoint:
  * - Paseo Next V2 and Previewnet: `chain_getBlockHash(0)`,
- *   `state_getRuntimeVersion` (`next-people-paseo` spec 3002000), and
+ *   `state_getRuntimeVersion` (`next-people-paseo`; on 30 November 2026 spec
+ *   3004000 on Paseo Next V2 and 3006000 on Previewnet, so the two are not
+ *   one runtime), and
  *   `system_properties` (PAS, 10 decimals). Previewnet is ephemeral: its
- *   genesis rotates on every reset, so re-verify when connections start
- *   failing, and set `VITE_PEOPLE_GENESIS_HASH` / `VITE_ASSET_HUB_GENESIS_HASH`
- *   to build against a reset network before this table is updated.
+ *   genesis rotates on every reset.
+ * Inside a host these hashes are only a fallback: the host names the chains it
+ * serves (`host-genesis.ts`), and that answer wins, so a reset network keeps
+ * working without a change here or a redeploy. Outside a host (a browser on
+ * the public endpoints) the table is what connects; `VITE_PEOPLE_GENESIS_HASH`
+ * / `VITE_ASSET_HUB_GENESIS_HASH` override it for one build.
  * Asset Hubs (the dotNS contracts and the `DotnsGateway` pallet): genesis read
  * with `chain_getBlockHash(0)`.
  */
@@ -78,12 +83,12 @@ export const NETWORKS: Record<Exclude<NetworkKey, "local">, NetworkConfig> = {
     peopleChain: {
       wsUrl: "wss://previewnet.substrate.dev/people",
       genesisHash:
-        "0x732abb4e3052154ebd9201a375b0aacf2d1fe7015700235c0a8b30d44b401c19",
+        "0x7f3a2a7ca80d660192d3e898968919c3abfbde64d77f0ca4ae9afe69682c17ee",
     },
     assetHub: {
       wsUrl: "wss://previewnet.substrate.dev/asset-hub",
       genesisHash:
-        "0xf7d88e2e343e911c9a5c1a7e6ed53d06ef4cd73276fc3afff87062a1f6f90514",
+        "0x413886e711b79dd1bb8d8fdf0b5988670c63ac10fc7a91d52314c89003bed8e0",
     },
     nativeToken: { symbol: "PAS", decimals: 10 },
     dotnsSuffix: "testnet",
@@ -105,7 +110,7 @@ export function parseNetworkKey(
 export function resolveNetwork(
   key: string | undefined | null,
   localEnv: LocalNetworkEnv = envConfig.chain.localNetwork,
-  genesis: GenesisOverride | undefined = envConfig.chain.genesisOverride,
+  genesis: GenesisOverride | undefined = genesisOverride(),
 ): NetworkConfig {
   const trimmed = key?.trim() ?? "";
   if (trimmed === "") {
@@ -126,6 +131,27 @@ export function resolveNetwork(
 export interface GenesisOverride {
   readonly people: `0x${string}` | null;
   readonly assetHub: `0x${string}` | null;
+}
+
+/** The genesis hashes the host serves, once `discoverHostGenesis` has asked; undefined until then. */
+let hostGenesis: GenesisOverride | undefined;
+
+/** Records the chains the host serves. Only `host-genesis.ts` and tests call this. */
+export function setHostGenesis(genesis: GenesisOverride | undefined): void {
+  hostGenesis = genesis;
+}
+
+/**
+ * The hashes that replace the table's, per chain: the host's, else the
+ * build's override, else none. The host's come first because it can only
+ * connect to the chains it serves, and those are the ones a reset moved to.
+ */
+function genesisOverride(): GenesisOverride {
+  const build = envConfig.chain.genesisOverride;
+  return {
+    people: hostGenesis?.people ?? build?.people ?? null,
+    assetHub: hostGenesis?.assetHub ?? build?.assetHub ?? null,
+  };
 }
 
 /** The hosted network with the build's genesis overrides applied: the same

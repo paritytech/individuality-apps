@@ -56,7 +56,7 @@ import {
 import { registrationRetryDelay, type GameRegistrationCapabilities, type Seat } from "@parity/product-sdk-individuality"
 import { claimWithRetry } from "@individuality/prize"
 import type { RegistrationPhase } from "@individuality/shared-records"
-import { statementTransport, type CreateTransport, type ResolveStore } from "@jollity/statement-core"
+import { JOLLITY_WIRE, statementTransport, type CreateTransport, type ResolveStore } from "@jollity/statement-core"
 import { resolveDevEngine, resolveHostEngine, resolveScarcityChain, withExtrinsicLogging } from "./engine"
 import { readCollectablesPinned, type CollectablesItem, type CollectablesView } from "./scarcity"
 import type { DrawPhase, PrizeDrawView } from "./draw/prize-draw"
@@ -124,6 +124,7 @@ import {
   type Funds,
   type RegistrationWindow,
   type ReminderBlock,
+  type ReminderRefusal,
   type SignUpJourney,
   type SignupPhase,
 } from "@individuality/sign-up"
@@ -162,6 +163,9 @@ type PhaseDurations = PalletPhaseDurations
 
 // fallback phase durations, used only when the chain read fails
 const FALLBACK_PHASES: PhaseDurations = { registration: 300, shuffle: 60, post_shuffle_margin: 30 }
+
+/** The block of a sign-up whose reminder the host failed over the prompt the player refused. */
+const REFUSAL_BLOCKS: Record<ReminderRefusal, ReminderBlock> = { alarms: "alarms-off", notifications: "reminders-off", calendar: "calendar-off" }
 
 /** What the root page needs to know, derived from Game.Game + GameSchedules. */
 export type GameStatus =
@@ -223,6 +227,8 @@ export type GameStatus =
     }
   /** results are being processed / the game is being torn down */
   | { kind: "processing" }
+  /** The chain is cancelling the slot game, and the next game is the first of the queue. */
+  | { kind: "cancelled"; gameAt: number; nextGameAt?: number }
 
 /**
  * WHO A PLAYER IS, for the whole app. The chain reshuffles indices every
@@ -474,6 +480,8 @@ export type Read<T> = T | typeof NOT_READ
  * the queue, but it needs the player's registration: every status about it
  * says whether the player is in it, and a "not read" taken for "no" showed a
  * registered player "You missed this one" before the read landed (#1108).
+ * A game being cancelled needs the queue too, since its screen names the next
+ * game.
  */
 export function statusGate(
   game: Read<PalletGame | undefined>,
@@ -482,7 +490,7 @@ export function statusGate(
   now: number,
 ): { game: PalletGame | undefined; nextScheduleAt: number | undefined; registered: boolean } | null {
   if (game === NOT_READ) return null
-  const queue = showsQueue(game, now)
+  const queue = namesQueue(game, now)
   if (queue && nextScheduleAt === NOT_READ) return null
   if (!queue && registered === NOT_READ) return null
   return {
@@ -543,6 +551,16 @@ function playEndsAt(game: PalletGame): number {
 /** the slot has nothing left for the player to join, so the home shows the queue */
 function showsQueue(game: PalletGame | undefined, now: number): boolean {
   return !game || (game.state.type === "Reporting" && now >= playEndsAt(game))
+}
+
+/** The home names the next game in the queue, after the slot game or in its place. */
+function namesQueue(game: PalletGame | undefined, now: number): boolean {
+  return showsQueue(game, now) || game?.state.type === "Cancelling"
+}
+
+/** The chain is ending the slot game, so its next answer is another game or an empty slot. */
+function inTeardown(game: PalletGame | undefined): boolean {
+  return game?.state.type === "PlayerProcess" || game?.state.type === "Cancelling"
 }
 
 function deriveStatus(options: {
@@ -613,6 +631,8 @@ function deriveStatus(options: {
         rounds: game.rounds,
         maxGroupSize: game.max_group_size,
       }
+    case "Cancelling":
+      return { kind: "cancelled", gameAt, ...(nextScheduleAt !== undefined ? { nextGameAt: nextScheduleAt } : {}) }
     default:
       return { kind: "processing" }
   }
@@ -1519,7 +1539,7 @@ export function makeSource(
     try {
       const game = await engine.game()
       if (!game) return
-      const outcome = await holdGameReminder(game.game_date, reminderStartMs(game.game_date), reminderAskRecord)
+      const outcome = (await holdGameReminder(game.game_date, reminderStartMs(game.game_date), reminderAskRecord))?.outcome
       if (outcome) {
         devLog("signup", `the host reminder of game ${game.index} answered ${outcome}`, undefined, outcome === "held" || outcome === "asking" || outcome === "unsupported" ? "info" : "warn")
       }
@@ -1541,13 +1561,16 @@ export function makeSource(
    */
   const reminderBlock = async (game: RegistrationWindow | undefined): Promise<ReminderBlock | null> => {
     if (!game) return null
-    const outcome = await reminderForSignup(game.gamePlayTime, reminderStartMs(game.gamePlayTime), reminderAskRecord)
+    const answer = await reminderForSignup(game.gamePlayTime, reminderStartMs(game.gamePlayTime), reminderAskRecord)
+    const outcome = answer?.outcome ?? null
+    const refused = answer?.refused
     // Once the reminder time has passed there is no useful alarm to hold, but
     // registration may still be open. Let the sign-up proceed; late join owns
     // the case where kickoff itself has already passed.
     if (outcome === null || outcome === "held" || outcome === "unsupported" || outcome === "unrecorded" || outcome === "starts-in-past") return null
-    const [block, reason]: [ReminderBlock, string] =
-      outcome === "denied" ? ["reminders-off", "reminders-denied"] : ["alarm-required", `ask-${outcome}`]
+    const [block, reason]: [ReminderBlock, string] = refused
+      ? [REFUSAL_BLOCKS[refused], `refused-${refused}`]
+      : ["alarm-required", outcome === "denied" ? "reminders-denied" : `ask-${outcome}`]
     recordCount("register.blocked", 1, { reason, surface: "app" })
     devLog("signup", `the sign-up waits for the game reminder, which the host answered ${outcome}`, undefined, "warn")
     return block
@@ -2124,10 +2147,15 @@ export function makeSource(
       // once a value lands. The status can be unknown AGAIN later (the slot
       // empties while the queue was never read), so every path that leaves
       // it pending re-arms it from idle (#583): `rearmFirstReads`. The
-      // player's read is one of them once a game is known (#1108).
+      // player read is one of them once a game is known. So is a
+      // game in teardown: it is about to be replaced, and a silent watch
+      // would otherwise leave the home on it.
       const playerPending = () => slot() !== undefined && registeredNow() === NOT_READ
       const firstReadsPending = () =>
-        game === NOT_READ || (showsQueue(slot(), nowSeconds()) && nextScheduleAt === NOT_READ) || playerPending()
+        game === NOT_READ ||
+        (showsQueue(slot(), nowSeconds()) && nextScheduleAt === NOT_READ) ||
+        playerPending() ||
+        inTeardown(slot())
       let firstReadTimer: ReturnType<typeof setTimeout> | undefined
       let firstReadAttempt = 0
       let scheduleRetrying = false
@@ -2146,10 +2174,11 @@ export function makeSource(
       // one body for the timer and the block tick
       const rereadPending = () => {
         if (pendingRegistration) readFinalizedRegistration()
-        else if (!slot()) readGame()
-        // a game past its last turn holds the slot for its report window, and
-        // an admin can add a game to the queue at any time in it
-        const queueStale = slot() !== undefined && showsQueue(slot(), nowSeconds())
+        else if (!slot() || inTeardown(slot())) readGame()
+        // a game past its last turn holds the slot for its report window and a
+        // cancelled one until it clears. An admin can add a game to the queue
+        // at any time in either.
+        const queueStale = slot() !== undefined && namesQueue(slot(), nowSeconds())
         if ((nextScheduleAt === NOT_READ || queueStale) && !scheduleRetrying) {
           scheduleRetrying = true
           void readSchedules().finally(() => {
@@ -2733,18 +2762,18 @@ async function resolveSource(): Promise<GameSource | null> {
           // co-player's topic; without this a forged hello or bye cut that
           // co-player off from the room
           signerOf: signerOfPlayer(AccountId().enc),
-          // ONE STATEMENT PER PHONE in a room for the whole game (statement-core,
-          // rule 7): each phone links to every co-player of every round during
-          // the pre-game countdown. Each phone's statement goes under its own topic, and a phone
-          // listens to its co-players' alone (rule 8, #1959: one topic for the
-          // whole game sent every phone every statement, which a 300-player
-          // game could not carry). A new label, so a v4 build, which posts and
-          // listens on the game's one topic, never meets this one
-          labelPrefix: "jollity:rtc-v5",
-          bundle: true,
-          // a bundle with offers in it goes deflated (~45% smaller for 10
-          // co-players); a hello alone stays plain. v5 builds read both
-          deflateBundles: true,
+          // THE WIRE (statement-core JOLLITY_WIRE, shared with the load-test
+          // bots): ONE STATEMENT PER CO-PLAYER in a room for the whole game
+          // (rule 7b, #244). Each phone links to every co-player of every round
+          // during the pre-game countdown; the frames for one co-player (our
+          // hello, the desc, the candidates) go under that co-player's inbox
+          // alone, so nobody downloads what is not theirs, and the hello goes
+          // under our own topic, which our co-players listen to (rule 8, #1959).
+          // v5 put every co-player's frames in one statement each of them
+          // downloaded: at 1,500 players that was most of what the RPC nodes
+          // sent. A new label, so a v5 build, which never reads its inbox,
+          // never meets this one
+          ...JOLLITY_WIRE,
           // END TO END (statement-core, header): every offer and candidate is
           // sealed to the co-player's identifier on chain with this player's
           // registered secret, and nothing directed goes in the clear (since
