@@ -10171,10 +10171,18 @@ describe("the weekly sign-up keeps to the owner's rules on a phone that suspends
       answeredBefore(host, game)
       failingWrites(host, () => true)
 
-      // When
+      // When: the polls go on past every try's wait
       const tick = await started(host)
-      for (let i = 0; i < 6; i++) await poll(tick, host)
-      await flush()
+      vi.useFakeTimers({ toFake: ["Date"] })
+      try {
+        for (let i = 0; i < 6; i++) {
+          vi.setSystemTime(Date.now() + 11 * 60_000)
+          await poll(tick, host)
+        }
+        await flush()
+      } finally {
+        vi.useRealTimers()
+      }
 
       // Then: bounded writes, and nothing signed
       expect(autoWrites(host).length).toBeLessThanOrEqual(4)
@@ -10320,6 +10328,23 @@ describe("the weekly sign-up keeps to the owner's rules on a phone that suspends
       expect(host.game.remindNextGame).toHaveBeenCalledTimes(1)
     })
 
+    it("asks nothing when it cannot read what the host answered last, whatever it remembers", async () => {
+      // Given: the worker saw the host hold a reminder before, but the record cannot be read now
+      const host = fakeHost()
+      const read = host.storage.readJSON
+      host.storage.readJSON = vi.fn(async (key: string) => {
+        if (key === REMINDER_KEY) throw new Error("storage unavailable")
+        return read(key)
+      }) as WorkerHost["storage"]["readJSON"]
+
+      // When
+      const { reportBlocked } = await silentGate(host, true)
+
+      // Then
+      expect(reportBlocked).toHaveBeenCalledWith("reminder-unread", undefined)
+      expect(host.game.remindNextGame).not.toHaveBeenCalled()
+    })
+
     it("asks nothing when the host failed this game's reminder over a prompt the player refused", async () => {
       // Given
       const game = running()
@@ -10369,6 +10394,39 @@ describe("the weekly sign-up keeps to the owner's rules on a phone that suspends
 
       // Then: one ask, and the try is left for its next turn
       expect(host.game.remindNextGame).toHaveBeenCalledTimes(1)
+      expect(engine.register).not.toHaveBeenCalled()
+    })
+
+    it("remembers that the host held the player's reminder on a choice the player made before", async () => {
+      // Given: the choice was the player's, from before the worker kept the host's hold on it
+      const landed = running({ registered: true })
+      await withChain(...Array.from({ length: 3 }, () => chainRead({ running: landed })))
+      const host = signingHost()
+      host.store.set(AUTO_KEY, { on: true, by: "player", at: 1 })
+      vi.mocked(host.game.remindNextGame).mockResolvedValue("held")
+
+      // When
+      await started(host)
+
+      // Then
+      await vi.waitFor(() => expect(host.store.get(AUTO_KEY)).toMatchObject({ on: true, by: "player", hostHeld: true }))
+    })
+
+    it("forgets the host's hold once a try finds the player refused the reminder", async () => {
+      // Given: the host held a reminder before, but failed this game's over a prompt the player refused
+      const game = running()
+      await withChain(...Array.from({ length: 4 }, () => chainRead({ running: game })))
+      const engine = await signupEngineWith(async () => ({ ok: true }))
+      const host = signingHost()
+      host.store.set(AUTO_KEY, { ...ON, hostHeld: true })
+      host.store.set(REMINDER_KEY, { gamePlayTime: game.gamePlayTime, outcome: "failed", refused: "alarms", at: 1 })
+
+      // When
+      await started(host)
+
+      // Then: the game stops, and the next game's gate asks for evidence again
+      await vi.waitFor(() => expect(host.store.get(AUTO_KEY)).toMatchObject({ game: { stopped: "reminders" } }))
+      expect(host.store.get(AUTO_KEY)).not.toHaveProperty("hostHeld")
       expect(engine.register).not.toHaveBeenCalled()
     })
 

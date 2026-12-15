@@ -2711,8 +2711,8 @@ export async function setAutoSignup(host: WorkerHost, on: boolean): Promise<void
  * has, and only the one state that acts calls anything.
  */
 async function keepAutoSignup(host: WorkerHost, read: ChainRead, games: SeenGame[], records: SignUpView["records"], hostReminds: boolean): Promise<void> {
+  // An unreadable choice stays undefined, so nothing below writes over it or acts.
   await loadAutoChoice(host)
-  if (autoChoiceUnreadable) return
   // A write that failed, the player's off or the count of a try, goes again,
   // a few times in a row at most, and nothing acts until storage holds it.
   if (autoChoiceDirty && autoChoicePending === 0 && autoChoice && autoChoiceWriteFailures < AUTO_CHOICE_WRITES) await storeAutoChoice(host, autoChoice)
