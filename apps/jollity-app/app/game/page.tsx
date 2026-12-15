@@ -9,14 +9,14 @@
  * submission). This file decides pixels only: the fixed-height band, the
  * tile grid + FLIP refs, the turn bar, and the vote screen with its CTA.
  */
-import { memo, useEffect, useLayoutEffect, useMemo, useRef, type ComponentProps } from "react"
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps } from "react"
 import { TILES_ENTER_SECONDS } from "@jollity/game-chain/game"
 import { FinalTile, warmTileMarks, type FinalTileProps, type TileVerdict } from "@/components/game/tile/final-tile"
 import { tileSeed } from "@/components/game/tile/tile-geometry"
 import { TileStill } from "@/components/game/tile/tile-faces"
 import { HealthNotice } from "@/components/health/health-notice"
 import { MessageScreen } from "@/components/ui/screen"
-import { GameHints } from "@/components/game/hints"
+import { GameHints, GatherStallPill } from "@/components/game/hints"
 import { TurnPills } from "@/components/game/round-counter"
 import {
   useGridChoreography,
@@ -288,15 +288,17 @@ const VoteTile = memo(function VoteTile({
  * that comes back drops the gate and the player is straight back in.
  */
 export default function GamePage() {
+  // the gather stall (#1029) shares the camera banners' strip, so the gate shows it
+  const [gatherStalled, setGatherStalled] = useState(false)
   return (
     <>
-      <GameScreen />
-      <CameraGate />
+      <GameScreen onGatherStalled={setGatherStalled} />
+      <CameraGate gatherStalled={gatherStalled} />
     </>
   )
 }
 
-function CameraGate() {
+function CameraGate({ gatherStalled }: { gatherStalled: boolean }) {
   const camera = useCameraState()
   const gaveUp = useCameraGaveUp()
   const cameraTap = useCameraTapState()
@@ -305,13 +307,16 @@ function CameraGate() {
       {camera.kind === "unavailable" && <CameraNeededOverlay reason={camera.reason} />}
       {cameraTap.tap === "offered" || cameraTap.tap === "tapping"
         ? <CameraTapBanner disabled={cameraTap.opening || cameraTap.tap === "tapping"} />
-        : gaveUp && <CameraRestartBanner />}
+        : gaveUp ? <CameraRestartBanner />
+          // the camera overlay blocks the screen and says what to do: no second message over it
+          : camera.kind !== "unavailable" && gatherStalled && <GatherStallPill />}
     </>
   )
 }
 
-function GameScreen() {
+function GameScreen({ onGatherStalled }: { onGatherStalled: (stalled: boolean) => void }) {
   const s = useGameSession()
+  useEffect(() => onGatherStalled(s.localGatherStalled), [onGatherStalled, s.localGatherStalled])
   // made once (they read the session when they fire), so unchanged tiles skip renders
   const sessionRef = useRef(s)
   useLayoutEffect(() => {

@@ -69,6 +69,7 @@ import { HealCohortTracker, linkFailKind, type HealCohortPath, type LinkFailure 
 import { AwayPeriods, offererOfLocal, offererOfReceived, type AwayOfferer, type AwayReturn } from "./away-period"
 import { isInitiator, type FunnelStage } from "./funnel"
 import { GatherTracker, candidateType, gatheredAttr, iceErrorInfo, type GatherSnapshot } from "./gather"
+import { LocalGatherStall, type LocalGatherStallEvidence } from "./local-gather-stall"
 import { iceConfigFor } from "./path-mode"
 import { OfferClock } from "./offer-clock"
 import type { LaneOfferExpectation, MeshE2E } from "./mesh-e2e"
@@ -835,6 +836,8 @@ export class Mesh {
    *  A connection never comes back, so a peer's set is only ever trimmed. */
   private leftSessions = new Map<string, Set<string>>()
   private superviseTimer: ReturnType<typeof setInterval>
+  /** no local candidate on any link (#1029) */
+  private gatherStall = new LocalGatherStall(monoNow())
   private mediaTimer: ReturnType<typeof setInterval>
   private closed = false
   /** this phone is in the background: told to every peer, and to one whose
@@ -979,6 +982,10 @@ export class Mesh {
       /** A completed gathering's private/local address set. The caller owns
        * comparing it with the prior connection and deciding whether to rebuild. */
       onLocalAddresses?: (peerId: string, addresses: readonly string[]) => void
+      /** the phone has gathered no local candidate on any link (#1029,
+       *  local-gather-stall.ts): raised with its evidence, cleared on the
+       *  first sign of life */
+      onLocalGatherStall?: (stalled: boolean, evidence?: LocalGatherStallEvidence) => void
       /** relay only: the transports a relay answered on in the network
        *  check (PathProbe.relayProtocols), the TURN servers the links keep */
       relayProtocols?: readonly string[]
@@ -1426,6 +1433,7 @@ export class Mesh {
       this.observePeerInput(peerId, "local-description-set", conn, (roomEpoch, connectionEpoch) => ({ type: "local-description-set", roomEpoch, connectionEpoch }))
     }
     pc.onicecandidate = ({ candidate }) => {
+      this.gatherAlive() // the end marker too: the ICE agent ran
       // `type` is host | srflx (STUN worked) | relay (TURN worked); null = end of gathering.
       // No relay candidates here ⇒ the TURN server is unreachable/dead.
       rtcLog("[jollity-rtc] local cand →", peerId, candidateForLog(candidate))
@@ -1460,6 +1468,7 @@ export class Mesh {
         conn.localAddresses.clear()
       }
       else if (pc.iceGatheringState === "complete") {
+        this.gatherAlive()
         const gathered = conn.gather.complete(monoNow())
         if (gathered) this.emit(peerId, { kind: "gather", ...gathered })
         this.reportLocalAddresses(peerId, conn)
@@ -1470,6 +1479,7 @@ export class Mesh {
       const error = iceErrorInfo(event as { errorCode?: number; url?: string })
       rtcLog("[jollity-rtc] ice candidate error", peerId, error.code, error.host)
       conn.gather.addError(error)
+      this.gatherAlive()
       this.emit(peerId, { kind: "ice_error", ...error })
     }
     pc.oniceconnectionstatechange = () => {
@@ -1790,6 +1800,9 @@ export class Mesh {
    *  more than KICK_AFTER_HIDDEN_MS every link is swept at once (kick). */
   setSelfAway(away: boolean, hiddenForMs?: number) {
     const kick = !away && hiddenForMs !== undefined && hiddenForMs > KICK_AFTER_HIDDEN_MS
+    // back in front, the zero-candidate evidence starts over (#1029)
+    if (away) this.gatherStall.hidden()
+    else this.gatherStall.visible(monoNow())
     if (this.selfAway === away) {
       // A mesh never told it was away still sweeps after a long absence and
       // tells the actor: no keyframe, the same sweep
@@ -2618,8 +2631,38 @@ export class Mesh {
     if (this.closed) return
     // in the background nothing is attempted, and so nothing is counted: a
     // phone that cannot run its timers would only burn the backoff budget
-    if (pageHidden()) return
-    this.superviseByActor(monoNow())
+    if (pageHidden()) {
+      this.gatherStall.hidden() // time hidden never counts as gathering (#1029)
+      return
+    }
+    const now = monoNow()
+    this.gatherStall.visible(now)
+    this.checkGatherStall(now)
+    this.superviseByActor(now)
+  }
+
+  /** the ICE agent showed life: a raised zero-candidate flag clears (#1029) */
+  private gatherAlive() {
+    if (this.gatherStall.alive()) this.opts.onLocalGatherStall?.(false)
+  }
+
+  /** no link has gathered anything for LOCAL_GATHER_STALL_MS (#1029). A link
+   *  that gathered host candidates is the peer actor's gatherStallBy case (#1951):
+   *  any candidate is a sign of life here, so the two never both speak. */
+  private checkGatherStall(now: number) {
+    let gatheringSince: number | null = null
+    for (const conn of this.conns.values()) {
+      const since = conn.pc.iceGatheringState === "gathering" ? conn.gather.startedAtMs : null
+      if (since !== null && (gatheringSince === null || since < gatheringSince)) gatheringSince = since
+    }
+    const servers = iceServerCounts(this.pcConfig())
+    const evidence = this.gatherStall.check({
+      peers: this.conns.size, gatheringSince, relayOnly: this.relayOnly(), iceServers: servers.total, turnServers: servers.turn,
+    }, now)
+    if (evidence) {
+      rtcLog("[jollity-rtc] no local candidate on any link:", evidence.peers, "peers,", evidence.gatheringS, "s gathering,", evidence.iceServers, "ICE servers")
+      this.opts.onLocalGatherStall?.(true, evidence)
+    }
   }
 
   /** supervise() with the actor deciding: the sweep's facts go to each peer's

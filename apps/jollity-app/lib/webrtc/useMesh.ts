@@ -56,7 +56,7 @@ import { setHealthSnapshot } from "../health/snapshot"
 import { deviceNowMs } from "../device-clock"
 import { meshOpened, observeMesh, observeRtcReport, peerAway, meshClosed, peerBack, peersBack, recordMeshEvent, setRtcStandby, stallChanged } from "../journeys/game-trace"
 import { createSpsTap, noteSessionTap, sessionSpsTap, sessionTapTag, spsTapEngine, untappedEvent, type SpsTap, type SpsTapEngine } from "./sps-tap"
-import { setSpsTapTag } from "../telemetry"
+import { reportLocalGatherStall, setSpsTapTag } from "../telemetry"
 import { configFromEnvironment } from "../telemetry/init"
 import { effectsHealthSnapshot } from "../telemetry/smoothness"
 import { watchPageActivity, watchPageHidden } from "../page-lifecycle"
@@ -171,6 +171,9 @@ export interface MeshView {
   verdict: LadderVerdict | null
   /** Completed gathering found only local/private candidates and no peer link. */
   noUsablePath: boolean
+  /** No link of this phone has gathered a local candidate (#1029): the
+   *  WebView's WebRTC is stuck, and only an app restart recovers it. */
+  localGatherStalled: boolean
   /** what each co-player's tile shows (seat-state.ts), settled; a new map
    *  only when a shown state changes. Empty before the mesh opens. */
   seats: ReadonlyMap<string, SeatState>
@@ -251,6 +254,7 @@ export function useMesh({ roomKey, selfId, peers, standby, createTransport, self
   // from re-rendering the game and flooding the log.
   const [verdict, setVerdict] = useState<LadderVerdict | null>(null)
   const [noUsablePath, setNoUsablePath] = useState(false)
+  const [localGatherStalled, setLocalGatherStalled] = useState(false)
   // the seat states: each co-player's shown state, the links flowing badly,
   // and the last quality sample per link the rates are taken against
   const [seats, setSeats] = useState<ReadonlyMap<string, SeatState>>(() => new Map())
@@ -644,6 +648,11 @@ export function useMesh({ roomKey, selfId, peers, standby, createTransport, self
             localAddressesRef.current.set(peerId, fingerprint)
             repairNetworkRef.current(fingerprint)
           },
+          onLocalGatherStall: (stalled, evidence) => {
+            if (mesh && meshRef.current !== mesh) return
+            setLocalGatherStalled(stalled)
+            if (evidence) reportLocalGatherStall(evidence)
+          },
           relayProtocols: relayTransports(relayKeyRef.current),
           decisionRoom: roomKey,
           decisionRoomEpoch: lifecycleGeneration,
@@ -769,6 +778,7 @@ export function useMesh({ roomKey, selfId, peers, standby, createTransport, self
       setStreams(new Map())
       setStates(new Map())
       setNoUsablePath(false)
+      setLocalGatherStalled(false)
       setAway(new Set())
       setSaidAway(new Set())
       awayReasonRef.current = new Map()
@@ -1147,6 +1157,7 @@ export function useMesh({ roomKey, selfId, peers, standby, createTransport, self
       recoveryEpisodeRef.current = null
       setVerdict(null)
       setNoUsablePath(false)
+      setLocalGatherStalled(false)
       // The SNAPSHOT deliberately survives teardown. /connection-help is a
       // route, so the mesh is already gone by the time it mounts — the last
       // reading before the room closed is precisely the one that explains why
@@ -1168,6 +1179,7 @@ export function useMesh({ roomKey, selfId, peers, standby, createTransport, self
     health: () => meshRef.current?.health() ?? new Map(),
     verdict,
     noUsablePath,
+    localGatherStalled,
     seats,
     links,
   }
