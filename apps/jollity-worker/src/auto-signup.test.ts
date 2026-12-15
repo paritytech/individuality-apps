@@ -15,6 +15,7 @@ import {
   afterTry,
   autoSignupDecision,
   claimTry,
+  cutShort,
   parseAutoSignup,
   signedUpBefore,
   type AutoSignupInput,
@@ -171,6 +172,8 @@ describe("one try leaves", () => {
     ["a closed window found after the broadcast", { outcome: "closed", reason: "window-closed", broadcast: true }, { stopped: "unconfirmed" }],
     // verification 1: an automatic try withdraws rather than sign again after its broadcast
     ["a try that withdrew rather than resend after its broadcast", { outcome: "withdrawn", reason: "register", broadcast: true }, { stopped: "unconfirmed" }],
+    // verification 4: a submit given up on before its broadcast
+    ["a submit the host never put on the wire in time", { outcome: "unknown", reason: "sign-deadline" }, { stopped: "unconfirmed" }],
     ["a closed window", { outcome: "closed", reason: "window-closed" }, { stopped: "closed" }],
     ["a declined signing", { outcome: "failed", reason: "signing-refused" }, { stopped: "declined" }],
     ["an account that cannot pay", { outcome: "handoff", reason: "unfunded" }, { stopped: "unfunded" }],
@@ -225,6 +228,13 @@ describe("one try leaves", () => {
     expect(afterTry(undefined, claimed, end)).toEqual({ index: 7, tries: 0, retryAt: claimed.retryAt })
   })
 
+  it("ends the try with its send's marker, and keeps what was given back (verification 4)", () => {
+    const sending = { ...claimTry({ ...ON, game: { index: 7, tries: 0, retryAt: 0, givenBack: 2 } }, 7, NOW), sending: true as const }
+    expect(sending).toMatchObject({ tries: 1, givenBack: 2, open: true })
+    expect(afterTry(undefined, sending, { outcome: "failed", reason: "register" })).toEqual({ index: 7, tries: 1, retryAt: sending.retryAt, givenBack: 2 })
+    expect(afterTry(undefined, sending, { outcome: "withdrawn", reason: "register" })).toEqual({ index: 7, tries: 1, retryAt: sending.retryAt, givenBack: 2 })
+  })
+
   it("gives up once every try failed", () => {
     const closed = { index: 7, tries: AUTO_SIGNUP_TRIES, retryAt: NOW }
     const last = { ...closed, open: true as const }
@@ -233,10 +243,36 @@ describe("one try leaves", () => {
   })
 })
 
+describe("a try a stopped worker left open (verification 4)", () => {
+  const open = { index: 7, tries: 2, retryAt: NOW, open: true as const }
+
+  it("stops the game when the try stored its send's marker, since it may have gone out", () => {
+    expect(cutShort({ ...open, sending: true })).toEqual({ index: 7, tries: 2, retryAt: NOW, stopped: "unconfirmed" })
+  })
+
+  it("gives the try back when it signed nothing, keeping its wait", () => {
+    expect(cutShort(open)).toEqual({ index: 7, tries: 1, retryAt: NOW, givenBack: 1 })
+    expect(cutShort({ ...open, givenBack: AUTO_SIGNUP_TRIES - 1 })).toEqual({ index: 7, tries: 1, retryAt: NOW, givenBack: AUTO_SIGNUP_TRIES })
+  })
+
+  it("counts the try once as many were given back as a game has tries, so retries stay bounded", () => {
+    expect(cutShort({ ...open, givenBack: AUTO_SIGNUP_TRIES })).toEqual({ index: 7, tries: 2, retryAt: NOW, givenBack: AUTO_SIGNUP_TRIES })
+    expect(cutShort({ ...open, tries: AUTO_SIGNUP_TRIES, givenBack: AUTO_SIGNUP_TRIES })).toEqual({
+      index: 7,
+      tries: AUTO_SIGNUP_TRIES,
+      retryAt: NOW,
+      givenBack: AUTO_SIGNUP_TRIES,
+      stopped: "tries-spent",
+    })
+  })
+})
+
 describe("the stored choice", () => {
   it("reads back what the worker wrote", () => {
     const stored = { on: false, by: "player", at: 5, game: { index: 7, tries: 2, retryAt: 9, stopped: "declined", signedUp: true } }
     expect(parseAutoSignup(JSON.parse(JSON.stringify(stored)))).toEqual(stored)
+    const sending = { on: true, by: "player", at: 5, game: { index: 7, tries: 1, retryAt: 9, open: true, sending: true, givenBack: 1 } }
+    expect(parseAutoSignup(JSON.parse(JSON.stringify(sending)))).toEqual(sending)
   })
 
   it.each([null, undefined, "on", 1, {}, { on: "yes", by: "player", at: 1 }, { on: true, by: "someone", at: 1 }, { on: true, by: "player" }])(

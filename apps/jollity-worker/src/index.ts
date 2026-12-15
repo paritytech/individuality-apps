@@ -132,8 +132,10 @@ import {
   afterTry,
   autoSignupDecision,
   claimTry,
+  cutShort,
   parseAutoSignup,
   signedUpBefore,
+  type AutoSignupGame,
   type AutoSignupInput,
   type AutoSignupRecord,
 } from "./auto-signup"
@@ -416,6 +418,9 @@ let autoChoicePending = 0
 // writes failed in a row, of at most AUTO_CHOICE_WRITES.
 let autoChoiceReadFailures = 0
 let autoChoiceWriteFailures = 0
+// An automatic try of this run is on its way, from its count to its end. A
+// try left open that no run is running was cut short (`cutShort`).
+let autoTryRunning = false
 const AUTO_CHOICE_READS = 3
 const AUTO_CHOICE_WRITES = 3
 // The first game the chain holds for the player, from the backfill's read:
@@ -2725,6 +2730,17 @@ async function keepAutoSignup(host: WorkerHost, read: ChainRead, games: SeenGame
     chatCount("chat.autosignup.choice", { on: "true", by: "signed-up" }, { key: "signed-up" })
     void workerLog.append(host, "info", "The player has signed up before, so the worker signs them up every week from now on.")
   }
+  // A try of this run, a thawed one included, runs its own checks.
+  if (autoTryRunning) return
+  // A try a stopped worker left open: given back when it signed nothing, a
+  // stop when it may have gone out. The usual rules then run on what it left.
+  if (autoChoice?.game?.open) {
+    const left = autoChoice.game
+    const resolved = cutShort(left)
+    await storeAutoChoice(host, { ...autoChoice, game: resolved })
+    void workerLog.append(host, "info", `An automatic sign-up for game ${left.index} was cut short ${left.sending ? "after its send: no more for that game" : "before anything was signed: its try is given back"}.`)
+    if (autoChoiceDirty) return
+  }
   const state = chatSignup?.state() ?? { kind: "idle" as const }
   const decision = autoSignupDecision({
     choice: autoChoice,
@@ -2746,6 +2762,15 @@ async function keepAutoSignup(host: WorkerHost, read: ChainRead, games: SeenGame
  * being written waits, and the sign-up's own busy state holds the polls after.
  */
 async function autoSignUp(host: WorkerHost, signup: Signup, gameIndex: number, choice: AutoSignupRecord): Promise<void> {
+  autoTryRunning = true
+  try {
+    await autoTry(host, signup, gameIndex, choice)
+  } finally {
+    autoTryRunning = false
+  }
+}
+
+async function autoTry(host: WorkerHost, signup: Signup, gameIndex: number, choice: AutoSignupRecord): Promise<void> {
   const claimed = claimTry(choice, gameIndex, Date.now())
   const before = choice.game?.index === gameIndex ? choice.game : undefined
   // A try that does not run spends only its wait; the player's word on the card stands.
@@ -2760,7 +2785,12 @@ async function autoSignUp(host: WorkerHost, signup: Signup, gameIndex: number, c
   if (!autoChoice?.on || theirs) return void (await abandon())
   chatCount("chat.autosignup.try", { try: String(claimed.tries) }, { key: String(claimed.tries) })
   void workerLog.append(host, "info", `Signing up for game ${gameIndex} by itself, try ${claimed.tries}.`)
-  const end = await signup.register(gameIndex, { source: "auto", stillWanted: (at) => autoTryStands(host, gameIndex, at) })
+  const end = await signup.register(gameIndex, {
+    source: "auto",
+    stillWanted: (at) => autoTryStands(host, claimed, at),
+    // the marker a run that finds this try cut short goes by (`cutShort`)
+    beforeSend: () => storeAutoChoice(host, { ...(autoChoice ?? choice), game: { ...claimed, sending: true } }),
+  })
   const after = afterTry(before, claimed, end)
   // A tap on the card while the sign-up ran keeps its word, with this game's
   // tries. A refusal takes back what the host's hold said of the player.
@@ -2773,27 +2803,45 @@ async function autoSignUp(host: WorkerHost, signup: Signup, gameIndex: number, c
 }
 
 /**
- * Whether the automatic try for `gameIndex` still stands, asked right before
- * the signer and right before the sign-up goes out (./signup.ts). The worker's
+ * Whether the automatic try `claimed` still stands, asked right before the
+ * signer and right before the sign-up goes out (./signup.ts). The worker's
  * latest read costs nothing: the choice is on, the chain still runs that game
  * in registration, its window is open by the chain clock, and the chain does
- * not show the player registered. Before the signer it also reads the records
- * of the app and Humanity once, which costs a read only when acting: a
- * sign-up of theirs for the game, on its way, landed or failed, leaves it to
- * the player. Before the send the SDK's seat is checked as well (`withdrawn`
- * in ./signup.ts), which names the game the sign-up call would go to.
+ * not show the player registered. Each time it also reads the records of the
+ * chat, the app and Humanity, which costs a read only when acting: a sign-up
+ * of another surface for the game, on its way, landed or failed, leaves it to
+ * the player, and a record that cannot be read signs nothing, Humanity's
+ * included, since only a read that answers says nothing of theirs is on its
+ * way. Before the send it reads the stored choice as well: the try must still
+ * be the open one this run counted, since the host may have started another
+ * run while this one was frozen, which gave the try back or stopped the game.
+ * The SDK's seat is checked there too (`withdrawn` in ./signup.ts), which names
+ * the game the sign-up call would go to. The latest read and the clock are
+ * checked after the reads, since a worker frozen in a read resumes with time
+ * gone by.
  */
-async function autoTryStands(host: WorkerHost, gameIndex: number, at: "signer" | "send"): Promise<boolean> {
-  if (autoChoice?.on !== true) return false
-  const read = latest
-  const running = read?.running
-  if (!read || !running || running.index !== gameIndex || running.phase !== "registration" || running.registered === true) return false
-  if (Date.now() + read.clockOffsetMs >= running.registrationEnds * 1000) return false
-  if (at === "send") return true
-  const [stored, humanity] = await Promise.all([readJSON<unknown>(host, GAME_REGISTRATION_KEY), humanityRegistration(host)])
-  if (stored === undefined) return false
+async function autoTryStands(host: WorkerHost, claimed: AutoSignupGame, at: "signer" | "send"): Promise<boolean> {
+  const gameIndex = claimed.index
+  const open = (): boolean => {
+    if (autoChoice?.on !== true) return false
+    const read = latest
+    const running = read?.running
+    if (!read || !running || running.index !== gameIndex || running.phase !== "registration" || running.registered === true) return false
+    return Date.now() + read.clockOffsetMs < running.registrationEnds * 1000
+  }
+  const [stored, humanity, kept] = await Promise.all([
+    readJSON<unknown>(host, GAME_REGISTRATION_KEY),
+    readHumanityRegistration(host),
+    at === "send" ? readJSON<unknown>(host, AUTO_SIGNUP_KEY) : Promise.resolve(null),
+  ])
+  if (stored === undefined || humanity === undefined) return false
   const theirs = (record: GameRegistration | null) => record !== null && record.gameIndex === gameIndex && record.surface !== "chat"
-  return !theirs(liveGameRegistration(stored, Date.now())) && !theirs(humanity)
+  if (theirs(liveGameRegistration(stored, Date.now())) || theirs(humanity)) return false
+  if (at === "send") {
+    const game = kept === undefined || kept === null ? undefined : parseAutoSignup(kept)?.game
+    if (game?.index !== gameIndex || !game.open || game.stopped || game.tries !== claimed.tries || game.retryAt !== claimed.retryAt) return false
+  }
+  return open()
 }
 
 /**
@@ -2879,10 +2927,15 @@ interface SignUpView {
  * does: unknown would hold every booking of a host that grants no such read.
  */
 async function humanityRegistration(host: WorkerHost): Promise<GameRegistration | null> {
+  return (await readHumanityRegistration(host)) ?? null
+}
+
+/** The live record of a sign-up from Humanity, null for none, or undefined when Humanity storage did not answer. */
+async function readHumanityRegistration(host: WorkerHost): Promise<GameRegistration | null | undefined> {
   try {
     return await humanityRecords(host).read()
   } catch {
-    return null
+    return undefined
   }
 }
 

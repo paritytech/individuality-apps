@@ -13,6 +13,8 @@ import { deriveSeat, GameRegistrationError, type GameSeat, type LiteSignUpBlocke
 import type { DispatchResult } from "@individuality/people-chain"
 import { BIND_TIMEOUT_MS, communicationKeyFrom, communicationKeyRecord, type BindResult, type RegisterOptions, type RegisterResult } from "@individuality/sign-up"
 import {
+  AUTO_SEND_FRESH_MS,
+  AUTO_SIGN_DEADLINE_MS,
   createSignup,
   LANDING_WAIT_MS,
   reportInterruptedSignup,
@@ -2218,5 +2220,132 @@ describe("a sign-up nobody tapped for (the weekly sign-up)", () => {
     // Then
     expect(auto).toBeNull()
     expect(engine.register).toHaveBeenCalledTimes(1)
+  })
+
+  describe("stores that it may have gone out right before it submits (verification 4)", () => {
+    it("stores the marker after its last checks and before the submit", async () => {
+      // Given
+      const order: string[] = []
+      const engine = fakeEngine(facts(["AlreadyPlaying"]), async () => (order.push("submit"), { ok: true }))
+      const { signup } = signupWith(engine)
+
+      // When
+      const end = await signup.register(7, {
+        source: "auto",
+        stillWanted: (at) => (order.push(`checked:${at}`), true),
+        beforeSend: async () => (order.push("marker"), true),
+      })
+
+      // Then
+      expect(order).toEqual(["checked:signer", "checked:send", "marker", "submit"])
+      expect(end).toMatchObject({ outcome: "sent" })
+    })
+
+    it("submits nothing when storage did not take the marker", async () => {
+      const engine = fakeEngine(facts(["AlreadyPlaying"]))
+      const { signup, host } = signupWith(engine)
+      const end = await signup.register(7, { source: "auto", beforeSend: async () => false })
+      expect(engine.register).not.toHaveBeenCalled()
+      expect(end).toEqual({ outcome: "withdrawn", reason: "route" })
+      expect(signup.state()).toEqual({ kind: "idle" })
+      expect(host.store.get(GAME_REGISTRATION_KEY)).toBeNull()
+      expect(journeys()[0]!.tags).toMatchObject({ "journey.outcome": "withdrawn", "signup.withdrawn": "marker-unwritten" })
+    })
+
+    it("submits nothing when the worker was frozen while it stored the marker, since its checks are stale by then", async () => {
+      // Given: the marker's write resolves only after the phone kept the worker suspended for minutes
+      const engine = fakeEngine(facts(["AlreadyPlaying"]))
+      const { signup } = signupWith(engine)
+      vi.useFakeTimers({ toFake: ["Date"] })
+      try {
+        // When
+        const end = await signup.register(7, {
+          source: "auto",
+          beforeSend: async () => {
+            vi.setSystemTime(Date.now() + AUTO_SEND_FRESH_MS + 1)
+            return true
+          },
+        })
+
+        // Then
+        expect(engine.register).not.toHaveBeenCalled()
+        expect(end).toEqual({ outcome: "withdrawn", reason: "route" })
+        expect(journeys()[0]!.tags).toMatchObject({ "signup.withdrawn": "checks-stale" })
+      } finally {
+        vi.useRealTimers()
+      }
+    })
+
+    it("never asks a tap for a marker", async () => {
+      const engine = fakeEngine(facts(["AlreadyPlaying"]))
+      const beforeSend = vi.fn(async () => false)
+      await signupWith(engine).signup.register(7, { beforeSend })
+      expect(beforeSend).not.toHaveBeenCalled()
+      expect(engine.register).toHaveBeenCalledTimes(1)
+    })
+  })
+
+  describe("gives up a submit the host never puts on the wire (verification 4)", () => {
+    it("aborts it, frees the sign-up for a tap, and ends unknown for the worker to stop the game", async () => {
+      // Given: the host call behind the signing dies, so the SDK never answers
+      const signals: (AbortSignal | undefined)[] = []
+      const engine = fakeEngine(facts(["AlreadyPlaying"]), (options) => (signals.push(options.signal), new Promise<never>(() => {})))
+      const { signup, host } = signupWith(engine)
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
+      try {
+        // When
+        const signingUp = signup.register(7, { source: "auto" })
+        await vi.advanceTimersByTimeAsync(AUTO_SIGN_DEADLINE_MS - 1)
+        expect(signup.state()).toMatchObject({ kind: "busy" })
+        await vi.advanceTimersByTimeAsync(1)
+        const end = await signingUp
+
+        // Then
+        expect(signals[0]?.aborted).toBe(true)
+        expect(end).toEqual({ outcome: "unknown", reason: "sign-deadline" })
+        expect(signup.state()).toEqual({ kind: "idle" })
+        expect(host.store.get(GAME_REGISTRATION_KEY)).toBeNull()
+      } finally {
+        vi.useRealTimers()
+      }
+
+      // And: the player's tap starts at once
+      engine.register.mockResolvedValue({ ok: true })
+      await signup.register(7)
+      expect(engine.register).toHaveBeenCalledTimes(2)
+    })
+
+    it("never gives up on a tap's signing, which may be waiting on the player", async () => {
+      const signals: (AbortSignal | undefined)[] = []
+      const engine = fakeEngine(facts(["AlreadyPlaying"]), (options) => (signals.push(options.signal), new Promise<never>(() => {})))
+      const { signup } = signupWith(engine)
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
+      try {
+        void signup.register(7)
+        await vi.advanceTimersByTimeAsync(AUTO_SIGN_DEADLINE_MS * 10)
+        expect(signup.state()).toMatchObject({ kind: "busy" })
+        expect(signals[0]).toBeUndefined()
+      } finally {
+        vi.useRealTimers()
+      }
+    })
+
+    it("keeps the watch's own deadline once the sign-up is on the wire, however late it went out", async () => {
+      // Given: the sign-up goes out a while after its submit, and its watch never settles
+      const engine = fakeEngine(
+        facts(["AlreadyPlaying"]),
+        (options) => new Promise<never>(() => void setTimeout(() => options.onBroadcast!(), AUTO_SIGN_DEADLINE_MS - 1000)),
+      )
+      engine.seat.mockResolvedValueOnce(seatOf(facts(["AlreadyPlaying"]))).mockRejectedValue(new Error("read failed"))
+      const { signup } = signupWith(engine)
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
+      try {
+        const signingUp = signup.register(7, { source: "auto" })
+        await vi.advanceTimersByTimeAsync(AUTO_SIGN_DEADLINE_MS + REGISTRATION_WATCH_MS)
+        expect(await signingUp).toEqual({ outcome: "unknown", reason: "watch-timeout", broadcast: true })
+      } finally {
+        vi.useRealTimers()
+      }
+    })
   })
 })

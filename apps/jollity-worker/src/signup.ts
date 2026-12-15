@@ -135,6 +135,13 @@ export interface RegisterFrom {
    * one open. Nothing is signed then.
    */
   stillWanted?: (at: "signer" | "send") => boolean | Promise<boolean>
+  /**
+   * Called once a sign-up nobody tapped for passed its last checks, right
+   * before its transaction is first submitted: it stores that the try may
+   * from now on have gone out, and resolves whether storage took it. False
+   * sends nothing.
+   */
+  beforeSend?: () => Promise<boolean>
 }
 
 /** How a sign-up ended, in the words of its journey: the outcome and the stage or reason it names. */
@@ -174,6 +181,22 @@ export interface Signup {
 export const SIGNUP_STEP_DEADLINE_MS = 30_000
 export const SIGNER_DEADLINE_MS = 60_000
 const HANDOFF_MARKER_WAIT_MS = 2_000
+/**
+ * How long a sign-up nobody tapped for may take from its submit to its
+ * broadcast. A tap's signing is not bounded, since the player may be reading
+ * a prompt; an automatic one prompts nothing, so a submit that has not gone
+ * out by then is a host call that died. It is given up on (the abort stops
+ * the submission before the broadcast), and the worker's sign-up is free
+ * again for the player's tap. The SDK waits for the draws for 20 s at most.
+ */
+export const AUTO_SIGN_DEADLINE_MS = 3 * 60_000
+/**
+ * The last checks of a sign-up nobody tapped for count only while they are
+ * this fresh when its transaction is submitted: a worker frozen while it
+ * stored the send's marker resumes with checks it can no longer go by. Longer
+ * than a storage call's own deadline, so only a freeze trips it.
+ */
+export const AUTO_SEND_FRESH_MS = 60_000
 
 /** The key the host derives the communication identifier of every sign-up from. */
 
@@ -267,6 +290,8 @@ interface Trace {
   auto?: boolean
   /** see RegisterFrom */
   stillWanted?: RegisterFrom["stillWanted"]
+  /** see RegisterFrom */
+  beforeSend?: RegisterFrom["beforeSend"]
   /** the reason the end names when it is not the stage, as for a block or a hand-off */
   endReason?: string
   /** how the journey ended, for the caller of register */
@@ -568,9 +593,14 @@ export function createSignup(dependencies: SignupDependencies): Signup {
     if (!trace.auto) return null
     const moved = seat !== undefined && (seat.requirement?.gameIndex !== gameIndex || !seat.open)
     if (!moved && (!trace.stillWanted || (await trace.stillWanted(at)))) return null
-    dependencies.log?.("info", `The automatic sign-up for game ${gameIndex} stopped before the ${at === "signer" ? "signer" : "send"}: ${moved ? "the chain runs another game, or closed it" : "no longer wanted"}.`)
+    return withdraw(trace, gameIndex, moved ? "game-moved" : "not-wanted")
+  }
+
+  /** Ends a sign-up nobody tapped for before anything of it was signed: `why` is the journey's `signup.withdrawn`. */
+  const withdraw = (trace: Trace, gameIndex: number, why: string): Promise<SignupState> => {
+    dependencies.log?.("info", `The automatic sign-up for game ${gameIndex} stopped before it was signed: ${why}.`)
     trace.journey.markSad("withdrawn")
-    return endJourney(trace, "withdrawn", { kind: "idle" }, { "signup.stage": trace.stage, "signup.withdrawn": moved ? "game-moved" : "not-wanted" })
+    return endJourney(trace, "withdrawn", { kind: "idle" }, { "signup.stage": trace.stage, "signup.withdrawn": why })
   }
 
   /**
@@ -684,6 +714,13 @@ export function createSignup(dependencies: SignupDependencies): Signup {
     if (seat.path === "unfunded") return handoff(gameIndex, trace, seat.path)
     const offBeforeSending = await withdrawn(trace, gameIndex, "send", seat)
     if (offBeforeSending) return offBeforeSending
+    if (trace.auto && trace.beforeSend) {
+      // From the marker on, a worker stopped in the middle cannot say whether
+      // the try went out (./auto-signup.ts); without it, nothing is sent.
+      const checkedAt = Date.now()
+      if (!(await trace.beforeSend())) return withdraw(trace, gameIndex, "marker-unwritten")
+      if (Date.now() - checkedAt > AUTO_SEND_FRESH_MS) return withdraw(trace, gameIndex, "checks-stale")
+    }
     const route = seat.path
     const submit = async () => {
       // trace.wired is not reset on a resend: once a send of this journey went
@@ -695,9 +732,22 @@ export function createSignup(dependencies: SignupDependencies): Signup {
       let watchOver: () => void = () => {}
       const watched = new Promise<"unsettled">((resolve) => (watchOver = () => resolve("unsettled")))
       let drawSkip: { kind: string; skipped: string } | null = null
+      // A sign-up nobody tapped for gives up a submit that never goes out
+      // (AUTO_SIGN_DEADLINE_MS); a tap's waits for the player.
+      let signTimer: ReturnType<typeof setTimeout> | undefined
+      const giveUp = new AbortController()
+      const unsigned = trace.auto
+        ? new Promise<"unsigned">((resolve) => {
+            signTimer = setTimeout(() => {
+              giveUp.abort(new Error("the automatic sign-up was not on the wire in time"))
+              resolve("unsigned")
+            }, AUTO_SIGN_DEADLINE_MS)
+          })
+        : new Promise<never>(() => {})
       // the SDK reads the route afresh and picks the origin it needs; a
       // member's draws take People-ring proofs, not the account's tickets
       const registering = engine.register(capabilities, communicationId, {
+        ...(trace.auto ? { signal: giveUp.signal } : {}),
         onDraws: (draws) => {
           advance("sign")
           const { entered, skipped, kind } = draws
@@ -715,6 +765,7 @@ export function createSignup(dependencies: SignupDependencies): Signup {
           dependencies.log?.("info", skipped ? `The sign-up skips the draws: ${skipped}` : `The sign-up enters ${entered} ${entered === 1 ? "draw" : "draws"}.`)
         },
         onBroadcast: () => {
+          clearTimeout(signTimer)
           // the event follows the sign-up: only one that went out without its ticket counts
           if (drawSkip) chatFailure("draw-skipped", drawSkip.kind, { kind: drawSkip.kind, skipped: drawSkip.skipped, source: sourceOf(trace) }, { "signup.source": sourceOf(trace) })
           drawSkip = null
@@ -725,9 +776,12 @@ export function createSignup(dependencies: SignupDependencies): Signup {
           watchTimer = setTimeout(watchOver, REGISTRATION_WATCH_MS)
         },
       })
-      const settled = await Promise.race([registering, watched]).finally(() => clearTimeout(watchTimer))
+      const settled = await Promise.race([registering, watched, unsigned]).finally(() => {
+        clearTimeout(watchTimer)
+        clearTimeout(signTimer)
+      })
       // An abandoned watch that settles later must not reject unheard.
-      if (settled === "unsettled") registering.catch(() => {})
+      if (settled === "unsettled" || settled === "unsigned") registering.catch(() => {})
       return settled
     }
     const holdsPlayer = async (): Promise<boolean> => {
@@ -737,6 +791,14 @@ export function createSignup(dependencies: SignupDependencies): Signup {
     let resent = false
     for (;;) {
       const result = await submit()
+      if (result === "unsigned") {
+        // The host never put it on the wire, and the abort keeps it off. The
+        // worker still never signs this game again (`sign-deadline` in
+        // ./auto-signup.ts), while its own sign-up is free for the player's tap.
+        dependencies.log?.("error", `The automatic sign-up for game ${gameIndex} was not on the wire within ${AUTO_SIGN_DEADLINE_MS / 1000} s: given up.`)
+        journey.markSad("sign-deadline")
+        return endJourney(trace, "unknown", { kind: "idle" }, { "signup.stage": "sign-deadline" })
+      }
       if (result === "unsettled") {
         if (await holdsPlayer()) {
           dependencies.linkName?.()
@@ -831,7 +893,14 @@ export function createSignup(dependencies: SignupDependencies): Signup {
       const startedAt = Date.now()
       attemptId = startedAt
       const journey = chatJourney("game-signup", { "signup.attempt": String(attempts), "signup.source": auto ? "auto" : "tap" })
-      const trace: Trace = { journey, attempt: attemptId, stage: "reminders", ...(auto ? { auto } : {}), ...(from.stillWanted ? { stillWanted: from.stillWanted } : {}) }
+      const trace: Trace = {
+        journey,
+        attempt: attemptId,
+        stage: "reminders",
+        ...(auto ? { auto } : {}),
+        ...(from.stillWanted ? { stillWanted: from.stillWanted } : {}),
+        ...(from.beforeSend ? { beforeSend: from.beforeSend } : {}),
+      }
       trace.startedAt = startedAt
       mark(gameIndex, "registering")
       try {

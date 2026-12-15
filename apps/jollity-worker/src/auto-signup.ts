@@ -89,10 +89,17 @@ export interface AutoSignupGame {
   signedUp?: boolean
   /**
    * Set when the try is counted and cleared when it ends. One that stays set
-   * was cut short by a stopped worker, which cannot say whether its
-   * transaction went out, so the game gets no further try.
+   * was cut short by a stopped worker (`cutShort`).
    */
   open?: true
+  /**
+   * Written, and waited for, right before the try first submits its
+   * transaction, and cleared with `open`. A try cut short with it set may
+   * have gone out; one cut short without it signed nothing.
+   */
+  sending?: true
+  /** Tries cut short before their send that were given back, of at most `AUTO_SIGNUP_TRIES`. */
+  givenBack?: number
 }
 
 /** The choice as host storage keeps it. */
@@ -118,7 +125,7 @@ export function parseAutoSignup(stored: unknown): AutoSignupRecord | null {
   if (typeof on !== "boolean" || (by !== "signed-up" && by !== "player") || typeof at !== "number") return null
   const record: AutoSignupRecord = { on, by, at, ...(hostHeld === true ? { hostHeld: true } : {}) }
   if (typeof game === "object" && game !== null) {
-    const { index, tries, retryAt, stopped, signedUp, open } = game as Record<string, unknown>
+    const { index, tries, retryAt, stopped, signedUp, open, sending, givenBack } = game as Record<string, unknown>
     if (typeof index === "number" && Number.isInteger(index) && typeof tries === "number" && typeof retryAt === "number") {
       record.game = {
         index,
@@ -127,6 +134,8 @@ export function parseAutoSignup(stored: unknown): AutoSignupRecord | null {
         ...(typeof stopped === "string" ? { stopped: stopped as AutoSignupStop } : {}),
         ...(signedUp === true ? { signedUp: true } : {}),
         ...(open === true ? { open: true } : {}),
+        ...(sending === true ? { sending: true } : {}),
+        ...(typeof givenBack === "number" ? { givenBack } : {}),
       }
     }
   }
@@ -238,8 +247,25 @@ export function autoSignupDecision(input: AutoSignupInput): AutoSignupDecision {
  * left open starts none (`AutoSignupGame.open`).
  */
 export function claimTry(choice: AutoSignupRecord, gameIndex: number, nowMs: number): AutoSignupGame {
-  const tries = (choice.game?.index === gameIndex ? choice.game.tries : 0) + 1
-  return { index: gameIndex, tries, retryAt: nowMs + AUTO_SIGNUP_BACKOFF_MS * 2 ** (tries - 1), open: true }
+  const same = choice.game?.index === gameIndex ? choice.game : undefined
+  const tries = (same?.tries ?? 0) + 1
+  return { index: gameIndex, tries, retryAt: nowMs + AUTO_SIGNUP_BACKOFF_MS * 2 ** (tries - 1), open: true, ...(same?.givenBack ? { givenBack: same.givenBack } : {}) }
+}
+
+/**
+ * What a try a stopped worker left open leaves, found by a run of the worker
+ * that is not running it. One that stored its send's marker may have gone
+ * out: the game stops as `unconfirmed`. One without it signed nothing, so
+ * its try is given back and the usual rules run again after its wait, up to
+ * `AUTO_SIGNUP_TRIES` times a game, so a worker that is always stopped at
+ * the same step cannot retry for ever; past that it counts.
+ */
+export function cutShort(game: AutoSignupGame): AutoSignupGame {
+  const ended = closed(game)
+  if (game.sending) return { ...ended, stopped: "unconfirmed" }
+  const givenBack = game.givenBack ?? 0
+  if (givenBack < AUTO_SIGNUP_TRIES) return { ...ended, tries: Math.max(0, game.tries - 1), givenBack: givenBack + 1 }
+  return ended.tries >= AUTO_SIGNUP_TRIES ? { ...ended, stopped: "tries-spent" } : ended
 }
 
 /**
@@ -250,7 +276,8 @@ export function claimTry(choice: AutoSignupRecord, gameIndex: number, nowMs: num
  *   record of a stopped worker could not be read) spends nothing but its wait;
  * - a try whose transaction went out and did not end with the chain holding the
  *   player stops the game as `unconfirmed`: it may still land, and the owner's
- *   rule is never a second signature while a first may still land;
+ *   rule is never a second signature while a first may still land. So does one
+ *   whose submit was given up on before its broadcast (`sign-deadline`);
  * - one whose own transaction the chain confirmed marks the game signed up,
  *   so the card can say so; a sign-up a re-read found (after a refusal, a lost
  *   watch, or one the chain held already) may be another surface's, and marks
@@ -262,7 +289,9 @@ export function afterTry(before: AutoSignupGame | undefined, claimed: AutoSignup
   const ended = closed(claimed)
   if (end === null || end.outcome === "not-started") return { ...closed(before ?? { index: claimed.index, tries: 0, retryAt: 0 }), retryAt: claimed.retryAt }
   if (end.outcome === "sent") return end.confirmed ? { ...ended, signedUp: true } : ended
-  if (end.broadcast) return { ...ended, stopped: "unconfirmed" }
+  // a submit given up on before its broadcast is kept off the wire, but the
+  // worker still takes no chance on it
+  if (end.broadcast || end.reason === "sign-deadline") return { ...ended, stopped: "unconfirmed" }
   // the player turned it off in the middle, which the choice already says
   if (end.outcome === "withdrawn") return ended
   const stop = stopFor(end)
@@ -274,6 +303,7 @@ export function afterTry(before: AutoSignupGame | undefined, claimed: AutoSignup
 function closed(game: AutoSignupGame): AutoSignupGame {
   const ended = { ...game }
   delete ended.open
+  delete ended.sending
   return ended
 }
 
