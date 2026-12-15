@@ -35,6 +35,7 @@ import {
   ACTION_USERNAME,
   ACTION_STASH,
   ACTION_NOTIFICATION_SETTINGS,
+  ACTION_AUTO_SIGNUP,
   IDLE_UI,
   INTRO,
   MESSAGE_GAME_CARD,
@@ -125,6 +126,16 @@ import { decPayload, drawsSlideToConfirm, encPayload, toWire, type GameCardData,
 import { runMigrations } from "./migrations"
 import { learnUsername, readNameSet } from "./username"
 import { createSignup, reportInterruptedSignup, signupEngine, type Signup, type SignupEngine, type SignupNeed, type SignupState } from "./signup"
+import {
+  AUTO_SIGNUP_KEY,
+  afterTry,
+  autoSignupDecision,
+  claimTry,
+  parseAutoSignup,
+  signedUpBefore,
+  type AutoSignupInput,
+  type AutoSignupRecord,
+} from "./auto-signup"
 import { createClaims, type Claims } from "./claim"
 import { linkNameFromChat } from "./name-link"
 import type { NameGate } from "@individuality/name-link"
@@ -380,6 +391,21 @@ let joiningGame: number | null = null
 // Set by main() to the chat's sign-up, so a reminder the host held after the
 // deadline of its ask (#74) can send the sign-up the player asked for.
 let signupAfterLateHold: ((gameIndex: number) => void) | null = null
+// Set by main() to the chat's sign-up, which the poll's automatic sign-up runs.
+let chatSignup: Signup | null = null
+// The player's choice to take part every week (./auto-signup.ts): undefined
+// until host storage answers, null while it was never made. Read once per run
+// of the worker; the card and the poll change it here and in storage together.
+let autoChoice: AutoSignupRecord | null | undefined
+const autoChoiceListeners = new Set<() => void>()
+// The last write of the choice, which the next one waits for.
+let autoChoiceWrites: Promise<void> = Promise.resolve()
+// Failed reads of the choice in this run, of at most AUTO_CHOICE_READS.
+let autoChoiceReadFailures = 0
+const AUTO_CHOICE_READS = 3
+// The first game the chain holds for the player, from the backfill's read:
+// undefined until read, null for none.
+let firstGameOnChain: number | null | undefined
 // A live card drawn before the first chain read would guess its face from the
 // clock alone, so cards wait until the first poll has run, read or not.
 let firstPollDone = false
@@ -466,7 +492,8 @@ export function signupUi(state: SignupState, gameIndex: number | undefined, slot
       return {
         busy: false,
         notice: {
-          text: state.notice,
+          // a sign-up nobody tapped for says so, or the player reads it as their own tap's
+          text: state.auto && state.notice === cardCopy.SIGN_UP_FAILED ? cardCopy.AUTO_SIGN_UP_FAILED : state.notice,
           tone: "fg.error",
           ...(state.needs !== undefined && REMINDER_NEEDS.has(state.needs) && { blocked: true as const }),
           ...(state.needs === "notifications-refused" && { settings: true as const }),
@@ -580,8 +607,9 @@ function renderGameCardHandler(
     const ui = signupUiWithHumanity(state, humanity, index, slot.kind, nameGateFor(host).unowned())
     const unopened = ui.notice?.settings && settingsUnopened ? cardCopy.openFailed(cardCopy.NOTIFICATION_SETTINGS) : ui.notice ? null : openFailed
     const shown = unopened === null ? ui : { ...ui, notice: { text: unopened, tone: "fg.error" as const } }
+    const autoSignup = autoChoice ? { on: autoChoice.on, signedUp: autoChoice.game?.index === index && autoChoice.game?.signedUp === true } : undefined
     const node = toWire(
-      gameCardNode(slot, { ...shown, busy: shown.busy || cameraAsk !== undefined || registerReread !== undefined || signupAfterAsk, camera }, deviceNowSeconds(), {
+      gameCardNode(slot, { ...shown, busy: shown.busy || cameraAsk !== undefined || registerReread !== undefined || signupAfterAsk, camera, ...(autoSignup ? { autoSignup } : {}) }, deviceNowSeconds(), {
         docked: req.messageId === footerMessageId(ROOM_ID),
         slide: slideRegister,
         nameSet: latest?.nameSet ?? false,
@@ -765,6 +793,10 @@ function renderGameCardHandler(
         })
         return
       }
+      case ACTION_AUTO_SIGNUP:
+        // the line the player tapped says which way it goes
+        if (autoChoice) void setAutoSignup(host, !autoChoice.on)
+        return
       case ACTION_OPEN_GAME:
         opening(openGame(host), cardCopy.openFailed("Jollity"))
         return
@@ -789,6 +821,8 @@ function renderGameCardHandler(
     lastSent = ""
     draw()
   })
+  const autoChoiceChanged = () => draw()
+  autoChoiceListeners.add(autoChoiceChanged)
   const interval = setInterval(() => {
     if (++ticks % CARD_SYNC_TICKS === 0) void sync()
     else draw()
@@ -800,6 +834,7 @@ function renderGameCardHandler(
     unsubscribeActions()
     unsubscribeSignup()
     unsubscribeClaims()
+    autoChoiceListeners.delete(autoChoiceChanged)
   }
 }
 
@@ -1181,9 +1216,12 @@ export async function tick(host: WorkerHost, autoClaim?: AutoClaim): Promise<voi
     // alarm and the calendar, so it waits until the card is out.
     // One task, so the gate of a tap or the drop of a lost sign-up never runs
     // between the poll's reminder and its booking.
+    let records: SignUpView["records"]
     await oneAtATime(async () => {
       const current = latest!
-      const { view, sentPastItsLifetime } = await signUpView(host, current, joiningGame !== null && current.running?.index === joiningGame)
+      const signUp = await signUpView(host, current, joiningGame !== null && current.running?.index === joiningGame)
+      const { view, sentPastItsLifetime } = signUp
+      records = signUp.records
       const hostReminds = await keepReminder(host, view, false, latestObservation, current)
       hostRemindedGame = hostReminds ? (view.running?.gamePlayTime ?? null) : null
       await bookReminders(host, view, hostReminds, false, sentPastItsLifetime)
@@ -1197,6 +1235,8 @@ export async function tick(host: WorkerHost, autoClaim?: AutoClaim): Promise<voi
     const games = await rememberGame(host, latest)
     if (address) {
       for (const game of games) await settleOutcome(host, people, address, read, game, autoClaim)
+      stage = "auto-signup"
+      await keepAutoSignup(host, latest, games, records)
       stage = "backfill"
       await backfillPastGames(host, people, address, read)
       // After the game cards, so the news of a game lands under its result.
@@ -1767,6 +1807,7 @@ async function backfillPastGames(host: WorkerHost, people: People, address: stri
   if (watermark === undefined) return
   const past = await within(readPastGames(people, address))
   if (!past) return
+  firstGameOnChain = past.first
   if (past.first === null) {
     backfillCheckedFor = running
     return
@@ -2561,6 +2602,100 @@ async function recordLateHold(host: WorkerHost, beforeJoining: ChainRead, gamePl
   signupAfterLateHold?.(running.index)
 }
 
+/**
+ * Reads the choice to take part every week once per run of the worker. A
+ * failed read is tried again on the next poll, a few times: a host that gives
+ * the worker no storage (the iOS release runtime) could keep no tries either,
+ * so the weekly sign-up stays off there rather than cost every poll a read.
+ */
+async function loadAutoChoice(host: WorkerHost): Promise<void> {
+  if (autoChoice !== undefined || autoChoiceReadFailures >= AUTO_CHOICE_READS) return
+  const stored = await readJSON<unknown>(host, AUTO_SIGNUP_KEY)
+  if (stored === undefined) autoChoiceReadFailures++
+  // A tap on the card while the read ran is the newer word.
+  if (stored === undefined || autoChoice !== undefined) return
+  autoChoice = parseAutoSignup(stored)
+  for (const listener of autoChoiceListeners) listener()
+}
+
+/**
+ * The choice, here and in host storage, with every card drawn again. The
+ * writes go one after the other, so a slow one (the count of a try) never
+ * lands over the player's newer word.
+ */
+function storeAutoChoice(host: WorkerHost, next: AutoSignupRecord): Promise<boolean> {
+  autoChoice = next
+  for (const listener of autoChoiceListeners) listener()
+  const written = autoChoiceWrites.then(() => tryWriteJSON(host, AUTO_SIGNUP_KEY, next))
+  autoChoiceWrites = written.then(() => undefined)
+  return written
+}
+
+/**
+ * The player's tap on the card. Their word stands from then on, and only
+ * another tap changes it. Turning it on gives the game at hand a fresh start,
+ * as a tap of I'll be there would.
+ */
+export async function setAutoSignup(host: WorkerHost, on: boolean): Promise<void> {
+  await loadAutoChoice(host)
+  const game = on ? undefined : autoChoice?.game
+  await storeAutoChoice(host, { on, by: "player", at: Date.now(), ...(game ? { game } : {}) })
+  chatCount("chat.autosignup.choice", { on: String(on), by: "player" }, { key: `player:${on}` })
+  void workerLog.append(host, "info", `The player turned the weekly sign-up ${on ? "on" : "off"}.`)
+}
+
+/**
+ * The poll's part in taking part every week (./auto-signup.ts): the choice
+ * turns on the first time the poll finds a sign-up of the player's own, and
+ * while it is on, the game the chain opens is signed up for without a tap.
+ *
+ * It costs the poll nothing when there is nothing to do: the choice is read
+ * once per run, the chain read and the records are the ones the poll already
+ * has, and only the one state that acts calls anything.
+ */
+async function keepAutoSignup(host: WorkerHost, read: ChainRead, games: SeenGame[], records: SignUpView["records"]): Promise<void> {
+  await loadAutoChoice(host)
+  if (autoChoice === null && signedUpBefore({ read, games, firstGame: firstGameOnChain })) {
+    await storeAutoChoice(host, { on: true, by: "signed-up", at: Date.now() })
+    chatCount("chat.autosignup.choice", { on: "true", by: "signed-up" }, { key: "signed-up" })
+    void workerLog.append(host, "info", "The player has signed up before, so the worker signs them up every week from now on.")
+  }
+  const state = chatSignup?.state() ?? { kind: "idle" as const }
+  const decision = autoSignupDecision({
+    choice: autoChoice,
+    read,
+    nowMs: Date.now(),
+    record: records?.record,
+    humanity: records?.humanity ?? null,
+    signup: state.kind === "idle" ? { kind: "idle" } : { kind: state.kind, gameIndex: state.gameIndex, ...(state.kind === "failed" && state.auto ? { auto: true } : {}) },
+  })
+  if (decision.act === "sign-up" && chatSignup && autoChoice) void autoSignUp(host, chatSignup, decision.gameIndex, autoChoice)
+}
+
+/**
+ * One automatic sign-up: the try is counted in host storage before it runs,
+ * the sign-up goes as a tap's would but asks the player nothing and opens
+ * nothing (./signup.ts), and how it ended decides the next try, if any.
+ *
+ * The count sets the wait before the next try at once, so a poll while it is
+ * being written waits, and the sign-up's own busy state holds the polls after.
+ */
+async function autoSignUp(host: WorkerHost, signup: Signup, gameIndex: number, choice: AutoSignupRecord): Promise<void> {
+  const claimed = claimTry(choice, gameIndex, Date.now())
+  await storeAutoChoice(host, { ...choice, game: claimed })
+  // The player may have turned it off while the try was being counted.
+  if (!autoChoice?.on) return
+  chatCount("chat.autosignup.try", { try: String(claimed.tries) }, { key: String(claimed.tries) })
+  void workerLog.append(host, "info", `Signing up for game ${gameIndex} by itself, try ${claimed.tries}.`)
+  const end = await signup.register(gameIndex, { source: "auto", stillWanted: () => autoChoice?.on === true })
+  const after = afterTry(claimed, end)
+  // A tap on the card while the sign-up ran keeps its word, with this game's tries.
+  await storeAutoChoice(host, { ...(autoChoice ?? choice), game: after })
+  const outcome = end?.outcome ?? "not-started"
+  chatCount("chat.autosignup.end", { outcome, ...(after.stopped ? { stopped: after.stopped } : {}) }, { key: `${outcome}:${after.stopped ?? ""}` })
+  if (after.stopped) void workerLog.append(host, "info", `No more automatic sign-ups for game ${gameIndex}: ${after.stopped}.`)
+}
+
 /** The read with the player registered for the game it is about, for a sign-up under way. */
 function asJoining(read: ChainRead): ChainRead {
   return isUpcoming(read.running) ? { ...read, running: { ...read.running, registered: true } } : read
@@ -2583,7 +2718,7 @@ function asJoining(read: ChainRead): ChainRead {
  * it. Only the newest record of this product is stored, so a later `failed`
  * or a newer sign-up replaces it.
  */
-async function signUpView(host: WorkerHost, read: ChainRead, joining: boolean): Promise<{ view: ChainRead; sentPastItsLifetime: boolean }> {
+async function signUpView(host: WorkerHost, read: ChainRead, joining: boolean): Promise<SignUpView> {
   const view = (read: ChainRead) => ({ view: read, sentPastItsLifetime: false })
   if (joining) return view(asJoining(read))
   if (!isUpcoming(read.running) || read.running.registered === true) return view(read)
@@ -2594,11 +2729,24 @@ async function signUpView(host: WorkerHost, read: ChainRead, joining: boolean): 
     record.phase !== "failed" &&
     (record.phase !== "registering" || record.surface === "app")
   const [stored, humanity] = await Promise.all([readJSON<unknown>(host, GAME_REGISTRATION_KEY), humanityRegistration(host)])
-  if (joins(humanity)) return view(asJoining(read))
-  if (stored === undefined) return view({ ...read, running: { ...read.running, registered: null } })
-  if (joins(liveGameRegistration(stored, Date.now()))) return view(asJoining(read))
+  const live = stored === undefined ? undefined : liveGameRegistration(stored, Date.now())
+  const records = { record: live, humanity }
+  if (joins(humanity)) return { ...view(asJoining(read)), records }
+  if (stored === undefined) return { ...view({ ...read, running: { ...read.running, registered: null } }), records }
+  if (joins(live ?? null)) return { ...view(asJoining(read)), records }
   const raw = stored as Partial<GameRegistration> | null
-  return { view: read, sentPastItsLifetime: raw?.phase === "sent" && raw.gameIndex === index }
+  return { view: read, sentPastItsLifetime: raw?.phase === "sent" && raw.gameIndex === index, records }
+}
+
+/**
+ * The read as the reminders go by it, and the records of every surface when
+ * the poll read them: only for a game ahead that the chain does not hold the
+ * player for, which is the only game an automatic sign-up can be for.
+ */
+interface SignUpView {
+  view: ChainRead
+  sentPastItsLifetime: boolean
+  records?: Pick<AutoSignupInput, "record" | "humanity">
 }
 
 /**
@@ -2640,6 +2788,15 @@ const REFUSALS: Record<ReminderRefusal, { notice: string; needs: SignupNeed }> =
  * more when the host refuses, since the host may give up on the call while it
  * asks the player for the alarm. A player who refused the reminders before is
  * asked again.
+ *
+ * A `silent` gate is the one of a sign-up nobody tapped for (./auto-signup.ts),
+ * which must not put a prompt in front of the player. It never asks the phone
+ * for the notifications, and blocks as `would-ask` where a tap's gate would.
+ * It does ask the host for the reminder, which is the call the poll makes for
+ * every sign-up that lands, of any surface (`keepReminder`): a player who
+ * signed up before had it made then, and the host answered it by asking them
+ * for what it needs, so it holds this one with no prompt, or fails it over the
+ * prompt they refused, which blocks.
  */
 export function remindersInPlace(
   host: WorkerHost,
@@ -2647,8 +2804,9 @@ export function remindersInPlace(
   gameProduct = IS_GAME_PRODUCT,
   reportBlocked: (reason: string, needs?: SignupNeed) => void = () => {},
   refreshRead: () => Promise<ChainRead | null> = async () => null,
+  silent = false,
 ): Promise<string | null> {
-  return oneAtATime(() => reminderGate(host, read, gameProduct, reportBlocked, refreshRead))
+  return oneAtATime(() => reminderGate(host, read, gameProduct, reportBlocked, refreshRead, silent))
 }
 
 async function reminderGate(
@@ -2657,14 +2815,17 @@ async function reminderGate(
   gameProduct: boolean,
   reportBlocked: (reason: string, needs?: SignupNeed) => void,
   refreshRead: () => Promise<ChainRead | null>,
+  silent: boolean,
 ): Promise<string | null> {
   let retried = false
   // Why Register is held back, so a reminder block can be told from a failed sign-up.
   const blocked = (reason: string, notice: string, needs?: SignupNeed) => {
     reportBlocked(reason, needs)
-    chatCount("chat.register.blocked", { reason, retried: String(retried) }, { key: reason })
+    chatCount("chat.register.blocked", { reason, retried: String(retried), source: silent ? "auto" : "tap" }, { key: `${reason}:${silent ? "auto" : "tap"}` })
     return notice
   }
+  // The prompt for the notifications, which a gate nobody tapped for never shows.
+  const wouldAsk = () => blocked("would-ask", cardCopy.NOTIFICATIONS_REQUIRED, "notifications")
   const needsNotifications = (reason: string) => blocked(reason, cardCopy.NOTIFICATIONS_REQUIRED, "notifications")
   const needsPrompt = (refused: ReminderRefusal) => blocked(`refused-${refused}`, REFUSALS[refused].notice, REFUSALS[refused].needs)
   let before = read
@@ -2691,6 +2852,7 @@ async function reminderGate(
   const otherGame = record && record.gamePlayTime !== due.gamePlayTime
   // The host never answered, or its answer could not be recorded, so the gate asks it again.
   if (!otherGame && (!record || record.outcome === "asking")) {
+    if (notificationPermissionState !== "granted" && silent) return wouldAsk()
     if (notificationPermissionState !== "granted") await requestNotificationPermission(host)
     if (notificationPermissionState === "not-granted") return needsNotifications(record ? "ask-asking" : "no-record")
     if (notificationPermissionState !== "granted") return blocked(`permission-${notificationPermissionState}`, cardCopy.SIGN_UP_FAILED)
@@ -2704,7 +2866,8 @@ async function reminderGate(
   if (record.outcome === "failed") return record.refused && Object.hasOwn(REFUSALS, record.refused) ? needsPrompt(record.refused) : needsNotifications("ask-failed")
   if (record.outcome !== "unsupported") return needsNotifications(`reminders-${record.outcome}`)
   if (gameProduct) return blocked("reminders-unsupported", cardCopy.REMINDERS_UNSUPPORTED, "update")
-  await requestNotificationPermission(host)
+  if (silent && notificationPermissionState !== "granted") return wouldAsk()
+  if (!silent) await requestNotificationPermission(host)
   await bookReminders(host, joining, false, true)
   const booked = await bookingRecord(host)
   const inPlace = booked?.gamePlayTime === due.gamePlayTime && booked.registered && remindersBooked(booked, joining)
@@ -2924,7 +3087,7 @@ function signupFor(host: WorkerHost): Signup {
       return { engine: engine.value, address }
     },
     account: { name: productAccount(), index: signupAccountIndex() },
-    remindersInPlace: (reportBlocked) => remindersInPlace(host, latest, IS_GAME_PRODUCT, reportBlocked, () => freshGameRead(host)),
+    remindersInPlace: (reportBlocked, { silent }) => remindersInPlace(host, latest, IS_GAME_PRODUCT, reportBlocked, () => freshGameRead(host), silent),
     reportInterrupted: () => reportInterruptedSignup(host),
     openApp: () => openGame(host),
     // the names on the prize-draw wheel (#456): linked ahead of Register,
@@ -3020,6 +3183,7 @@ export async function main(host: WorkerHost): Promise<void> {
   }
   const signup = signupFor(host)
   signupAfterLateHold = (gameIndex) => void signup.register(gameIndex)
+  chatSignup = signup
   const claims = claimsFor(host)
   const autoClaim = autoClaimFor(claims)
   artWellFor(host)
