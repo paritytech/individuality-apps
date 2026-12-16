@@ -87,6 +87,9 @@ export const REMINDER_PATH = "/?jollity-notification=reminder"
  */
 export const SPA_URL = __PRODUCT_DOTNS__ || "/"
 
+/** The DotNS name of this product, which the host runs the worker as, or empty for a build that is never deployed. */
+export const PRODUCT_DOTNS = __PRODUCT_DOTNS__
+
 /**
  * Whether truapi takes `name` for the game product, the one product its game
  * service answers.
@@ -203,13 +206,14 @@ export function startWorkerHeartbeat(host: StorageHost, everyMs = 30_000): () =>
 /**
  * What the player has done in the app around a game, keyed by its index.
  *
- * The app writes it with markSeen in lib/worker-bridge.ts, and the card holds
+ * The app writes it with markSeen and markPocketed in lib/worker-bridge.ts, and the card holds
  * the won ticket back until the draw is watched, unless the prize can be
- * claimed, which shows it at once.
+ * claimed, which shows it at once. A collectible is minted once `pocketed`
+ * lists it, or a day after its award.
  */
 export const SEEN_KEY = "jollity.seen"
-/** `report` is set once the report of the player landed, and is absent on records the app wrote before it knew. */
-export type Seen = { chest: boolean; draw: boolean; report?: boolean }
+/** `report` is set once the report of the player landed, and is absent on records the app wrote before it knew. `pocketed` lists the credits in the Pocket book each time the player closed it, as normalizeCreditHash writes them. */
+export type Seen = { chest: boolean; draw: boolean; report?: boolean; pocketed?: string[] }
 export const UNSEEN: Seen = { chest: false, draw: false }
 
 /**

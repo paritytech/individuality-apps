@@ -64,6 +64,8 @@ export interface CollectablesScreenDeps {
   /** leave for the player's Humanity card; `refused` when the host would not open it */
   leaveForHumanity(refused: () => void): void
   markSeen(game: number): void
+  /** the Pocket book of the game has closed on these credits, so their picks are final once saved */
+  pocketed(game: number, hashes: string[]): void
   savePick(hash: string, collectionId: number): void
   /** a timer; returns its cancel */
   timer(ms: number, onElapsed: () => void): () => void
@@ -228,6 +230,9 @@ export function createCollectablesScreenHost(deps: CollectablesScreenDeps): Coll
         break
       case "mark-seen":
         deps.markSeen(command.game)
+        break
+      case "mark-pocketed":
+        deps.pocketed(command.game, command.hashes)
         break
       case "leave":
         if (deps.payoff.current().kind === "ended") deps.leaveForHumanity(refused)

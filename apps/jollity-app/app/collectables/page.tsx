@@ -47,7 +47,6 @@ const NOTHING: Record<NothingWhy, string> = {
     "Your votes didn't arrive before voting closed, so this game has no collectables for you. Join the next one to collect.",
   "no-attestations": "Nobody thought you were human enough this game. Play again and convince them.",
   absent: "Nobody thought you were human enough this game. Play again and convince them.",
-  pocketed: "Everything you earned this game is already in your Pocket.",
   pruned: "You earned collectables in this game, but it is too old to show them any more. Play a new game to collect more.",
   "no-identity": "No player identity here — open Jollity in the Polkadot app to see your collectables.",
   "not-recognised": "Nobody thought you were human enough this game. Play again and convince them.",
@@ -113,10 +112,15 @@ export default function CollectablesPage() {
   const floor = pocket && screen ? bookTop(screen) - FLOOR_GAP : null
 
   return (
-    <div ref={pageRef} className="relative isolate flex min-h-dvh flex-1 flex-col pt-6" data-testid={wait ? `collectables-${wait}` : undefined}>
+    <div
+      ref={pageRef}
+      // no top inset with a vessel: it would push the bubble off the hole in the stars
+      className={"relative isolate flex min-h-dvh flex-1 flex-col " + (vessel ? "pt-6" : "pt-[calc(1.5rem+env(safe-area-inset-top))]")}
+      data-testid={wait ? `collectables-${wait}` : undefined}
+    >
       <div aria-hidden className="collectables-backdrop pointer-events-none fixed inset-0 -z-10" />
       <Starfield bubble={!popped} />
-      <main className="flex min-h-0 flex-1 flex-col items-center justify-center gap-4 px-6 pb-4 text-center">
+      <main className={"flex min-h-0 flex-1 flex-col items-center px-6 pb-4 text-center " + (vessel ? "gap-4" : "docklet-clear-4")}>
         {nothing ? (
           <>
             <div className="text-xs font-semibold tracking-[0.08em] uppercase text-muted-foreground">
@@ -169,7 +173,7 @@ export default function CollectablesPage() {
                       name: picked.name,
                       image: picked.image,
                       rare: picked.rarity === "rare",
-                      choices: (canChangePick(picked) ? picked.choices : picked.choices.slice(0, 1)).map((choice) => ({
+                      choices: (canChangePick(picked) && closing === null ? picked.choices : picked.choices.slice(0, 1)).map((choice) => ({
                         collectionId: choice.collectionId,
                         label: choice.collection,
                         name: choice.name,
@@ -188,18 +192,18 @@ export default function CollectablesPage() {
         ) : null}
 
         {wait ? (
-          <div className="flex flex-col items-center gap-1">
+          <div className={"flex flex-col items-center gap-1" + (vessel ? " docklet-lift" : "")}>
             <h2 className="text-lg leading-6 font-bold">{WAIT_COPY[wait].heading}</h2>
             <p className={NOTE}>{WAIT_COPY[wait].body}</p>
           </div>
         ) : notice === "partial" ? (
-          <p className={NOTE}>Some of your collectables could not be shown right now. They are still yours, so check again later.</p>
+          <p className={NOTE + " docklet-lift"}>Some of your collectables could not be shown right now. They are still yours, so check again later.</p>
         ) : null}
       </main>
 
       <footer
         className={
-          "flex justify-center px-4 pt-3 pb-6 transition-opacity duration-500 " +
+          "flex justify-center px-4 pt-3 pb-6 docklet-lift [transition:opacity_500ms_cubic-bezier(0.4,0,0.2,1),translate_300ms_ease-out] motion-reduce:[transition:opacity_500ms_cubic-bezier(0.4,0,0.2,1)] " +
           // laid out from the start so the reveal never reflows under it
           (action && !pocket ? "opacity-100" : "pointer-events-none opacity-0")
         }

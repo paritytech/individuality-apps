@@ -29,7 +29,7 @@ export function withPicks(items: CollectablesItem[], picks: CollectablesPicks, s
   })
 }
 
-/** Scarcity owns its selected collection; Jollity must not fork that choice. */
+/** Scarcity owns its selected collection, and Jollity must not fork that choice. A minted claim takes no new pick. */
 export function canChangePick(item: CollectablesItem): boolean {
-  return item.selectionSource !== "stash"
+  return item.selectionSource !== "stash" && item.state !== "claimed"
 }

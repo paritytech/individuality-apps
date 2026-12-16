@@ -580,7 +580,7 @@ function GameScreen() {
               box that scrolls vertically scrolls sideways too, so the glow
               at the screen's edge let the whole screen slide */}
           <div className="absolute inset-0 overflow-x-hidden overflow-y-auto">
-            <div className="flex flex-col px-4 pt-[66px] pb-[140px]">
+            <div className="flex flex-col px-4 pt-[calc(66px+env(safe-area-inset-top))] pb-[calc(140px+var(--docklet-inset))] docklet-glide">
               <h1
                 className="pb-7 text-center leading-none text-white"
                 style={{
@@ -624,7 +624,7 @@ function GameScreen() {
           </div>
           {/* the dock: the tiles fade into the floor under the CTA */}
           <div
-            className="pointer-events-none absolute inset-x-0 bottom-0 z-[2] px-4 pt-16 pb-6"
+            className="pointer-events-none absolute inset-x-0 bottom-0 z-[2] px-4 pt-16 pb-[calc(1.5rem+var(--docklet-inset))] docklet-glide"
             style={{
               background:
                 "linear-gradient(180deg, rgba(11,12,15,0) 0%, rgba(11,12,15,0.55) 18%, rgba(11,12,15,0.88) 38%, #0b0c0f 55%, #0b0c0f 100%)",
@@ -662,7 +662,7 @@ function GameScreen() {
 
   return (
     <div
-      className="relative flex min-h-dvh flex-1 flex-col pt-6"
+      className="relative flex min-h-dvh flex-1 flex-col pt-[calc(1.5rem+env(safe-area-inset-top))]"
       // test hook for external end-to-end bots (attributes only): the session's own stage and the pill's turn number.
       // "ending": the auto-reject flash turns every undecided tile; a tap is refused while a tile turns and recorded
       // after it. Nothing else in the DOM tells it from play. "none" is a screen with no stage (connect, confirm); an

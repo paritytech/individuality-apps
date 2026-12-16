@@ -317,8 +317,8 @@ export default function Home() {
       screen.kind === "register" ? registerButton(screen.signup, formatGameAt(screen.closesAt, now), settingsUnopened) : undefined
     const buttonDrawn = Boolean(button?.shown && source?.register)
     return (
-      <div {...hooks} className="flex min-h-dvh flex-1 flex-col pt-6">
-        <main className="flex min-h-0 flex-1 flex-col items-center justify-center gap-4 px-6 text-center">
+      <div {...hooks} className="flex min-h-dvh flex-1 flex-col pt-[calc(1.5rem+env(safe-area-inset-top))] [--docklet-lift:max(0px,calc(var(--docklet-inset)-5rem))] supports-[-webkit-touch-callout:none]:[--docklet-lift:var(--docklet-inset)]">
+        <main className="flex min-h-0 flex-1 flex-col items-center docklet-clear-4 px-6 text-center">
           <Badge data-testid="home-status" variant="secondary" className="tracking-[0.08em] uppercase">
             {screen.kind === "registered"
               ? "You're in"
@@ -352,12 +352,11 @@ export default function Home() {
             </div>
           )}
         </main>
-        {/* minimum height and centred: the button, its notice and the
-            top-up line swap in place, so nothing above them moves. The
-            bottom padding keeps them clear of the host's docklet, which
-            covers the bottom 83pt when open on iOS; a product can't read
-            whether it is open yet (#480) */}
-        <footer className="flex min-h-24 shrink-0 flex-col items-center justify-center px-4 py-2 pb-[max(6rem,env(safe-area-inset-bottom))]">
+        {/* minimum height and centred: its contents swap in place and nothing
+            above moves. Only iOS supports -webkit-touch-callout. An Android app
+            that reports no inset opens its docklet over the page, so there the
+            padding alone clears it, and only an inset past it lifts them */}
+        <footer className="flex min-h-24 shrink-0 flex-col items-center justify-center px-4 pt-2 pb-24 docklet-lift supports-[-webkit-touch-callout:none]:pb-4">
           {button ? (
             source?.register ? (
               <>

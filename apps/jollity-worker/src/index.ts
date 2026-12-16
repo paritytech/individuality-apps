@@ -96,11 +96,13 @@ import {
   BOT_ICON,
   BOT_ID,
   BOT_NAME,
+  CLOCK_OFFSET_KEY,
   CallDeadlineError,
   GAMES_KEY,
   INTRO_KEY,
   IS_GAME_PRODUCT,
   NOTIFICATIONS_KEY,
+  PRODUCT_DOTNS,
   RECAP_KEY,
   REMINDER_PATH,
   ROOM_ICON,
@@ -122,11 +124,11 @@ import {
   type SeenGame,
   type StoredOutcome,
 } from "./state"
-import { connect, connectAssetHub, playerAddress, readAttendance, readClaimed, readCollectables, readGame, readOutcome, readNameReady, readStanding, readEarned, readPastGames, readPrize, type ChainRead, type Standing, type PastGames, type People, type RunningGame } from "./chain"
+import { connect, connectAssetHub, playerAddress, readAttendance, readClaimed, readCollectables, readCredits, readDealtCollection, readGame, readOutcome, readNameReady, readStanding, readEarned, readPastGames, readPrize, submitMintClaim, type ChainRead, type Standing, type PastGames, type People, type RunningGame } from "./chain"
 import { decPayload, drawsSlideToConfirm, encPayload, toWire, type GameCardData, type IntroData } from "./renderer"
 import { runMigrations } from "./migrations"
 import { learnUsername, readNameSet } from "./username"
-import { createSignup, reportInterruptedSignup, signupEngine, type Signup, type SignupEngine, type SignupNeed, type SignupState } from "./signup"
+import { createSignup, reportInterruptedSignup, signingRefused, signupEngine, type Signup, type SignupEngine, type SignupNeed, type SignupState } from "./signup"
 import {
   AUTO_SIGNUP_KEY,
   afterTry,
@@ -140,6 +142,7 @@ import {
   type AutoSignupRecord,
 } from "./auto-signup"
 import { createClaims, type Claims } from "./claim"
+import { createMinting, type Minting } from "./mint"
 import { linkNameFromChat } from "./name-link"
 import type { NameGate } from "@individuality/name-link"
 import { createNameGate } from "./name-gate"
@@ -184,6 +187,9 @@ const TAG = "[jollity-chat]"
 // A card held this long is a blank card to the player.
 const HELD_REPORT_MS = 10_000
 const POLL_MS = 15_000
+const MINT_TICK_MS = 60_000
+// An Asset Hub block holds a claim within seconds, so a watch this long has lost it and the next tick reads the credit again.
+const MINT_LANDING_MS = 120_000
 const MIN = 60_000
 // A membership read is four storage reads, and the card only needs it to know
 // whether a missed game pauses one, so once a minute is enough.
@@ -1153,9 +1159,11 @@ async function bootFooter(host: WorkerHost): Promise<string> {
   return outcome
 }
 
-function startLoop(host: WorkerHost, dailyDollar: DailyDollar, autoClaim: AutoClaim) {
+function startLoop(host: WorkerHost, dailyDollar: DailyDollar, autoClaim: AutoClaim, minting: Minting) {
   void tick(host, autoClaim)
   setInterval(() => void tick(host, autoClaim), POLL_MS)
+  void minting.tick()
+  setInterval(() => void minting.tick(), MINT_TICK_MS)
   // Humanity's Daily Dollar runs beside the game, on its own beat, so a slow
   // registration never holds a game card back.
   void dailyDollar.tick()
@@ -3332,6 +3340,48 @@ function signupFor(host: WorkerHost): Signup {
   })
 }
 
+/** Mints the collectibles of the game account into the jollity purse, over the account the sign-up uses. */
+function mintingFor(host: WorkerHost): Minting {
+  const account = { name: productAccount(), index: signupAccountIndex() }
+  const chains = async () => {
+    const [people, hub, address] = await Promise.all([within(connect(host)), within(connectAssetHub(host)), playerAddress(host)])
+    return people && hub && address ? { people, hub, address } : null
+  }
+  return createMinting({
+    productId: PRODUCT_DOTNS,
+    purses: async () => (PRODUCT_DOTNS ? host.nftPurses() : null),
+    async credits() {
+      const chain = await chains()
+      return chain ? within(readCredits(chain.people, chain.hub, chain.address)) : null
+    },
+    async collection(hash, gameIndex) {
+      const chain = await chains()
+      return chain ? within(readDealtCollection(host, chain.people, chain.hub, chain.address, hash, gameIndex), COLLECTABLES_DEADLINE_MS) : null
+    },
+    async pocketed(gameIndex) {
+      const pocketed: unknown = (await readJSON<Seen>(host, `${SEEN_KEY}:${gameIndex}`))?.pocketed
+      return Array.isArray(pocketed) ? pocketed : []
+    },
+    now: async () => Date.now() + ((await readJSON<number>(host, CLOCK_OFFSET_KEY)) ?? 0),
+    signer: () => within(host.accounts.signer(account.name, account.index, { txExtVersion: 1 })).catch(() => null),
+    async submit(signer, call) {
+      const hub = await within(connectAssetHub(host))
+      if (!hub) return { ok: false, error: "no Asset Hub" }
+      const landing = new AbortController()
+      const deadline = setTimeout(() => landing.abort(new Error("the claim did not land in time")), MINT_LANDING_MS)
+      try {
+        return await submitMintClaim(hub, signer, call, landing.signal)
+      } finally {
+        clearTimeout(deadline)
+      }
+    },
+    ...(host.accounts.pgasAllowance ? { allowance: () => host.accounts.pgasAllowance!(account.index) } : {}),
+    declined: signingRefused,
+    sleep: (ms) => new Promise<void>((resolve) => setTimeout(resolve, ms)),
+    log: (kind, text) => void workerLog.append(host, kind, text),
+  })
+}
+
 /** The claim of a won prize from the card, over the client and the account the sign-up uses. */
 function claimsFor(host: WorkerHost): Claims {
   let engine: { people: People; value: GameEngine } | undefined
@@ -3421,6 +3471,7 @@ export async function main(host: WorkerHost): Promise<void> {
   chatSignup = signup
   const claims = claimsFor(host)
   const autoClaim = autoClaimFor(claims)
+  const minting = mintingFor(host)
   artWellFor(host)
   const dailyDollar = createDailyDollar({ host, connect: () => connect(host), now: () => Math.floor(Date.now() / 1000) })
   let joined: number | null = null
@@ -3465,13 +3516,13 @@ export async function main(host: WorkerHost): Promise<void> {
       // waits for.
       await requestNotificationPermission(host)
       await migrated
-      startLoop(host, dailyDollar, autoClaim)
+      startLoop(host, dailyDollar, autoClaim, minting)
     })
     .catch((e) => {
       console.error(TAG, "registerRoom", e)
       chatFailure("host-call-failed", "registerRoom", { error: describeError(e) })
       void reportStart(host, "failed", Promise.resolve("skipped"))
-      void runMigrations(host).finally(() => startLoop(host, dailyDollar, autoClaim))
+      void runMigrations(host).finally(() => startLoop(host, dailyDollar, autoClaim, minting))
     })
 
   host.renderer.onRender((req, send, onAction) => {

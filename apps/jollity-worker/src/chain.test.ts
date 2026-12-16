@@ -20,7 +20,15 @@ vi.mock("@parity/product-sdk-individuality", () => ({
   readPrizeStatus: vi.fn(),
 }))
 
-vi.mock("@parity/product-sdk-nfts", () => ({ getClaims: vi.fn(), preimageSource: vi.fn(), getVerifiedArtwork: vi.fn() }))
+vi.mock("@parity/product-sdk-nfts", () => ({
+  getClaims: vi.fn(),
+  preimageSource: vi.fn(),
+  getVerifiedArtwork: vi.fn(),
+  getApprovedCollections: vi.fn(),
+  getClaimableCollections: vi.fn(),
+  getCollectionItems: vi.fn(),
+  previewClaim: vi.fn(),
+}))
 
 vi.mock("@jollity/collectables", async (original) => ({
   ...(await original<typeof import("@jollity/collectables")>()),
@@ -894,7 +902,6 @@ describe("collectables reading works", () => {
       items: [{ hash: HARE, proof: null, state: "claimable", ...choices[0]!, choices }],
       unprovable: 0,
       pending: 0,
-      claimed: 0,
     })
     const readJSON = vi.fn().mockResolvedValue({ [`0x${HARE}`]: { collectionId: picks.jollity } })
     const readProductJSON = vi.fn().mockResolvedValue({ [`0x${HARE}`]: { collectionId: picks.stash } })
@@ -916,6 +923,30 @@ describe("collectables reading works", () => {
     expect(read).toEqual({ items: [{ name: "Acropolis", rarity: "rare", image: "cid-Acropolis" }], pending: 0 })
     expect(readJSON).toHaveBeenCalledWith("jollity.chest")
     expect(readProductJSON).toHaveBeenCalledWith("stash.paseo", "stash.picks")
+  })
+
+  it("gives the card a tile for every credit of a game minted before the read", async () => {
+    // Given
+    const { chain, host } = await collectablesRead({ jollity: 17, stash: 99 })
+    const collectables = await import("@jollity/collectables")
+    const { readCollectablesPinned } = await vi.importActual<typeof collectables>("@jollity/collectables")
+    vi.mocked(collectables.readCollectablesPinned).mockImplementation(readCollectablesPinned)
+    const nfts = await import("@parity/product-sdk-nfts")
+    const minted = (hash: string) => ({ hash, gameIndex: 7, awardBlock: 1, awardedAt: 1, leafIndex: 0, proof: ["0xaa"], state: "claimed" })
+    vi.mocked(nfts.getClaims).mockResolvedValue({ ok: true, value: { at: { individuality: at, assetHub: at }, claims: [minted("0x01"), minted("0x02")] } } as never)
+    vi.mocked(nfts.getApprovedCollections).mockReturnValue([17])
+    vi.mocked(nfts.getClaimableCollections).mockResolvedValue({ ok: true, value: { at, collections: [{ id: 17, name: "Coffee and Tea" }], nextId: null } } as never)
+    vi.mocked(nfts.getCollectionItems).mockResolvedValue({
+      ok: true,
+      value: { tag: "Found", nextId: null, collection: { items: [{ index: 0, rarity: null, attributes: { archetype: "tea" } }] } },
+    } as never)
+    vi.mocked(nfts.previewClaim).mockResolvedValue({ ok: true, value: { at, previews: [{ collection: 17, outcome: { tag: "Mints", item: 0, name: null, rarity: null } }] } } as never)
+
+    // When
+    const read = await chain.readCollectables(host, people(), hub, ADDRESS, 7)
+
+    // Then
+    expect(read).toEqual({ items: [expect.objectContaining({ name: "Tea" }), expect.objectContaining({ name: "Tea" })], pending: 0 })
   })
 
   /** The art loader the worker hands the collectables read, with the host lookup present and the SDK check answering `verified`. */
@@ -955,6 +986,214 @@ describe("collectables reading works", () => {
 
     // Then
     expect(picture).toBe("")
+  })
+})
+
+describe("minting reads and sends work", () => {
+  const CREDIT = `0x0a${"11".repeat(31)}`
+  const KEY = `0x${"01".repeat(32)}`
+  const hub = { getUnsafeApi: () => ({}) } as never
+
+  function choice(collectionId: number) {
+    return { collectionId, collection: `Collection ${collectionId}`, name: `Item ${collectionId}`, rarity: "common" as const, image: `cid-${collectionId}` }
+  }
+
+  function pickOf(pick: number | Error | undefined) {
+    if (pick instanceof Error) throw pick
+    return pick === undefined ? null : { [CREDIT]: { collectionId: pick } }
+  }
+
+  async function dealt(picks: { jollity?: number | Error; stash?: number | Error }) {
+    const chain = await import("./chain")
+    const collectables = await import("@jollity/collectables")
+    const choices = [choice(0), choice(1), choice(2)]
+    vi.mocked(collectables.readCollectablesPinned).mockResolvedValue({
+      gameIndex: null,
+      items: [{ hash: CREDIT, proof: null, state: "claimable", ...choices[0]!, choices }],
+      unprovable: 0,
+      pending: 0,
+    })
+    const host = {
+      storage: {
+        readJSON: vi.fn(async () => pickOf(picks.jollity)),
+        readProductJSON: vi.fn(async () => pickOf(picks.stash)),
+      },
+    } as unknown as WorkerHost
+    return { chain, host }
+  }
+
+  it("reads every credit of the game account", async () => {
+    // Given
+    const chain = await import("./chain")
+    const nfts = await import("@parity/product-sdk-nfts")
+    const claims = [{ hash: CREDIT, state: "claimable" }]
+    vi.mocked(nfts.getClaims).mockResolvedValue({ ok: true, value: { claims } } as never)
+
+    // When
+    const credits = await chain.readCredits(people(), hub, ADDRESS)
+
+    // Then
+    expect(credits).toEqual(claims)
+    expect(vi.mocked(nfts.getClaims).mock.calls[0]![1]).toEqual({ claimant: { tag: "Account", address: ADDRESS }, individualityAt: "best", at: "best" })
+  })
+
+  it("answers null when the credits cannot be read", async () => {
+    // Given
+    const chain = await import("./chain")
+    const nfts = await import("@parity/product-sdk-nfts")
+    vi.mocked(nfts.getClaims).mockResolvedValue({ ok: false, error: new Error("down") } as never)
+
+    // When
+    const credits = await chain.readCredits(people(), hub, ADDRESS)
+
+    // Then
+    expect(credits).toBeNull()
+  })
+
+  it.each([
+    ["the collection Scarcity picked over the one Jollity picked", { jollity: 1, stash: 2 }, 2],
+    ["the collection Jollity picked with no Scarcity pick", { jollity: 1 }, 1],
+    ["the collection the hash deals with no pick", {}, 0],
+  ])("mints a credit in %s", async (_case, picks, expected) => {
+    // Given
+    const { chain, host } = await dealt(picks)
+
+    // When
+    const collection = await chain.readDealtCollection(host, people(), hub, ADDRESS, CREDIT, 42)
+
+    // Then
+    expect(collection).toBe(expected)
+  })
+
+  it("reads the collectables of the game of the credit alone", async () => {
+    // Given
+    const { chain, host } = await dealt({})
+    const collectables = await import("@jollity/collectables")
+
+    // When
+    await chain.readDealtCollection(host, people(), hub, ADDRESS, CREDIT, 42)
+
+    // Then
+    expect(vi.mocked(collectables.readCollectablesPinned).mock.calls.at(-1)![2]).toBe(42)
+  })
+
+  it("holds a credit while the picks of Jollity cannot be read", async () => {
+    // Given
+    const { chain, host } = await dealt({ jollity: new Error("storage down"), stash: 2 })
+
+    // When
+    const collection = await chain.readDealtCollection(host, people(), hub, ADDRESS, CREDIT, 42)
+
+    // Then
+    expect(collection).toBeNull()
+  })
+
+  it("mints a credit in the collection Jollity picked while the picks of Scarcity cannot be read", async () => {
+    // Given
+    const { chain, host } = await dealt({ jollity: 1, stash: new Error("Denied") })
+
+    // When
+    const collection = await chain.readDealtCollection(host, people(), hub, ADDRESS, CREDIT, 42)
+
+    // Then
+    expect(collection).toBe(1)
+  })
+
+  it("holds a credit while the collectables cannot be read", async () => {
+    // Given
+    const { chain, host } = await dealt({ jollity: 1 })
+    const collectables = await import("@jollity/collectables")
+    vi.mocked(collectables.readCollectablesPinned).mockRejectedValue(new collectables.CollectablesReadError("no claimable collections"))
+
+    // When
+    const collection = await chain.readDealtCollection(host, people(), hub, ADDRESS, CREDIT, 42)
+
+    // Then
+    expect(collection).toBeNull()
+  })
+
+  it("fails the read of a credit when the collectables read throws another error", async () => {
+    // Given
+    const { chain, host } = await dealt({ jollity: 1 })
+    const collectables = await import("@jollity/collectables")
+    const boom = new Error("boom")
+    vi.mocked(collectables.readCollectablesPinned).mockRejectedValue(boom)
+
+    // When
+    const collection = chain.readDealtCollection(host, people(), hub, ADDRESS, CREDIT, 42)
+
+    // Then
+    await expect(collection).rejects.toBe(boom)
+  })
+
+  it("answers null for a credit the collectables read does not deal", async () => {
+    // Given
+    const { chain, host } = await dealt({})
+
+    // When
+    const collection = await chain.readDealtCollection(host, people(), hub, ADDRESS, `0x0b${"22".repeat(31)}`, 42)
+
+    // Then
+    expect(collection).toBeNull()
+  })
+
+  it("answers null for a credit already minted", async () => {
+    // Given
+    const { chain, host } = await dealt({ jollity: 1 })
+    const collectables = await import("@jollity/collectables")
+    const read = await collectables.readCollectablesPinned(undefined as never, ADDRESS, 42, { loadArt: async () => "" })
+    vi.mocked(collectables.readCollectablesPinned).mockResolvedValue({ ...read, items: read.items.map((item) => ({ ...item, state: "claimed" as const })) })
+
+    // When
+    const collection = await chain.readDealtCollection(host, people(), hub, ADDRESS, CREDIT, 42)
+
+    // Then
+    expect(collection).toBeNull()
+  })
+
+  it("sends the claim of the game account into the item key and resolves once a best block holds it", async () => {
+    // Given
+    const chain = await import("./chain")
+    const { AccountId } = await import("polkadot-api")
+    const signer = { publicKey: new Uint8Array(32) } as never
+    const createSubmitAndWatch = vi.fn(() => ({
+      subscribe: (observer: { next: (event: { type: string; ok?: boolean }) => void }) => {
+        observer.next({ type: "inBestBlock", ok: true })
+        return { unsubscribe: () => {} }
+      },
+    }))
+    const claim = vi.fn(() => ({ createSubmitAndWatch }))
+    const assetHub = { getUnsafeApi: () => ({ tx: { NftClaims: { claim } } }) } as never
+    const call = { block: 110, credit: CREDIT, leaf_index: 3, proof: [`0x${"ab".repeat(32)}`], collection: 5, mint_to: KEY }
+
+    // When
+    const result = await chain.submitMintClaim(assetHub, signer, call)
+
+    // Then
+    expect(result).toEqual({ ok: true })
+    expect(createSubmitAndWatch).toHaveBeenCalledExactlyOnceWith(signer)
+    const args = (claim.mock.calls[0] as unknown as [Record<string, unknown>])[0]
+    expect(args).toMatchObject({ claimant: { type: "Account" }, block: 110, credit: CREDIT, leaf_index: 3, proof: call.proof, collection: 5 })
+    expect(args.mint_to).toBe(AccountId().dec(KEY))
+  })
+
+  it("drops the watch of a claim no block holds and rejects with the reason of the abort", async () => {
+    // Given
+    const chain = await import("./chain")
+    const unsubscribe = vi.fn()
+    const createSubmitAndWatch = vi.fn(() => ({ subscribe: () => ({ unsubscribe }) }))
+    const assetHub = { getUnsafeApi: () => ({ tx: { NftClaims: { claim: () => ({ createSubmitAndWatch }) } } }) } as never
+    const call = { block: 110, credit: CREDIT, leaf_index: 3, proof: [`0x${"ab".repeat(32)}`], collection: 5, mint_to: KEY }
+    const landing = new AbortController()
+    const reason = new Error("the claim did not land in time")
+
+    // When
+    const sent = chain.submitMintClaim(assetHub, { publicKey: new Uint8Array(32) } as never, call, landing.signal)
+    landing.abort(reason)
+
+    // Then
+    await expect(sent).rejects.toBe(reason)
+    expect(unsubscribe).toHaveBeenCalledOnce()
   })
 })
 

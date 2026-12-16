@@ -78,6 +78,8 @@ const h = vi.hoisted(() => {
     health: { lost: false } as { lost: boolean; reason?: string; answering?: boolean },
     healthListeners: new Set<() => void>(),
     handOffFails: false,
+    /** the hashes whose pick the storage refused */
+    unsaved: [] as string[],
     scene: null as (SceneProps & { tap(): void }) | null,
     album: null as null | { onDone: () => void },
     picker: null as PickerProps | null,
@@ -108,10 +110,16 @@ vi.mock("@/lib/collectables-picks", async (original) => ({
   ...(await original<typeof import("@/lib/collectables-picks")>()),
   readCollectablesPicks: async () => new Map(),
   saveCollectablesPick: async (hash: string, collectionId: number) => h.rec.note(`saveCollectablesPick ${hash.slice(0, 10)} ${collectionId}`),
+  unsavedPicks: async () => {
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    h.rec.note("picks saved")
+    return new Set(h.ctl.unsaved)
+  },
 }))
 vi.mock("@/lib/host/stash-picks", () => ({ readStashPicks: async () => new Map() }))
 vi.mock("@/lib/worker-bridge", () => ({
   markSeen: async (game: number, what: string) => h.rec.note(`markSeen ${game} ${what}`),
+  markPocketed: async (game: number, hashes: string[]) => h.rec.note(`markPocketed ${game} ${hashes.length}`),
 }))
 vi.mock("@/lib/membership/humanity-target", () => ({
   openHumanity: async () => {
@@ -234,7 +242,6 @@ const collectables = (over: Partial<CollectablesView> = {}): CollectablesView =>
   items: [],
   unprovable: 0,
   pending: 0,
-  claimed: 0,
   ...over,
 })
 
@@ -351,6 +358,8 @@ const tap = (at: number): Step => ({ at, label: "the vessel tapped", run: () => 
 const came = (at: number, items: CollectablesItem[]): Step => ({ at, label: `${items.length} more claims land`, run: () => ctl.watches.at(-1)!.onItems(items) })
 const settles = (at: number): Step => ({ at, label: "the game settles", run: () => ctl.watches.at(-1)!.settle() })
 const press = (at: number, name: string): Step => ({ at, label: `${name} pressed`, run: () => void fireEvent.click(screen.getByRole("button", { name })) })
+const inspect = (at: number): Step => ({ at, label: "the first opened piece tapped", run: () => ctl.scene!.onInspect?.(0, new DOMRect()) })
+const pickLast = (at: number): Step => ({ at, label: "another collection picked", run: () => ctl.picker!.onPick(ctl.picker!.item!.choices.at(-1)!) })
 const albumDone = (at: number): Step => ({ at, label: "the album close is done", run: () => ctl.album!.onDone() })
 const health = (at: number, card: { lost: boolean; reason?: string }): Step => ({
   at,
@@ -377,6 +386,7 @@ beforeEach(() => {
     health: { lost: false },
     healthListeners: new Set(),
     handOffFails: false,
+    unsaved: [],
     scene: null,
     album: null,
     picker: null,
@@ -403,6 +413,7 @@ describe("the collectables screen, captured", () => {
     expect(lines(run.trace, "dom:")[0]).not.toContain("Preparing")
     expect(lines(run.trace, "vessel opens")).toHaveLength(1)
     expect(lines(run.trace, "markSeen")).toEqual([expect.stringContaining("markSeen 7 chest")])
+    expect(lines(run.trace, "markPocketed")).toEqual([expect.stringContaining("markPocketed 7 6")])
     expect(lines(run.trace, "openHumanity")).toHaveLength(1)
     expect(run).toMatchSnapshot()
   })
@@ -425,6 +436,7 @@ describe("the collectables screen, captured", () => {
     )
     expect(lines(run.trace, "vessel opens")).toEqual([expect.stringMatching(/^ 11500 vessel opens/)])
     expect(lines(run.trace, "markSeen")).toHaveLength(1)
+    expect(lines(run.trace, "markPocketed")).toEqual([expect.stringContaining("markPocketed 7 8")])
     expect(run).toMatchSnapshot()
   })
 
@@ -458,6 +470,7 @@ describe("the collectables screen, captured", () => {
       16_000,
     )
     expect(lines(run.trace, "markSeen")).toHaveLength(0)
+    expect(lines(run.trace, "markPocketed")).toEqual([expect.stringContaining("markPocketed 7 4")])
     expect(run).toMatchSnapshot()
   })
 
@@ -476,12 +489,6 @@ describe("the collectables screen, captured", () => {
   it("claims earned but not readable yet keep the vessel collecting, and a reread brings them", async () => {
     const run = await scenario([landed(500), answer(1000, collectables({ pending: 2 }), "two without a hash yet"), answer(31_500, collectables({ items: claims(2) }), "two, on the reread")], 32_000)
     expect(lines(run.trace, "dom:").join("\n")).not.toContain("They appear here")
-    expect(run).toMatchSnapshot()
-  })
-
-  it("a collectables screen already in the Pocket says so", async () => {
-    const run = await scenario([answer(100, collectables({ claimed: 3 }), "three claimed"), press(2000, "Continue")], 3000)
-    expect(lines(run.trace, "markSeen")).toHaveLength(1)
     expect(run).toMatchSnapshot()
   })
 
@@ -558,20 +565,33 @@ describe("the collectables screen, captured", () => {
         landed(500),
         answer(1000, collectables({ items: claims(3) }), "three, settled"),
         collected(1500, 3),
-        { at: 5000, label: "the first opened piece tapped", run: () => ctl.scene!.onInspect?.(0, new DOMRect()) },
-        {
-          at: 6000,
-          label: "another collection picked",
-          run: () => {
-            const offer = ctl.picker!.item!.choices.at(-1)!
-            ctl.picker!.onPick(offer)
-          },
-        },
+        inspect(5000),
+        pickLast(6000),
       ],
       7000,
     )
     expect(lines(run.trace, "saveCollectablesPick")).toHaveLength(1)
     expect(run).toMatchSnapshot()
+  })
+
+  it("the pieces in the book are marked only after the picks are saved, without the one whose pick was refused", async () => {
+    ctl.unsaved = [claims(1)[0]!.hash.slice(2)]
+    const run = await scenario(
+      [landed(500), answer(1000, collectables({ items: claims(3) }), "three, settled"), collected(1500, 3), inspect(5000), pickLast(6000), press(7000, "Continue")],
+      8000,
+    )
+    expect(run.trace.filter((line) => /picks saved|markPocketed/.test(line))).toEqual([
+      expect.stringContaining("picks saved"),
+      expect.stringContaining("markPocketed 7 2"),
+    ])
+  })
+
+  it("a piece tapped while the book closes offers no other collection", async () => {
+    await scenario(
+      [landed(500), answer(1000, collectables({ items: claims(3) }), "three, settled"), collected(1500, 3), press(3000, "Continue"), inspect(3100)],
+      3200,
+    )
+    expect(ctl.picker!.item!.choices).toHaveLength(1)
   })
 
   it("leaving the screen mid-read lets the read go", async () => {

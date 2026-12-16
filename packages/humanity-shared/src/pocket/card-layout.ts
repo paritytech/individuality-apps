@@ -36,15 +36,16 @@ export const EDGE = 16;
 export const MARK = { left: 16, top: 14, width: 39, height: 44, scale: 44 / 65 } as const;
 
 /**
- * The name beside the mark and the status word under it, in the type the flat
- * card's text presets draw on the phone: Inter Regular, the name at 16 and the
- * status at 12, with Material's letter-spacing for those presets
- * (`TitleMediumRegular` and `BodySmallRegular`). `top` is where the flat
- * card's `Text` starts; `size`, `tracking` and `baseline` are the art's, which
- * draws the same type with its baseline where the phone puts the flat card's
- * (measured on Android), so a card reads the same with materials or without.
+ * The name beside the mark and the status word under it. The art sets the
+ * type (`size`, `tracking`, `baseline`, in Inter): the name in Inter Medium at
+ * 21 and the status in Inter Regular at 12. The flat card follows the art as
+ * closely as the host's text presets let it: its name is `TitleMediumRegular`
+ * (Inter Regular 16 on the phone, as the SDK has no preset between 16 and the
+ * bold 32 of `HeadlineLarge`) and its status `BodySmallRegular`, which is the
+ * art's exactly. `top` is where the flat card's `Text` starts, so that its
+ * baseline lands on the art's (measured on Android).
  */
-export const NAME = { left: 68, baseline: 37, size: 16, tracking: 0.15, top: 20 } as const;
+export const NAME = { left: 68, baseline: 38, size: 21, tracking: 0, top: 20 } as const;
 export const STATUS = { left: 69, baseline: 56, size: 12, tracking: 0.4, top: 44 } as const;
 
 /** The QR glyph's box (`assets/pocket/qr-code.svg`, a 24-unit icon), anchored to the top-right corner. */

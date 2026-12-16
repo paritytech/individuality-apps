@@ -12,7 +12,7 @@ import type { CollectablesViewState } from "../collectables/view-state"
 import type { Attrs } from "../telemetry"
 
 export const DRAW_REASONS = ["not-entered", "not-in-draw", "entries-cleared", "no-draw"] as const
-export const COLLECTABLES_REASONS = ["absent", "no-attestations", "report-missed", "on-the-way", "pocketed", "pruned", "failed", "no-identity", "not-recognised", "voting"] as const
+export const COLLECTABLES_REASONS = ["absent", "no-attestations", "report-missed", "on-the-way", "pruned", "failed", "no-identity", "not-recognised", "voting"] as const
 
 export type DrawState = { kind: "loading" } | { kind: "no-identity" } | { kind: "none" } | { kind: "ready"; draw: PrizeDrawView }
 
