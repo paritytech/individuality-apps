@@ -116,6 +116,18 @@ describe("humanityFace, for every look the ladder can produce", () => {
     });
   }
 
+  // A host lays out, diffs and stores every tree it is sent. A face over its
+  // budget is a change to look at in the gallery before raising the number.
+  it("keeps every face within its node budget, Suspended's cut corner within its own", () => {
+    const FACE_BUDGET = 50;
+    /** The punch: the hole, its two rims, and two stairs of 58 rows for the cut corner (see `STAIR_STEP`). */
+    const PUNCH_BUDGET = 130;
+    for (const [name, state] of Object.entries(STATES)) {
+      const budget = state.kind === "suspended" ? FACE_BUDGET + PUNCH_BUDGET : FACE_BUDGET;
+      expect(nodesOf(faceOf(state)).length, name).toBeLessThanOrEqual(budget);
+    }
+  });
+
   it("draws only PNG or WebP images the worker archive carries", () => {
     for (const state of Object.values(STATES)) expect(missingImages(faceOf(state) as RendererNode)).toEqual([]);
   });

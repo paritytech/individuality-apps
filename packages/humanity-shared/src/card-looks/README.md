@@ -211,8 +211,11 @@ presets and images from the worker archive. `flat.ts` turns a look's `CardDesign
 - **Caution.** The member's card unchanged, with the tab at `CAUTION_TAB`'s box: white vinyl, `FgWarning`
   field, the "!" as a bar and a dot.
 - **Suspended.** The member's card unchanged, with the hole and the cut corner painted in `BgSurfaceMain`
-  (see the gaps), the hole's rims as crescents of its own circle, and the cut as a stair of 1dp rows with a
-  lit edge.
+  (see the gaps), the hole's rims as crescents of its own circle, and the cut as a stair of 1dp rows over a
+  lit stair a little wider. Those two stairs are 116 of its 161 nodes, where any other face has under 50;
+  the gallery shows the cheaper corners worse (2dp rows saw the lit edge, and without the lit stair the cut
+  all but vanishes), so they stay. `humanity-face.test.ts` pins a node budget for every face, Suspended's
+  with the punch's own on top: raise it only after looking at the gallery.
 
 What the renderer leaves out, so the flat card cannot match:
 

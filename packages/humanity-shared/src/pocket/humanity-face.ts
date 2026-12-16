@@ -110,6 +110,13 @@ const BAR_HEIGHT = STRIPE_BOX.height - 2 * BAR_INSET;
 /** How far the hole's lit lower rim and shaded upper rim show past it, at their widest (`SUSPENDED_PUNCH`). */
 const RIM_LIT = Math.round(SUSPENDED_PUNCH.rim.width);
 const RIM_SHADE = Math.round(SUSPENDED_PUNCH.shade.width);
+/**
+ * The cut corner's stair: rows this many dp tall, each this much wider than
+ * the one above. Two stairs of 1 dp rows are most of Suspended's nodes, but
+ * the gallery shows every cheaper corner worse: at 2 dp the lit edge is a
+ * saw, and without the lit stair the cut all but vanishes into a dark body.
+ */
+const STAIR_STEP = 1;
 
 /** Opacity as the protocol carries it: a whole number of 255ths. */
 function alphaOf(alpha: number): number {
@@ -229,9 +236,10 @@ function cautionTab(): RendererNode[] {
  * shaded upper rim, and the cut corner with its lit edge. Nothing can be
  * taken out of a flat card, so both are painted in the Pocket's ground
  * (`FLAT_PUNCH`). The rims are the hole's own circle, under it and moved
- * down (lit) or up (in shade), so a crescent of each shows. The cut is a 45 degree line the
- * vocabulary cannot draw, so it is a stair of 1dp rows, each as wide as the
- * cut is at that height, in a column against the bottom-right corner.
+ * down (lit) or up (in shade), so a crescent of each shows. The cut is a 45
+ * degree line the vocabulary cannot draw, so it is a stair of `STAIR_STEP`
+ * rows, each as wide as the cut is at that height, in a column against the
+ * bottom-right corner, over a lit stair a little wider.
  */
 function suspendedPunch(): RendererNode[] {
   const { hole, cut } = SUSPENDED_PUNCH;
@@ -243,7 +251,9 @@ function suspendedPunch(): RendererNode[] {
   const stair = (extra: number, token: ColorToken, alpha: number) =>
     layer(
       column(
-        Array.from({ length: cut }, (_, row) => patch({ width: row + 1 + extra, height: 1 }, token)),
+        Array.from({ length: cut / STAIR_STEP }, (_, row) =>
+          patch({ width: (row + 1) * STAIR_STEP + extra, height: STAIR_STEP }, token),
+        ),
         { modifiers: faded(alpha), horizontalAlignment: "End", verticalArrangement: "SpaceBetween" },
       ),
       "BottomEnd",
@@ -252,7 +262,8 @@ function suspendedPunch(): RendererNode[] {
     ring(-RIM_SHADE, FLAT_PUNCH.shade),
     ring(RIM_LIT, FLAT_PUNCH.rim),
     fromRight(patch({ width: size, height: size }, FLAT_PUNCH.hole, circle()), top, end),
-    stair(RIM_LIT, FLAT_PUNCH.rim.token, FLAT_PUNCH.rim.alpha),
+    // Wider by a step less one, so its rows overlap and the lit edge stays a line.
+    stair(RIM_LIT + STAIR_STEP - 1, FLAT_PUNCH.rim.token, FLAT_PUNCH.rim.alpha),
     stair(0, FLAT_PUNCH.hole, 1),
   ];
 }
