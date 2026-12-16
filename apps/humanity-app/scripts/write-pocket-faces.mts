@@ -34,10 +34,10 @@ const FACES: Record<string, PocketFaceState> = {
   "not-enrolled": { kind: "not-enrolled" },
   devicehood: { kind: "devicehood" },
   candidate: { kind: "candidate", score: 4, threshold: 10 },
-  "membership-ready": { kind: "membership-ready", weeks: 3 },
-  member: { kind: "member", weeks: 3 },
-  caution: { kind: "caution", misses: 2, allowedMisses: 3, window: 8 },
-  suspended: { kind: "suspended" },
+  "membership-ready": { kind: "membership-ready", weeks: 3, tenureGames: 1 },
+  member: { kind: "member", weeks: 3, tenureGames: 1 },
+  caution: { kind: "caution", misses: 2, allowedMisses: 3, window: 8, tenureGames: 1 },
+  suspended: { kind: "suspended", tenureGames: 1 },
 };
 
 const outDir = fileURLToPath(new URL("../../humanity-worker/public/pocket/", import.meta.url));

@@ -23,7 +23,7 @@ const candidate = (score: number, personhoodThreshold: number): HumanityCardStat
   personhoodThreshold,
   gamesRemaining: Math.max(0, personhoodThreshold - score),
 });
-const member = (tenureGames: number, activeWeeks = 5): HumanityCardState => ({
+const member = (tenureGames: number | null, activeWeeks = 5): HumanityCardState => ({
   kind: "member",
   activeWeeks,
   lastAttendedGame: 9,
@@ -74,6 +74,13 @@ describe("MemberCard without WebGL", () => {
     expect(screen.getByTestId("card-label").textContent).toBe("Strong Member");
     expect(card().dataset["rank"]).toBe("strong");
     expect(card().querySelector(".idcard-status")?.textContent).toBe("Strong Member");
+  });
+
+  it("claims no rank where the tenure is not known", () => {
+    render(createElement(MemberCard, { state: member(null, 1), accountAddress: ADDRESS }));
+    expect(screen.getByTestId("card-label").textContent).toBe("Member");
+    expect(card().dataset["rank"]).toBeUndefined();
+    expect(card().querySelector(".idcard-status")?.textContent).toBe("Member");
   });
 
   it("wears the look's colours from the designs", () => {

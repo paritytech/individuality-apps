@@ -26,7 +26,7 @@ const STATES: Record<string, PocketFaceState> = {
   ...Object.fromEntries(
     [0, 1, 3, 5, 9, 10, 12].map((score) => [`candidate ${score}/10`, { kind: "candidate", score, threshold: 10 } as PocketFaceState]),
   ),
-  "member without a tenure": { kind: "member", weeks: 3 },
+  "member without a tenure": { kind: "member", weeks: 3, tenureGames: null },
   ...Object.fromEntries(
     TENURE_RANKS.flatMap((rank) => {
       const tenureGames = rank.fromGames;
@@ -151,6 +151,7 @@ describe("humanityFace's layout", () => {
       NAME_TEXT,
       `RETURNING MEMBER${STATUS_DOT}CAUTION`,
     ]);
+    expect(textsOf({ kind: "member", weeks: 3, tenureGames: null })).toEqual([NAME_TEXT, "MEMBER"]);
   });
 
   it("draws the wordmark on candidates and members only, from the same images", () => {
@@ -168,7 +169,7 @@ describe("humanityFace's layout", () => {
   });
 
   it("keeps the slices' layer from widening the card on iOS", () => {
-    const layer = layersOf({ kind: "member", weeks: 1 }).find((node) => JSON.stringify(node).includes("pocket/wordmark-slices/"));
+    const layer = layersOf({ kind: "member", weeks: 1, tenureGames: null }).find((node) => JSON.stringify(node).includes("pocket/wordmark-slices/"));
     expect(modifier(layer, "MinWidth")).toBe(0);
   });
 });
@@ -258,7 +259,7 @@ describe("humanityFace's progress line", () => {
 
   it("lies under the status line, where the materials card puts it, on a candidate's card only", () => {
     expect(modifier(barOf(4).layer, "Padding")).toEqual({ top: STRIPE_BOX.top, end: 0, bottom: 0, start: STRIPE_BOX.left });
-    expect(layersOf({ kind: "member", weeks: 3 }).some((node) => (modifier(node, "Padding") as { top?: number } | undefined)?.top === STRIPE_BOX.top)).toBe(false);
+    expect(layersOf({ kind: "member", weeks: 3, tenureGames: null }).some((node) => (modifier(node, "Padding") as { top?: number } | undefined)?.top === STRIPE_BOX.top)).toBe(false);
   });
 
   it("is one continuous bar in its channel, as long as the share reached", () => {

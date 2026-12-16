@@ -32,11 +32,14 @@ point, not a spec.
   when the member is not recognised. A game played under **Caution** counts:
   Caution is only a warning, and the member is still recognised.
 - A member with no participant record (recognised by another method and never
-  in the games), or on a runtime that does not keep the count, has a tenure of
-  0 and holds the first rank.
+  in the games), or on a runtime that does not keep the count, has a tenure
+  that is not known. The card is the first rank's metal and its status line
+  reads plain "Member", so it never claims a rank nothing backs. A recorded
+  tenure of 0 games is known, and is the first rank, "Fresh Member".
 - Every member card keeps the same layout, lettering, mark and QR. Only the
   card's material changes from rank to rank.
-- The status line names the rank: "Fresh Member", "Strong Member" and so on.
+- The status line names the rank: "Fresh Member", "Strong Member" and so on,
+  or plain "Member" where the tenure is not known.
 
 ## The ranks to support first
 

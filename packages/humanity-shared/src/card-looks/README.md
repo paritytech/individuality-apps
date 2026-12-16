@@ -41,6 +41,13 @@ more beside it). `eslint.config.mjs` holds the rule, so a reach back fails `npm 
 | `caution` | member, `<Rank> Member · Caution`, overlay caution | The member's card unchanged, with an amber sticker tab on the right edge. |
 | `suspended` | member, `<Rank> Member · Suspended`, overlay suspended | The member's card unchanged, with a punched hole and a cut corner, both truly transparent. |
 
+A member's rank is their tenure's (`tenureGames`, the games attended while recognised). Where the tenure
+is not known (`null`: no participant record, a runtime that does not keep the count, a face stored
+before the field existed), the look has no rank: the card is the first rank's metal and its status reads
+plain `Member` (`Member · Caution`, `Member · Suspended`), so it never claims a rank nothing backs. A known
+0 is the first rank. Each surface turns what it read into `null` once, where it reads it
+(`toPocketFaceState`, `sanitizePocketFaceState`); `lookOf` takes it from there.
+
 The ranks (`tenure.ts`): Fresh, Returning, Regular and Familiar are silver; Reliable, Strong and Enduring
 dark silver (Reliable stippled); Veteran black. Their colours are in `RANK_DESIGNS`, and the history of
 the design is in [the tenure ranks](../../../../apps/humanity-app/docs/card-tenure-ranks.md).

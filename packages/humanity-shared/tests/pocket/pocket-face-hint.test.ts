@@ -12,7 +12,7 @@ import {
 import { getLocalKvStore, resetLocalKvStore } from "@humanity/shared/storage/local-kv.ts";
 import { lookOf } from "@humanity/shared/card-looks/look.ts";
 
-const face = (name: string) => ({ name, state: { kind: "member" as const, weeks: 3 } });
+const face = (name: string) => ({ name, state: { kind: "member" as const, weeks: 3, tenureGames: 3 } });
 
 describe("pocket face hint", () => {
   beforeEach(() => {
@@ -48,12 +48,12 @@ describe("pocket face hint", () => {
     expect((await readPocketFaceHint())?.face.name).toBe("erin");
   });
 
-  it("reads a face an older build stored, with no tenure, as the first rank", async () => {
+  it("reads a face an older build stored, with no tenure, as one whose tenure is not known", async () => {
     const store = await getLocalKvStore();
-    await store.setJSON(POCKET_FACE_HINT_KEY, { face: face("dave"), readAt: 1_000 });
+    await store.setJSON(POCKET_FACE_HINT_KEY, { face: { name: "dave", state: { kind: "member", weeks: 3 } }, readAt: 1_000 });
     const hint = await readPocketFaceHint();
-    expect(hint?.face.state).toEqual({ kind: "member", weeks: 3 });
-    expect(lookOf(hint!.face.state).rank?.id).toBe("fresh");
+    expect(hint?.face.state).toEqual({ kind: "member", weeks: 3, tenureGames: null });
+    expect(lookOf(hint!.face.state)).toMatchObject({ rank: null, status: "Member" });
   });
 
   it("round-trips a face's tenure", async () => {

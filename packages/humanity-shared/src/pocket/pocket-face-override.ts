@@ -18,6 +18,7 @@
  */
 import { getLocalKvStore } from "@humanity/shared/storage/local-kv.ts";
 import { loggerFor } from "@humanity/shared/logging/logger.ts";
+import type { TenureGames } from "@humanity/shared/card-looks/look.ts";
 import type { PocketFaceState } from "@humanity/shared/pocket/humanity-face.ts";
 
 const logger = loggerFor("pocket", "face-override");
@@ -38,26 +39,32 @@ function isFaceKind(kind: string): kind is PocketFaceState["kind"] {
   return Object.hasOwn(KNOWN_KIND, kind);
 }
 
+/** A stored tenure as a face carries it: a count of games, or null for anything else (missing, not a count). */
+export function tenureGamesOf(raw: unknown): TenureGames {
+  return typeof raw === "number" && Number.isFinite(raw) && raw >= 0 ? raw : null;
+}
+
+/** The kinds whose face carries a tenure. */
+const RANKED_KIND: ReadonlySet<PocketFaceState["kind"]> = new Set(["membership-ready", "member", "caution", "suspended"]);
+
 /**
- * The override as stored, or null when nothing is simulated or the value is
- * not one. The kind is what is checked: the fields are the panel's own, from
- * the same build, and the face tolerates a missing number by drawing less.
+ * A stored face's state (the override, or the face hint's), or null when
+ * nothing is simulated or the value is not one. The kind is what is checked:
+ * the fields are this product's own writing, and the face tolerates a
+ * missing number by drawing less.
  *
- * The tenure is the exception, because it is newer than the key: a face an
- * older build stored has none, which is fine (the look draws the first rank),
- * and one that is not a count of weeks is dropped to the same effect rather
- * than handed to the ladder.
+ * The tenure is the exception, because it is newer than the keys: a face an
+ * older build stored has none, and one that is not a count of games is no
+ * better. Both are read as null, a tenure not known, which the look draws as
+ * plain "Member" rather than a rank.
  */
 export function sanitizePocketFaceState(raw: unknown): PocketFaceState | null {
   if (raw == null || typeof raw !== "object" || !("kind" in raw)) return null;
   if (typeof raw.kind !== "string" || !isFaceKind(raw.kind)) return null;
   // Narrowed by kind above; the rest of the shape is this build's own writing.
-  const state: PocketFaceState = raw as PocketFaceState;
-  if (!("tenureGames" in state)) return state;
-  const weeks: unknown = state.tenureGames;
-  if (typeof weeks === "number" && Number.isFinite(weeks) && weeks >= 0) return state;
-  const { tenureGames: _dropped, ...rest } = state;
-  return rest;
+  const state = raw as PocketFaceState;
+  if (!RANKED_KIND.has(state.kind)) return state;
+  return { ...state, tenureGames: tenureGamesOf((raw as { tenureGames?: unknown }).tenureGames) } as PocketFaceState;
 }
 
 export async function readPocketFaceOverride(): Promise<PocketFaceState | null> {

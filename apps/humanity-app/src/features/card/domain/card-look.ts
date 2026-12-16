@@ -50,12 +50,14 @@ export const STAGE_LOOKS = {
 /**
  * What a screen reader says the card is: the state's own words
  * (`cardStatusLabel`), led by a member's rank, which the card shows and the
- * words do not: "Strong Member", "Strong Member, at risk".
+ * words do not: "Strong Member", "Strong Member, at risk". A member whose
+ * tenure is not known has no rank on the card, and none here.
  */
 export function cardReaderLabel(state: HumanityCardState, look: CardLook = cardLookOf(state)): string {
   const label = cardStatusLabel(state);
-  if (look.rank === null) return label;
-  return state.kind === "suspended" ? `${look.rank.label} Member, suspended` : `${look.rank.label} ${label}`;
+  if (look.stage !== "member") return label;
+  const rank = look.rank === null ? "" : `${look.rank.label} `;
+  return state.kind === "suspended" ? `${rank}Member, suspended` : `${rank}${label}`;
 }
 
 /** `n` dp as CSS: the card sets `--dp` to its height over the layout's `CARD_HEIGHT`. */

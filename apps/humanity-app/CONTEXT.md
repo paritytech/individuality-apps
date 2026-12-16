@@ -128,8 +128,9 @@ How many weeks a Member has passed proof of personhood: the weekly games they
 attended while recognised, a total the runtime keeps on the participant record
 (`attended_games_while_recognized`). It ranks the card ("Veteran Member") and
 never goes down. Not the streak, which is the run of games attended in a row
-(`activeWeeks`) and restarts at a miss. 0, the first rank, when there is no
-record to read it from.
+(`activeWeeks`) and restarts at a miss. Not known (null) when there is no
+record to read it from: the card then reads plain "Member" and claims no rank.
+A known 0 is the first rank.
 _Avoid_: weeks (alone, which could mean either), streak (for this)
 
 ### Rings

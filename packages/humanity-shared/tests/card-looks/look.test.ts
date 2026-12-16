@@ -3,6 +3,7 @@
 
 import { describe, expect, it } from "vitest";
 
+import { designOf, RANK_DESIGNS } from "@humanity/shared/card-looks/designs.ts";
 import { lookOf, progressOf, STATUS_DOT } from "@humanity/shared/card-looks/look.ts";
 import { GAMES_PER_WEEK, rankForGames, TENURE_RANKS, weeks, years } from "@humanity/shared/card-looks/tenure.ts";
 
@@ -76,8 +77,22 @@ describe("lookOf", () => {
     expect(lookOf({ kind: "membership-ready", tenureGames: 0 }).rank?.id).toBe("fresh");
   });
 
-  it("draws a face stored without a tenure as the first rank", () => {
-    expect(lookOf({ kind: "member" }).rank?.id).toBe("fresh");
+  it("claims no rank for a tenure that is not known: the first rank's metal, read as plain Member", () => {
+    const look = lookOf({ kind: "member", tenureGames: null });
+    expect(look).toMatchObject({ stage: "member", rank: null, status: "Member", overlay: "none" });
+    expect(designOf(look)).toBe(RANK_DESIGNS[TENURE_RANKS[0]!.id]);
+    expect(lookOf({ kind: "caution", tenureGames: null }).status).toBe(`Member${STATUS_DOT}Caution`);
+    expect(lookOf({ kind: "suspended", tenureGames: null })).toMatchObject({
+      rank: null,
+      status: `Member${STATUS_DOT}Suspended`,
+      overlay: "suspended",
+    });
+  });
+
+  it("ranks a known tenure of no games as the first rank", () => {
+    const look = lookOf({ kind: "member", tenureGames: 0 });
+    expect(look.rank).toBe(TENURE_RANKS[0]);
+    expect(look.status).toBe(`${TENURE_RANKS[0]!.label} Member`);
   });
 
   it("keeps the rank under Caution and Suspended, and only adds the overlay", () => {

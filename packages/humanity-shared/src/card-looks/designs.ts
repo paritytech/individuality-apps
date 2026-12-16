@@ -27,7 +27,7 @@
  * `#RRGGBB`.
  */
 import type { CardLook } from "@humanity/shared/card-looks/look.ts";
-import type { TenureRankId } from "@humanity/shared/card-looks/tenure.ts";
+import { TENURE_RANKS, type TenureRankId } from "@humanity/shared/card-looks/tenure.ts";
 
 /** A colour and how strongly it is applied, 0 to 1. */
 export type Tinted = readonly [colour: string, amount: number];
@@ -240,7 +240,11 @@ export const SUSPENDED_PUNCH = {
   shade: { colour: "#000000", amount: 0.35, width: 1.5 },
 } as const;
 
-/** The design of the card `look` describes: its rank's for a member, the plastic before. */
+/**
+ * The design of the card `look` describes: its rank's for a member (the first
+ * rank's where the rank is not known), the plastic before.
+ */
 export function designOf(look: CardLook): CardDesign {
-  return look.stage === "member" && look.rank !== null ? RANK_DESIGNS[look.rank.id] : PLASTIC;
+  if (look.stage !== "member") return PLASTIC;
+  return RANK_DESIGNS[(look.rank ?? TENURE_RANKS[0]!).id];
 }

@@ -31,7 +31,7 @@ import {
 } from "@features/card/domain/card-look.ts";
 import { qrInkFor } from "@features/card/domain/card-qr.ts";
 
-const member = (tenureGames: number, activeWeeks = 3): HumanityCardState => ({
+const member = (tenureGames: number | null, activeWeeks = 3): HumanityCardState => ({
   kind: "member",
   activeWeeks,
   lastAttendedGame: 9,
@@ -39,7 +39,7 @@ const member = (tenureGames: number, activeWeeks = 3): HumanityCardState => ({
   window: 8,
   tenureGames,
 });
-const caution = (tenureGames: number): HumanityCardState => ({
+const caution = (tenureGames: number | null): HumanityCardState => ({
   kind: "caution",
   activeWeeks: 1,
   misses: 1,
@@ -49,7 +49,7 @@ const caution = (tenureGames: number): HumanityCardState => ({
   attendanceHistory: 0,
   tenureGames,
 });
-const suspended = (tenureGames: number): HumanityCardState => ({ kind: "suspended", reason: "attendance", tenureGames });
+const suspended = (tenureGames: number | null): HumanityCardState => ({ kind: "suspended", reason: "attendance", tenureGames });
 const candidate = (score: number, personhoodThreshold: number): HumanityCardState => ({
   kind: "candidate",
   score,
@@ -220,6 +220,12 @@ describe("cardReaderLabel", () => {
     expect(cardReaderLabel(STATES["membership ready"]!)).toBe("Fresh Member");
     expect(cardReaderLabel(caution(52))).toBe("Veteran Member, at risk");
     expect(cardReaderLabel(suspended(2))).toBe("Returning Member, suspended");
+  });
+
+  it("names no rank for a member whose tenure is not known, as the card does not", () => {
+    expect(cardReaderLabel(member(null))).toBe("Member");
+    expect(cardReaderLabel(caution(null))).toBe("Member, at risk");
+    expect(cardReaderLabel(suspended(null))).toBe("Member, suspended");
   });
 
   it("keeps the state's own words before membership", () => {

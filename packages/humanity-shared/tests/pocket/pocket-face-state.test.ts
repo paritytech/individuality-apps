@@ -5,6 +5,7 @@ import { describe, expect, it } from "vitest";
 
 import type { HumanityCardState } from "@humanity/shared/card/humanity-card-state.ts";
 import { lookOf } from "@humanity/shared/card-looks/look.ts";
+import { TENURE_RANKS } from "@humanity/shared/card-looks/tenure.ts";
 import { toPocketFaceState } from "@humanity/shared/pocket/pocket-face-state.ts";
 
 const MEMBER = { activeWeeks: 3, lastAttendedGame: 42, attendanceHistory: 0b111, window: 4 };
@@ -35,7 +36,7 @@ describe("toPocketFaceState", () => {
     expect(lookOf(face).rank?.id).toBe("veteran");
   });
 
-  it("draws a state stored before the tenure existed as the first rank", () => {
+  it("reads a state stored before the tenure existed as one whose tenure is not known", () => {
     // A card restored from the query cache or the durable snapshot of an
     // older build: typed as carrying a tenure, holding none.
     const stored = [
@@ -46,8 +47,14 @@ describe("toPocketFaceState", () => {
     ] as unknown as HumanityCardState[];
     for (const state of stored) {
       const face = toPocketFaceState(state);
-      expect(face).toEqual(expect.objectContaining({ tenureGames: 0 }));
-      expect(lookOf(face).rank?.id).toBe("fresh");
+      expect(face).toEqual(expect.objectContaining({ tenureGames: null }));
+      expect(lookOf(face).rank).toBeNull();
     }
+  });
+
+  it("hands on a tenure of no games, which is the first rank", () => {
+    const face = toPocketFaceState({ kind: "member", ...MEMBER, tenureGames: 0 });
+    expect(face).toEqual(expect.objectContaining({ tenureGames: 0 }));
+    expect(lookOf(face).rank?.id).toBe(TENURE_RANKS[0]!.id);
   });
 });

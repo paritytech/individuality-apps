@@ -86,8 +86,10 @@ export const TENURE_RANKS: readonly TenureRank[] = [
 
 /**
  * The rank a tenure of `games` earns: the highest rank whose `fromGames` it
- * has reached. A member below the first rank's games (a brand new member, or
- * one whose tenure is not known) is the first rank: every member has one.
+ * has reached. A member below the first rank's games (a brand new member) is
+ * the first rank, and so is a count that is not one (`NaN`, negative). A
+ * tenure that is not known at all is not ranked: `lookOf` draws it as plain
+ * "Member".
  */
 export function rankForGames(games: number): TenureRank {
   const ladder = TENURE_RANKS;

@@ -54,9 +54,10 @@ import type { RingPosition } from "@humanity/shared/chain/ring-membership.ts";
  *
  * `attendedGamesWhileRecognized` is ours too: the runtime's
  * `attended_games_while_recognized`, the games attended while recognised as a
- * person. Games are weekly, so it is a member's tenure in weeks, and unlike
- * the streak it never resets on a missed game. Null when the runtime's record
- * has no such field (a runtime that does not keep it yet).
+ * person: a member's tenure, counted in games (one a week on a production
+ * network), and unlike the streak it never resets on a missed game. Null when
+ * the runtime's record has no such field (a runtime that does not keep it
+ * yet).
  */
 export interface HumanityCardParticipant extends PersonhoodParticipant {
   hasEverReachedPersonhood: boolean;
@@ -198,19 +199,20 @@ export type SuspensionReason = "ring" | "attendance";
  * weeks there; test networks play faster. It ranks the card (`card-looks/tenure.ts`) and, unlike
  * `activeWeeks`, never drops on a missed game.
  *
- * 0 when there is nothing to read it from: no participant record (a person
+ * Null when there is nothing to read it from: no participant record (a person
  * recognised by another method who never enrolled in the games, or a ring
  * suspension with no record behind it), or a runtime that does not keep the
- * count. 0 draws the first rank, which is what a member with no recorded
- * games is. Carried on every member-family state and on Suspended, whatever
- * road led there: the record is read for both keys (`Account` and
- * `Person(alias)`), so an externally recognised person enrolled in the games
- * has one too.
+ * count. The card then reads plain "Member" in the first rank's metal, and
+ * claims no rank; a known 0 is the first rank. Carried on every
+ * member-family state and on Suspended, whatever road led there: the record
+ * is read for both keys (`Account` and `Person(alias)`), so an externally
+ * recognised person enrolled in the games has one too.
  *
  * A state cached by a build before this field has none, so a reader of a
- * stored state must not trust it to be a number (`toPocketFaceState` checks).
+ * stored state must not trust it to be a number or null (`toPocketFaceState`
+ * checks).
  */
-export type TenureGames = number;
+export type TenureGames = number | null;
 
 /**
  * The runtime's own view of this snapshot, in the runtime's own words.
@@ -418,7 +420,7 @@ export function deriveHumanityCardState(
     lastAttendedGame: participant?.lastAttendedGame ?? null,
     attendanceHistory: participant?.attendanceHistory ?? null,
     window: snapshot.policy.window,
-    tenureGames: participant?.attendedGamesWhileRecognized ?? 0,
+    tenureGames: participant?.attendedGamesWhileRecognized ?? null,
   };
   const sdk = asCardState(personhoodStateFor(snapshot), attendance);
   return (

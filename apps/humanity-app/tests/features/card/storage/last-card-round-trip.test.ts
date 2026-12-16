@@ -75,12 +75,12 @@ describe("last card durable round trip", () => {
     expect(lookOf(toPocketFaceState(state)).rank?.id).toBe("reliable");
   });
 
-  it("restores a card an older build saved, with no tenure, as the first rank", () => {
+  it("restores a card an older build saved, with no tenure, as one whose tenure is not known", () => {
     const card = toHumanityCardResult(readInputs());
     const { tenureGames: _unsaved, ...older } = card.state as Extract<HumanityCardState, { kind: "member" }>;
     const restored = parseLastCard(serializeLastCard(USERNAME, { ...card, state: older as HumanityCardState }, 1_700_000));
     expect(restored).not.toBeNull();
-    expect(lookOf(toPocketFaceState(restored?.card.state as HumanityCardState)).rank?.id).toBe("fresh");
+    expect(lookOf(toPocketFaceState(restored?.card.state as HumanityCardState))).toMatchObject({ rank: null, status: "Member" });
   });
 
   it("preserves a card with no participant record", () => {

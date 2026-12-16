@@ -57,7 +57,7 @@ import {
 
 import { CAUTION_TAB, SUSPENDED_PUNCH } from "@humanity/shared/card-looks/designs.ts";
 import { FLAT_CAUTION, FLAT_PUNCH, flatCardOf, type FlatLayer, type FlatPrint } from "@humanity/shared/card-looks/flat.ts";
-import { lookOf } from "@humanity/shared/card-looks/look.ts";
+import { lookOf, type TenureGames } from "@humanity/shared/card-looks/look.ts";
 import {
   CARD_RADIUS,
   MARK,
@@ -78,17 +78,18 @@ import { wordmarkSlices } from "@humanity/shared/pocket/wordmark-slices.ts";
  * `weeks` is the current streak of attended games; `tenureGames` is the total
  * of games attended while recognised (`Score.Participants`'
  * `attended_games_while_recognized`), which ranks a member's card
- * (`card-looks/tenure.ts`). It is optional because a face stored by an older
- * build has none; a missing tenure draws the first rank.
+ * (`card-looks/tenure.ts`), or null where it is not known. A face stored by
+ * an older build has no such field: `sanitizePocketFaceState` reads it as
+ * null.
  */
 export type PocketFaceState =
   | { kind: "not-enrolled" }
   | { kind: "devicehood" }
   | { kind: "candidate"; score: number; threshold: number }
-  | { kind: "membership-ready"; weeks: number; tenureGames?: number }
-  | { kind: "member"; weeks: number; tenureGames?: number }
-  | { kind: "caution"; misses: number; allowedMisses: number; window?: number; tenureGames?: number }
-  | { kind: "suspended"; tenureGames?: number };
+  | { kind: "membership-ready"; weeks: number; tenureGames: TenureGames }
+  | { kind: "member"; weeks: number; tenureGames: TenureGames }
+  | { kind: "caution"; misses: number; allowedMisses: number; window?: number; tenureGames: TenureGames }
+  | { kind: "suspended"; tenureGames: TenureGames };
 
 export interface PocketFace {
   /** The DotNS username when there is one, otherwise a shortened address. */

@@ -262,23 +262,23 @@ describe("toHumanityCardResult", () => {
     }
   });
 
-  it("gives a member with no participant record a tenure of 0", () => {
+  it("gives a member with no participant record a tenure not known (null)", () => {
     // In the ring by another method, never enrolled in the games: Member,
-    // with no games to count, which draws the first rank.
+    // with nothing to count, which the card reads as plain Member.
     const included = standing({ kind: "included", ringIndex: 0, ringPage: 0, ringPosition: 0 });
     expect(
       toHumanityCardResult(reads({ rawParticipant: null, membershipStanding: included })).state,
-    ).toEqual(expect.objectContaining({ kind: "member", tenureGames: 0 }));
+    ).toEqual(expect.objectContaining({ kind: "member", tenureGames: null }));
     const suspended = standing({ kind: "suspended" });
     expect(
       toHumanityCardResult(reads({ rawParticipant: null, membershipStanding: suspended })).state,
-    ).toEqual({ kind: "suspended", reason: "ring", tenureGames: 0 });
+    ).toEqual({ kind: "suspended", reason: "ring", tenureGames: null });
   });
 
-  it("gives a runtime without the tenure field a tenure of 0", () => {
+  it("gives a runtime without the tenure field a tenure not known (null)", () => {
     const { attended_games_while_recognized: _absent, ...raw } = rawParticipant();
     expect(toHumanityCardResult(reads({ rawParticipant: raw })).state).toEqual(
-      expect.objectContaining({ kind: "member", tenureGames: 0 }),
+      expect.objectContaining({ kind: "member", tenureGames: null }),
     );
   });
 

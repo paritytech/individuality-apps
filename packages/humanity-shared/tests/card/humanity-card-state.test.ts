@@ -294,7 +294,7 @@ describe("deriveHumanityCardState devicehood ring", () => {
           devicehoodRing: { kind: "absent" },
         }),
       ),
-    ).toEqual({ kind: "member", activeWeeks: 0, lastAttendedGame: null, attendanceHistory: null, window: 8, tenureGames: 0 });
+    ).toEqual({ kind: "member", activeWeeks: 0, lastAttendedGame: null, attendanceHistory: null, window: 8, tenureGames: null });
   });
 });
 
@@ -383,7 +383,7 @@ describe("deriveHumanityCardState payloads", () => {
           membershipRing: { kind: "included", ringIndex: 0, ringPage: 0, ringPosition: 0 },
         }),
       ),
-    ).toEqual({ kind: "member", activeWeeks: 0, lastAttendedGame: null, attendanceHistory: null, window: 8, tenureGames: 0 });
+    ).toEqual({ kind: "member", activeWeeks: 0, lastAttendedGame: null, attendanceHistory: null, window: 8, tenureGames: null });
   });
 
   it("cautions exactly when the next absence crosses the grace policy", () => {
@@ -507,7 +507,7 @@ describe("deriveHumanityCardState payloads", () => {
 });
 
 describe("deriveHumanityCardState tenure", () => {
-  const tenureOf = (state: HumanityCardState): number | undefined =>
+  const tenureOf = (state: HumanityCardState): number | null | undefined =>
     "tenureGames" in state ? state.tenureGames : undefined;
 
   it("carries the record's tenure on every member-family state and on Suspended", () => {
@@ -542,11 +542,17 @@ describe("deriveHumanityCardState tenure", () => {
     expect(state).toMatchObject({ activeWeeks: 0, tenureGames: 26 });
   });
 
-  it("is 0 with no record to read it from, or a runtime that does not keep it", () => {
+  it("is not known (null) with no record to read it from, or a runtime that does not keep it", () => {
     const included: RingPosition = { kind: "included", ringIndex: 0, ringPage: 0, ringPosition: 0 };
-    expect(tenureOf(deriveHumanityCardState(snapshot({ participant: null, membershipRing: included })))).toBe(0);
+    expect(tenureOf(deriveHumanityCardState(snapshot({ participant: null, membershipRing: included })))).toBeNull();
     expect(
       tenureOf(deriveHumanityCardState(snapshot({ participant: participant({ attendedGamesWhileRecognized: null }) }))),
+    ).toBeNull();
+  });
+
+  it("keeps a recorded tenure of no games apart from one not known", () => {
+    expect(
+      tenureOf(deriveHumanityCardState(snapshot({ participant: participant({ attendedGamesWhileRecognized: 0 }) }))),
     ).toBe(0);
   });
 
