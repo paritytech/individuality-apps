@@ -4,8 +4,8 @@
 /**
  * People chains, each verified against its live endpoint:
  * - Paseo Next V2 and Previewnet: `chain_getBlockHash(0)`,
- *   `state_getRuntimeVersion` (`next-people-paseo`; on 30 November 2026 spec
- *   3004000 on Paseo Next V2 and 3006000 on Previewnet, so the two are not
+ *   `state_getRuntimeVersion` (`next-people-paseo`; on 16 December 2026 spec
+ *   3006000 on Paseo Next V2 and 3007000 on Previewnet, so the two are not
  *   one runtime), and
  *   `system_properties` (PAS, 10 decimals). Previewnet is ephemeral: its
  *   genesis rotates on every reset.
@@ -83,12 +83,12 @@ export const NETWORKS: Record<Exclude<NetworkKey, "local">, NetworkConfig> = {
     peopleChain: {
       wsUrl: "wss://previewnet.substrate.dev/people",
       genesisHash:
-        "0x7f3a2a7ca80d660192d3e898968919c3abfbde64d77f0ca4ae9afe69682c17ee",
+        "0xecea028827948b1342f8af9d44c0022e7c3e048ec6d34628e3547a18f5c32625",
     },
     assetHub: {
       wsUrl: "wss://previewnet.substrate.dev/asset-hub",
       genesisHash:
-        "0x413886e711b79dd1bb8d8fdf0b5988670c63ac10fc7a91d52314c89003bed8e0",
+        "0xd1b65979ef248fb2a94798ed0c3872976e6055c19e8348068cc095e98cd7dadb",
     },
     nativeToken: { symbol: "PAS", decimals: 10 },
     dotnsSuffix: "testnet",

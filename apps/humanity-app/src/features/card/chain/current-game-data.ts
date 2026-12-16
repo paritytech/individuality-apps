@@ -20,7 +20,10 @@ export function toRegistered(
   switch (registration.tag) {
     case "Registered":
       return true;
+    // Unregistered (runtime 3_007_000 on): the player left this game and
+    // cannot sign up to it again.
     case "NotRegistered":
+    case "Unregistered":
       return false;
     case "Unknown":
       return null;

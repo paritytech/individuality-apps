@@ -6,6 +6,7 @@ import {
   fromPapi,
   readLiteSignUpRequirement,
   type FinalizedBlockSource,
+  type UnsafeApiClient,
 } from "@humanity/shared/chain/individuality.ts";
 import type { NetworkConfig } from "@humanity/shared/chain/networks.ts";
 import { loggerFor } from "@humanity/shared/logging/logger.ts";
@@ -16,8 +17,10 @@ const logger = loggerFor("card", "lite-signup-read");
 export interface ReadLiteSignUpVerdictArgs {
   api: PeopleApi;
   /** Pin the same block the caller's other reads use, so one refresh cannot
-   *  answer the schedule from one block and the seat verdict from another. */
-  client: FinalizedBlockSource;
+   *  answer the schedule from one block and the seat verdict from another.
+   *  The SDK reads the rows whose shape differs between runtimes through its
+   *  unsafe api. */
+  client: FinalizedBlockSource & UnsafeApiClient;
   network: NetworkConfig;
   /** The DIM2 candidate product account whose seat the game will use. */
   seatAccount: string;

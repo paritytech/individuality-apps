@@ -132,7 +132,7 @@ describe("resolveNetwork", () => {
     expect(previewnet.peopleChain.wsUrl).toBe("wss://previewnet.substrate.dev/people");
     expect(previewnet.peopleChain.genesisHash).toMatch(/^0x[0-9a-f]{64}$/);
     expect(previewnet.peopleChain.genesisHash).toBe(
-      "0x7f3a2a7ca80d660192d3e898968919c3abfbde64d77f0ca4ae9afe69682c17ee",
+      "0xecea028827948b1342f8af9d44c0022e7c3e048ec6d34628e3547a18f5c32625",
     );
   });
 
@@ -147,7 +147,7 @@ describe("resolveNetwork", () => {
     });
     expect(previewnet.assetHub).toEqual({
       wsUrl: "wss://previewnet.substrate.dev/asset-hub",
-      genesisHash: "0x413886e711b79dd1bb8d8fdf0b5988670c63ac10fc7a91d52314c89003bed8e0",
+      genesisHash: "0xd1b65979ef248fb2a94798ed0c3872976e6055c19e8348068cc095e98cd7dadb",
     });
   });
 });
