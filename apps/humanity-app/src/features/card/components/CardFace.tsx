@@ -63,6 +63,7 @@ export function CardPrint({ face }: { face: CardFace }) {
         }}
       />
       {face.wordmark !== "none" && <Wordmark finish={face.wordmark} />}
+      {face.wordmark === "raised" && <ReliefSheen />}
       {face.overlay === "caution" && <CautionTab />}
       {face.overlay === "suspended" && <PunchRims />}
     </div>
@@ -91,6 +92,20 @@ function Wordmark({ finish }: { finish: "printed" | "raised" }) {
         }}
       />
     </div>
+  );
+}
+
+/** The body's sheen over a raised wordmark: the card's own band, masked to the wordmark where it stands. */
+function ReliefSheen() {
+  return (
+    <div
+      className="idcard-sheen idcard-relief-sheen"
+      style={{
+        ["--mask" as string]: MASKS.wordmark,
+        ["--mask-at" as string]: `${dp(WORDMARK.left)} ${dp(WORDMARK.top)}`,
+        ["--mask-size" as string]: `${dp(WORDMARK_WIDTH)} ${dp(WORDMARK.height)}`,
+      }}
+    />
   );
 }
 

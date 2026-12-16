@@ -17,7 +17,7 @@ import {
 } from "@humanity/shared/card-looks/designs.ts";
 import { cardLayers, type CardArt } from "@humanity/shared/card-looks/layers.ts";
 import { lookOf } from "@humanity/shared/card-looks/look.ts";
-import { foilAtRest } from "@humanity/shared/card-looks/material-constants.ts";
+import { BODY_FIELD, LIGHT_AT_REST, foilAtRest } from "@humanity/shared/card-looks/material-constants.ts";
 import { CARD_MATERIALS, type CardMaterialName } from "@humanity/shared/card-looks/materials.ts";
 import { TENURE_RANKS } from "@humanity/shared/card-looks/tenure.ts";
 import { toPocketFaceState } from "@humanity/shared/pocket/pocket-face-state.ts";
@@ -29,6 +29,7 @@ import {
   cardReaderLabel,
   punchMask,
   rgba,
+  SHEEN_SCALE,
 } from "@features/card/domain/card-look.ts";
 import { qrInkFor } from "@features/card/domain/card-qr.ts";
 
@@ -187,6 +188,18 @@ describe("cardFaceOf, the CSS card", () => {
       "--c-shade": rgba(SUSPENDED_PUNCH.shade.colour, SUSPENDED_PUNCH.shade.amount),
     });
     expect(veteran.overlay).toBe("suspended");
+  });
+
+  it("lays the sheen's band through the material's centre line at rest", () => {
+    const vars = cardFaceOf(cardLookOf(member(1))).vars;
+    // The gradient is SHEEN_SCALE times the card, so its middle sits at (SHEEN_SCALE / 2 - (SHEEN_SCALE - 1) * position).
+    const middle = (position: string) => SHEEN_SCALE / 2 - (SHEEN_SCALE - 1) * (Number.parseFloat(position) / 100);
+    const { centre, follow } = BODY_FIELD.sheen;
+    expect(middle(vars["--c-sheen-x"]!)).toBeCloseTo(centre.x - LIGHT_AT_REST.x * follow.x, 2);
+    expect(middle(vars["--c-sheen-y"]!)).toBeCloseTo(centre.y - LIGHT_AT_REST.y * follow.y, 2);
+    // About as wide as the material's band: under a tenth of the gradient's line either side.
+    expect(Number.parseFloat(vars["--c-sheen-reach"]!)).toBeGreaterThan(5);
+    expect(Number.parseFloat(vars["--c-sheen-reach"]!)).toBeLessThan(12);
   });
 
   it("names no colour that is not the design's", () => {

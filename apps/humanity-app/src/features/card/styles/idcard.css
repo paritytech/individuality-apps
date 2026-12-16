@@ -105,23 +105,44 @@
   pointer-events: none;
 }
 /* The material's one broad sheen, added over the field, sliding with the
-   light. Its band lies as the material's does: `--c-sheen-angle` is the
-   direction across it (`BODY_FIELD` in card-looks/material-constants.ts). */
+   light. Its band lies as the material's does (`BODY_FIELD` in
+   card-looks/material-constants.ts): `--c-sheen-angle` is the direction
+   across it, `--c-sheen-x` and `--c-sheen-y` put its centre line where the
+   material's rests, and `--c-sheen-reach` is how far it fades out either
+   side, as wide as the material's (`cardFaceOf`). Its size is
+   `SHEEN_SCALE`. */
 .idcard-sheen {
   position: absolute;
   inset: 0;
-  background: linear-gradient(var(--c-sheen-angle), transparent 34%, var(--c-sheen) 50%, transparent 66%);
+  background: linear-gradient(
+    var(--c-sheen-angle),
+    transparent calc(50% - var(--c-sheen-reach)),
+    var(--c-sheen) 50%,
+    transparent calc(50% + var(--c-sheen-reach))
+  );
   background-size: 260% 260%;
   background-position:
-    calc(50% - var(--tilt-x, 0) * 40%)
-    calc(50% - var(--tilt-y, 0) * 30%);
+    calc(var(--c-sheen-x) - var(--tilt-x, 0) * 40%)
+    calc(var(--c-sheen-y) - var(--tilt-y, 0) * 30%);
   mix-blend-mode: plus-lighter;
 }
-/* The dark silver's polka stipple: dots of about a dp on a 7dp grid. */
+/* The same sheen again over a raised wordmark, which is the body standing out
+   of itself, so it reads embossed rather than as a darker fill. Masked to the
+   wordmark where `Wordmark` lays it. */
+.idcard-relief-sheen {
+  -webkit-mask: var(--mask) no-repeat;
+  mask: var(--mask) no-repeat;
+  -webkit-mask-position: var(--mask-at);
+  mask-position: var(--mask-at);
+  -webkit-mask-size: var(--mask-size);
+  mask-size: var(--mask-size);
+}
+/* The dark silver's polka stipple: dots of about a dp on a 7dp grid, barely
+   there, as the material's are at rest. */
 .idcard-stipple {
   position: absolute;
   inset: 0;
-  background: radial-gradient(circle, rgba(255, 255, 255, 0.12) calc(var(--dp) * 0.7), transparent calc(var(--dp) * 1.1));
+  background: radial-gradient(circle, rgba(255, 255, 255, 0.04) calc(var(--dp) * 0.7), transparent calc(var(--dp) * 1.1));
   background-size: calc(var(--dp) * 7) calc(var(--dp) * 7);
   background-position: calc(var(--dp) * 0) calc(var(--dp) * 0.5);
 }
@@ -163,8 +184,8 @@
    shaded under them. */
 .idcard-wordmark.is-raised {
   filter:
-    drop-shadow(calc(var(--dp) * -0.5) calc(var(--dp) * -0.6) 0 rgba(255, 255, 255, 0.4))
-    drop-shadow(calc(var(--dp) * 0.6) calc(var(--dp) * 0.8) calc(var(--dp) * 0.5) rgba(0, 0, 0, 0.3));
+    drop-shadow(calc(var(--dp) * -0.5) calc(var(--dp) * -0.6) 0 rgba(255, 255, 255, 0.25))
+    drop-shadow(calc(var(--dp) * 0.6) calc(var(--dp) * 0.8) calc(var(--dp) * 0.5) rgba(0, 0, 0, 0.18));
 }
 .idcard-wordmark.is-raised > i {
   background-image: var(--c-bg);

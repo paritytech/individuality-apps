@@ -24,7 +24,7 @@ import {
   type CardDesign,
 } from "@humanity/shared/card-looks/designs.ts";
 import { lookOf, type CardLook, type CardOverlay } from "@humanity/shared/card-looks/look.ts";
-import { BODY_FIELD, cssAngleOf, foilAtRest } from "@humanity/shared/card-looks/material-constants.ts";
+import { BODY_FIELD, LIGHT_AT_REST, cssAngleOf, foilAtRest } from "@humanity/shared/card-looks/material-constants.ts";
 import { toPocketFaceState } from "@humanity/shared/pocket/pocket-face-state.ts";
 import { CARD_HEIGHT } from "@humanity/shared/card-looks/card-layout.ts";
 import type { HumanityCardState } from "@humanity/shared/card/humanity-card-state.ts";
@@ -91,6 +91,34 @@ export function rgba(hex: string, alpha: number): string {
 const GRADIENT_ANGLE = cssAngleOf(BODY_FIELD.gradient);
 const SHEEN_ANGLE = cssAngleOf(BODY_FIELD.sheen.across);
 
+/** The CSS card's shape, width over height (`.idcard`'s `aspect-ratio`). */
+const CSS_CARD_ASPECT = 343 / 199;
+/** The sheen's gradient is drawn this many times the card's size, so it can slide with the light (`.idcard-sheen`). */
+export const SHEEN_SCALE = 2.6;
+
+/**
+ * Where the sheen's band lies with the light at rest, and how wide it is, as
+ * the CSS card lays its gradient (`.idcard-sheen`): the gradient's
+ * `background-position` across and down, as a share, that puts its centre
+ * line through the material's (`BODY_FIELD.sheen.centre`, moved by the idle
+ * light at rest), and how far either side of its middle the band fades out,
+ * as a share of the gradient's line, from the material's width.
+ */
+function sheenPlacement(): { x: number; y: number; reach: number } {
+  const { across, centre, follow, width } = BODY_FIELD.sheen;
+  const u = centre.x - LIGHT_AT_REST.x * follow.x;
+  const v = centre.y - LIGHT_AT_REST.y * follow.y;
+  const position = (at: number) => (SHEEN_SCALE / 2 - at) / (SHEEN_SCALE - 1);
+  // The gradient's line, in card heights, for its angle over a box SHEEN_SCALE times the card.
+  const angle = Math.atan2(across.x, -across.y);
+  const line = SHEEN_SCALE * (CSS_CARD_ASPECT * Math.abs(Math.sin(angle)) + Math.abs(Math.cos(angle)));
+  // A linear fade as wide at half strength as the material's `exp(-d^2 / width)`.
+  const halfStrength = 2 * Math.sqrt(width * Math.LN2);
+  return { x: position(u), y: position(v), reach: halfStrength / line };
+}
+const SHEEN_AT_REST = sheenPlacement();
+const percent = (share: number) => `${Math.round(share * 1000) / 10}%`;
+
 /**
  * The body's field as the material lays it: its tint at the top left, its
  * second tint at the bottom right, along the material's axis, with the sheen
@@ -106,6 +134,9 @@ function bodyVars(design: CardDesign): CardFace["vars"] {
     "--c-bg": `linear-gradient(${GRADIENT_ANGLE}deg, ${body.tint} 0%, ${body.tint2} 100%)`,
     "--c-sheen": rgba(sheen, BODY_FIELD.sheen.strength * amount),
     "--c-sheen-angle": `${SHEEN_ANGLE}deg`,
+    "--c-sheen-x": percent(SHEEN_AT_REST.x),
+    "--c-sheen-y": percent(SHEEN_AT_REST.y),
+    "--c-sheen-reach": percent(SHEEN_AT_REST.reach),
     "--c-ink": design.ink,
     "--c-name-o": String(INK.name.amount),
     "--c-status-o": String(INK.name.amount * INK.status),
