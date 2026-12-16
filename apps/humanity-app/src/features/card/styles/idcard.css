@@ -184,8 +184,8 @@
    shaded under them. */
 .idcard-wordmark.is-raised {
   filter:
-    drop-shadow(calc(var(--dp) * -0.5) calc(var(--dp) * -0.6) 0 rgba(255, 255, 255, 0.25))
-    drop-shadow(calc(var(--dp) * 0.6) calc(var(--dp) * 0.8) calc(var(--dp) * 0.5) rgba(0, 0, 0, 0.18));
+    drop-shadow(calc(var(--dp) * -0.6) calc(var(--dp) * -0.7) 0 rgba(255, 255, 255, 0.5))
+    drop-shadow(calc(var(--dp) * 0.6) calc(var(--dp) * 0.8) calc(var(--dp) * 0.3) rgba(0, 0, 0, 0.42));
 }
 .idcard-wordmark.is-raised > i {
   background-image: var(--c-bg);
