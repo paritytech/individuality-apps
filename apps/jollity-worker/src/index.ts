@@ -3039,6 +3039,7 @@ async function reminderGate(
   let retried = false
   // Why Register is held back, so a reminder block can be told from a failed sign-up.
   const blocked = (reason: string, notice: string, needs?: SignupNeed) => {
+    console.log(TAG, `the sign-up is held back before it starts: ${reason}${silent ? " (nobody tapped)" : ""}`)
     reportBlocked(reason, needs)
     chatCount("chat.register.blocked", { reason, retried: String(retried), source: silent ? "auto" : "tap" }, { key: `${reason}:${silent ? "auto" : "tap"}` })
     return notice

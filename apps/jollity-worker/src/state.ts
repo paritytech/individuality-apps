@@ -371,6 +371,9 @@ function queued(task: () => Promise<void>): Promise<void> {
 
 export const workerLog = {
   append(host: StorageHost, kind: LogEntry["kind"], text: string): Promise<void> {
+    // Also on the console, which a host's own log keeps: the stored log can
+    // only be read from inside the product.
+    console.log("[jollity-chat:log]", kind, text)
     return queued(async () => {
       const entries = await readJSON<LogEntry[]>(host, LOG_KEY)
       if (entries === undefined) return
