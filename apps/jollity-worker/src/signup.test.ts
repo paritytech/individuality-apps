@@ -35,8 +35,9 @@ const SIGNER = { publicKey: new Uint8Array(32) } as never
 const ENTROPY = new Uint8Array(32).fill(9)
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0))
 
-/** what the chain says about the account: its seat blockers and its balance, against a deposit route of 20 */
-const facts = (blockers: string[], free = 0n) => ({ blockers, free })
+/** what the chain says about the account: its seat blockers and its balance, against a deposit route of 20
+ *  (`required: null` is a runtime without the play deposit) */
+const facts = (blockers: string[], free = 0n, required: bigint | null = 20n) => ({ blockers, free, required })
 
 /** A sign-up the pool refused, as the shared sign-up hands it back from the SDK. */
 const poolRefusal = (code: string): RegisterResult => ({ ok: false, error: new GameRegistrationError("sign", code, { retryable: true }).message, code })
@@ -45,12 +46,13 @@ const poolRefusal = (code: string): RegisterResult => ({ ok: false, error: new G
 function seatOf(spec: ReturnType<typeof facts>, litePerson = false): GameSeat {
   const blockers = spec.blockers.map((tag) => ({ tag })) as unknown as LiteSignUpBlocker[]
   return {
-    ...deriveSeat({ blockers, free: spec.free, required: 20n, litePerson }),
+    ...deriveSeat({ blockers, free: spec.free, required: spec.required, litePerson }),
     registered: spec.blockers.includes("AlreadyRegistered"),
+    unregisteredFromGame: spec.blockers.includes("UnregisteredFromGame"),
     open: true,
-    required: 20n,
+    required: spec.required,
     requirement: { blockers } as unknown as GameSeat["requirement"],
-    funds: { free: spec.free, deposit: 10n, estimatedFee: 5n, decimals: 10, symbol: "PAS" } as GameSeat["funds"],
+    funds: { free: spec.free, deposit: spec.required === null ? null : 10n, estimatedFee: 5n, decimals: 10, symbol: "PAS" } as GameSeat["funds"],
   }
 }
 
@@ -442,6 +444,20 @@ describe("sign-up from the chat works", () => {
       { kind: "idle", handedOff: 7 },
       { kind: "idle", handedOff: 7 },
     ])
+  })
+
+  it("opens the app for an account no route seats on a runtime without the play deposit", async () => {
+    // Given
+    const ineligible = fakeEngine(facts([], 1_000n, null))
+    const { signup, openApp } = signupWith(ineligible)
+
+    // When
+    await signup.register(7)
+
+    // Then
+    expect(openApp).toHaveBeenCalledTimes(1)
+    expect(ineligible.register).not.toHaveBeenCalled()
+    expect(signup.state()).toEqual({ kind: "idle", handedOff: 7 })
   })
 
   it("starts no second sign-up while one is on its way", async () => {

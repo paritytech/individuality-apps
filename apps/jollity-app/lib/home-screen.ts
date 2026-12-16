@@ -77,6 +77,9 @@ export type HomeScreen =
   // the band: the game exists and the player can sign up or has
   | { kind: "registered"; gameAt: number }
   | { kind: "unfunded"; gameAt: number; funds: NonNullable<Registration["funds"]> }
+  /** no route seats this account: the runtime has no play deposit, and the
+   *  account is neither an active player nor a lite person */
+  | { kind: "ineligible"; gameAt: number }
   | { kind: "register"; gameAt: number; closesAt: number; signup: Registration["signup"] }
   // nothing to act on
   /** the first answers are out, or the handover to /game is under way */
@@ -125,6 +128,8 @@ export function homeScreen({ view, restart, reconnecting, passing }: HomeScreenI
       // a new account that cannot cover the play deposit
       if (status.seat?.path === "unfunded" && status.funds)
         return { kind: "unfunded", gameAt: status.gameAt, funds: status.funds }
+      // a new account on a runtime with no deposit to pay instead
+      if (status.seat?.path === "ineligible") return { kind: "ineligible", gameAt: status.gameAt }
       return { kind: "register", gameAt: status.gameAt, closesAt: status.closesAt, signup: status.signup }
     case "starting":
       return status.registered ? { kind: "registered", gameAt: status.gameAt } : { kind: "missed" }

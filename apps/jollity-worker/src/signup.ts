@@ -481,8 +481,8 @@ export function createSignup(dependencies: SignupDependencies): Signup {
 
   /** The sign-up goes to the app: recorded with its why, the biggest blind spot of the chat. */
   const handoff = async (gameIndex: number, trace: Trace, why: string): Promise<SignupState> => {
-    // An account that cannot pay is a seat the app answers for: expected, as in the app.
-    trace.journey.set({ "signup.handoff_reason": why, ...(why === "unfunded" ? { "journey.expected": "true" } : {}) })
+    // A seat no sign-up can take is one the app answers for: expected, as in the app.
+    trace.journey.set({ "signup.handoff_reason": why, ...(why === "unfunded" || why === "ineligible" ? { "journey.expected": "true" } : {}) })
     trace.journey.markSad(`handoff-${why}`)
     const next: SignupState = { kind: "idle", handedOff: gameIndex }
     // Opening the app cannot wait on storage indefinitely. If this cap wins,
@@ -582,7 +582,7 @@ export function createSignup(dependencies: SignupDependencies): Signup {
     }
     trace.route = seat.path
     journey.set({ "signup.route": seat.path })
-    if (seat.path === "unfunded") return handoff(gameIndex, trace, seat.path)
+    if (seat.path === "unfunded" || seat.path === "ineligible") return handoff(gameIndex, trace, seat.path)
     const route = seat.path
     const submit = async () => {
       // trace.wired is not reset on a resend: once a send of this journey went

@@ -306,7 +306,7 @@ export default function Home() {
   }
 
   // ── the register / you're-in band ─────────────────────────────────────────
-  const band = (screen: Extract<HomeScreen, { kind: "registered" | "unfunded" | "register" }>) => {
+  const band = (screen: Extract<HomeScreen, { kind: "registered" | "unfunded" | "ineligible" | "register" }>) => {
     const unfunded = screen.kind === "unfunded" ? screen.funds : undefined
     const missing = unfunded ? shortfall(unfunded) : 0n
     const countdown =
@@ -324,7 +324,9 @@ export default function Home() {
               ? "You're in"
               : screen.kind === "unfunded"
                 ? "Top up to play"
-                : "Next game"}
+                : screen.kind === "ineligible"
+                  ? "Can't join yet"
+                  : "Next game"}
           </Badge>
           <h1 className="text-[28px] leading-9 font-bold">{`Game starts at ${formatGameAt(screen.gameAt, now)}`}</h1>
           <p className="max-w-[38ch] text-base leading-6 text-muted-foreground">
@@ -332,7 +334,9 @@ export default function Home() {
               ? "Your seat is saved. We will bring you in just before it starts."
               : unfunded
                 ? `Add ${formatAmount(missing, unfunded.decimals, unfunded.symbol)} to your game account to register. It comes back when you leave.`
-                : seatOpenLine(buttonDrawn)}
+                : screen.kind === "ineligible"
+                  ? "Only verified people can sign up for this game, and this account isn't verified yet."
+                  : seatOpenLine(buttonDrawn)}
           </p>
           {unfunded && source?.player ? (
             <div className="mt-2 flex w-full max-w-sm flex-col items-center gap-2 rounded-xl bg-card px-6 py-5">
@@ -340,7 +344,7 @@ export default function Home() {
               <CopyAddress address={source.player} />
               <span className="text-xs font-medium text-muted-foreground">
                 {formatAmount(unfunded.free, unfunded.decimals, unfunded.symbol)} of{" "}
-                {formatAmount(unfunded.required, unfunded.decimals, unfunded.symbol)}
+                {formatAmount(unfunded.required ?? 0n, unfunded.decimals, unfunded.symbol)}
               </span>
             </div>
           ) : (
@@ -542,6 +546,7 @@ export default function Home() {
 
     case "registered":
     case "unfunded":
+    case "ineligible":
     case "register":
       return band(screen)
 

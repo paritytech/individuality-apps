@@ -12,7 +12,9 @@ import { beforeEach, describe, expect, it, vi } from "vitest"
 import type { WorkerHost } from "./host"
 import { decodeTelemetryEnvelope, telemetryRecords, type TelemetryRecord } from "./testing/telemetry-envelope"
 
-vi.mock("@parity/product-sdk-individuality", () => ({
+vi.mock("@parity/product-sdk-individuality", async (original) => ({
+  // the decode of `Game.Players` in both runtime shapes stays the SDK's own
+  toPlayerRegistrationState: (await original<typeof import("@parity/product-sdk-individuality")>()).toPlayerRegistrationState,
   fromPapi: vi.fn((client: unknown, api: unknown) => ({ individuality: api, raw: { individuality: client } })),
   confirmClaim: vi.fn(),
   readCurrentGame: vi.fn(),
@@ -1311,6 +1313,19 @@ describe("early verdict reading works", () => {
 
     // Then
     expect(view).toMatchObject({ verdict: "pending", final: false, votes: { received: 3, most: 8 } })
+  })
+
+  it("reads previewnet's row, whose registration is an enum", async () => {
+    // Given
+    const chain = await import("./chain")
+    const { registered: _, ...rest } = row({ yes_person: 4, early_attendance_enactment: { attendance: true } })
+    const { reads } = peopleWithRow({ ...rest, registration: { type: "Registered" } })
+
+    // When
+    const view = await chain.readAttendance(reads, ADDRESS, running)
+
+    // Then
+    expect(view).toMatchObject({ gameIndex: 7, verdict: "passed", final: true })
   })
 
   it("reads nothing before the game reports, and says a failed read is unknown", async () => {
