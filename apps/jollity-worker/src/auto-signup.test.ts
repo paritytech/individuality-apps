@@ -173,6 +173,7 @@ describe("one try leaves", () => {
     ["an account that cannot pay", { outcome: "handoff", reason: "unfunded" }, { stopped: "unfunded" }],
     ["a host with no signer", { outcome: "handoff", reason: "no-signer" }, { stopped: "no-signer" }],
     ["a username nobody owns", { outcome: "blocked", reason: "name-unowned" }, { stopped: "name-unowned" }],
+    ["an account the chain seats nowhere", { outcome: "failed", reason: "not-eligible" }, { stopped: "ineligible" }],
     ["a host too old to remind", { outcome: "blocked", reason: "reminders-unsupported" }, { stopped: "update" }],
     // finding 4: only a real refusal ends the tries
     ["a gate that would have asked the player", { outcome: "blocked", reason: "would-ask" }, { stopped: "reminders" }],

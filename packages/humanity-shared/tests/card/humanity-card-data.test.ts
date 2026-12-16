@@ -23,7 +23,7 @@ import type { HexString } from "@humanity/shared/chain/host-api.ts";
 type RawStreak = { type: "Attended" | "Absent"; value: number };
 type RawRecognition = {
   type: "ExternallyRecognized" | "NotRecognized" | "Suspended" | "Recognized";
-  value: bigint | undefined;
+  value: bigint | { id: bigint; newly_recognized: boolean } | undefined;
 };
 type RawParticipant = {
   score: number;
@@ -89,8 +89,18 @@ describe("toHumanityCardParticipant", () => {
       reachedPersonhood: true,
       hasEverReachedPersonhood: true,
       recognition: "Recognized",
+      newlyRecognized: false,
       lastAttendedGame: 7_777,
     });
+  });
+
+  it("reads the newer runtime's Recognized { id, newly_recognized }", () => {
+    // People runtime 3_007_000 (PreviewNet) carries the flag; 3_006_000 the bare id.
+    expect(
+      toHumanityCardParticipant(
+        rawParticipant({ recognition: { type: "Recognized", value: { id: 5n, newly_recognized: true } } }),
+      ),
+    ).toEqual(expect.objectContaining({ recognition: "Recognized", newlyRecognized: true }));
   });
 
   it("carries both streak variants through under the chain's own names", () => {

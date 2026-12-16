@@ -5,14 +5,16 @@
  * Connects a PAPI client to the individuality People chain.
  *
  * The descriptors come from `@parity/product-sdk-descriptors`, pinned to spec
- * 3004000 in the same release as `@parity/product-sdk-individuality`, so the
- * typed API and the SDK reads over it cannot drift apart.
+ * 3004000.
  *
- * Paseo and previewnet no longer run the same runtime: on 30 November 2026
- * Paseo Next V2 is at spec 3004000 and previewnet, relaunched on 26 November,
- * at 3006000. The paseo descriptor set still serves both: papi checks each
- * entry against the live chain's metadata when it is used and refuses one
- * that does not fit, and the entries the game uses fit on both.
+ * Paseo and previewnet no longer run the same runtime: on 16 December 2026
+ * Paseo Next V2 is at spec 3006000 and previewnet, relaunched around 10
+ * December, at 3007000. The paseo descriptor set still serves both: papi
+ * checks each entry against the live chain's metadata when it is used and
+ * refuses one that does not fit. The entries whose shape 3007000 changed
+ * (`Game.Players`, `Score.Participants`) and the one it dropped
+ * (`Game.PlayDepositAmount`) are read without that check, by the SDK from
+ * 0.13 and by the engine (`engine.ts`), so they fit on both.
  */
 import {
   createClient,

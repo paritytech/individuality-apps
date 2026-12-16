@@ -27,7 +27,7 @@
 import { Enum } from "polkadot-api"
 import { compact, decAnyMetadata, unifyMetadata } from "@polkadot-api/substrate-bindings"
 import { getDynamicBuilder, getLookupFn } from "@polkadot-api/metadata-builders"
-import { creditHash, groupSeats } from "@parity/product-sdk-individuality"
+import { creditHash, groupSeats, toPlayerRegistrationState, type ParticipantsEntry, type RawPlayer } from "@parity/product-sdk-individuality"
 import { getClaims } from "@parity/product-sdk-nfts"
 import { createPeopleClient } from "@jollity/game-chain"
 import { scriptClaimsChain } from "../lib/claims-chain.mts"
@@ -42,13 +42,23 @@ const WS = process.env.PEOPLE_WS || NETWORKS[networkFromEnv() as keyof typeof NE
 const people = createPeopleClient(WS)
 const { client, api } = people
 const accountKey = (address: string) => Enum("Account", address)
+/** Game.Players and Score.Participants change shape between runtimes (PreviewNet's
+ *  3_007_000 against paseo's 3_006_000), so they are read without the descriptors' check. */
+const rows = client.getUnsafeApi() as unknown as {
+  query: {
+    Game: { Players: { getValue(key: unknown, options: { at: string }): Promise<(RawPlayer & { first_game: number; sent_report: boolean }) | undefined> } }
+    Score: { Participants: ParticipantsEntry }
+  }
+}
 const json = (value: unknown) => JSON.stringify(value, (_, v) => (typeof v === "bigint" ? v.toString() : v), 2)
 
 /** ChainReader over Game.Players at the finalized block. */
 export const finalizedReader = (at: string): ChainReader => ({
   async player(account) {
-    const rec = await api.query.Game.Players.getValue(accountKey(account), { at })
-    return rec ? ({ first_game: rec.first_game, registered: rec.registered, sent_report: rec.sent_report } satisfies PlayerRecord) : undefined
+    const rec = await rows.query.Game.Players.getValue(accountKey(account), { at })
+    return rec
+      ? ({ first_game: rec.first_game, registered: toPlayerRegistrationState(rec) === "Registered", sent_report: rec.sent_report } satisfies PlayerRecord)
+      : undefined
   },
 })
 
@@ -392,7 +402,7 @@ async function main(): Promise<unknown> {
       const out = []
       for (const address of accounts) {
         const key = accountKey(address)
-        const participant = await api.query.Score.Participants.getValue(key)
+        const participant = await rows.query.Score.Participants.getValue(key, { at: "finalized" })
         const read = await getClaims(chain, { claimant: { tag: "Account", address } })
         if (!read.ok) throw read.error
         // our own co-players as attesters, for an award whose game index is gone

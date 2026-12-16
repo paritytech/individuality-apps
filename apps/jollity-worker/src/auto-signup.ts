@@ -67,6 +67,8 @@ export type AutoSignupStop =
   | "no-signer"
   /** nobody owns the username on the People chain */
   | "name-unowned"
+  /** the chain seats no such account: not an active player and not a lite person, where no deposit buys a seat */
+  | "ineligible"
   /** the host is too old to remind */
   | "update"
   /** the chain says the window is closed */
@@ -325,6 +327,7 @@ function stopFor(end: SignupEnd): AutoSignupStop | null {
   if (end.outcome === "closed" || reason === "window-closed") return "closed"
   if (end.outcome === "handoff") return reason === "unfunded" ? "unfunded" : reason === "no-signer" ? "no-signer" : null
   if (reason === "signing-refused") return "declined"
+  if (reason === "not-eligible") return "ineligible"
   if (end.outcome === "blocked") {
     if (reason === "name-unowned") return "name-unowned"
     if (reason === "reminders-unsupported") return "update"

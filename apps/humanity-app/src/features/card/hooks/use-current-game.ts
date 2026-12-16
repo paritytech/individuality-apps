@@ -7,7 +7,7 @@ import { Enum } from "polkadot-api";
 
 import { runBoundedChainRead } from "@humanity/shared/chain/bounded-read.ts";
 import { getPeopleClient } from "@humanity/shared/chain/client.ts";
-import { fromPapi, readCurrentGame } from "@humanity/shared/chain/individuality.ts";
+import { fromPapi, readCurrentGame, toPlayerRegistrationState } from "@humanity/shared/chain/individuality.ts";
 import { fromHex } from "@humanity/shared/chain/host-api.ts";
 import type { QueryView } from "@shared/chain/query-view.ts";
 import type { QueryTimestamps } from "@shared/session/foreground-session.ts";
@@ -44,7 +44,12 @@ function readGameForCard(
 
       const at = await client.getFinalizedBlock();
       // Every read here is a finalized one, so "best" is pinned to the same block.
-      const pinned = { getFinalizedBlock: async () => at, getBestBlocks: async () => [at] };
+      // The SDK reads the rows whose shape differs between runtimes through the unsafe api.
+      const pinned = {
+        getFinalizedBlock: async () => at,
+        getBestBlocks: async () => [at],
+        getUnsafeApi: () => client.getUnsafeApi(),
+      };
 
       const [read, registeredAtBest, liteSignUp] = await Promise.all([
         readCurrentGame(fromPapi(pinned, api), {
@@ -111,7 +116,7 @@ async function registeredAtBestBlock(
     const player = await api.query.Game.Players.getValue(Enum("Account", accountAddress), {
       at: "best",
     });
-    return player?.registered === true;
+    return player !== undefined && toPlayerRegistrationState(player) === "Registered";
   } catch {
     return false;
   }

@@ -48,6 +48,7 @@ export {
   registrationRetryDelay,
   toCurrentGame,
   toPersonhoodParticipant,
+  toPlayerRegistrationState,
   withAsPerson,
   withLiteAlias,
   withScoreParticipant,
@@ -69,6 +70,7 @@ export type {
   PlayerRegistration,
   RawGameInfo,
   RawParticipant,
+  UnsafeApiClient,
   // Aliased once here: the app owns `CurrentGameResult` in `card/domain`.
   CurrentGameResult as SdkCurrentGameResult,
 } from "@parity/product-sdk/individuality";

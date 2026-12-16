@@ -141,7 +141,7 @@ async function readAliasKeyedParticipant(
       );
       continue;
     }
-    const participant = await tracedRead("Score.Participants", () =>
+    const participant = await tracedRead<RawParticipant | undefined>("Score.Participants", () =>
       api.query.Score.Participants.getValue(Enum("Person", binding.ca.alias), at),
     );
     if (participant != null) return participant;
@@ -233,7 +233,7 @@ export async function readHumanityCard({
       signingContext,
     ] = await Promise.all([
       usernameOwner(at),
-      tracedRead("Score.Participants", () =>
+      tracedRead<RawParticipant | undefined>("Score.Participants", () =>
         api.query.Score.Participants.getValue(Enum("Account", gameAccount), at),
       ),
       tracedRead("People.AccountToAlias", () =>

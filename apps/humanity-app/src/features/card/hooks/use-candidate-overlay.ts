@@ -47,12 +47,12 @@ async function readParticipantAtBest(
   gameAccount: string,
 ): Promise<RawParticipant | null> {
   const { api } = await getPeopleClient();
-  const raw = await withTimeout(
+  const raw = await withTimeout<RawParticipant | undefined>(
     api.query.Score.Participants.getValue(Enum("Account", gameAccount), { at: "best" }),
     CHAIN_READ_TIMEOUT_MS,
     "Timed out reading the best block.",
   );
-  return (raw as RawParticipant | undefined) ?? null;
+  return raw ?? null;
 }
 
 /**

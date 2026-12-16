@@ -22,9 +22,13 @@ import {
   holdsLiteKey,
   readGameSeat,
   registerForGame,
+  toPersonhoodParticipant,
+  toPlayerRegistrationState,
   type GameRegistrationCapabilities,
   type GameRegistrationChain,
+  type ParticipantsEntry,
   type PlayerKey,
+  type PlayersEntry,
 } from "@parity/product-sdk-individuality"
 import type { PeopleClient } from "@individuality/people-chain"
 import { drawTicketCanPay, gamesToMembership, type ScoreStanding } from "../draw-ticket"
@@ -34,6 +38,16 @@ import { verifyVrf } from "./vrf"
 const accountKey = (address: string): PlayerKey => Enum("Account", address)
 const personKey = (alias: string): PlayerKey => Enum("Person", alias)
 const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error))
+
+/** `Game.Players` and `Score.Participants` changed shape between the People
+ *  runtimes of the two networks, and papi's typed API refuses either
+ *  descriptor against the other runtime. They are read through the unsafe API
+ *  of the same client, as the SDK reads them, in the SDK's types for both
+ *  shapes. */
+interface ShapeShiftingRows {
+  query: { Game: { Players: PlayersEntry }; Score: { Participants: ParticipantsEntry } }
+}
+const rowsOf = (client: PeopleClient) => client.client.getUnsafeApi() as unknown as ShapeShiftingRows
 
 /** The player's `Score.Participants` row and the threshold, at the best block:
  *  what the draw rule judges a ticket by.
@@ -57,9 +71,10 @@ const messageOf = (error: unknown) => (error instanceof Error ? error.message : 
  *  another context, is a read that succeeded: no row. */
 async function readStanding(client: PeopleClient, address: string): Promise<{ row: ScoreStanding | undefined; threshold: number }> {
   const api = client.api
+  const rows = rowsOf(client)
   const at = { at: "best" } as const
   const [participant, threshold] = await Promise.all([
-    api.query.Score.Participants.getValue(accountKey(address), at),
+    rows.query.Score.Participants.getValue(accountKey(address), at),
     api.query.Score.PersonhoodThreshold.getValue(at),
   ])
   // the alias fallback, only for an empty Account row, and never fatal on its own
@@ -72,17 +87,20 @@ async function readStanding(client: PeopleClient, address: string): Promise<{ ro
     // no binding (read fine, nothing there) is a first-time player: no row
     if (binding === undefined) return undefined
     if (binding.ca.context.toLowerCase() !== scoreContext.toLowerCase()) return undefined
-    return api.query.Score.Participants.getValue(personKey(binding.ca.alias), at)
+    return rows.query.Score.Participants.getValue(personKey(binding.ca.alias), at)
   }
   const raw = participant ?? (await aliasParticipant())
-  const row =
-    raw === undefined
+  // the SDK's decode takes both recognition shapes, and throws on a variant it
+  // does not know: a standing that cannot be read
+  const decoded = raw === undefined ? undefined : toPersonhoodParticipant(raw)
+  const row: ScoreStanding | undefined =
+    decoded === undefined
       ? undefined
       : {
-          score: raw.score,
-          streak: { type: raw.streak.type, count: raw.streak.value },
-          recognition: { type: raw.recognition.type },
-          reached_personhood: raw.reached_personhood,
+          score: decoded.score,
+          streak: { type: decoded.streak.tag, count: decoded.streak.count },
+          recognition: { type: decoded.recognition },
+          reached_personhood: decoded.reachedPersonhood,
         }
   return { row, threshold }
 }
@@ -170,6 +188,12 @@ export function signUpFlowChain(client: PeopleClient, options: { tld: string }):
             return { ok: false, error: "NoRegistration" }
           case "unfunded":
             return { ok: false, error: `the account is ${result.value.missing} short of the deposit` }
+          // the pallet's own words, so the flow reads both as a refusal no retry changes
+          case "unregistered-from-game":
+            return { ok: false, error: "UnregisteredFromGame" }
+          // a runtime without the play deposit seats no account that is not an active player
+          case "ineligible":
+            return { ok: false, error: "NotActivePlayer" }
         }
       }
       const error = result.error
@@ -179,8 +203,8 @@ export function signUpFlowChain(client: PeopleClient, options: { tld: string }):
     },
 
     async player(address) {
-      const record = await api.query.Game.Players.getValue(accountKey(address), { at: "best" })
-      return record === undefined ? undefined : { registered: record.registered }
+      const record = await rowsOf(client).query.Game.Players.getValue(accountKey(address), { at: "best" })
+      return record === undefined ? undefined : { registered: toPlayerRegistrationState(record) === "Registered" }
     },
 
     async game() {

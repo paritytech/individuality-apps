@@ -96,7 +96,9 @@ function fakeClient(overrides: Record<string, unknown> = {}): PeopleClient {
     constants: { Game: { airdrop_event_id_base: vi.fn().mockResolvedValue(GAME_AIRDROP_EVENT_ID_BASE) } },
     ...overrides,
   }
-  return { api, client: { destroy: vi.fn() } } as unknown as PeopleClient
+  // Game.Players and Score.Participants are read through the unsafe API of the
+  // same client (their shapes differ between runtimes): it answers the same entries
+  return { api, client: { destroy: vi.fn(), getUnsafeApi: () => api } } as unknown as PeopleClient
 }
 
 /** `Airdrop.Events[id]` while it takes entries */
@@ -255,6 +257,34 @@ describe("createChainEngine", () => {
       expect.objectContaining({ type: "Account", value: "5F..." }),
       { at: "best" },
     )
+  })
+
+  it("reads a Score.Participants row in the newer runtime's recognition shape", async () => {
+    // Given: Recognized { id, newly_recognized } (individuality-community#270 on)
+    const client = fakeClient()
+    vi.mocked(client.api.query.Score.Participants.getValue).mockResolvedValueOnce({
+      score: 21,
+      streak: { type: "Absent", value: 1 },
+      attendance_history: 1,
+      credit: 0n,
+      cashed_out: false,
+      reached_personhood: true,
+      has_ever_reached_personhood: true,
+      recognition: { type: "Recognized", value: { id: 3n, newly_recognized: true } },
+      last_attended_game: 9,
+      attended_games_while_recognized: 0,
+    } as never)
+
+    // When / Then
+    expect(await createChainEngine(client, { tld: "paseo" }).participant("5F...")).toEqual({
+      score: 21,
+      streak: { type: "Absent", count: 1 },
+      attendance_history: 1,
+      last_attended_game: 9,
+      recognition: { type: "Recognized" },
+      reached_personhood: true,
+      has_ever_reached_personhood: true,
+    })
   })
 
   it("reads Score.PersonhoodThreshold at best block", async () => {
@@ -474,6 +504,8 @@ describe("reading through the SDK works", () => {
       getFinalizedBlock: vi.fn().mockResolvedValue(FINALIZED),
       getBestBlocks: vi.fn().mockResolvedValue([BEST, FINALIZED]),
       getChainSpecData: vi.fn().mockResolvedValue({ properties }),
+      // the entries whose shape differs between runtimes are read here, on the same entries
+      getUnsafeApi: () => api,
     }
     return { api, client } as unknown as PeopleClient
   }
@@ -594,6 +626,21 @@ describe("reading through the SDK works", () => {
     expect(watchValue).toHaveBeenCalledWith({ type: "Account", value: "5F..." }, { at: "best" })
   })
 
+  it("watches the registration in the newer runtime's shape, where a player who left is not registered", () => {
+    // Given: Game.Players with the `registration` enum (individuality-community#254 on)
+    const watchValue = vi.fn(() =>
+      replaying([{ registration: { type: "Registered" } }, { registration: { type: "Unregistered" } }, { registration: { type: "NotRegistered" } }]),
+    )
+    const engine = createChainEngine(sdkClient({ query: { Game: { Players: { watchValue } } } }), { tld: "paseo" })
+    const seen: unknown[] = []
+
+    // When
+    engine.watchPlayer("5F...", (player) => seen.push(player))
+
+    // Then
+    expect(seen).toEqual([{ registered: true }, { registered: false }, { registered: false }])
+  })
+
   const rawRow = (patch: Record<string, unknown> = {}) => ({
     first_game: 3,
     registered: true,
@@ -629,6 +676,21 @@ describe("reading through the SDK works", () => {
     })
     expect(await engine.playerRow("5F...")).toBeUndefined()
     expect(getValue).toHaveBeenCalledWith({ type: "Account", value: "5F..." }, { at: "best" })
+  })
+
+  it("reads the player row in the newer runtime's shape, where a player who left is not registered", async () => {
+    // Given: `registration` in place of `registered`, no Deposit credibility
+    const newer = (registration: string) => {
+      const row: Record<string, unknown> = { ...rawRow(), registration: { type: registration, value: undefined } }
+      delete row.registered
+      return row
+    }
+    const getValue = vi.fn().mockResolvedValueOnce(newer("Registered")).mockResolvedValueOnce(newer("Unregistered"))
+    const engine = createChainEngine(sdkClient({ query: { Game: { Players: { getValue } } } }), { tld: "paseo" })
+
+    // When / Then
+    expect(await engine.playerRow("5F...")).toEqual(row)
+    expect(await engine.playerRow("5F...")).toEqual({ ...row, registered: false })
   })
 
   it("watches the player row, delivering a row only when it moved", () => {

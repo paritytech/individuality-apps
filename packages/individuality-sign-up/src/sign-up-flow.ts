@@ -15,7 +15,8 @@
  *  3. registration still open, by the chain's clock;
  *  4. the player not registered already (the chain's own best-block row);
  *  5. the seat: its route (./seat.ts), an account that cannot pay ends it
- *     (`SeatUnfundedError`), the free seat's bind (./free-seat.ts) and the name
+ *     (`SeatUnfundedError`), an account no route seats on a runtime without
+ *     the play deposit is refused, the free seat's bind (./free-seat.ts) and the name
  *     link (@individuality/name-link's gate) waited for;
  *  6. the sign-up itself, with its prize draw entries, on the chain side
  *     (./chain), signed by the surface's signer;
@@ -744,7 +745,7 @@ export function createSignUpFlow(options: SignUpFlowOptions): SignUpFlow {
     journey.end("failed", { "signup.stage": reason })
   }
   /** a sign-up the seat does not allow: expected, and no transaction */
-  const notEligible = (journey: SignUpJourney, why: "unfunded") => {
+  const notEligible = (journey: SignUpJourney, why: "unfunded" | "ineligible") => {
     taps.reset()
     telemetry.failure("signup-failed", { reason: "not-eligible", context: { route: why } }, journey)
     journey.end("not-eligible", { "signup.reason": why })
@@ -934,13 +935,22 @@ export function createSignUpFlow(options: SignUpFlowOptions): SignUpFlow {
             player,
             ready: seat.ready,
             free: funds.free.toString(),
-            required: funds.required.toString(),
+            required: funds.required?.toString() ?? "no deposit",
           })
           // the page left while the route was being read: file nothing
           if (stopSignup) return retryAfter("other")
           if (seat.path === "unfunded") {
             notEligible(journey, "unfunded")
-            throw new SeatUnfundedError(funds.required, funds.free)
+            // only a runtime with the play deposit seats an account as unfunded
+            throw new SeatUnfundedError(funds.required ?? 0n, funds.free)
+          }
+          // A runtime without the play deposit seats no account that is not an
+          // active player, whatever it holds, and a lite person's seat is the
+          // free route. Nothing is signed: the chain would refuse it with
+          // NotActivePlayer, and so does this, as the refusal no retry changes.
+          if (seat.path === "ineligible") {
+            notEligible(journey, "ineligible")
+            return { kind: "refused", reason: "NotActivePlayer" }
           }
           if (!seat.ready) {
             // The route read can trail the best Players row by a block. Check

@@ -76,7 +76,8 @@ export type HomeScreen =
     }
   // the band: the game exists and the player can sign up or has
   | { kind: "registered"; gameAt: number }
-  | { kind: "unfunded"; gameAt: number; funds: NonNullable<Registration["funds"]> }
+  /** only a runtime with the play deposit has an amount to top up to */
+  | { kind: "unfunded"; gameAt: number; funds: NonNullable<Registration["funds"]> & { required: bigint } }
   | { kind: "register"; gameAt: number; closesAt: number; signup: Registration["signup"] }
   // nothing to act on
   /** the first answers are out, or the handover to /game is under way */
@@ -123,8 +124,8 @@ export function homeScreen({ view, restart, reconnecting, passing }: HomeScreenI
     case "registration":
       if (status.registered) return { kind: "registered", gameAt: status.gameAt }
       // a new account that cannot cover the play deposit
-      if (status.seat?.path === "unfunded" && status.funds)
-        return { kind: "unfunded", gameAt: status.gameAt, funds: status.funds }
+      if (status.seat?.path === "unfunded" && status.funds && status.funds.required !== null)
+        return { kind: "unfunded", gameAt: status.gameAt, funds: { ...status.funds, required: status.funds.required } }
       return { kind: "register", gameAt: status.gameAt, closesAt: status.closesAt, signup: status.signup }
     case "starting":
       return status.registered ? { kind: "registered", gameAt: status.gameAt } : { kind: "missed" }
