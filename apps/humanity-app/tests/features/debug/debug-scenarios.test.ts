@@ -11,15 +11,12 @@ import {
   DEFAULT_MEMBER_WEEKS,
   DEFAULT_TENURE_GAMES,
   isDebugScenarioId,
+  MAX_DEBUG_STREAK,
   MAX_DEBUG_THRESHOLD,
-  MEMBER_TIER_WEEKS,
   scenarioSnapshot,
-  stepMemberWeeks,
   type DebugScenarioId,
 } from "@features/debug/debug-scenarios.ts";
 import { matrixLabel } from "@features/debug/debug-personhood.ts";
-import { resolveCardStyle } from "@features/card/components/card-state-resolve.ts";
-import { memberMaterialForWeeks } from "@features/card/components/card-materials.ts";
 import { lookOf } from "@humanity/shared/card-looks/look.ts";
 import { TENURE_RANKS } from "@humanity/shared/card-looks/tenure.ts";
 import { toPocketFaceState } from "@humanity/shared/pocket/pocket-face-state.ts";
@@ -123,40 +120,25 @@ describe("isDebugScenarioId", () => {
     expect(clampCandidateProgress({ score: Number.NaN, threshold: Number.NaN })).toEqual({ score: 4, threshold: 10 });
   });
 
-  it("draws both member scenarios at the panel's weeks, one tier's material each", () => {
+  it("carries the panel's streak on both member scenarios, never the card's rank", () => {
     for (const id of ["member", "membership-ready"] as const) {
-      for (const weeks of MEMBER_TIER_WEEKS) {
+      for (const weeks of [1, 2, 13, MAX_DEBUG_STREAK]) {
         const state = deriveHumanityCardState(scenarioSnapshot(id, undefined, weeks));
         expect(state, `${id} ${weeks}`).toMatchObject({ kind: id, activeWeeks: weeks });
-        expect(resolveCardStyle(state).vars).toMatchObject({
-          "--c-sheen": memberMaterialForWeeks(weeks).sheen,
-          "--c-holo": String(memberMaterialForWeeks(weeks).holo),
-        });
+        expect(lookOf(toPocketFaceState(state)).rank?.id, `${id} ${weeks}`).toBe(TENURE_RANKS[1]!.id);
       }
     }
     const fallback = deriveHumanityCardState(scenarioSnapshot("member"));
     expect(fallback).toMatchObject({ activeWeeks: DEFAULT_MEMBER_WEEKS });
   });
 
-  it("offers every tier's first week, in order", () => {
-    expect(MEMBER_TIER_WEEKS).toEqual([1, 2, 4, 8, 13, 26, 39, 52, 78, 104, 208, 312, 416]);
-  });
-
-  it("snaps member weeks to the first week of their tier", () => {
-    expect(clampMemberWeeks(30)).toBe(26);
-    expect(clampMemberWeeks(416)).toBe(416);
-    expect(clampMemberWeeks(9_999)).toBe(416);
+  it("keeps the streak a whole number of weeks between one and a year", () => {
+    expect(clampMemberWeeks(30)).toBe(30);
+    expect(clampMemberWeeks(2.6)).toBe(3);
+    expect(clampMemberWeeks(9_999)).toBe(MAX_DEBUG_STREAK);
     expect(clampMemberWeeks(0)).toBe(1);
     expect(clampMemberWeeks(-5)).toBe(1);
     expect(clampMemberWeeks(Number.NaN)).toBe(DEFAULT_MEMBER_WEEKS);
-  });
-
-  it("steps member weeks a tier at a time and holds at either end", () => {
-    expect(stepMemberWeeks(8, 1)).toBe(13);
-    expect(stepMemberWeeks(13, -1)).toBe(8);
-    expect(stepMemberWeeks(30, 1)).toBe(39);
-    expect(stepMemberWeeks(1, -1)).toBe(1);
-    expect(stepMemberWeeks(416, 1)).toBe(416);
   });
 });
 

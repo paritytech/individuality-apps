@@ -15,9 +15,8 @@ import { PROMOTION_STYLES } from "@features/card/domain/promotion-style.ts";
 
 import {
   DEBUG_SCENARIOS,
+  MAX_DEBUG_STREAK,
   MAX_DEBUG_THRESHOLD,
-  MEMBER_TIER_WEEKS,
-  stepMemberWeeks,
 } from "./debug-scenarios.ts";
 import { useDebugStore } from "./debug-store.ts";
 
@@ -217,7 +216,7 @@ export function DebugControls() {
                     className="debug-chip"
                     aria-pressed={active}
                     data-active={active || undefined}
-                    title={`${rank.fromGames} weeks`}
+                    title={`${rank.fromGames} games`}
                     onClick={() => setTenureGames(rank.fromGames)}
                   >
                     {rank.label}
@@ -228,14 +227,13 @@ export function DebugControls() {
           </div>
         ) : null}
         {memberPicked ? (
-          // The streak, which the home and the app's own card read today. Steps a
-          // tier at a time: every week between two tiers draws the same card.
+          // The streak, which the home reads; the card is ranked by tenure, above.
           <Stepper
             label="Streak"
             value={memberWeeks}
-            min={MEMBER_TIER_WEEKS[0] ?? memberWeeks}
-            max={MEMBER_TIER_WEEKS.at(-1) ?? memberWeeks}
-            onChange={(weeks) => setMemberWeeks(stepMemberWeeks(memberWeeks, weeks > memberWeeks ? 1 : -1))}
+            min={1}
+            max={MAX_DEBUG_STREAK}
+            onChange={setMemberWeeks}
           />
         ) : null}
         {applying ? (

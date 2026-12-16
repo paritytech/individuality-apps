@@ -4,15 +4,7 @@
 import { describe, expect, it } from "vitest";
 
 import { cardQrPayload, qrInkFor } from "@features/card/domain/card-qr.ts";
-import {
-  BASIC_VARS,
-  BLACK_BASE_VARS,
-  CAUTION_VARS,
-  DARK_SILVER_BASE_VARS,
-  SILVER_BASE_VARS,
-  SUSPENDED_VARS,
-  WHITE_PLASTIC_VARS,
-} from "@features/card/components/card-materials.ts";
+import { PLASTIC, RANK_DESIGNS } from "@humanity/shared/card-looks/designs.ts";
 
 describe("cardQrPayload", () => {
   it("is the bare owner account, the one both scanners turn into a chat", () => {
@@ -30,10 +22,10 @@ describe("cardQrPayload", () => {
 
 describe("qrInkFor", () => {
   it("prints dark on every material but the black ones", () => {
-    expect(qrInkFor("#DCDEE0", "#AEA6A5")).toBe("#101114");
-    expect(qrInkFor("#CACFD6", "#A8AFBA")).toBe("#101114");
-    expect(qrInkFor("#83878E", "#5C6067")).toBe("#101114");
-    expect(qrInkFor("#17181C", "#0C0D10")).toBe("#F4F4F5");
+    expect(qrInkFor(PLASTIC.body.tint, PLASTIC.body.tint2)).toBe("#101114");
+    expect(qrInkFor(RANK_DESIGNS.fresh.body.tint, RANK_DESIGNS.fresh.body.tint2)).toBe("#101114");
+    expect(qrInkFor(RANK_DESIGNS.strong.body.tint, RANK_DESIGNS.strong.body.tint2)).toBe("#F4F4F5");
+    expect(qrInkFor(RANK_DESIGNS.veteran.body.tint, RANK_DESIGNS.veteran.body.tint2)).toBe("#F4F4F5");
   });
 
   it("keeps every material's code at 3:1 or better against both ends of its gradient", () => {
@@ -49,11 +41,8 @@ describe("qrInkFor", () => {
       const [hi, lo] = [luminance(a), luminance(b)].sort((x, y) => y - x) as [number, number];
       return (hi + 0.05) / (lo + 0.05);
     };
-    for (const vars of [
-      BASIC_VARS, WHITE_PLASTIC_VARS, SILVER_BASE_VARS, DARK_SILVER_BASE_VARS, BLACK_BASE_VARS, CAUTION_VARS, SUSPENDED_VARS,
-    ]) {
-      const b1 = String(vars["--c-b1" as keyof typeof vars]);
-      const b2 = String(vars["--c-b2" as keyof typeof vars]);
+    for (const { body } of [PLASTIC, ...Object.values(RANK_DESIGNS)]) {
+      const [b1, b2] = [body.tint, body.tint2];
       const ink = qrInkFor(b1, b2);
       expect(Math.min(contrast(ink, b1), contrast(ink, b2)), `${b1}/${b2}`).toBeGreaterThanOrEqual(2.95);
     }

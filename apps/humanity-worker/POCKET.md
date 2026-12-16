@@ -78,8 +78,8 @@ native card as well as in the app. With **Candidate** picked, the panel's **Scor
 twelve point is a tenth of the threshold's share of the stripe). With **Membership ready**,
 **Member**, **Caution** or **Suspended** picked, the **Tenure** chips pick the rank the card is
 drawn at (each rank's first week, carried as the record's games while recognised); Member and
-Membership ready also have a **Streak** stepper, the run of weeks the home and the app's own card
-count. **Devicehood** is the plain card. **Read from chain** clears it. A
+Membership ready also have a **Streak** stepper, the run of weeks the home counts (no card is
+ranked by it). **Devicehood** is the plain card. **Read from chain** clears it. A
 worker built without the flag compiles that read out, so picking a state in the panel then leaves
 the card alone.
 
