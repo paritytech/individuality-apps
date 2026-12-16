@@ -22,6 +22,7 @@ import {
   holdsLiteKey,
   readGameSeat,
   registerForGame,
+  toPersonhoodParticipant,
   toPlayerRegistrationState,
   type GameRegistrationCapabilities,
   type GameRegistrationChain,
@@ -55,10 +56,7 @@ const messageOf = (error: unknown) => (error instanceof Error ? error.message : 
  *  SDK keeps the ticket: with no Account row, a failed read cannot tell a
  *  first-time player from an externally recognized member, and the member
  *  must not lose their ticket to an RPC hiccup. No binding, or a binding under
- *  another context, is a read that succeeded: no row.
- *
- *  `Score.Participants` goes through the unsafe API, since its shape differs
- *  between the People runtimes (@individuality/people-chain `entries.ts`). */
+ *  another context, is a read that succeeded: no row. */
 async function readStanding(client: PeopleClient, address: string): Promise<{ row: ScoreStanding | undefined; threshold: number }> {
   const api = client.api
   const participants = scoreParticipants(client.client)
@@ -80,15 +78,9 @@ async function readStanding(client: PeopleClient, address: string): Promise<{ ro
     return participants.getValue(personKey(binding.ca.alias), at)
   }
   const raw = participant ?? (await aliasParticipant())
-  const row =
-    raw === undefined
-      ? undefined
-      : {
-          score: raw.score,
-          streak: { type: raw.streak.type, count: raw.streak.value },
-          recognition: { type: raw.recognition.type },
-          reached_personhood: raw.reached_personhood,
-        }
+  if (raw === undefined) return { row: undefined, threshold }
+  const { score, streak, recognition, reachedPersonhood } = toPersonhoodParticipant(raw)
+  const row = { score, streak: { type: streak.tag, count: streak.count }, recognition: { type: recognition }, reached_personhood: reachedPersonhood }
   return { row, threshold }
 }
 

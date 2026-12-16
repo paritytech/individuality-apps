@@ -83,8 +83,13 @@ function client(
     },
     constants: { Score: { score_context: scoreContext } },
   }
-  // one object for both: the typed API in the test is the unsafe one too
-  return { client: { getUnsafeApi: () => api }, api } as unknown as PeopleClient
+  // the typed API as the paseo descriptors type it on previewnet: these two entries reject
+  const incompatible = { getValue: vi.fn(async () => Promise.reject(new Error("Incompatible runtime entry"))) }
+  const typed = {
+    ...api,
+    query: { ...api.query, Game: { ...api.query.Game, Players: incompatible }, Score: { ...api.query.Score, Participants: incompatible } },
+  }
+  return { client: { getUnsafeApi: () => api }, api: typed } as unknown as PeopleClient
 }
 
 const signVrf = vi.fn()
@@ -184,7 +189,7 @@ describe("the sign-up", () => {
     expect(await chain.register(capabilities(), new Uint8Array(65))).toEqual({ ok: false, error: "NoRegistration" })
   })
 
-  it("names a sign-up the SDK held back on a runtime without the play deposit by the chain's own refusals", async () => {
+  it("returns the codes NotActivePlayer and UnregisteredFromGame for a sign-up the SDK did not send", async () => {
     const chain = signUpFlowChain(client(), { tld: "paseo" })
     sdk.registerForGame.mockResolvedValueOnce(ok({ kind: "ineligible", report: { steps: {} } }))
     expect(await chain.register(capabilities(), new Uint8Array(65))).toMatchObject({ ok: false, code: "NotActivePlayer" })
@@ -315,7 +320,8 @@ describe("the flow's reads", () => {
 
   it("reads the player as registered in either runtime's Game.Players shape", async () => {
     const people = client()
-    const players = vi.mocked(people.api.query.Game.Players.getValue)
+    const unsafe = people.client.getUnsafeApi() as unknown as { query: { Game: { Players: { getValue: ReturnType<typeof vi.fn> } } } }
+    const players = unsafe.query.Game.Players.getValue
     const chain = signUpFlowChain(people, { tld: "paseo" })
 
     players.mockResolvedValueOnce({ registration: { type: "Registered" } } as never)

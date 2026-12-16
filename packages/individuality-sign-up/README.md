@@ -16,8 +16,9 @@ Jollity app, its chat worker and Humanity's card all run the same flow.
   - the retry policy: `signupWithRetry`, `startSignupRetry`,
     `stepSignupRetry`, `classifyRetry`, `backoffMs` and its constants
     (`signup-retry.ts`);
-  - the seat and its funds: `namedSeat`, `SeatUnfundedError`, `shortfall`,
-    `formatAmount`, `BIND_TIMEOUT_MS`, `readSequence`;
+  - the seat and its funds: `namedSeat`, `SeatUnfundedError`,
+    `SeatIneligibleError`, `shortfall`, `formatAmount`, `BIND_TIMEOUT_MS`,
+    `readSequence`;
   - the game reminder: `remindNextGame`, `cancelNextGame`, `askUnderWay`,
     `askUnderClaim`, `joinAtMs`, `JOIN_LEAD_S`, `reminderRefusal`, which
     reads the prompt a player refused from the failure of the host, and
