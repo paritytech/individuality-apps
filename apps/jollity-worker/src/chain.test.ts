@@ -1318,8 +1318,14 @@ describe("early verdict reading works", () => {
   it("reads previewnet's row, whose registration is an enum", async () => {
     // Given
     const chain = await import("./chain")
-    const { registered: _, ...rest } = row({ yes_person: 4, early_attendance_enactment: { attendance: true } })
-    const { reads } = peopleWithRow({ ...rest, registration: { type: "Registered" } })
+    const { reads } = peopleWithRow({
+      registration: { type: "Registered" },
+      sent_report: true,
+      yes_person: 4,
+      no_not_person: 0,
+      expected_max_vote_weight: 4,
+      early_attendance_enactment: { attendance: true },
+    })
 
     // When
     const view = await chain.readAttendance(reads, ADDRESS, running)
