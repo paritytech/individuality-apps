@@ -25,6 +25,14 @@ host SDK; each product hands the store its own storage handle.
   (`COMMUNICATION_KEY_KEY`, `COMMUNICATION_KEY_VERSION`,
   `parseCommunicationKey`, `matchCommunicationKey`, `communicationKeyStore`,
   `toHex`, `fromHex`).
+- `participation.ts`: where a player stands with the weekly games (new,
+  taking part, opted out, opted out but still on the list, unknown), derived
+  from Jollity's record (`JOLLITY_PARTICIPATION_KEY`), Humanity's
+  (`HUMANITY_PARTICIPATION_KEY`) and the chain, and what each state does:
+  `participation`, `participationEffects`, `actAt`, `humanityAct`,
+  `parseJollityParticipation`, `parseHumanityParticipation`. Its header holds
+  the state table and the transitions; both products show and do what it
+  says, and neither works the standing out on its own.
 
 ## Used by
 
