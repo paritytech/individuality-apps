@@ -21,7 +21,7 @@ vi.mock("@humanity/shared/pocket/pocket-face-hint.ts", async (importOriginal) =>
 import { resetPocketFaceHintForTests, usePocketFaceHint } from "@features/card/hooks/use-pocket-face-hint.ts";
 
 const card = (name: string): HumanityCardResult =>
-  ({ kind: "card", primaryUsername: name, state: { kind: "member", activeWeeks: 3 } }) as unknown as HumanityCardResult;
+  ({ kind: "card", primaryUsername: name, state: { kind: "member", activeWeeks: 3, tenureWeeks: 8 } }) as unknown as HumanityCardResult;
 
 beforeEach(() => {
   written.length = 0;
@@ -34,13 +34,13 @@ describe("usePocketFaceHint", () => {
     const view = renderHook(({ c, at }) => usePocketFaceHint(c, at, true), {
       initialProps: { c: card("dave.01"), at: 1_000 },
     });
-    expect(written).toEqual([{ face: { name: "dave.01", state: { kind: "member", weeks: 3 } }, readAt: 1_000 }]);
+    expect(written).toEqual([{ face: { name: "dave.01", state: { kind: "member", weeks: 3, tenureWeeks: 8 } }, readAt: 1_000 }]);
 
     view.rerender({ c: card("dave.01"), at: 13_000 });
     expect(written).toHaveLength(1);
 
     view.rerender({ c: card("dave"), at: 25_000 });
-    expect(written.at(-1)).toEqual({ face: { name: "dave", state: { kind: "member", weeks: 3 } }, readAt: 25_000 });
+    expect(written.at(-1)).toEqual({ face: { name: "dave", state: { kind: "member", weeks: 3, tenureWeeks: 8 } }, readAt: 25_000 });
   });
 
   it("hands over nothing for a snapshot or a read not made in this session", () => {

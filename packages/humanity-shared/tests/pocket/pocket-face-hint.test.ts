@@ -10,6 +10,7 @@ import {
   writePocketFaceHint,
 } from "@humanity/shared/pocket/pocket-face-hint.ts";
 import { getLocalKvStore, resetLocalKvStore } from "@humanity/shared/storage/local-kv.ts";
+import { lookOf } from "@humanity/shared/card-looks/look.ts";
 
 const face = (name: string) => ({ name, state: { kind: "member" as const, weeks: 3 } });
 
@@ -45,6 +46,20 @@ describe("pocket face hint", () => {
 
     await writePocketFaceHint({ face: face("erin"), readAt: 3_000 });
     expect((await readPocketFaceHint())?.face.name).toBe("erin");
+  });
+
+  it("reads a face an older build stored, with no tenure, as the first rank", async () => {
+    const store = await getLocalKvStore();
+    await store.setJSON(POCKET_FACE_HINT_KEY, { face: face("dave"), readAt: 1_000 });
+    const hint = await readPocketFaceHint();
+    expect(hint?.face.state).toEqual({ kind: "member", weeks: 3 });
+    expect(lookOf(hint!.face.state).rank?.id).toBe("fresh");
+  });
+
+  it("round-trips a face's tenure", async () => {
+    const ranked = { name: "dave", state: { kind: "caution" as const, misses: 1, allowedMisses: 1, tenureWeeks: 39 } };
+    await writePocketFaceHint({ face: ranked, readAt: 1_000 });
+    expect((await readPocketFaceHint())?.face).toEqual(ranked);
   });
 
   it("reads a malformed or future-dated value as no hint", async () => {

@@ -13,8 +13,19 @@ point, not a spec.
 
 ## How a card earns its rank
 
-- A rank counts the **total weeks a member passed proof of personhood**.
-- Weeks under **Caution** or while **Suspended** don't count.
+- A rank counts the **total weeks a member passed proof of personhood**: the
+  weekly games they attended while recognised, which the runtime counts on the
+  participant record as `Score.Participants[..].attended_games_while_recognized`.
+  The card reads that number and nothing else (`tenureWeeks` on the card's
+  member states, `packages/humanity-shared/src/card/humanity-card-state.ts`).
+- It only grows. A missed week adds nothing and takes nothing away, so a rank
+  is never lost; the streak, which restarts at a miss, is a different number.
+- A game missed doesn't count, and nor does one played while **Suspended**,
+  when the member is not recognised. A game played under **Caution** counts:
+  Caution is only a warning, and the member is still recognised.
+- A member with no participant record (recognised by another method and never
+  in the games), or on a runtime that does not keep the count yet (Paseo's,
+  for now), has a tenure of 0 and holds the first rank.
 - Every member card keeps the same layout, lettering, mark and QR. Only the
   card's material changes from rank to rank.
 - The status line names the rank: "Fresh Member", "Strong Member" and so on.

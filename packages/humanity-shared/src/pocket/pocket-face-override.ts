@@ -42,13 +42,22 @@ function isFaceKind(kind: string): kind is PocketFaceState["kind"] {
  * The override as stored, or null when nothing is simulated or the value is
  * not one. The kind is what is checked: the fields are the panel's own, from
  * the same build, and the face tolerates a missing number by drawing less.
+ *
+ * The tenure is the exception, because it is newer than the key: a face an
+ * older build stored has none, which is fine (the look draws the first rank),
+ * and one that is not a count of weeks is dropped to the same effect rather
+ * than handed to the ladder.
  */
 export function sanitizePocketFaceState(raw: unknown): PocketFaceState | null {
   if (raw == null || typeof raw !== "object" || !("kind" in raw)) return null;
   if (typeof raw.kind !== "string" || !isFaceKind(raw.kind)) return null;
   // Narrowed by kind above; the rest of the shape is this build's own writing.
   const state: PocketFaceState = raw as PocketFaceState;
-  return state;
+  if (!("tenureWeeks" in state)) return state;
+  const weeks: unknown = state.tenureWeeks;
+  if (typeof weeks === "number" && Number.isFinite(weeks) && weeks >= 0) return state;
+  const { tenureWeeks: _dropped, ...rest } = state;
+  return rest;
 }
 
 export async function readPocketFaceOverride(): Promise<PocketFaceState | null> {

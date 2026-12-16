@@ -6,6 +6,7 @@ import type {
   HumanityCardSnapshot,
 } from "@humanity/shared/card/humanity-card-state.ts";
 import type { RingPosition } from "@humanity/shared/chain/ring-membership.ts";
+import { rankForWeeks } from "@humanity/shared/card-looks/tenure.ts";
 import { MEMBER_MATERIALS } from "@features/card/components/card-materials.ts";
 
 /** Included in the Membership ring, as the states past Membership are. */
@@ -68,6 +69,8 @@ function participant(
     hasEverReachedPersonhood: false,
     recognition: "NotRecognized",
     lastAttendedGame: 42,
+    // No game attended while recognised: a candidate has none to count.
+    attendedGamesWhileRecognized: 0,
     ...overrides,
   };
 }
@@ -122,6 +125,20 @@ export function stepMemberWeeks(weeks: number, step: 1 | -1): number {
   return MEMBER_TIER_WEEKS[next] ?? FIRST_TIER_WEEKS;
 }
 
+/**
+ * A member's tenure, the weeks that rank their card (`card-looks/tenure.ts`):
+ * a different number from the streak above, which the home screen and the
+ * app's own card read today. Picked a rank at a time, since every week
+ * between two ranks draws the same card.
+ */
+export const DEFAULT_TENURE_WEEKS = 2;
+
+/** The first week of the rank `weeks` falls in; below the first rank is the first. */
+export function clampTenureWeeks(weeks: number): number {
+  if (!Number.isFinite(weeks)) return DEFAULT_TENURE_WEEKS;
+  return rankForWeeks(weeks).fromWeeks;
+}
+
 /** Creates a card-derivation input for a selectable debug state.
  *
  *  The rings carry each scenario, because the derivation reads them first: a
@@ -130,11 +147,14 @@ export function stepMemberWeeks(weeks: number, step: 1 | -1): number {
  *  Membership ring already settles the state, which is every scenario past
  *  Candidate. The candidate's score and threshold are the panel's, and so
  *  are a member's weeks, carried as the attendance streak because that is
- *  what the card counts weeks from. */
+ *  what the app's own card and the home count weeks from, and a member's
+ *  tenure, carried as the record's games while recognised because that is
+ *  what ranks the card (Membership ready, Member, Caution and Suspended). */
 export function scenarioSnapshot(
   id: DebugScenarioId,
   candidate: CandidateProgress = DEFAULT_CANDIDATE_PROGRESS,
   memberWeeks: number = DEFAULT_MEMBER_WEEKS,
+  tenureWeeks: number = DEFAULT_TENURE_WEEKS,
 ): HumanityCardSnapshot {
   switch (id) {
     case "not-enrolled":
@@ -178,6 +198,7 @@ export function scenarioSnapshot(
           streak: { tag: "Attended", count: memberWeeks },
           reachedPersonhood: true,
           hasEverReachedPersonhood: true,
+          attendedGamesWhileRecognized: tenureWeeks,
         }),
         personhoodThreshold: 10,
         policy: POLICY,
@@ -198,6 +219,7 @@ export function scenarioSnapshot(
           reachedPersonhood: true,
           hasEverReachedPersonhood: true,
           recognition: "Recognized",
+          attendedGamesWhileRecognized: tenureWeeks,
         }),
         personhoodThreshold: 10,
         policy: POLICY,
@@ -217,6 +239,7 @@ export function scenarioSnapshot(
           reachedPersonhood: true,
           hasEverReachedPersonhood: true,
           recognition: "Recognized",
+          attendedGamesWhileRecognized: tenureWeeks,
         }),
         personhoodThreshold: 10,
         policy: POLICY,
@@ -234,6 +257,7 @@ export function scenarioSnapshot(
           reachedPersonhood: true,
           hasEverReachedPersonhood: true,
           recognition: "Suspended",
+          attendedGamesWhileRecognized: tenureWeeks,
         }),
         personhoodThreshold: 10,
         policy: POLICY,

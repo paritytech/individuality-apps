@@ -6,8 +6,10 @@ import { describe, expect, it } from "vitest";
 import {
   clampCandidateProgress,
   clampMemberWeeks,
+  clampTenureWeeks,
   DEBUG_SCENARIOS,
   DEFAULT_MEMBER_WEEKS,
+  DEFAULT_TENURE_WEEKS,
   isDebugScenarioId,
   MAX_DEBUG_THRESHOLD,
   MEMBER_TIER_WEEKS,
@@ -18,6 +20,9 @@ import {
 import { matrixLabel } from "@features/debug/debug-personhood.ts";
 import { resolveCardStyle } from "@features/card/components/card-state-resolve.ts";
 import { memberMaterialForWeeks } from "@features/card/components/card-materials.ts";
+import { lookOf } from "@humanity/shared/card-looks/look.ts";
+import { TENURE_RANKS } from "@humanity/shared/card-looks/tenure.ts";
+import { toPocketFaceState } from "@humanity/shared/pocket/pocket-face-state.ts";
 import {
   deriveHumanityCardState,
   personhoodStateFor,
@@ -152,5 +157,37 @@ describe("isDebugScenarioId", () => {
     expect(stepMemberWeeks(30, 1)).toBe(39);
     expect(stepMemberWeeks(1, -1)).toBe(1);
     expect(stepMemberWeeks(416, 1)).toBe(416);
+  });
+});
+
+describe("debug tenure", () => {
+  it("draws every rank on every ranked scenario, through the face the Pocket card gets", () => {
+    for (const id of ["membership-ready", "member", "caution", "suspended"] as const) {
+      for (const rank of TENURE_RANKS) {
+        const state = deriveHumanityCardState(scenarioSnapshot(id, undefined, undefined, rank.fromWeeks));
+        expect(state, `${id} ${rank.id}`).toMatchObject({ kind: id, tenureWeeks: rank.fromWeeks });
+        expect(lookOf(toPocketFaceState(state)).rank?.id, `${id} ${rank.id}`).toBe(rank.id);
+      }
+    }
+  });
+
+  it("keeps the streak and the tenure apart", () => {
+    const state = deriveHumanityCardState(scenarioSnapshot("member", undefined, 4, 52));
+    expect(state).toMatchObject({ activeWeeks: 4, tenureWeeks: 52 });
+  });
+
+  it("offers the plain card and every share of a candidate's progress", () => {
+    expect(lookOf(toPocketFaceState(deriveHumanityCardState(scenarioSnapshot("devicehood")))).stage).toBe("device");
+    for (const score of [0, 5, 10]) {
+      const face = toPocketFaceState(deriveHumanityCardState(scenarioSnapshot("candidate", { score, threshold: 10 })));
+      expect(lookOf(face)).toMatchObject({ stage: "candidate", progress: score / 10 });
+    }
+  });
+
+  it("snaps a tenure to the first week of its rank", () => {
+    expect(clampTenureWeeks(30)).toBe(26);
+    expect(clampTenureWeeks(400)).toBe(52);
+    expect(clampTenureWeeks(0)).toBe(1);
+    expect(clampTenureWeeks(Number.NaN)).toBe(DEFAULT_TENURE_WEEKS);
   });
 });

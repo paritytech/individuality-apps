@@ -50,7 +50,7 @@ export function PrizeDemoView({
       <PromotionScreen
         fromState={fixture.state}
         // Fresh silver: the first week of membership, whatever the streak.
-        toState={{ kind: "member", activeWeeks: 1, lastAttendedGame: 42, attendanceHistory: 0b0011_1111, window: 8 }}
+        toState={{ kind: "member", activeWeeks: 1, lastAttendedGame: 42, attendanceHistory: 0b0011_1111, window: 8, tenureWeeks: 1 }}
         accountAddress={fixture.accountAddress}
         displayName={fixture.displayName}
         onChooseName={() => void navigate({ to: "/claim-username", search: { demo: "member-new" } })}

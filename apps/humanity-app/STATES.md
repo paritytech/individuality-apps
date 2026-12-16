@@ -217,6 +217,14 @@ flowchart TD
     alias["People.AccountToAlias[account]"] --> score2["Score.Participants[Person(alias)]"] --> state
 ```
 
+- **The tenure comes off the same participant record.** The runtime counts
+  the games a participant attended while recognised
+  (`attended_games_while_recognized`), and that total, not the streak, ranks
+  a member's card. It is read from whichever key the record is under
+  (`Account` or `Person(alias)`) and carried on every member state and on
+  Suspended. With no record anywhere, or on a runtime whose record has no such
+  field (Paseo's metadata, for now), it is 0: the card draws the first rank
+  rather than inventing a count the runtime does not keep.
 - **Gap A, closed: the ring read no longer depends on a binding nobody
   makes.** The host hands over the personhood ring-VRF public key and `Members.Members`
   is keyed by it, so the read is now one point lookup that needs no binding.

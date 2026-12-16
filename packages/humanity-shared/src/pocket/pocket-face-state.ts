@@ -30,17 +30,29 @@ export function toPocketFaceState(state: HumanityCardState): PocketFaceState {
     case "candidate":
       return { kind: "candidate", score: state.score, threshold: state.personhoodThreshold };
     case "membership-ready":
-      return { kind: "membership-ready", weeks: state.activeWeeks };
+      return { kind: "membership-ready", weeks: state.activeWeeks, tenureWeeks: tenureOf(state) };
     case "member":
-      return { kind: "member", weeks: state.activeWeeks };
+      return { kind: "member", weeks: state.activeWeeks, tenureWeeks: tenureOf(state) };
     case "caution":
       return {
         kind: "caution",
         misses: state.misses,
         allowedMisses: state.allowedMisses,
         window: state.window,
+        tenureWeeks: tenureOf(state),
       };
     case "suspended":
-      return { kind: "suspended" };
+      return { kind: "suspended", tenureWeeks: tenureOf(state) };
   }
+}
+
+/**
+ * A state's tenure, or 0 (the first rank) when it carries none: a card the
+ * app restored from a cache or snapshot written before the field existed
+ * reaches here typed as a state with one, so the value is checked rather than
+ * trusted.
+ */
+function tenureOf(state: { tenureWeeks: number }): number {
+  const weeks: unknown = state.tenureWeeks;
+  return typeof weeks === "number" && Number.isFinite(weeks) && weeks >= 0 ? weeks : 0;
 }

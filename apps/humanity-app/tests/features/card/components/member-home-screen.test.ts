@@ -66,6 +66,7 @@ const member: HumanityCardState = {
   lastAttendedGame: 42,
   attendanceHistory: 0b1110_1111,
   window: 8,
+  tenureWeeks: 4,
 };
 const candidate: HumanityCardState = {
   kind: "candidate",
@@ -81,6 +82,7 @@ const caution: HumanityCardState = {
   window: 8,
   lastAttendedGame: 41,
   attendanceHistory: 0b1100_1110,
+  tenureWeeks: 0,
 };
 
 function render(state: HumanityCardState, extra: Partial<MemberHomeScreenProps> = {}): string {
@@ -139,7 +141,7 @@ describe("MemberHomeScreen, the story ladder", () => {
   });
 
   it("drops the ladder once the person has arrived", () => {
-    for (const state of [member, caution, { kind: "suspended", reason: "attendance" } as const]) {
+    for (const state of [member, caution, { kind: "suspended", reason: "attendance", tenureWeeks: 0 } as const]) {
       expect(render(state), state.kind).not.toContain("How membership works");
     }
   });
@@ -206,7 +208,7 @@ describe("MemberHomeScreen, caution and suspended", () => {
   });
 
   it("offers a suspended member the way back", () => {
-    const html = render({ kind: "suspended", reason: "attendance" }, { game: game(false) });
+    const html = render({ kind: "suspended", reason: "attendance", tenureWeeks: 0 }, { game: game(false) });
     expect(html).toContain("Membership paused");
     expect(html).toContain("Register");
     expect(html).not.toContain("Attendance");
@@ -294,7 +296,7 @@ describe("MemberHomeScreen vocabulary", () => {
       candidate,
       member,
       caution,
-      { kind: "suspended", reason: "attendance" },
+      { kind: "suspended", reason: "attendance", tenureWeeks: 0 },
     ];
     const banned = /devicehood|personhood|\blite\b|score|wallet|meet in person|prize draws|\u2014/i;
     for (const state of states) {
@@ -445,7 +447,7 @@ describe("MemberHomeScreen, the suspended card", () => {
   it("fades the suspended card face", () => {
     mocks.cardHidden = false;
     try {
-      const html = render({ kind: "suspended", reason: "attendance" });
+      const html = render({ kind: "suspended", reason: "attendance", tenureWeeks: 0 });
       expect(html).toMatch(/class="idcard [^"]*\bis-faded\b[^"]*\bis-suspended\b/);
       expect(render(member)).not.toContain("is-faded");
     } finally {
@@ -469,7 +471,7 @@ describe("MemberHomeScreen, the suspended card", () => {
   });
 
   it("picks the paused line from whether the games already cover the way back", () => {
-    const suspended = { kind: "suspended", reason: "attendance" } as const;
+    const suspended = { kind: "suspended", reason: "attendance", tenureWeeks: 0 } as const;
     expect(render(suspended, { suspendedRecovery: "ready" })).toContain(
       "Register for the next game to pick up where you left off.",
     );

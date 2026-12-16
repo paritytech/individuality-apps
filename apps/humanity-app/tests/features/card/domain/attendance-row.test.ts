@@ -17,6 +17,7 @@ const member = (overrides: Partial<Extract<HumanityCardState, { kind: "member" }
   lastAttendedGame: 42,
   attendanceHistory: 0b1111_0111,
   window: 8,
+  tenureWeeks: 3,
   ...overrides,
 });
 
@@ -29,7 +30,7 @@ describe("attendanceRow", () => {
       { kind: "not-enrolled" },
       { kind: "devicehood" },
       { kind: "candidate", score: 2, personhoodThreshold: 5, gamesRemaining: 2 },
-      { kind: "suspended", reason: "attendance" },
+      { kind: "suspended", reason: "attendance", tenureWeeks: 0 },
     ] as HumanityCardState[]) {
       expect(attendanceRow(state), state.kind).toBeNull();
     }
@@ -78,6 +79,7 @@ describe("attendanceRow", () => {
       window: 4,
       lastAttendedGame: 42,
       attendanceHistory: 0b1111_1011,
+      tenureWeeks: 2,
     })!;
     expect(row.streak).toBe(2);
     expect(row.marks.at(-1)).toMatchObject({ attended: true, gameIndex: 42 });

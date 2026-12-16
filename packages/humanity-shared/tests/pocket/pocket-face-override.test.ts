@@ -29,6 +29,17 @@ describe("pocket face override", () => {
     expect(await (await getLocalKvStore()).get(POCKET_FACE_OVERRIDE_KEY)).toBeNull();
   });
 
+  it("keeps a tenure that is a count of weeks and drops one that is not", async () => {
+    const store = await getLocalKvStore();
+    await store.setJSON(POCKET_FACE_OVERRIDE_KEY, { kind: "suspended", tenureWeeks: 52 });
+    expect(await readPocketFaceOverride()).toEqual({ kind: "suspended", tenureWeeks: 52 });
+
+    for (const tenureWeeks of ["52", -1, null]) {
+      await store.setJSON(POCKET_FACE_OVERRIDE_KEY, { kind: "member", weeks: 2, tenureWeeks });
+      expect(await readPocketFaceOverride()).toEqual({ kind: "member", weeks: 2 });
+    }
+  });
+
   it("reads a value that is not a face state as no override", async () => {
     const store = await getLocalKvStore();
     await store.setJSON(POCKET_FACE_OVERRIDE_KEY, { kind: "gold-member" });
