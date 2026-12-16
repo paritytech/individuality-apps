@@ -202,18 +202,31 @@ presets and images from the worker archive. `flat.ts` turns a look's `CardDesign
   `shade.png` (the body material's `smoothstep(0.8 y + 0.2 x)` in the ground's near-black) and the
   broad sheen is `sheen.png` (its band at rest, near-white), both stretched over the card at a strength
   from the design. `FLAT_LIGHT`'s constants are fitted against the gallery.
+- **Sheen.** `sheen.png` stands for the sheen's strength, not its colour (no token carries most sheens'
+  hues): from about 0.15 on Fresh's faint white sheen to `FLAT_LIGHT.sheenMax` (0.4) on the coloured
+  silvers, so Fresh and Familiar, whose bodies the tokens draw alike, still differ. On the dark metals it
+  is all but gone, as the materials' sheen adds little light there.
 - **Ink.** Name, status line, mark, QR glyph, the progress bar and a candidate's wordmark are each drawn in
   the ground's near-black or `FgPrimary`'s near-white, whichever the design's colour is on its body, at
   the opacity that lands on the colour the materials lay (`INK`'s amounts). The mark and QR glyph come in
   both (`mark.png`, `mark-light.png`, `qr.png`, `qr-light.png`).
-- **Mark.** A member's foil mark is drawn light, as it looks at rest. It does not take the rank's catch
-  colour: the flat card is the card at rest, and the catch is what the materials card shows only when the
-  phone turns the right way; at rest the rank is already in the body, and most catch colours have no token.
+- **Name.** Cut short with three dots where it would run past `NAME_ROOM`, the room the materials card's
+  art cuts it to (`pocket/flat-name.ts`): a renderer node cannot measure or clip text, so its width is
+  estimated from Inter Regular's advances at the preset's size.
+- **Mark.** A member's foil mark is drawn as it looks at rest (`foilAtRest` in `material-constants.ts`,
+  fitted to the gallery): mid grey on the silvers, near-white on the darker metals. It does not take the
+  rank's catch colour: the flat card is the card at rest, and the catch is what the materials card shows
+  only when the phone turns the right way; at rest the rank is already in the body, and most catch colours
+  have no token.
+- **Edge.** A member's card has a 1dp `FgPrimary` border at 0.25 opacity, for the lit hairline the body
+  material draws round a metal card's edge, so a member's flat card reads finished where the plastic has
+  none.
 - **Wordmark.** A candidate's print darkens with `progress` from the same ramp as the materials
   (`candidatePrint`); a member's relief is a faint print a fixed step darker than the body. None on the
   device card.
 - **Progress line.** One continuous bar in a faint channel at `STRIPE_BOX`, its length the share reached;
-  a bar shorter than it is tall fades in as a dot, as on the materials card.
+  a bar shorter than it is tall fades in as a dot, as on the materials card. The bar is the line's colour
+  lifted as the materials' enamel is at rest, its band and lip included (`FLAT_LIGHT.enamel`, `glaze`).
 - **Caution.** The member's card unchanged, with the tab at `CAUTION_TAB`'s box: white vinyl, `FgWarning`
   field, the "!" as a bar and a dot.
 - **Suspended.** The member's card unchanged, with the hole and the cut corner painted in `BgSurfaceMain`
@@ -236,8 +249,8 @@ What the renderer leaves out, so the flat card cannot match:
 - **Theme.** The arithmetic is the dark theme's. In a light theme `BgSurfaceMain` and `FgPrimary` swap, so the
   card inverts (white plastic draws dark), while the images keep their colours.
 - **Text.** The name is `TitleMediumRegular` (16, regular) against the art's Inter Medium 21: no larger
-  preset below the bold 32 and no weight choice. Strong and Enduring print light ink on a light metal, as
-  the materials card does: their name reads at about 2:1, and only a change to their design can raise it.
+  preset below the bold 32 and no weight choice. Its cut is an estimate (see "Name"): a font the host
+  draws wider than Inter could still reach the QR glyph.
 - **Width.** No fractional widths: the progress line is laid out for the narrowest card (`STRIPE_WIDTH`), so
   on a wider card it ends short of where the materials line does.
 - **Shapes.** No triangles, rotations or per-corner radii: the cut corner is a stair of 1dp rows, and the

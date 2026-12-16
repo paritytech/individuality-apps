@@ -35,6 +35,7 @@
 import {
   archive,
   background,
+  border,
   box,
   circle,
   column,
@@ -68,6 +69,7 @@ import {
   STRIPE_WIDTH,
   WORDMARK_CROP,
 } from "@humanity/shared/card-looks/card-layout.ts";
+import { fitFlatName } from "@humanity/shared/pocket/flat-name.ts";
 import { wordmarkSlices } from "@humanity/shared/pocket/wordmark-slices.ts";
 
 /**
@@ -269,6 +271,16 @@ function suspendedPunch(): RendererNode[] {
 }
 
 /**
+ * A member's lit edge: the hairline the body material lights round a metal
+ * card, as a 1dp `FgPrimary` border faintly over the card's corners, so a
+ * member's flat card reads finished where a candidate's plastic has none.
+ */
+const EDGE_ALPHA = 0.25;
+function litEdge(): RendererNode {
+  return box([], { modifiers: [fillWidth(), fillHeight(), opacity(alphaOf(EDGE_ALPHA)), border(1, "FgPrimary", rounded(CARD_RADIUS))] });
+}
+
+/**
  * The flat card. Built only from what the Android (Compose) and iOS (SwiftUI)
  * hosts draw alike: Boxes that name their alignment (iOS centres a Box that
  * does not), offsets by padding on nodes without a fixed size (iOS puts
@@ -287,7 +299,7 @@ export function humanityFace({ name, state, fill: shown }: PocketFace): Renderer
       ...overCard("sheen.png", flat.sheen),
       ...wordmark(flat.wordmark),
       at(print(toned("mark", flat.mark), MARK, flat.mark.alpha), MARK.top, MARK.left),
-      at(inkText(name, "TitleMediumRegular", flat.name), NAME.top, NAME.left),
+      at(inkText(fitFlatName(name), "TitleMediumRegular", flat.name), NAME.top, NAME.left),
       ...(look.status === null || flat.status === null
         ? []
         : [at(inkText(look.status.toUpperCase(), "BodySmallRegular", flat.status), STATUS.top, STATUS.left)]),
@@ -295,6 +307,7 @@ export function humanityFace({ name, state, fill: shown }: PocketFace): Renderer
       ...(flat.progress === null
         ? []
         : [at(progressLine(shown ?? look.progress ?? 0, flat.progress.track, flat.progress.bar), STRIPE_BOX.top, STRIPE_BOX.left)]),
+      ...(look.stage === "member" ? [litEdge()] : []),
       ...(look.overlay === "caution" ? cautionTab() : []),
       ...(look.overlay === "suspended" ? suspendedPunch() : []),
     ],

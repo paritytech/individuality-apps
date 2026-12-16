@@ -116,27 +116,29 @@ export interface FlatCard {
  *   colour is close to the body's (Strong's QR glyph): the satin and grain
  *   that set it apart on the materials card are not there to do it.
  * - `enamel`: how much light a candidate's progress bar catches at rest, as
- *   `card-progress.glsl`'s `ndl` (`PROGRESS_ENAMEL`): its enamel then lays
- *   0.9 of the line's colour.
+ *   `card-progress.glsl`'s `ndl` (`PROGRESS_ENAMEL`), and `glaze`, what its
+ *   satin band and lit lip add over that: the bar then shows about 1.2 of
+ *   the line's colour, as the materials' fill does at rest.
  *
  * Fitted against the gallery (`npm run humanity:card:gallery`), which draws
  * both cards side by side.
  */
 export const FLAT_LIGHT = {
   tint: 0.2,
-  sheen: 0.75,
-  sheenMax: 0.15,
+  sheen: 0.17,
+  sheenMax: 0.4,
   shade: 1.25,
   relief: 12,
   reliefMax: 0.35,
   minPrint: 0.3,
   enamel: 6 / 13,
+  glaze: 0.3,
 } as const;
 
 /** The track a candidate's progress bar is laid in: the channel's floor, a shade darker than the card. */
 const TRACK = 0.08;
-/** The bar's enamel, at rest, against the line's colour (`card-progress.glsl`: `base + lit * ndl`). */
-const ENAMEL = PROGRESS_ENAMEL.base + PROGRESS_ENAMEL.lit * FLAT_LIGHT.enamel;
+/** The bar's enamel, at rest, against the line's colour (`card-progress.glsl`: `base + lit * ndl`, and its glaze). */
+const ENAMEL = PROGRESS_ENAMEL.base + PROGRESS_ENAMEL.lit * FLAT_LIGHT.enamel + FLAT_LIGHT.glaze;
 
 const rgbOf = (hex: string): Rgb => [1, 3, 5].map((at) => Number.parseInt(hex.slice(at, at + 2), 16)) as unknown as Rgb;
 const tokenRgb = (token: ColorToken): Rgb => rgbOf(DARK_THEME[token]);
@@ -242,10 +244,16 @@ function shadeOf(design: CardDesign): number {
   return top <= 0 ? 0 : Math.min(1, Math.max(0, (1 - bottom / top) * FLAT_LIGHT.shade));
 }
 
-/** How strongly `sheen.png` lies over a body of `colour`: the sheen's lift at its centre. */
+/**
+ * How strongly `sheen.png` lies over a body of `colour`: the sheen's lift at
+ * its centre. The flat sheen is near-white whatever the sheen's colour, so it
+ * stands for how strong the sheen is rather than how light: a coloured sheen
+ * counts as a white one of its amount, or Familiar's violet, which no token
+ * carries, would leave its card the same as Fresh's.
+ */
 function sheenOf(design: CardDesign, colour: Rgb): number {
-  const [tone, amount] = design.body.sheen;
-  const lift = BODY_FIELD.sheen.strength * amount * luma(rgbOf(tone)) * FLAT_LIGHT.sheen;
+  const [, amount] = design.body.sheen;
+  const lift = BODY_FIELD.sheen.strength * amount * 255 * FLAT_LIGHT.sheen;
   const room = luma(tokenRgb("FgPrimary")) - luma(colour);
   return room <= 0 ? 0 : Math.min(FLAT_LIGHT.sheenMax, lift / room);
 }

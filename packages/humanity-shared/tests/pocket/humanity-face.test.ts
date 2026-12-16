@@ -8,7 +8,19 @@ import { CAUTION_TAB, INK, PLASTIC, RANK_DESIGNS, SUSPENDED_PUNCH, designOf, typ
 import { DARK_THEME, FLAT_LIGHT, colourOf, deltaE, flatCardOf, luminance } from "@humanity/shared/card-looks/flat.ts";
 import { lookOf, STATUS_DOT, type CardLook } from "@humanity/shared/card-looks/look.ts";
 import { TENURE_RANKS } from "@humanity/shared/card-looks/tenure.ts";
-import { MARK, NAME, QR_BOX, STATUS, STRIPE_BOX, STRIPE_WIDTH, WORDMARK_CROP, WORDMARK_SLICES } from "@humanity/shared/card-looks/card-layout.ts";
+import {
+  CARD_RADIUS,
+  MARK,
+  NAME,
+  NAME_ROOM,
+  QR_BOX,
+  STATUS,
+  STRIPE_BOX,
+  STRIPE_WIDTH,
+  WORDMARK_CROP,
+  WORDMARK_SLICES,
+} from "@humanity/shared/card-looks/card-layout.ts";
+import { fitFlatName, flatNameWidth } from "@humanity/shared/pocket/flat-name.ts";
 import { humanityFace, type PocketFaceState } from "@humanity/shared/pocket/humanity-face.ts";
 
 import { androidVerdict, hostLayoutProblems, imagesIn, missingImages } from "./face-rules.ts";
@@ -56,8 +68,8 @@ function nodesOf(node: Node): Node[] {
 }
 
 /** The texts a face draws. */
-const textsOf = (state: PocketFaceState) =>
-  nodesOf(faceOf(state))
+const textsOf = (state: PocketFaceState, name = NAME_TEXT) =>
+  nodesOf(humanityFace({ name, state }) as Node)
     .filter((node) => node.tag === "String")
     .map((node) => (node.value as unknown as { text: string }).text);
 
@@ -74,7 +86,11 @@ function textAt(state: PocketFaceState, content: string): unknown {
 /** The full-card fills directly under the root, as the colour they make over the ground. */
 function bodyOf(state: PocketFaceState): Rgb {
   const fills = layersOf(state).filter(
-    (layer) => layer.tag === "Box" && (layer.value?.children ?? []).length === 0 && modifier(layer, "FillHeight") === true,
+    (layer) =>
+      layer.tag === "Box" &&
+      (layer.value?.children ?? []).length === 0 &&
+      modifier(layer, "FillHeight") === true &&
+      modifier(layer, "Background") !== undefined,
   );
   return colourOf(
     fills.map((layer) => ({
@@ -135,6 +151,26 @@ describe("humanityFace, for every look the ladder can produce", () => {
   it("uses only layouts both hosts draw alike", () => {
     const problems = Object.entries(STATES).flatMap(([name, state]) => hostLayoutProblems(faceOf(state) as RendererNode, name));
     expect(problems).toEqual([]);
+  });
+
+  it("cuts a long name short where the materials card does, before the QR glyph", () => {
+    const long = "wolfeschlegelsteinhausen.9999";
+    const [name] = textsOf({ kind: "member", weeks: 1, tenureGames: 1 }, long);
+    expect(name).toBe(fitFlatName(long));
+    expect(name).not.toBe(long);
+    expect(flatNameWidth(name!)).toBeLessThanOrEqual(NAME_ROOM);
+  });
+
+  it("edges a member's card in a faint lit hairline, and no card before membership", () => {
+    const edges = (state: PocketFaceState) => layersOf(state).filter((layer) => modifier(layer, "Border") !== undefined);
+    for (const state of [STATES["fresh"]!, STATES["veteran, caution"]!, STATES["strong, suspended"]!]) {
+      const [edge, ...more] = edges(state);
+      expect(more).toEqual([]);
+      expect(modifier(edge, "Border")).toEqual({ width: 1, color: "FgPrimary", shape: { tag: "Rounded", value: CARD_RADIUS } });
+      expect(opacityOf(edge)).toBeCloseTo(0.25, 2);
+    }
+    expect(edges(STATES["devicehood"]!)).toEqual([]);
+    expect(edges(STATES["candidate 5/10"]!)).toEqual([]);
   });
 
   it("spells its text in ASCII but for the status line's middle dot", () => {
@@ -263,6 +299,17 @@ describe("humanityFace's colours", () => {
       const body = colourOf(flat.body);
       const tone = rgbOf(DARK_THEME[flat.mark.tone === "dark" ? "BgSurfaceMain" : "FgPrimary"]);
       expect(contrast(mix(body, tone, flat.mark.alpha), body), rank.id).toBeGreaterThan(1.6);
+    }
+  });
+
+  it("tells every rank's flat card from its neighbours'", () => {
+    for (let i = 1; i < TENURE_RANKS.length; i++) {
+      const [below, above] = [TENURE_RANKS[i - 1]!, TENURE_RANKS[i]!];
+      const flat = (id: string) => flatCardOf(lookOf({ kind: "member", tenureGames: TENURE_RANKS.find((r) => r.id === id)!.fromGames }));
+      const [a, b] = [flat(below.id), flat(above.id)];
+      // The body under the sheen at its full strength: what the card shows where the band lies.
+      const lit = (card: typeof a) => mix(colourOf(card.body), rgbOf(DARK_THEME.FgPrimary), card.sheen);
+      expect(Math.max(deltaE(colourOf(a.body), colourOf(b.body)), deltaE(lit(a), lit(b))), `${below.id} to ${above.id}`).toBeGreaterThan(3);
     }
   });
 });

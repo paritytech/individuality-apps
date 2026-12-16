@@ -119,7 +119,7 @@
             },
             {
               "tag": "Opacity",
-              "value": 38
+              "value": 40
             }
           ],
           "props": {
@@ -791,6 +791,38 @@
               }
             }
           ]
+        }
+      },
+      {
+        "tag": "Box",
+        "value": {
+          "modifiers": [
+            {
+              "tag": "FillWidth",
+              "value": true
+            },
+            {
+              "tag": "FillHeight",
+              "value": true
+            },
+            {
+              "tag": "Opacity",
+              "value": 64
+            },
+            {
+              "tag": "Border",
+              "value": {
+                "width": 1,
+                "color": "FgPrimary",
+                "shape": {
+                  "tag": "Rounded",
+                  "value": 24
+                }
+              }
+            }
+          ],
+          "props": {},
+          "children": []
         }
       },
       {
