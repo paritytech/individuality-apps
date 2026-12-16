@@ -115,17 +115,22 @@ the cards before membership are matte plastic, printed:
 - **Matte.** `frost` 0.9, a coat of 0.12, a sheen of 0.06 in the accent
   colour. Ink `#2E3036`, QR `#9CA1AA`.
 - **The mark is printed** in the accent colour, never foil.
-- **The wordmark has no shine.** Two finishes are being compared:
-  - _Pressed in:_ the wordmark is debossed into the card like a stamp in
-    paper (`relief` -1.6), its floor in a little shade, with no glint.
-  - _Printed:_ no relief at all. The wordmark is printed flat in a satin ink,
-    `#BCC0C6` mixed 22% toward the accent, that catches the light a little
-    differently from the card.
+- **The wordmark is printed flat.** No relief: it's printed in an ink a
+  shade off the card, `#BCC0C6` mixed 22% toward the accent, at 0.7, with a
+  light metallic sweep (foil 0.18). A version pressed into the card
+  (`relief` -1.6) was compared and dropped.
 
 The notes' "background/texture variation" per rank isn't designed yet.
 
 ## Decided so far
 
+- **Printed before membership, raised for members.** Devicehood and the
+  candidate cards are printed flat. Only member cards get a raised wordmark
+  and a foil mark.
+- **Satin ink on every card.** The name, status line, QR and stripe are
+  printed in a satin ink. A soft band of sheen slides across the ink as the
+  card tilts, separately from the card's own light, so it reads as ink on the
+  card rather than part of it.
 - **No score marks.** The notes put diagonal score marks across a card to show
   progress within a card family. They're left off. How the card says how far
   along a member is will be worked out separately, together with the wording.
