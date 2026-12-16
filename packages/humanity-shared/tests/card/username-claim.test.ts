@@ -21,7 +21,7 @@ function card(
     devicehoodRing: null,
     deviceKeyCheck: null,
     playerIdentities: { accountAddress: "5Candidate" },
-    state: { kind: "member", activeWeeks: 1, lastAttendedGame: 10, attendanceHistory: 0, window: 8, tenureWeeks: 1 },
+    state: { kind: "member", activeWeeks: 1, lastAttendedGame: 10, attendanceHistory: 0, window: 8, tenureGames: 1 },
     snapshot: {
       membershipRing: null,
       devicehoodRing: null,

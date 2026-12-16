@@ -31,10 +31,10 @@ import {
 import {
   clampCandidateProgress,
   clampMemberWeeks,
-  clampTenureWeeks,
+  clampTenureGames,
   DEFAULT_CANDIDATE_PROGRESS,
   DEFAULT_MEMBER_WEEKS,
-  DEFAULT_TENURE_WEEKS,
+  DEFAULT_TENURE_GAMES,
   isDebugScenarioId,
   type CandidateProgress,
   type DebugScenarioId,
@@ -77,10 +77,10 @@ interface DebugState {
    *  or Membership ready: what the app's own card and the home count. */
   memberWeeks: number;
   setMemberWeeks: (weeks: number) => void;
-  /** The simulated member's tenure in weeks, the start of a rank: what ranks
+  /** The simulated member's tenure in games, the start of a rank: what ranks
    *  the card. Read for Membership ready, Member, Caution and Suspended. */
-  tenureWeeks: number;
-  setTenureWeeks: (weeks: number) => void;
+  tenureGames: number;
+  setTenureGames: (games: number) => void;
   /** The scenario the card override reads, applied after `APPLY_DELAY_MS`. */
   scenario: DebugScenarioId | null;
   /** The scenario the chips show as picked, ahead of it landing. */
@@ -118,8 +118,8 @@ export const useDebugStore = create<DebugState>()(
       setCandidateProgress: (progress) => set({ candidateProgress: clampCandidateProgress(progress) }),
       memberWeeks: DEFAULT_MEMBER_WEEKS,
       setMemberWeeks: (weeks) => set({ memberWeeks: clampMemberWeeks(weeks) }),
-      tenureWeeks: DEFAULT_TENURE_WEEKS,
-      setTenureWeeks: (weeks) => set({ tenureWeeks: clampTenureWeeks(weeks) }),
+      tenureGames: DEFAULT_TENURE_GAMES,
+      setTenureGames: (games) => set({ tenureGames: clampTenureGames(games) }),
       scenario: null,
       pendingScenario: null,
       applying: false,
@@ -184,7 +184,7 @@ export const useDebugStore = create<DebugState>()(
             ...stored.candidateProgress,
           }),
           memberWeeks: clampMemberWeeks(stored.memberWeeks ?? DEFAULT_MEMBER_WEEKS),
-          tenureWeeks: clampTenureWeeks(stored.tenureWeeks ?? DEFAULT_TENURE_WEEKS),
+          tenureGames: clampTenureGames(stored.tenureGames ?? DEFAULT_TENURE_GAMES),
         };
       },
       partialize: (state) => ({
@@ -193,7 +193,7 @@ export const useDebugStore = create<DebugState>()(
         promotionStyle: state.promotionStyle,
         candidateProgress: state.candidateProgress,
         memberWeeks: state.memberWeeks,
-        tenureWeeks: state.tenureWeeks,
+        tenureGames: state.tenureGames,
         scenario: state.scenario,
         prize: state.prize,
       }),

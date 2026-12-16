@@ -30,19 +30,19 @@ export function toPocketFaceState(state: HumanityCardState): PocketFaceState {
     case "candidate":
       return { kind: "candidate", score: state.score, threshold: state.personhoodThreshold };
     case "membership-ready":
-      return { kind: "membership-ready", weeks: state.activeWeeks, tenureWeeks: tenureOf(state) };
+      return { kind: "membership-ready", weeks: state.activeWeeks, tenureGames: tenureOf(state) };
     case "member":
-      return { kind: "member", weeks: state.activeWeeks, tenureWeeks: tenureOf(state) };
+      return { kind: "member", weeks: state.activeWeeks, tenureGames: tenureOf(state) };
     case "caution":
       return {
         kind: "caution",
         misses: state.misses,
         allowedMisses: state.allowedMisses,
         window: state.window,
-        tenureWeeks: tenureOf(state),
+        tenureGames: tenureOf(state),
       };
     case "suspended":
-      return { kind: "suspended", tenureWeeks: tenureOf(state) };
+      return { kind: "suspended", tenureGames: tenureOf(state) };
   }
 }
 
@@ -52,7 +52,7 @@ export function toPocketFaceState(state: HumanityCardState): PocketFaceState {
  * reaches here typed as a state with one, so the value is checked rather than
  * trusted.
  */
-function tenureOf(state: { tenureWeeks: number }): number {
-  const weeks: unknown = state.tenureWeeks;
+function tenureOf(state: { tenureGames: number }): number {
+  const weeks: unknown = state.tenureGames;
   return typeof weeks === "number" && Number.isFinite(weeks) && weeks >= 0 ? weeks : 0;
 }

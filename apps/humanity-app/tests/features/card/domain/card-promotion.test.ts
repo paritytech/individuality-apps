@@ -22,7 +22,7 @@ const membershipReady = (): HumanityCardState => ({
   lastAttendedGame: 5,
   attendanceHistory: 0,
   window: 8,
-  tenureWeeks: 1,
+  tenureGames: 1,
 });
 const member = (): HumanityCardState => ({
   kind: "member",
@@ -30,7 +30,7 @@ const member = (): HumanityCardState => ({
   lastAttendedGame: 5,
   attendanceHistory: 0,
   window: 8,
-  tenureWeeks: 1,
+  tenureGames: 1,
 });
 const notEnrolled = (): HumanityCardState => ({ kind: "not-enrolled" });
 const devicehood = (): HumanityCardState => ({ kind: "devicehood", personhoodThreshold: 8 });

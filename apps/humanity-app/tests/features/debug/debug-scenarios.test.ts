@@ -6,10 +6,10 @@ import { describe, expect, it } from "vitest";
 import {
   clampCandidateProgress,
   clampMemberWeeks,
-  clampTenureWeeks,
+  clampTenureGames,
   DEBUG_SCENARIOS,
   DEFAULT_MEMBER_WEEKS,
-  DEFAULT_TENURE_WEEKS,
+  DEFAULT_TENURE_GAMES,
   isDebugScenarioId,
   MAX_DEBUG_THRESHOLD,
   MEMBER_TIER_WEEKS,
@@ -164,8 +164,8 @@ describe("debug tenure", () => {
   it("draws every rank on every ranked scenario, through the face the Pocket card gets", () => {
     for (const id of ["membership-ready", "member", "caution", "suspended"] as const) {
       for (const rank of TENURE_RANKS) {
-        const state = deriveHumanityCardState(scenarioSnapshot(id, undefined, undefined, rank.fromWeeks));
-        expect(state, `${id} ${rank.id}`).toMatchObject({ kind: id, tenureWeeks: rank.fromWeeks });
+        const state = deriveHumanityCardState(scenarioSnapshot(id, undefined, undefined, rank.fromGames));
+        expect(state, `${id} ${rank.id}`).toMatchObject({ kind: id, tenureGames: rank.fromGames });
         expect(lookOf(toPocketFaceState(state)).rank?.id, `${id} ${rank.id}`).toBe(rank.id);
       }
     }
@@ -173,7 +173,7 @@ describe("debug tenure", () => {
 
   it("keeps the streak and the tenure apart", () => {
     const state = deriveHumanityCardState(scenarioSnapshot("member", undefined, 4, 52));
-    expect(state).toMatchObject({ activeWeeks: 4, tenureWeeks: 52 });
+    expect(state).toMatchObject({ activeWeeks: 4, tenureGames: 52 });
   });
 
   it("offers the plain card and every share of a candidate's progress", () => {
@@ -184,10 +184,10 @@ describe("debug tenure", () => {
     }
   });
 
-  it("snaps a tenure to the first week of its rank", () => {
-    expect(clampTenureWeeks(30)).toBe(26);
-    expect(clampTenureWeeks(400)).toBe(52);
-    expect(clampTenureWeeks(0)).toBe(1);
-    expect(clampTenureWeeks(Number.NaN)).toBe(DEFAULT_TENURE_WEEKS);
+  it("snaps a tenure to the first game of its rank", () => {
+    expect(clampTenureGames(30)).toBe(26);
+    expect(clampTenureGames(400)).toBe(52);
+    expect(clampTenureGames(0)).toBe(1);
+    expect(clampTenureGames(Number.NaN)).toBe(DEFAULT_TENURE_GAMES);
   });
 });

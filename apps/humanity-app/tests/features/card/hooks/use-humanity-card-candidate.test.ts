@@ -572,7 +572,7 @@ describe("useHumanityCard unregistered DotNS name", () => {
       lastAttendedGame: null,
       attendanceHistory: null,
       window: 6,
-      tenureWeeks: 0,
+      tenureGames: 0,
     });
   });
 

@@ -2,14 +2,22 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 /**
- * The tenure ladder: the ranks a member's card moves through, and the weeks
- * each one starts at.
+ * The tenure ladder: the ranks a member's card moves through, and how long a
+ * member has to have been a person to reach each one.
  *
- * A member's tenure is the number of weekly games they attended while
- * recognised as a person: `Score.Participants[..].attended_games_while_recognized`,
- * a total the runtime keeps. It never goes down, so a missed week holds a card
- * where it is rather than sending it back (the streak, `activeWeeks`, is a
- * different number and is not what ranks a card).
+ * Tenure is counted in games, not in time: it is the number of games a member
+ * attended while recognised as a person, `Score.Participants[..]
+ * .attended_games_while_recognized`, a total the runtime keeps. It never goes
+ * down, so a missed game holds a card where it is rather than sending it back
+ * (the streak, `activeWeeks`, is a different number and does not rank a card).
+ *
+ * The ranks are designed in time ("a year a person"), and this file is where
+ * time becomes games. A production network plays one game a week
+ * (`GAMES_PER_WEEK`), so a week of tenure is one game attended and Veteran,
+ * a year, is 52 games. The test networks (Previewnet, Paseo) play games much
+ * more often to iterate fast, so their members climb the same ladder in days.
+ * That is intended: the ladder counts games, and only the games-per-week rate
+ * decides how long a step takes in the calendar.
  *
  * This table is the only place the ladder is written down. A rank's look is
  * kept apart, in `designs.ts`, keyed by the same ids, so a rank can be
@@ -17,10 +25,26 @@
  * touching any other rank. To add a rank, add a row here and its design there;
  * the compiler names whatever else is missing.
  *
- * The ranks and their weeks are bigboss's notes, see
+ * The ranks and their times are bigboss's notes, see
  * `apps/humanity-app/docs/card-tenure-ranks.md`. The ranks after Veteran are
  * not designed yet, so a member past a year stays a Veteran for now.
  */
+
+/** Games a production network plays a week: one, so a week of tenure is one game. */
+export const GAMES_PER_WEEK = 1;
+
+/** Weeks in a year, for the ranks the notes give in years. */
+export const WEEKS_PER_YEAR = 52;
+
+/** How many games `count` weeks of tenure is on a production network. */
+export function weeks(count: number): number {
+  return Math.round(count * GAMES_PER_WEEK);
+}
+
+/** How many games `count` years of tenure is on a production network. */
+export function years(count: number): number {
+  return weeks(count * WEEKS_PER_YEAR);
+}
 
 /** The families a rank's metal comes in: the card darkens as tenure grows. */
 export type TenureFamily = "silver" | "dark-silver" | "black";
@@ -30,8 +54,11 @@ export interface TenureRank {
   readonly id: TenureRankId;
   /** The word on the card, before "Member": "Returning" reads "Returning Member". */
   readonly label: string;
-  /** The tenure, in weeks, the rank starts at. */
-  readonly fromWeeks: number;
+  /**
+   * The tenure the rank starts at, in games attended while recognised. Written
+   * with `weeks()` or `years()`, so the table reads as the notes do.
+   */
+  readonly fromGames: number;
   readonly family: TenureFamily;
 }
 
@@ -45,28 +72,28 @@ export type TenureRankId =
   | "enduring"
   | "veteran";
 
-/** The ladder, lowest rank first. `fromWeeks` rises strictly down the list. */
+/** The ladder, lowest rank first. `fromGames` rises strictly down the list. */
 export const TENURE_RANKS: readonly TenureRank[] = [
-  { id: "fresh", label: "Fresh", fromWeeks: 1, family: "silver" },
-  { id: "returning", label: "Returning", fromWeeks: 2, family: "silver" },
-  { id: "regular", label: "Regular", fromWeeks: 4, family: "silver" },
-  { id: "familiar", label: "Familiar", fromWeeks: 8, family: "silver" },
-  { id: "reliable", label: "Reliable", fromWeeks: 13, family: "dark-silver" },
-  { id: "strong", label: "Strong", fromWeeks: 26, family: "dark-silver" },
-  { id: "enduring", label: "Enduring", fromWeeks: 39, family: "dark-silver" },
-  { id: "veteran", label: "Veteran", fromWeeks: 52, family: "black" },
+  { id: "fresh", label: "Fresh", fromGames: weeks(1), family: "silver" },
+  { id: "returning", label: "Returning", fromGames: weeks(2), family: "silver" },
+  { id: "regular", label: "Regular", fromGames: weeks(4), family: "silver" },
+  { id: "familiar", label: "Familiar", fromGames: weeks(8), family: "silver" },
+  { id: "reliable", label: "Reliable", fromGames: years(1 / 4), family: "dark-silver" },
+  { id: "strong", label: "Strong", fromGames: years(1 / 2), family: "dark-silver" },
+  { id: "enduring", label: "Enduring", fromGames: years(3 / 4), family: "dark-silver" },
+  { id: "veteran", label: "Veteran", fromGames: years(1), family: "black" },
 ];
 
 /**
- * The rank a tenure of `weeks` earns: the highest rank whose `fromWeeks` it
- * has reached. A member below the first rank's weeks (a brand new member, or
+ * The rank a tenure of `games` earns: the highest rank whose `fromGames` it
+ * has reached. A member below the first rank's games (a brand new member, or
  * one whose tenure is not known) is the first rank: every member has one.
  */
-export function rankForWeeks(weeks: number): TenureRank {
+export function rankForGames(games: number): TenureRank {
   const ladder = TENURE_RANKS;
   let rank = ladder[0]!;
-  if (!Number.isFinite(weeks)) return rank;
-  for (const candidate of ladder) if (weeks >= candidate.fromWeeks) rank = candidate;
+  if (!Number.isFinite(games)) return rank;
+  for (const candidate of ladder) if (games >= candidate.fromGames) rank = candidate;
   return rank;
 }
 

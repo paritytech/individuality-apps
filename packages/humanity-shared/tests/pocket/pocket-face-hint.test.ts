@@ -57,7 +57,7 @@ describe("pocket face hint", () => {
   });
 
   it("round-trips a face's tenure", async () => {
-    const ranked = { name: "dave", state: { kind: "caution" as const, misses: 1, allowedMisses: 1, tenureWeeks: 39 } };
+    const ranked = { name: "dave", state: { kind: "caution" as const, misses: 1, allowedMisses: 1, tenureGames: 39 } };
     await writePocketFaceHint({ face: ranked, readAt: 1_000 });
     expect((await readPocketFaceHint())?.face).toEqual(ranked);
   });

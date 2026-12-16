@@ -222,7 +222,7 @@ describe("toHumanityCardResult", () => {
         lastAttendedGame: 7_777,
         attendanceHistory: 0b1101,
         window: 6,
-        tenureWeeks: 30,
+        tenureGames: 30,
       },
       playerIdentities: { accountAddress: CANDIDATE },
       // The snapshot is the derivation input, carried so a reader can see the
@@ -258,7 +258,7 @@ describe("toHumanityCardResult", () => {
           }),
         }),
       );
-      expect(result.state).toEqual(expect.objectContaining({ kind: "member", tenureWeeks: 52 }));
+      expect(result.state).toEqual(expect.objectContaining({ kind: "member", tenureGames: 52 }));
     }
   });
 
@@ -268,17 +268,17 @@ describe("toHumanityCardResult", () => {
     const included = standing({ kind: "included", ringIndex: 0, ringPage: 0, ringPosition: 0 });
     expect(
       toHumanityCardResult(reads({ rawParticipant: null, membershipStanding: included })).state,
-    ).toEqual(expect.objectContaining({ kind: "member", tenureWeeks: 0 }));
+    ).toEqual(expect.objectContaining({ kind: "member", tenureGames: 0 }));
     const suspended = standing({ kind: "suspended" });
     expect(
       toHumanityCardResult(reads({ rawParticipant: null, membershipStanding: suspended })).state,
-    ).toEqual({ kind: "suspended", reason: "ring", tenureWeeks: 0 });
+    ).toEqual({ kind: "suspended", reason: "ring", tenureGames: 0 });
   });
 
   it("gives a runtime without the tenure field a tenure of 0", () => {
     const { attended_games_while_recognized: _absent, ...raw } = rawParticipant();
     expect(toHumanityCardResult(reads({ rawParticipant: raw })).state).toEqual(
-      expect.objectContaining({ kind: "member", tenureWeeks: 0 }),
+      expect.objectContaining({ kind: "member", tenureGames: 0 }),
     );
   });
 

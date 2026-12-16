@@ -84,7 +84,7 @@ import { wordmarkSlices } from "@humanity/shared/pocket/wordmark-slices.ts";
 /**
  * Where a person stands, in the only detail the face shows.
  *
- * `weeks` is the current streak of attended games; `tenureWeeks` is the total
+ * `weeks` is the current streak of attended games; `tenureGames` is the total
  * of games attended while recognised (`Score.Participants`'
  * `attended_games_while_recognized`), which ranks a member's card
  * (`card-looks/tenure.ts`). It is optional because a face stored by an older
@@ -94,10 +94,10 @@ export type PocketFaceState =
   | { kind: "not-enrolled" }
   | { kind: "devicehood" }
   | { kind: "candidate"; score: number; threshold: number }
-  | { kind: "membership-ready"; weeks: number; tenureWeeks?: number }
-  | { kind: "member"; weeks: number; tenureWeeks?: number }
-  | { kind: "caution"; misses: number; allowedMisses: number; window?: number; tenureWeeks?: number }
-  | { kind: "suspended"; tenureWeeks?: number };
+  | { kind: "membership-ready"; weeks: number; tenureGames?: number }
+  | { kind: "member"; weeks: number; tenureGames?: number }
+  | { kind: "caution"; misses: number; allowedMisses: number; window?: number; tenureGames?: number }
+  | { kind: "suspended"; tenureGames?: number };
 
 export interface PocketFace {
   /** The DotNS username when there is one, otherwise a shortened address. */

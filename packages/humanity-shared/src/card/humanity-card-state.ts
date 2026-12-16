@@ -151,8 +151,8 @@ export type HumanityCardState =
       attendanceHistory: number | null;
       /** `Score.AbsenceGraceRatio`'s window: how many recent games count. */
       window: number;
-      /** See {@link TenureWeeks}. */
-      tenureWeeks: TenureWeeks;
+      /** See {@link TenureGames}. */
+      tenureGames: TenureGames;
     }
   | {
       kind: "member";
@@ -161,7 +161,7 @@ export type HumanityCardState =
       lastAttendedGame: number | null;
       attendanceHistory: number | null;
       window: number;
-      tenureWeeks: TenureWeeks;
+      tenureGames: TenureGames;
     }
   | {
       kind: "caution";
@@ -174,7 +174,7 @@ export type HumanityCardState =
       window: number;
       lastAttendedGame: number | null;
       attendanceHistory: number | null;
-      tenureWeeks: TenureWeeks;
+      tenureGames: TenureGames;
     }
   /**
    * Lost. The two roads here are not obviously one event, so the state says
@@ -186,15 +186,16 @@ export type HumanityCardState =
    *
    * It keeps the tenure: a suspended card still shows the rank it earned.
    */
-  | { kind: "suspended"; reason: SuspensionReason; tenureWeeks: TenureWeeks };
+  | { kind: "suspended"; reason: SuspensionReason; tenureGames: TenureGames };
 
 /** Why a card is suspended. See the `suspended` arm of {@link HumanityCardState}. */
 export type SuspensionReason = "ring" | "attendance";
 
 /**
- * A member's tenure, in weeks: `Score.Participants`'
+ * A member's tenure, in games: `Score.Participants`'
  * `attended_games_while_recognized`, the games they attended while
- * recognised. It ranks the card (`card-looks/tenure.ts`) and, unlike
+ * recognised. One game is one week on a production network, so it reads as
+ * weeks there; test networks play faster. It ranks the card (`card-looks/tenure.ts`) and, unlike
  * `activeWeeks`, never drops on a missed game.
  *
  * 0 when there is nothing to read it from: no participant record (a person
@@ -209,7 +210,7 @@ export type SuspensionReason = "ring" | "attendance";
  * A state cached by a build before this field has none, so a reader of a
  * stored state must not trust it to be a number (`toPocketFaceState` checks).
  */
-export type TenureWeeks = number;
+export type TenureGames = number;
 
 /**
  * The runtime's own view of this snapshot, in the runtime's own words.
@@ -237,7 +238,7 @@ function asCardState(
   state: PersonhoodState,
   attendance: Attendance,
 ): HumanityCardState {
-  const { activeWeeks, lastAttendedGame, attendanceHistory, window, tenureWeeks } =
+  const { activeWeeks, lastAttendedGame, attendanceHistory, window, tenureGames } =
     attendance;
   switch (state.tag) {
     case "NotEnrolled":
@@ -258,10 +259,10 @@ function asCardState(
         lastAttendedGame,
         attendanceHistory,
         window,
-        tenureWeeks,
+        tenureGames,
       };
     case "Member":
-      return { kind: "member", activeWeeks, lastAttendedGame, attendanceHistory, window, tenureWeeks };
+      return { kind: "member", activeWeeks, lastAttendedGame, attendanceHistory, window, tenureGames };
     case "Caution":
       return {
         kind: "caution",
@@ -271,10 +272,10 @@ function asCardState(
         window: state.window,
         lastAttendedGame,
         attendanceHistory,
-        tenureWeeks,
+        tenureGames,
       };
     case "Suspended":
-      return { kind: "suspended", reason: "attendance", tenureWeeks };
+      return { kind: "suspended", reason: "attendance", tenureGames };
   }
 }
 
@@ -287,7 +288,7 @@ interface Attendance {
   readonly lastAttendedGame: number | null;
   readonly attendanceHistory: number | null;
   readonly window: number;
-  readonly tenureWeeks: TenureWeeks;
+  readonly tenureGames: TenureGames;
 }
 
 /**
@@ -339,11 +340,11 @@ function resolveMembership(
   }
   switch (position.kind) {
     case "suspended":
-      return { kind: "suspended", reason: "ring", tenureWeeks: attendance.tenureWeeks };
+      return { kind: "suspended", reason: "ring", tenureGames: attendance.tenureGames };
     case "included":
       if (sdk.kind === "caution") return sdk;
       if (sdk.kind === "suspended") {
-        return { kind: "suspended", reason: "attendance", tenureWeeks: attendance.tenureWeeks };
+        return { kind: "suspended", reason: "attendance", tenureGames: attendance.tenureGames };
       }
       return { kind: "member", ...attendance };
     case "onboarding":
@@ -417,7 +418,7 @@ export function deriveHumanityCardState(
     lastAttendedGame: participant?.lastAttendedGame ?? null,
     attendanceHistory: participant?.attendanceHistory ?? null,
     window: snapshot.policy.window,
-    tenureWeeks: participant?.attendedGamesWhileRecognized ?? 0,
+    tenureGames: participant?.attendedGamesWhileRecognized ?? 0,
   };
   const sdk = asCardState(personhoodStateFor(snapshot), attendance);
   return (

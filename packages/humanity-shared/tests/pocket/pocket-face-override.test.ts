@@ -31,11 +31,11 @@ describe("pocket face override", () => {
 
   it("keeps a tenure that is a count of weeks and drops one that is not", async () => {
     const store = await getLocalKvStore();
-    await store.setJSON(POCKET_FACE_OVERRIDE_KEY, { kind: "suspended", tenureWeeks: 52 });
-    expect(await readPocketFaceOverride()).toEqual({ kind: "suspended", tenureWeeks: 52 });
+    await store.setJSON(POCKET_FACE_OVERRIDE_KEY, { kind: "suspended", tenureGames: 52 });
+    expect(await readPocketFaceOverride()).toEqual({ kind: "suspended", tenureGames: 52 });
 
-    for (const tenureWeeks of ["52", -1, null]) {
-      await store.setJSON(POCKET_FACE_OVERRIDE_KEY, { kind: "member", weeks: 2, tenureWeeks });
+    for (const tenureGames of ["52", -1, null]) {
+      await store.setJSON(POCKET_FACE_OVERRIDE_KEY, { kind: "member", weeks: 2, tenureGames });
       expect(await readPocketFaceOverride()).toEqual({ kind: "member", weeks: 2 });
     }
   });

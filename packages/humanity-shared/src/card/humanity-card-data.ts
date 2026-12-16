@@ -56,9 +56,10 @@ export interface RawParticipant {
   has_ever_reached_personhood: boolean;
   recognition: RawRecognition;
   last_attended_game?: number | undefined;
-  /** Games attended while recognised: a member's tenure, in weeks. Optional
-   *  because only some runtimes record it (Previewnet's metadata has it,
-   *  Paseo's does not yet), and a runtime without it decodes no such key. */
+  /** Games attended while recognised: a member's tenure, in games (one a
+   *  week in production). Optional because a runtime without it decodes no
+   *  such key; both live networks record it, though the Paseo metadata kept
+   *  in this repo predates it. */
   attended_games_while_recognized?: number | undefined;
 }
 

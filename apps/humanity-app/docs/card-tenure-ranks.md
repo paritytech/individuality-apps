@@ -13,35 +13,43 @@ point, not a spec.
 
 ## How a card earns its rank
 
-- A rank counts the **total weeks a member passed proof of personhood**: the
-  weekly games they attended while recognised, which the runtime counts on the
-  participant record as `Score.Participants[..].attended_games_while_recognized`.
-  The card reads that number and nothing else (`tenureWeeks` on the card's
-  member states, `packages/humanity-shared/src/card/humanity-card-state.ts`).
+- A rank counts the **games a member attended while recognised**, which the
+  runtime keeps on the participant record as
+  `Score.Participants[..].attended_games_while_recognized`. The card reads that
+  number and nothing else (`tenureGames` on the card's member states,
+  `packages/humanity-shared/src/card/humanity-card-state.ts`).
+- **One game is one week.** The notes give the ranks in weeks and years; a
+  production network plays one game a week, so a week of tenure is one game
+  and Veteran, a year, is 52. `packages/humanity-shared/src/card-looks/tenure.ts`
+  writes the ladder that way (`weeks(13)`, `years(1)`) and converts it with
+  `GAMES_PER_WEEK`, the one place time becomes games.
+- **Test networks climb faster, on purpose.** Previewnet and Paseo play games
+  far more often than once a week, so the same ladder takes days there
+  instead of a year. Nothing scales it back: the ladder counts games.
 - It only grows. A missed week adds nothing and takes nothing away, so a rank
   is never lost; the streak, which restarts at a miss, is a different number.
 - A game missed doesn't count, and nor does one played while **Suspended**,
   when the member is not recognised. A game played under **Caution** counts:
   Caution is only a warning, and the member is still recognised.
 - A member with no participant record (recognised by another method and never
-  in the games), or on a runtime that does not keep the count yet (Paseo's,
-  for now), has a tenure of 0 and holds the first rank.
+  in the games), or on a runtime that does not keep the count, has a tenure of
+  0 and holds the first rank.
 - Every member card keeps the same layout, lettering, mark and QR. Only the
   card's material changes from rank to rank.
 - The status line names the rank: "Fresh Member", "Strong Member" and so on.
 
 ## The ranks to support first
 
-| Rank             |       Weeks | The notes                                                        | The card so far                                                       |
-| :--------------- | ----------: | :--------------------------------------------------------------- | :-------------------------------------------------------------------- |
-| Fresh Member     |           1 | Mid-silver, a bit shiny, noise-floor texture                     | Mid-silver, brushed and grainy, a faint white sheen                   |
-| Returning Member |           2 | Mid-silver with a pink sheen                                     | The same silver with a pink sheen                                     |
-| Regular Member   |           4 | Mid-silver with a green-blue sheen                               | The same silver with a green-blue sheen                               |
-| Familiar Member  |           8 | Mid-silver with a blue-purple sheen                              | The same silver with a blue-purple sheen                              |
-| Reliable Member  |          13 | Dark silver, smooth, only slightly shiny, subtle polka stippling | Dark silver, a faint white sheen, a polka stipple behind the wordmark |
-| Strong Member    |          26 | Dark silver with a rose-gold sheen                               | The same dark silver with a rose-gold sheen                           |
-| Enduring Member  |          39 | Dark silver with an aubergine sheen                              | The same dark silver with an aubergine sheen                          |
-| Veteran Member   | 52 (1 year) | Black                                                            | Black, a faint white sheen                                            |
+| Rank             | Weeks (games) | The notes                                                        | The card so far                                                       |
+| :--------------- | ------------: | :--------------------------------------------------------------- | :-------------------------------------------------------------------- |
+| Fresh Member     |             1 | Mid-silver, a bit shiny, noise-floor texture                     | Mid-silver, brushed and grainy, a faint white sheen                   |
+| Returning Member |             2 | Mid-silver with a pink sheen                                     | The same silver with a pink sheen                                     |
+| Regular Member   |             4 | Mid-silver with a green-blue sheen                               | The same silver with a green-blue sheen                               |
+| Familiar Member  |             8 | Mid-silver with a blue-purple sheen                              | The same silver with a blue-purple sheen                              |
+| Reliable Member  |            13 | Dark silver, smooth, only slightly shiny, subtle polka stippling | Dark silver, a faint white sheen, a polka stipple behind the wordmark |
+| Strong Member    |            26 | Dark silver with a rose-gold sheen                               | The same dark silver with a rose-gold sheen                           |
+| Enduring Member  |            39 | Dark silver with an aubergine sheen                              | The same dark silver with an aubergine sheen                          |
+| Veteran Member   |   52 (1 year) | Black                                                            | Black, a faint white sheen                                            |
 
 The first-pass values, in the terms of a card design
 (`packages/humanity-shared/src/pocket/card-designs.ts`). The coloured sheen

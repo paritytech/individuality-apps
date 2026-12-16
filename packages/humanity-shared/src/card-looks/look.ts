@@ -26,7 +26,7 @@
  * to know what a card will show.
  */
 import type { PocketFaceState } from "@humanity/shared/pocket/humanity-face.ts";
-import { rankForWeeks, type TenureRank } from "@humanity/shared/card-looks/tenure.ts";
+import { rankForGames, type TenureRank } from "@humanity/shared/card-looks/tenure.ts";
 
 export type CardStage = "device" | "candidate" | "member";
 export type CardOverlay = "none" | "caution" | "suspended";
@@ -67,15 +67,15 @@ export function lookOf(state: PocketFaceState): CardLook {
       };
     case "membership-ready":
     case "member": {
-      const rank = rankForWeeks(state.tenureWeeks ?? 0);
+      const rank = rankForGames(state.tenureGames ?? 0);
       return { stage: "member", rank, progress: null, status: `${rank.label} Member`, overlay: "none" };
     }
     case "caution": {
-      const rank = rankForWeeks(state.tenureWeeks ?? 0);
+      const rank = rankForGames(state.tenureGames ?? 0);
       return { stage: "member", rank, progress: null, status: `${rank.label} Member${STATUS_DOT}Caution`, overlay: "caution" };
     }
     case "suspended": {
-      const rank = rankForWeeks(state.tenureWeeks ?? 0);
+      const rank = rankForGames(state.tenureGames ?? 0);
       return { stage: "member", rank, progress: null, status: `${rank.label} Member${STATUS_DOT}Suspended`, overlay: "suspended" };
     }
   }

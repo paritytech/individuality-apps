@@ -62,7 +62,7 @@ const MEMBER_FIXTURE: HumanityCardState = {
   lastAttendedGame: 42,
   attendanceHistory: 0b1111_0111,
   window: 8,
-  tenureWeeks: 3,
+  tenureGames: 3,
 };
 
 export interface CardFixture {
@@ -106,7 +106,7 @@ export function devCardFixture(demo: PrizeDemoState): CardFixture {
           // Two games into a record the runtime started at 0xFF.
           attendanceHistory: 0xff,
           window: 8,
-          tenureWeeks: 2,
+          tenureGames: 2,
         },
       };
     case "member":
@@ -138,7 +138,7 @@ export function devCardFixture(demo: PrizeDemoState): CardFixture {
           attendanceHistory: 0xff,
           window: 8,
           // Just promoted: no game attended as a member yet.
-          tenureWeeks: 0,
+          tenureGames: 0,
         },
       };
     case "caution":
@@ -157,7 +157,7 @@ export function devCardFixture(demo: PrizeDemoState): CardFixture {
           lastAttendedGame: 41,
           // Two absences in the window, the latest game among them.
           attendanceHistory: 0b1111_1010,
-          tenureWeeks: 0,
+          tenureGames: 0,
         },
       };
     case "suspended":
@@ -166,7 +166,7 @@ export function devCardFixture(demo: PrizeDemoState): CardFixture {
         displayName: "marlow",
         // Attendance rather than the ring: the demo is about a player who
         // stopped showing up, not about a key the chain threw out.
-        state: { kind: "suspended", reason: "attendance", tenureWeeks: 0 },
+        state: { kind: "suspended", reason: "attendance", tenureGames: 0 },
       };
     case "win":
     case "miss":

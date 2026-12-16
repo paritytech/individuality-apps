@@ -223,7 +223,7 @@ flowchart TD
   a member's card. It is read from whichever key the record is under
   (`Account` or `Person(alias)`) and carried on every member state and on
   Suspended. With no record anywhere, or on a runtime whose record has no such
-  field (Paseo's metadata, for now), it is 0: the card draws the first rank
+  field, it is 0: the card draws the first rank
   rather than inventing a count the runtime does not keep.
 - **Gap A, closed: the ring read no longer depends on a binding nobody
   makes.** The host hands over the personhood ring-VRF public key and `Members.Members`

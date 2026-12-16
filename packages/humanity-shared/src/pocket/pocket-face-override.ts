@@ -53,10 +53,10 @@ export function sanitizePocketFaceState(raw: unknown): PocketFaceState | null {
   if (typeof raw.kind !== "string" || !isFaceKind(raw.kind)) return null;
   // Narrowed by kind above; the rest of the shape is this build's own writing.
   const state: PocketFaceState = raw as PocketFaceState;
-  if (!("tenureWeeks" in state)) return state;
-  const weeks: unknown = state.tenureWeeks;
+  if (!("tenureGames" in state)) return state;
+  const weeks: unknown = state.tenureGames;
   if (typeof weeks === "number" && Number.isFinite(weeks) && weeks >= 0) return state;
-  const { tenureWeeks: _dropped, ...rest } = state;
+  const { tenureGames: _dropped, ...rest } = state;
   return rest;
 }
 

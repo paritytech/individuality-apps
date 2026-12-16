@@ -87,18 +87,18 @@ describe("debug store hydration", () => {
     expect(fresh.useDebugStore.getState().memberWeeks).toBe(2);
   });
 
-  it("snaps a persisted tenure to a rank's first week and defaults it when missing", async () => {
+  it("snaps a persisted tenure to a rank's first game and defaults it when missing", async () => {
     window.localStorage.setItem(
       "humanity-prizes:debug",
-      JSON.stringify({ state: { tenureWeeks: 400 }, version: 0 }),
+      JSON.stringify({ state: { tenureGames: 400 }, version: 0 }),
     );
     const { useDebugStore } = await import("@features/debug/debug-store.ts");
-    expect(useDebugStore.getState().tenureWeeks).toBe(52);
+    expect(useDebugStore.getState().tenureGames).toBe(52);
 
     vi.resetModules();
     window.localStorage.setItem("humanity-prizes:debug", JSON.stringify({ state: {}, version: 0 }));
     const fresh = await import("@features/debug/debug-store.ts");
-    expect(fresh.useDebugStore.getState().tenureWeeks).toBe(2);
+    expect(fresh.useDebugStore.getState().tenureGames).toBe(2);
   });
 
   it("keeps a persisted promotion style it knows and drops one it does not", async () => {

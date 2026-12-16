@@ -17,10 +17,10 @@ describe("journeyStory", () => {
 
   it("hides the story once the person has arrived", () => {
     const arrived: HumanityCardState[] = [
-      { kind: "membership-ready", activeWeeks: 1, lastAttendedGame: 4, attendanceHistory: 1, window: 8, tenureWeeks: 1 },
-      { kind: "member", activeWeeks: 1, lastAttendedGame: 4, attendanceHistory: 1, window: 8, tenureWeeks: 1 },
-      { kind: "caution", activeWeeks: 0, misses: 2, allowedMisses: 1, window: 8, lastAttendedGame: 4, attendanceHistory: 2, tenureWeeks: 1 },
-      { kind: "suspended", reason: "attendance", tenureWeeks: 0 },
+      { kind: "membership-ready", activeWeeks: 1, lastAttendedGame: 4, attendanceHistory: 1, window: 8, tenureGames: 1 },
+      { kind: "member", activeWeeks: 1, lastAttendedGame: 4, attendanceHistory: 1, window: 8, tenureGames: 1 },
+      { kind: "caution", activeWeeks: 0, misses: 2, allowedMisses: 1, window: 8, lastAttendedGame: 4, attendanceHistory: 2, tenureGames: 1 },
+      { kind: "suspended", reason: "attendance", tenureGames: 0 },
     ];
     for (const state of arrived) expect(journeyStory(state), state.kind).toBeNull();
   });

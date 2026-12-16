@@ -154,7 +154,7 @@ describe("withCandidateOverlay", () => {
       attendanceHistory: 0b111,
       window: 6,
       // The record at best has no tenure field, as on a runtime without it.
-      tenureWeeks: 0,
+      tenureGames: 0,
     });
   });
 

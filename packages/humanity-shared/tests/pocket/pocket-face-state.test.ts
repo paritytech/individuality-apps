@@ -11,27 +11,27 @@ const MEMBER = { activeWeeks: 3, lastAttendedGame: 42, attendanceHistory: 0b111,
 
 describe("toPocketFaceState", () => {
   it("hands the tenure to the face of every member-family state and of Suspended", () => {
-    expect(toPocketFaceState({ kind: "member", ...MEMBER, tenureWeeks: 26 })).toEqual({
+    expect(toPocketFaceState({ kind: "member", ...MEMBER, tenureGames: 26 })).toEqual({
       kind: "member",
       weeks: 3,
-      tenureWeeks: 26,
+      tenureGames: 26,
     });
-    expect(toPocketFaceState({ kind: "membership-ready", ...MEMBER, tenureWeeks: 8 })).toEqual({
+    expect(toPocketFaceState({ kind: "membership-ready", ...MEMBER, tenureGames: 8 })).toEqual({
       kind: "membership-ready",
       weeks: 3,
-      tenureWeeks: 8,
+      tenureGames: 8,
     });
     expect(
-      toPocketFaceState({ kind: "caution", ...MEMBER, misses: 1, allowedMisses: 1, tenureWeeks: 52 }),
-    ).toEqual({ kind: "caution", misses: 1, allowedMisses: 1, window: 4, tenureWeeks: 52 });
-    expect(toPocketFaceState({ kind: "suspended", reason: "ring", tenureWeeks: 13 })).toEqual({
+      toPocketFaceState({ kind: "caution", ...MEMBER, misses: 1, allowedMisses: 1, tenureGames: 52 }),
+    ).toEqual({ kind: "caution", misses: 1, allowedMisses: 1, window: 4, tenureGames: 52 });
+    expect(toPocketFaceState({ kind: "suspended", reason: "ring", tenureGames: 13 })).toEqual({
       kind: "suspended",
-      tenureWeeks: 13,
+      tenureGames: 13,
     });
   });
 
   it("ranks the face by the tenure, not by the streak", () => {
-    const face = toPocketFaceState({ kind: "member", ...MEMBER, activeWeeks: 0, tenureWeeks: 52 });
+    const face = toPocketFaceState({ kind: "member", ...MEMBER, activeWeeks: 0, tenureGames: 52 });
     expect(lookOf(face).rank?.id).toBe("veteran");
   });
 
@@ -42,11 +42,11 @@ describe("toPocketFaceState", () => {
       { kind: "member", ...MEMBER },
       { kind: "caution", ...MEMBER, misses: 1, allowedMisses: 1 },
       { kind: "suspended", reason: "attendance" },
-      { kind: "member", ...MEMBER, tenureWeeks: "52" },
+      { kind: "member", ...MEMBER, tenureGames: "52" },
     ] as unknown as HumanityCardState[];
     for (const state of stored) {
       const face = toPocketFaceState(state);
-      expect(face).toEqual(expect.objectContaining({ tenureWeeks: 0 }));
+      expect(face).toEqual(expect.objectContaining({ tenureGames: 0 }));
       expect(lookOf(face).rank?.id).toBe("fresh");
     }
   });

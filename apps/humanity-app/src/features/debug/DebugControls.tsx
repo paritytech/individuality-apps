@@ -90,8 +90,8 @@ export function DebugControls() {
   const setCandidateProgress = useDebugStore((state) => state.setCandidateProgress);
   const memberWeeks = useDebugStore((state) => state.memberWeeks);
   const setMemberWeeks = useDebugStore((state) => state.setMemberWeeks);
-  const tenureWeeks = useDebugStore((state) => state.tenureWeeks);
-  const setTenureWeeks = useDebugStore((state) => state.setTenureWeeks);
+  const tenureGames = useDebugStore((state) => state.tenureGames);
+  const setTenureGames = useDebugStore((state) => state.setTenureGames);
   const picked = pendingScenario ?? scenario;
   const candidatePicked = picked === "candidate";
   const memberPicked = picked === "member" || picked === "membership-ready";
@@ -209,7 +209,7 @@ export function DebugControls() {
             <span>Tenure</span>
             <div className="debug-flows">
               {TENURE_RANKS.map((rank) => {
-                const active = tenureWeeks === rank.fromWeeks;
+                const active = tenureGames === rank.fromGames;
                 return (
                   <button
                     key={rank.id}
@@ -217,8 +217,8 @@ export function DebugControls() {
                     className="debug-chip"
                     aria-pressed={active}
                     data-active={active || undefined}
-                    title={`${rank.fromWeeks} weeks`}
-                    onClick={() => setTenureWeeks(rank.fromWeeks)}
+                    title={`${rank.fromGames} weeks`}
+                    onClick={() => setTenureGames(rank.fromGames)}
                   >
                     {rank.label}
                   </button>

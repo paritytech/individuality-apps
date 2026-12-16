@@ -9,7 +9,7 @@ import {
   type RegistrationGateInput,
 } from "@features/card/domain/personhood-registration.ts";
 
-const ready = { kind: "membership-ready", activeWeeks: 1, lastAttendedGame: 4, attendanceHistory: 1, window: 8, tenureWeeks: 1 } as const;
+const ready = { kind: "membership-ready", activeWeeks: 1, lastAttendedGame: 4, attendanceHistory: 1, window: 8, tenureGames: 1 } as const;
 const base: RegistrationGateInput = {
   live: true,
   card: { kind: "card", owner: "5Owner", state: ready, playAccount: "5Play" },

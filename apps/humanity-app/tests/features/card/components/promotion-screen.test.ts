@@ -40,7 +40,7 @@ function renderPromotion(onChooseName?: () => void): string {
   return renderToStaticMarkup(
     createElement(PromotionScreen, {
       fromState: { kind: "candidate", score: 4, personhoodThreshold: 5, gamesRemaining: 1 },
-      toState: { kind: "member", activeWeeks: 1, lastAttendedGame: 7, attendanceHistory: 1, window: 8, tenureWeeks: 1 },
+      toState: { kind: "member", activeWeeks: 1, lastAttendedGame: 7, attendanceHistory: 1, window: 8, tenureGames: 1 },
       accountAddress: "5GrwvaEF5zXb26Fz9rcQpDWS57CtERHpNehXCPcNoHGKutQY",
       displayName: "dave.42",
       onChooseName,

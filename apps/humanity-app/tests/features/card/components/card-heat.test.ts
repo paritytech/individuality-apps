@@ -101,9 +101,9 @@ describe("resolveCardStyle for candidates", () => {
   });
 
   it("leaves the other state palettes untouched", () => {
-    expect(resolveCardStyle({ kind: "member", activeWeeks: 2, lastAttendedGame: 4, attendanceHistory: 0, window: 8, tenureWeeks: 1 }).vars)
+    expect(resolveCardStyle({ kind: "member", activeWeeks: 2, lastAttendedGame: 4, attendanceHistory: 0, window: 8, tenureGames: 1 }).vars)
       .toMatchObject({ "--c-b2": "#AEA6A5", "--c-sheen": "rgba(244,114,182,0.42)" });
-    expect(resolveCardStyle({ kind: "suspended", reason: "attendance", tenureWeeks: 0 }).isFaded).toBe(true);
+    expect(resolveCardStyle({ kind: "suspended", reason: "attendance", tenureGames: 0 }).isFaded).toBe(true);
     expect(resolveCardStyle({ kind: "devicehood" }).vars).toMatchObject({ "--c-b1": "#DEDFE3", "--c-ink": "#8C8F98", "--c-bw": "1px" });
     expect(resolveCardStyle({ kind: "devicehood" }).heatRank).toBeNull();
     expect(resolveCardStyle({ kind: "devicehood" }).stripe).toBeNull();
@@ -119,7 +119,7 @@ describe("resolveCardStyle for members", () => {
     lastAttendedGame: 42,
     attendanceHistory: 0,
     window: 8,
-    tenureWeeks: 1,
+    tenureGames: 1,
   });
 
   it("grades the silver sheen by active weeks", () => {
@@ -247,7 +247,7 @@ describe("homeAmbient", () => {
 describe("home copy for members", () => {
   it("gives members no title or subtitle, regardless of streak", () => {
     for (const activeWeeks of [0, 4]) {
-      const state: HumanityCardState = { kind: "member", activeWeeks, lastAttendedGame: 7, attendanceHistory: 0, window: 8, tenureWeeks: 1 };
+      const state: HumanityCardState = { kind: "member", activeWeeks, lastAttendedGame: 7, attendanceHistory: 0, window: 8, tenureGames: 1 };
       expect(homeTitle(state), state.kind).toBeNull();
       expect(homeSub(state), state.kind).toBeNull();
     }
@@ -324,7 +324,7 @@ describe("MemberCard identity label", () => {
   it("shows the host DotNS username and its initial when one is supplied", () => {
     const html = renderToStaticMarkup(
       createElement(MemberCard, {
-        state: { kind: "member", activeWeeks: 2, lastAttendedGame: 42, attendanceHistory: 0, window: 8, tenureWeeks: 1 },
+        state: { kind: "member", activeWeeks: 2, lastAttendedGame: 42, attendanceHistory: 0, window: 8, tenureGames: 1 },
         accountAddress: address,
         ownerAccount: address,
         displayName: "erinb",
@@ -340,7 +340,7 @@ describe("MemberCard identity label", () => {
   it("falls back to the shortened owner address when no name is supplied", () => {
     const html = renderToStaticMarkup(
       createElement(MemberCard, {
-        state: { kind: "member", activeWeeks: 2, lastAttendedGame: 42, attendanceHistory: 0, window: 8, tenureWeeks: 1 },
+        state: { kind: "member", activeWeeks: 2, lastAttendedGame: 42, attendanceHistory: 0, window: 8, tenureGames: 1 },
         accountAddress: address,
       }),
     );
@@ -351,7 +351,7 @@ describe("MemberCard identity label", () => {
   it("treats a blank host name as absent", () => {
     const html = renderToStaticMarkup(
       createElement(MemberCard, {
-        state: { kind: "member", activeWeeks: 2, lastAttendedGame: 42, attendanceHistory: 0, window: 8, tenureWeeks: 1 },
+        state: { kind: "member", activeWeeks: 2, lastAttendedGame: 42, attendanceHistory: 0, window: 8, tenureGames: 1 },
         accountAddress: address,
         displayName: "   ",
       }),
@@ -362,15 +362,15 @@ describe("MemberCard identity label", () => {
 
 describe("memberDisplayName", () => {
   it("preserves the lite suffix even on member-family cards", () => {
-    const member = { kind: "member", activeWeeks: 2, lastAttendedGame: 42, attendanceHistory: 0, window: 8, tenureWeeks: 1 } as const;
+    const member = { kind: "member", activeWeeks: 2, lastAttendedGame: 42, attendanceHistory: 0, window: 8, tenureGames: 1 } as const;
     expect(memberDisplayName(member, "erin.80")).toBe("erin.80");
     expect(memberDisplayName(member, "marlow.42")).toBe("marlow.42");
-    expect(memberDisplayName({ kind: "caution", activeWeeks: 0, misses: 1, allowedMisses: 2, window: 4, lastAttendedGame: 3, attendanceHistory: 0, tenureWeeks: 1 }, "marlow.42")).toBe("marlow.42");
-    expect(memberDisplayName({ kind: "suspended", reason: "attendance", tenureWeeks: 0 }, "marlow.42")).toBe("marlow.42");
+    expect(memberDisplayName({ kind: "caution", activeWeeks: 0, misses: 1, allowedMisses: 2, window: 4, lastAttendedGame: 3, attendanceHistory: 0, tenureGames: 1 }, "marlow.42")).toBe("marlow.42");
+    expect(memberDisplayName({ kind: "suspended", reason: "attendance", tenureGames: 0 }, "marlow.42")).toBe("marlow.42");
   });
 
   it("does not reinterpret the supplied identity label", () => {
-    const member = { kind: "member", activeWeeks: 2, lastAttendedGame: 42, attendanceHistory: 0, window: 8, tenureWeeks: 1 } as const;
+    const member = { kind: "member", activeWeeks: 2, lastAttendedGame: 42, attendanceHistory: 0, window: 8, tenureGames: 1 } as const;
     expect(memberDisplayName(member, "a.b.7")).toBe("a.b.7");
     expect(memberDisplayName(member, "jet.dev")).toBe("jet.dev");
     expect(memberDisplayName(member, "jet.")).toBe("jet.");
@@ -384,7 +384,7 @@ describe("memberDisplayName", () => {
   });
 
   it("trims whitespace and keeps blanks as absent", () => {
-    const member = { kind: "member", activeWeeks: 2, lastAttendedGame: 42, attendanceHistory: 0, window: 8, tenureWeeks: 1 } as const;
+    const member = { kind: "member", activeWeeks: 2, lastAttendedGame: 42, attendanceHistory: 0, window: 8, tenureGames: 1 } as const;
     expect(memberDisplayName(member, "  marlow.42  ")).toBe("marlow.42");
     expect(memberDisplayName(member, "")).toBe("");
     expect(memberDisplayName(member, undefined)).toBeUndefined();
@@ -397,7 +397,7 @@ describe("MemberCard member-family name suffix", () => {
   it("shows the owned lite name on a caution card", () => {
     const html = renderToStaticMarkup(
       createElement(MemberCard, {
-        state: { kind: "caution", activeWeeks: 0, misses: 1, allowedMisses: 2, window: 4, lastAttendedGame: 3, attendanceHistory: 0, tenureWeeks: 1 },
+        state: { kind: "caution", activeWeeks: 0, misses: 1, allowedMisses: 2, window: 4, lastAttendedGame: 3, attendanceHistory: 0, tenureGames: 1 },
         accountAddress: address,
         displayName: "marlow.42",
       }),
@@ -414,10 +414,10 @@ describe("MemberCard end-to-end hooks", () => {
     "not-enrolled": { kind: "not-enrolled" },
     devicehood: { kind: "devicehood", personhoodThreshold: 6 },
     candidate: candidate(4, 6),
-    "membership-ready": { kind: "membership-ready", activeWeeks: 3, lastAttendedGame: 9, attendanceHistory: 0, window: 8, tenureWeeks: 1 },
-    member: { kind: "member", activeWeeks: 5, lastAttendedGame: 9, attendanceHistory: 0, window: 8, tenureWeeks: 1 },
-    caution: { kind: "caution", activeWeeks: 1, misses: 2, allowedMisses: 2, window: 8, lastAttendedGame: 9, attendanceHistory: 0, tenureWeeks: 1 },
-    suspended: { kind: "suspended", reason: "attendance", tenureWeeks: 0 },
+    "membership-ready": { kind: "membership-ready", activeWeeks: 3, lastAttendedGame: 9, attendanceHistory: 0, window: 8, tenureGames: 1 },
+    member: { kind: "member", activeWeeks: 5, lastAttendedGame: 9, attendanceHistory: 0, window: 8, tenureGames: 1 },
+    caution: { kind: "caution", activeWeeks: 1, misses: 2, allowedMisses: 2, window: 8, lastAttendedGame: 9, attendanceHistory: 0, tenureGames: 1 },
+    suspended: { kind: "suspended", reason: "attendance", tenureGames: 0 },
   };
   const render = (state: HumanityCardState, extra: Partial<Parameters<typeof MemberCard>[0]> = {}) =>
     renderToStaticMarkup(createElement(MemberCard, { state, accountAddress: ADDRESS, ...extra }));

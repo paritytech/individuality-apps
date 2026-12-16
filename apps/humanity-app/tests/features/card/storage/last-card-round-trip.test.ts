@@ -71,13 +71,13 @@ describe("last card durable round trip", () => {
   it("keeps the tenure through the round trip, and ranks the face by it", () => {
     const restored = parseLastCard(serializeLastCard(USERNAME, toHumanityCardResult(readInputs()), 1_700_000));
     const state = restored?.card.state as HumanityCardState;
-    expect(state).toMatchObject({ kind: "member", tenureWeeks: 13 });
+    expect(state).toMatchObject({ kind: "member", tenureGames: 13 });
     expect(lookOf(toPocketFaceState(state)).rank?.id).toBe("reliable");
   });
 
   it("restores a card an older build saved, with no tenure, as the first rank", () => {
     const card = toHumanityCardResult(readInputs());
-    const { tenureWeeks: _unsaved, ...older } = card.state as Extract<HumanityCardState, { kind: "member" }>;
+    const { tenureGames: _unsaved, ...older } = card.state as Extract<HumanityCardState, { kind: "member" }>;
     const restored = parseLastCard(serializeLastCard(USERNAME, { ...card, state: older as HumanityCardState }, 1_700_000));
     expect(restored).not.toBeNull();
     expect(lookOf(toPocketFaceState(restored?.card.state as HumanityCardState)).rank?.id).toBe("fresh");
@@ -125,7 +125,7 @@ describe("last card durable round trip", () => {
         },
       }),
     );
-    expect(card.state).toEqual({ kind: "suspended", reason: "ring", tenureWeeks: 13 });
+    expect(card.state).toEqual({ kind: "suspended", reason: "ring", tenureGames: 13 });
 
     const restored = parseLastCard(serializeLastCard(USERNAME, card, 1_700_000));
 
