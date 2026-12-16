@@ -22,18 +22,24 @@ export const ILL_BE_THERE = "I'll be there"
 export const SLIDE_TO_REGISTER = "Slide to register"
 /** The line under the card of a player who declined the camera. */
 export const CAMERA_OFF = "Camera is off. Turn it on to play."
-/** The button beside the camera line, and beside the weekly sign-up while it is off. */
+/** The button beside the camera line. */
 export const TURN_ON = "Turn on"
-/** The button beside the weekly sign-up while it is on. */
-export const TURN_OFF = "Turn off"
-/** The foot of the card while the worker signs the player up for every game. It names the games ahead, so Turn off never reads as calling off this game's sign-up. */
-export const AUTO_SIGNUP_ON = "Auto sign-up for future games is on."
-/** The foot of the card once the player turned it off. */
-export const AUTO_SIGNUP_OFF = "Auto sign-up is off."
-/** Under I'll be there, above the weekly sign-up's line, once the worker gave up signing the player up for this game by itself. */
+/** The foot of the card while the worker signs the player up for every game, beside Opt out. */
+export const AUTO_SIGNUP_ON = "You're signed up for every game automatically."
+/** Beside the line above: opens the weekly games on the Humanity card, where the player opts out. */
+export const OPT_OUT = "Opt out"
+/** The foot of the card of a player who opted out, whose way back in is I'll be there. */
+export const AUTO_SIGNUP_OFF = "Automatic sign-up is off."
+/** Under I'll be there, above the line of the weekly sign-up, once the worker gave up signing the player up for this game by itself. */
 export const AUTO_SIGNUP_STOPPED = "You weren't signed up automatically for this game. Sign up to join."
-/** A line of its own on the card of a game the worker signed the player up for without a tap, above the weekly sign-up's. */
+/** A line of its own on the card of a game the worker signed the player up for without a tap, above the line of the weekly sign-up. */
 export const SIGNED_UP_AUTOMATICALLY = "Signed up automatically."
+/** Where the date was, for a player who opted out while the chain holds them for this game. */
+export const OPTED_OUT = "You opted out"
+/** Under it: why they are on the list all the same. */
+export const STILL_ON_THE_LIST = "You're still on the list for this game, since a sign-up can't be taken back."
+/** The way back in for them, which signs nothing. */
+export const TAKE_PART_AGAIN = "Take part again"
 export const REGISTERED = "Registered"
 export const HOW_TO_PLAY = "How to play"
 /** The disabled button before sign-up opens. It names no time, because the

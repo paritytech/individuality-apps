@@ -16,10 +16,10 @@ export const ACTION_STASH = "jollity.stash"
 /** Asks the host for the camera again, which iOS answers without a prompt once it was declined. */
 export const ACTION_TURN_ON_CAMERA = "jollity.turn-on-camera"
 export const ACTION_NOTIFICATION_SETTINGS = "jollity.notification-settings"
-/** Turns the weekly sign-up on, and does nothing while it is on, so a second tap never undoes the first. */
-export const ACTION_AUTO_SIGNUP_ON = "jollity.auto-signup.on"
-/** Turns the weekly sign-up off, and does nothing while it is off. */
-export const ACTION_AUTO_SIGNUP_OFF = "jollity.auto-signup.off"
+/** Opens the weekly games on the Humanity card, where the player opts out of being signed up for every game. */
+export const ACTION_OPT_OUT = "jollity.participation.opt-out"
+/** Takes part again, for a player who opted out and is still on the list: it records the act and signs nothing, so a second tap changes nothing. */
+export const ACTION_TAKE_PART = "jollity.participation.take-part"
 
 export const MESSAGE_WELCOME = "jollity.welcome"
 export const MESSAGE_GAME_CARD = "jollity.gamecard"

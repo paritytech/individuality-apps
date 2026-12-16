@@ -3,11 +3,11 @@
 
 /**
  * The rules of the weekly sign-up, as a table: what the poll does about the
- * game the chain holds in every state it can be in, when the choice turns on
- * by itself, and what one try leaves for the next.
+ * game the chain holds in every state it can be in, when a sign-up the chain
+ * shows counts as the player taking part, and what one try leaves for the next.
  */
 import { describe, expect, it } from "vitest"
-import type { GameRegistration } from "@individuality/shared-records"
+import type { GameRegistration, Participation } from "@individuality/shared-records"
 import {
   AUTO_SIGNUP_BACKOFF_MS,
   AUTO_SIGNUP_CLOSE_MARGIN_MS,
@@ -17,7 +17,7 @@ import {
   claimTry,
   cutShort,
   parseAutoSignup,
-  ownSignUpSeen,
+  tookPartSeen,
   type AutoSignupInput,
   type AutoSignupRecord,
 } from "./auto-signup"
@@ -51,7 +51,8 @@ const read = (running: RunningGame | null = game(), overrides: Partial<ChainRead
   ...overrides,
 })
 
-const ON: AutoSignupRecord = { on: true, by: "signed-up", at: 1 }
+const ON: AutoSignupRecord = { tookPartAt: 1 }
+const TAKING_PART: Participation = { state: "taking-part", game: "signing" }
 const record = (phase: GameRegistration["phase"], surface: GameRegistration["surface"] = "chat", gameIndex = 7): GameRegistration => ({
   gameIndex,
   phase,
@@ -60,21 +61,23 @@ const record = (phase: GameRegistration["phase"], surface: GameRegistration["sur
   attempt: 1,
 })
 
-/** The one state that acts: the choice on, the window open, the player out, nothing on its way. */
-const acting: AutoSignupInput = { choice: ON, read: read(), nowMs: NOW, record: null, humanity: null, signup: { kind: "idle" } }
+/** The one state that acts: taking part, the window open, the player out, nothing on its way. */
+const acting: AutoSignupInput = { standing: TAKING_PART, choice: ON, read: read(), nowMs: NOW, record: null, humanity: null, signup: { kind: "idle" } }
 const decide = (overrides: Partial<AutoSignupInput>) => autoSignupDecision({ ...acting, ...overrides })
 const tried = (game: Partial<AutoSignupRecord["game"]> & { tries: number }): AutoSignupRecord => ({ ...ON, game: { index: 7, retryAt: 0, ...game } })
 
 describe("the weekly sign-up decides", () => {
-  it("signs up while the choice is on, the window is open, the player is out and nothing is on its way", () => {
+  it("signs up while the player takes part, the window is open, the player is out and nothing is on its way", () => {
     expect(autoSignupDecision(acting)).toEqual({ act: "sign-up", gameIndex: 7, tries: 0 })
   })
 
   it.each<[string, Partial<AutoSignupInput>, string]>([
-    // the choice
-    ["the choice was never made", { choice: null }, "off"],
-    ["the player turned it off", { choice: { on: false, by: "player", at: 1 } }, "off"],
-    ["the choice could not be read", { choice: undefined }, "unread"],
+    // the standing
+    ["the player is new to the weekly games", { standing: { state: "new" }, choice: null }, "off"],
+    ["the player opted out", { standing: { state: "opted-out" } }, "off"],
+    ["the player opted out and is still on the list", { standing: { state: "opted-out-held" } }, "off"],
+    ["the standing is unknown", { standing: { state: "unknown" } }, "unread"],
+    ["Jollity's record could not be read", { choice: undefined }, "unread"],
     // the chain
     ["the chain could not be read", { read: null }, "no-read"],
     ["no game is scheduled", { read: read(null) }, "no-game"],
@@ -120,6 +123,7 @@ describe("the weekly sign-up decides", () => {
     ["a record of another game is in the way of nothing", { record: record("registering", "app", 6), humanity: record("sent", "humanity", 6) }, 0],
     ["a failed record of the chat holds nothing, its state says whose it was", { record: record("failed") }, 0],
     ["a failed record of another game holds nothing", { record: record("failed", "app", 6), humanity: record("failed", "humanity", 6) }, 0],
+    ["the player took part in Humanity only, so Jollity keeps no record yet", { choice: null }, 0],
     ["its own last try failed and the wait is over", { choice: tried({ tries: 1, retryAt: NOW }), signup: { kind: "failed", gameIndex: 7, auto: true } }, 1],
     ["the tries were for another game", { choice: { ...ON, game: { index: 6, tries: AUTO_SIGNUP_TRIES, retryAt: NOW + 1, stopped: "declined" } } }, 0],
     ["the sign-up of this worker went out for another game", { signup: { kind: "sent", gameIndex: 6 } }, 0],
@@ -129,18 +133,37 @@ describe("the weekly sign-up decides", () => {
   })
 })
 
-describe("the choice turns on by itself", () => {
-  it("once a sign-up of any surface landed for the game the chain runs", () => {
-    expect(ownSignUpSeen(read(game({ registered: true })))).toBe(true)
+describe("a sign-up the chain shows is the player taking part", () => {
+  const held = read(game({ registered: true }))
+  const OPTED_OUT_HELD: Participation = { state: "opted-out-held" }
+
+  it("for a new player, once a sign-up of any surface landed for the game the chain runs", () => {
+    expect(tookPartSeen({ state: "new" }, held, null, null)).toBe(true)
   })
 
-  it.each<[string, ChainRead | null]>([
-    ["for a player the chain does not hold for the game it runs", read()],
-    ["on a registration the chain could not read", read(game({ registered: null }))],
-    ["while the chain runs no game", read(null)],
-    ["on no read at all", null],
-  ])("never %s", (_case, seen) => {
-    expect(ownSignUpSeen(seen)).toBe(false)
+  it("for a player who opted out, once a sign-up landed for a game the poll saw them off the list of (the app's Register)", () => {
+    expect(tookPartSeen(OPTED_OUT_HELD, held, 7, ON)).toBe(true)
+  })
+
+  it.each<[string, Participation, ChainRead | null, number | null, AutoSignupRecord | null | undefined]>([
+    ["for a player the chain does not hold for the game it runs", { state: "new" }, read(), null, null],
+    ["on a registration the chain could not read", { state: "new" }, read(game({ registered: null })), null, null],
+    ["while the chain runs no game", { state: "new" }, read(null), null, null],
+    ["on no read at all", { state: "new" }, null, null, null],
+    ["for a player who already takes part", TAKING_PART, held, null, ON],
+    ["for a player who opted out while already on the list, the automatic sign-up's limbo", OPTED_OUT_HELD, held, null, ON],
+    ["for a player off the list of another game", OPTED_OUT_HELD, held, 6, ON],
+    ["for a standing that is unknown", { state: "unknown" }, held, 7, ON],
+    ["when the sign-up may be the worker's own: it landed", { state: "new" }, held, null, { game: { index: 7, tries: 1, retryAt: 0, signedUp: true } }],
+    ["when the sign-up may be the worker's own: a try open", OPTED_OUT_HELD, held, 7, { ...ON, game: { index: 7, tries: 1, retryAt: 0, open: true } }],
+    ["when the sign-up may be the worker's own: a try on its send", OPTED_OUT_HELD, held, 7, { ...ON, game: { index: 7, tries: 1, retryAt: 0, open: true, sending: true } }],
+    ["when the sign-up may be the worker's own: unconfirmed", OPTED_OUT_HELD, held, 7, { ...ON, game: { index: 7, tries: 1, retryAt: 0, stopped: "unconfirmed" } }],
+  ])("never %s", (_case, standing, seen, outOfGame, record) => {
+    expect(tookPartSeen(standing, seen, outOfGame, record)).toBe(false)
+  })
+
+  it("a try for another game does not hide the player's sign-up", () => {
+    expect(tookPartSeen(OPTED_OUT_HELD, held, 7, { ...ON, game: { index: 6, tries: 1, retryAt: 0, signedUp: true } })).toBe(true)
   })
 })
 
@@ -201,7 +224,7 @@ describe("one try leaves", () => {
     ["a name link still on its way", { outcome: "blocked", reason: "name-not-linked" }],
     ["a chain the gate could not read", { outcome: "blocked", reason: "chain-unread" }],
     ["a host with no chain", { outcome: "handoff", reason: "no-chain" }],
-    ["the player turning it off in the middle", { outcome: "withdrawn", reason: "route" }],
+    ["the player opting out in the middle", { outcome: "withdrawn", reason: "route" }],
     // finding 4: a temporary reminder failure is a counted retry
     ["a reminder ask past its deadline", { outcome: "blocked", reason: "ask-failed" }],
     ["a reminder answer that was never recorded", { outcome: "blocked", reason: "reminder-unanswered" }],
@@ -262,22 +285,24 @@ describe("a try a stopped worker left open (verification 4)", () => {
   })
 })
 
-describe("the stored choice", () => {
+describe("the stored record", () => {
   it("reads back what the worker wrote", () => {
-    const stored = { on: false, by: "player", at: 5, game: { index: 7, tries: 2, retryAt: 9, stopped: "declined", signedUp: true } }
+    const stored = { tookPartAt: 5, hostHeld: true, game: { index: 7, tries: 2, retryAt: 9, stopped: "declined", signedUp: true } }
     expect(parseAutoSignup(JSON.parse(JSON.stringify(stored)))).toEqual(stored)
-    const sending = { on: true, by: "player", at: 5, game: { index: 7, tries: 1, retryAt: 9, open: true, sending: true, givenBack: 1 } }
+    const sending = { tookPartAt: 5, game: { index: 7, tries: 1, retryAt: 9, open: true, sending: true, givenBack: 1 } }
     expect(parseAutoSignup(JSON.parse(JSON.stringify(sending)))).toEqual(sending)
+    // the tries of a player who took part in Humanity only
+    expect(parseAutoSignup({ game: { index: 7, tries: 1, retryAt: 9 } })).toEqual({ game: { index: 7, tries: 1, retryAt: 9 } })
   })
 
-  it.each([null, undefined, "on", 1, {}, { on: "yes", by: "player", at: 1 }, { on: true, by: "someone", at: 1 }, { on: true, by: "player" }])(
-    "is no choice at all for a malformed %j",
+  it("holds no act for a record that says nothing of one", () => {
+    expect(parseAutoSignup({})).toEqual({})
+  })
+
+  it.each([null, undefined, "on", 1, { tookPartAt: "5" }, { tookPartAt: Number.NaN }, { tookPartAt: 5, game: 3 }, { tookPartAt: 5, game: { index: "7" } }, { tookPartAt: 5, game: { index: 7.5, tries: 1, retryAt: 0 } }])(
+    "cannot read %j, which the worker then never writes over",
     (stored) => {
       expect(parseAutoSignup(stored)).toBeNull()
     },
   )
-
-  it("keeps the choice and drops a malformed game", () => {
-    expect(parseAutoSignup({ on: true, by: "signed-up", at: 1, game: { index: "7" } })).toEqual({ on: true, by: "signed-up", at: 1 })
-  })
 })
