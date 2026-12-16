@@ -44,7 +44,12 @@ function readGameForCard(
 
       const at = await client.getFinalizedBlock();
       // Every read here is a finalized one, so "best" is pinned to the same block.
-      const pinned = { getFinalizedBlock: async () => at, getBestBlocks: async () => [at] };
+      // The SDK reads the entries whose shape differs between runtimes through the unsafe API.
+      const pinned = {
+        getFinalizedBlock: async () => at,
+        getBestBlocks: async () => [at],
+        getUnsafeApi: () => client.getUnsafeApi(),
+      };
 
       const [read, registeredAtBest, liteSignUp] = await Promise.all([
         readCurrentGame(fromPapi(pinned, api), {

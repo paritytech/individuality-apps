@@ -331,6 +331,10 @@ const BLOCKER_DETAIL: Record<LiteSignUpBlocker["tag"], string> = {
     "the binding exists but outside Score.score_context, the only context the game's origin check admits; clearing it needs PeopleLite.unset_alias_account with a proof in the old context",
   AnotherAccountInvited:
     "Game.LiteInvites[alias] pins forever the one account this lite person may invite, and it is not this one, so Game.AnotherAccountInvited",
+  UnregisteredFromGame:
+    "Game.Players[account] is Unregistered: the account left the running game with Game.unregister and cannot sign up again until it ends, so Game.UnregisteredFromGame",
+  NotActivePlayer:
+    "no Game.Players[account] on a runtime without the play deposit, where Game.sign_up_with_account takes active players only, so Game.NotActivePlayer; the lite sign-up is the call that seats a new account",
   AccountIsALitePerson:
     "PeopleLite.LitePeople[account] exists, so a bind hits PeopleLite.AlreadyRegistered",
   NotLiteMember:

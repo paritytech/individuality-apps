@@ -21,6 +21,7 @@ export function toRegistered(
     case "Registered":
       return true;
     case "NotRegistered":
+    case "Unregistered":
       return false;
     case "Unknown":
       return null;

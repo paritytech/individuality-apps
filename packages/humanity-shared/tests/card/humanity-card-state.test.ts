@@ -35,6 +35,7 @@ const participant = (
   reachedPersonhood: true,
   hasEverReachedPersonhood: true,
   recognition: "Recognized",
+  newlyRecognized: false,
   lastAttendedGame: 42,
   ...overrides,
 });
