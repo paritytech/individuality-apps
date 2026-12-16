@@ -44,16 +44,26 @@ sheen only and no stipple.
 | Dark silver | `#80858D` → `#4A4E55`   |    0.35 |      1.6 | `#F0F1F3` | foil `#C8CCD2` |
 | Black       | `#2C2E33` → `#0D0E11`   |       0 |        2 | `#EDEDEF` | foil `#D9DCE0` |
 
-| Rank      | Sheen colour | Sheen amount | Extra               |
-| :-------- | :----------- | -----------: | :------------------ |
-| Fresh     | `#FFFFFF`    |          0.2 |                     |
-| Returning | `#FF9EC8`    |         0.55 |                     |
-| Regular   | `#7FE0D2`    |         0.55 |                     |
-| Familiar  | `#9C8CFF`    |          0.6 |                     |
-| Reliable  | `#FFFFFF`    |         0.15 | polka stipple, 0.35 |
-| Strong    | `#F4B69A`    |         0.55 | polka stipple, 0.35 |
-| Enduring  | `#B46A9E`    |          0.6 | polka stipple, 0.35 |
-| Veteran   | `#FFFFFF`    |         0.15 |                     |
+Each rank but Fresh, Reliable and Veteran has a colour of its own, and the
+colour shows in three places, so neighbouring ranks are easy to tell apart:
+
+- **The sheen.** The one soft band of light is the rank's sheen colour.
+- **A cast in the body.** The body's shadow side (`tint2`) is mixed 16% toward
+  the rank colour, and its light side (`tint`) 6% on mid-silver, 8% on dark
+  silver.
+- **The mark.** The foil Polkadot mark turns the rank colour, but only when the
+  card is tilted the right way. At rest it stays silver.
+
+| Rank      | Sheen colour | Sheen amount | Rank colour | Extra               |
+| :-------- | :----------- | -----------: | :---------- | :------------------ |
+| Fresh     | `#FFFFFF`    |          0.3 |             |                     |
+| Returning | `#FF9EC8`    |          0.8 | `#FF5FA2`   |                     |
+| Regular   | `#7FE0D2`    |          0.8 | `#22C7B0`   |                     |
+| Familiar  | `#9C8CFF`    |         0.85 | `#7A62FF`   |                     |
+| Reliable  | `#FFFFFF`    |         0.15 |             | polka stipple, 0.35 |
+| Strong    | `#F4B69A`    |         0.85 | `#EE9A70`   | polka stipple, 0.35 |
+| Enduring  | `#C27AB0`    |          0.9 | `#B4479A`   | polka stipple, 0.35 |
+| Veteran   | `#FFFFFF`    |         0.15 |             |                     |
 
 On the metal cards the surface is rougher than today's emerald glass:
 
@@ -82,11 +92,25 @@ meant before building these.
 
 ## Before membership
 
-The candidate journey runs on glossy white plastic, one rank per game played
-out of the six needed to become a member. Each rank adds an accent colour and
-a texture variation: Spark (1 of 6, yellow), Ignition (2, amber), Flame (3,
-orange), Fire (4, red), Blaze (5, maroon). Today's candidate card is smoky
-plastic with the progress stripe.
+Before membership the card is glossy white plastic. Devicehood is plain. A
+candidate then moves through one rank per game played out of the six needed to
+become a member. Each rank warms the accent, and the progress stripe fills one
+more segment. The accent colours the mark (printed, not foil), the stripe and
+a faint sheen. Today's candidate card is smoky plastic with the progress
+stripe, and today's Devicehood card is frosted white plastic.
+
+| Card       | Status line          | Played | Body (`tint` → `tint2`) | Accent    |
+| :--------- | :------------------- | -----: | :---------------------- | :-------- |
+| Devicehood | Devicehood           |        | `#F4F5F6` → `#D6D8DC`   | `#8E939A` |
+| Spark      | Candidate · Spark    |    1/6 | `#F4F5F6` → `#DCDDD6`   | `#E7B416` |
+| Ignition   | Candidate · Ignition |    2/6 | `#F4F5F6` → `#DEDAD2`   | `#E9961B` |
+| Flame      | Candidate · Flame    |    3/6 | `#F4F5F6` → `#E0D6CF`   | `#E8701E` |
+| Fire       | Candidate · Fire     |    4/6 | `#F4F5F6` → `#E1D2D1`   | `#D23A33` |
+| Blaze      | Candidate · Blaze    |    5/6 | `#F4F5F6` → `#DDCDD0`   | `#8A2233` |
+
+All of them use `frost` 0.35, `relief` 1, ink `#2E3036`, QR `#9CA1AA` and a
+sheen of 0.25 in the accent colour. The notes' "background/texture variation"
+per rank isn't designed yet.
 
 ## Decided so far
 
