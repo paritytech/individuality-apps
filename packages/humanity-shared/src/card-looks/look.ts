@@ -81,7 +81,13 @@ function memberLook(tenureGames: TenureGames, overlay: CardOverlay, state?: stri
   return { stage: "member", rank, progress: null, status: memberStatus(rank, state), overlay };
 }
 
-/** A candidate's progress: the share of the threshold reached, clamped to 0..1. */
+/**
+ * A candidate's progress: the share of the threshold reached, clamped to
+ * 0..1, and 0 for a figure that is not one. A share, not a count of games, so
+ * a threshold of 10 and one of 30 draw the same line. Every surface reads it
+ * from here: the materials line, the flat line the worker eases, the app's
+ * card.
+ */
 export function progressOf(score: number, threshold: number): number {
   if (!Number.isFinite(score) || !Number.isFinite(threshold) || threshold <= 0) return 0;
   return Math.min(1, Math.max(0, score / threshold));

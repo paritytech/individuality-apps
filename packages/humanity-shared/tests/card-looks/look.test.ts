@@ -88,7 +88,11 @@ describe("lookOf", () => {
       overlay: "none",
     });
     expect(progressOf(200, 120)).toBe(1);
+    expect(progressOf(-2, 10)).toBe(0);
     expect(progressOf(5, 0)).toBe(0);
+    expect(progressOf(Number.NaN, 10)).toBe(0);
+    // A share of the threshold, so a point is the same length of line whatever the threshold.
+    expect(progressOf(3, 10)).toBe(progressOf(9, 30));
   });
 
   it("ranks a member by tenure, its label on the status line", () => {

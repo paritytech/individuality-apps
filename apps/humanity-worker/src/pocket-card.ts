@@ -21,6 +21,7 @@
  * knows and sends what it picks. The same faces are what the approval sheet's
  * static faces are generated from.
  */
+import { progressOf } from "@humanity/shared/card-looks/look.ts";
 import type { RendererNode } from "@humanity/shared/renderer/index.ts";
 import type { PocketFace, PocketFaceState } from "@humanity/shared/pocket/humanity-face.ts";
 import { blueprintFace, cardFaceKind, flatFace, materialsFace } from "@humanity/shared/pocket/card-face.ts";
@@ -31,7 +32,6 @@ import {
   sameFace,
   writePocketFaceHint,
 } from "@humanity/shared/pocket/pocket-face-hint.ts";
-import { progressShare } from "@humanity/shared/card/progress-stripe.ts";
 import { readLastFill, writeLastFill } from "@humanity/shared/pocket/pocket-last-fill.ts";
 import { getPocketManager } from "@humanity/shared/chain/host-api.ts";
 import { DEBUG_PANEL } from "@humanity/shared/config/debug-panel.ts";
@@ -306,9 +306,10 @@ export function createPocketCardRenderer(deps: PocketCardDeps): PocketCardRender
           }
           const state = current.state;
           if (kind === "materials" && materials != null) {
-            // Drawn at its standing at once: easing the stripe would draw the art
-            // a frame at a time.
-            settle(state.kind === "candidate" ? progressShare(state.score, state.threshold) : 0);
+            // Drawn at its standing at once. The line's length is a material
+            // argument, but every frame of an ease would send the whole face
+            // again, its inline art included, for the host to decode and keep.
+            settle(state.kind === "candidate" ? progressOf(state.score, state.threshold) : 0);
             const startedAt = Date.now();
             // Art that never lands would leave the card on its old face, so a
             // very late one draws the flat face until it does.
@@ -340,7 +341,7 @@ export function createPocketCardRenderer(deps: PocketCardDeps): PocketCardRender
             sendFace(flatFace(current));
             return;
           }
-          const target = progressShare(state.score, state.threshold);
+          const target = progressOf(state.score, state.threshold);
           const from = shownFill;
           if (from === target) {
             sendFace(flatFace(current));

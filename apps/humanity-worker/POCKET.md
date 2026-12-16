@@ -117,7 +117,8 @@ the narrowest card (`STRIPE_WIDTH`) and filled by the share of the threshold cov
 worker eases it: the host shows the card's last face before the worker runs, so the worker keeps the share
 it last drew (`pocket:last-fill` in the product's storage) and eases from there. An unchanged standing holds
 still, a moved one eases across, and a card that has never drawn a line fills in from empty. The materials
-card draws it at its standing at once, since easing would redraw the art every frame.
+card draws it at its standing at once: the line's length is a material argument, but each frame of an ease
+would send the whole face again, its inline art included, for the host to decode and keep.
 
 ### Gaps to take to the renderer
 
