@@ -48,18 +48,20 @@ const capabilities = (overrides: Partial<GameRegistrationCapabilities> = {}): Ga
 
 /** the SDK's seat over these funds and blockers, its route decided by the SDK's `deriveSeat` */
 const gameSeat =
-  (funds: { free?: bigint; required?: bigint; blockers?: string[] } = {}) =>
+  (funds: { free?: bigint; required?: bigint | null; blockers?: string[] } = {}) =>
   (_account: string, facts: { litePerson: boolean; bound?: boolean }): GameSeat => {
     const free = funds.free ?? 5000n
-    const required = funds.required ?? 2020n
+    // null: a runtime without the play deposit
+    const required = funds.required === undefined ? 2020n : funds.required
     const blockers = (funds.blockers ?? []).map((tag) => ({ tag })) as unknown as LiteSignUpBlocker[]
     return {
       ...deriveSeat({ blockers, free, required, litePerson: facts.litePerson, bound: facts.bound }),
       registered: false,
+      unregisteredFromGame: false,
       open: true,
       required,
       requirement: { blockers } as unknown as GameSeat["requirement"],
-      funds: { free, deposit: 2000n, estimatedFee: 10n, decimals: 10, symbol: "PAS" } as GameSeat["funds"],
+      funds: { free, deposit: required === null ? null : 2000n, estimatedFee: 10n, decimals: 10, symbol: "PAS" } as GameSeat["funds"],
     }
   }
 
@@ -1248,6 +1250,21 @@ describe("a sign-up is held back", () => {
     // When / Then
     await expect(flow.register!()).rejects.toBeInstanceOf(SeatUnfundedError)
     expect(chain.register).not.toHaveBeenCalled()
+  })
+
+  it("refuses, signing nothing, an account no route seats on a runtime without the play deposit", async () => {
+    // Given: no deposit, not a lite person, not an active player
+    const chain = fakeChain({ seat: vi.fn(async (account, facts) => gameSeat({ required: null, free: 10n ** 12n })(account, facts)) })
+    const { flow } = flowOver(chain)
+
+    // When
+    await flow.register!()
+
+    // Then
+    expect((await flow.readSeat()).seat.path).toBe("ineligible")
+    expect((await flow.readSeat()).funds).toMatchObject({ deposit: null, required: null })
+    expect(chain.register).not.toHaveBeenCalled()
+    expect(flow.phase()).toBe("refused")
   })
 
   it("waits for the game reminder the surface asks for", async () => {

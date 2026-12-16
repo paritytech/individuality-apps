@@ -49,6 +49,7 @@ function client(
   aliasBinding?: { alias: string; context: string },
   aliasParticipant?: Record<string, unknown>,
   aliasFails = false,
+  player: Record<string, unknown> = { registered: true },
 ) {
   const read = (value: unknown) => vi.fn(async () => (value === "fails" ? Promise.reject(new Error("no answer")) : value))
   const aliasRead = vi.fn(async () => {
@@ -68,18 +69,24 @@ function client(
     }
     return participant
   })
+  // Game.Players and Score.Participants go through the unsafe API: their shapes differ between runtimes
+  const unsafe = {
+    query: {
+      Score: { Participants: { getValue: participants } },
+      Game: { Players: { getValue: vi.fn(async () => player) } },
+    },
+  }
   return {
-    client: {},
+    client: { getUnsafeApi: () => unsafe },
     api: {
       query: {
-        Score: { Participants: { getValue: participants }, PersonhoodThreshold: { getValue: read(10) } },
+        Score: { PersonhoodThreshold: { getValue: read(10) } },
         People: {
           AccountToAlias: {
             getValue: aliasRead,
           },
         },
         Game: {
-          Players: { getValue: vi.fn(async () => ({ registered: true })) },
           Game: { getValue: vi.fn(async () => ({ index: 7, state: { type: "Registration" }, registration_ends: 900 })) },
         },
       },
@@ -304,5 +311,34 @@ describe("the flow's reads", () => {
     const chain = signUpFlowChain(client(), { tld: "paseo" })
     expect(await chain.player(PLAYER)).toEqual({ registered: true })
     expect(await chain.game()).toEqual({ index: 7, state: { type: "Registration" }, registration_ends: 900 })
+  })
+
+  it.each([
+    [{ registration: { type: "Registered" } }, true],
+    [{ registration: { type: "NotRegistered" } }, false],
+    [{ registration: { type: "Unregistered" } }, false],
+    [{ registered: false }, false],
+  ])("reads the player's registration from either runtime's Game.Players row: %j", async (row, registered) => {
+    const chain = signUpFlowChain(client(undefined, undefined, undefined, false, row), { tld: "paseo" })
+    expect(await chain.player(PLAYER)).toEqual({ registered })
+  })
+})
+
+describe("the sign-ups a runtime without the play deposit refuses", () => {
+  it.each([
+    ["ineligible", "NotActivePlayer"],
+    ["unregistered-from-game", "UnregisteredFromGame"],
+  ])("hands the flow the pallet's word for %s, which no retry changes", async (kind, error) => {
+    sdk.registerForGame.mockResolvedValue(ok({ kind, seat: {}, report: { steps: {} } }))
+    const result = await signUpFlowChain(client(), { tld: "paseo" }).register(capabilities(), new Uint8Array(65))
+    expect(result).toEqual({ ok: false, error })
+  })
+
+  it("judges the ticket of a newly recognized member by its recognition, in the shape the newer runtime stores it", async () => {
+    const onDraws = vi.fn()
+    // five games short by the score, so only the recognition earns the ticket
+    const newlyRecognized = { score: 0, streak: { type: "Absent", value: 0 }, recognition: { type: "Recognized", value: { id: 4n, newly_recognized: true } }, reached_personhood: false }
+    await signUpFlowChain(client(newlyRecognized), { tld: "paseo" }).register(capabilities(), new Uint8Array(65), { onDraws })
+    expect(registered().caps.signVrf).toBe(signVrf)
   })
 })

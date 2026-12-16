@@ -12,15 +12,17 @@
  * directly or through an engine of its own that carries the same calls.
  */
 import { Enum, type SS58String } from "polkadot-api"
-import { claimPrizeTx, fromPapi, withScoreParticipant, type PlayerKey } from "@parity/product-sdk-individuality"
-import { submitToBestBlock, type DispatchResult, type PeopleSigner, type PeopleApi, type PeopleClient } from "@individuality/people-chain"
+import { claimPrizeTx, fromPapi, withScoreParticipant, type ParticipantsEntry, type PlayerKey, type RawParticipant } from "@parity/product-sdk-individuality"
+import { submitToBestBlock, type DispatchResult, type PeopleSigner, type PeopleClient } from "@individuality/people-chain"
 import { CLAIM_RECOGNITIONS, prizeClaimEligibility, type ClaimEligibility, type ClaimStanding } from "../claim-eligibility"
 import type { PrizeBalanceHeld } from "../prize-sweep"
 
 const accountKey = (player: SS58String | PlayerKey): PlayerKey => (typeof player === "string" ? Enum("Account", player) : player)
 
-/** `Score.Participants` value — a player's standing in the personhood race */
-export type ScoreParticipant = NonNullable<Awaited<ReturnType<PeopleApi["query"]["Score"]["Participants"]["getValue"]>>>
+/** `Score.Participants` value — a player's standing in the personhood race,
+ *  in the SDK's type for both shapes the People runtimes store
+ *  (`Recognized(id)`, and `Recognized { id, newly_recognized }`) */
+export type ScoreParticipant = RawParticipant
 
 /** The claim's view of a `Score.Participants` row (none: no row). */
 export function claimStanding(participant: ScoreParticipant | undefined): ClaimStanding | undefined {
@@ -44,12 +46,16 @@ export function evaluateClaimEligibility(participant: ScoreParticipant | undefin
   return prizeClaimEligibility(claimStanding(participant), gameIndex)
 }
 
-/** {@link evaluateClaimEligibility} over a fresh `Score.Participants` read */
+/** {@link evaluateClaimEligibility} over a fresh `Score.Participants` read.
+ *  The row changed shape between the People runtimes of the two networks, and
+ *  papi's typed API refuses either descriptor against the other runtime, so it
+ *  is read through the unsafe API of the same client, as the SDK reads it. */
 export async function claimEligibility(
-  api: PeopleApi,
+  { client }: PeopleClient,
   options: { gameIndex: number; player: SS58String | PlayerKey },
 ): Promise<ClaimEligibility> {
-  const participant = await api.query.Score.Participants.getValue(accountKey(options.player), { at: "best" })
+  const participants = (client.getUnsafeApi() as unknown as { query: { Score: { Participants: ParticipantsEntry } } }).query.Score.Participants
+  const participant = await participants.getValue(accountKey(options.player), { at: "best" })
   return evaluateClaimEligibility(participant, options.gameIndex)
 }
 
@@ -97,7 +103,7 @@ export interface PrizeChain {
 export function createPrizeChain(client: PeopleClient): PrizeChain {
   const chain = fromPapi(client.client, client.api)
   return {
-    eligibility: (address, gameIndex) => claimEligibility(client.api, { gameIndex, player: address }),
+    eligibility: (address, gameIndex) => claimEligibility(client, { gameIndex, player: address }),
     async prizeBalances(address) {
       const balances = await fetchPrizeBalances(client, address)
       return balances.map(({ assetKey, amount }) => ({ assetKey, amount: amount.toString() }))
