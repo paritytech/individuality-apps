@@ -28,7 +28,9 @@ const back = (at: number): HumanityParticipation => ({ choice: "in", at })
 describe("participation: every state from its inputs", () => {
   const rows: [string, ParticipationInput, Participation][] = [
     ["Jollity's record unread", { jollity: undefined, humanity: null, game: open }, { state: "unknown" }],
-    ["Humanity's record unread", { jollity: tookPart(1), humanity: undefined, game: open }, { state: "unknown" }],
+    ["Humanity's record unread, Jollity saw them take part", { jollity: tookPart(1), humanity: undefined, game: open }, { state: "unknown" }],
+    ["Humanity's record unread, Jollity saw no act: new", { jollity: null, humanity: undefined, game: open }, { state: "new" }],
+    ["Humanity's record unread, Jollity kept tries but saw no act: new", { jollity: { game: { index: 7 } }, humanity: undefined, game: open }, { state: "new" }],
     ["both unread", { jollity: undefined, humanity: undefined, game: null }, { state: "unknown" }],
     ["no act anywhere", { jollity: null, humanity: null, game: open }, { state: "new" }],
     ["no act, the chain holds them (their first sign-up, not seen yet)", { jollity: null, humanity: null, game: held }, { state: "new" }],

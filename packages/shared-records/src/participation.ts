@@ -32,12 +32,19 @@
  *     taking-part      an act of taking part, newer than any out     yes                as the chain says
  *     opted-out        an out newer than every act, chain not holding no                 none
  *     opted-out-held   the same, and the chain holds them            no                 none
- *     unknown          either record unread, or not parsed           no                 hold: book and cancel nothing
+ *     unknown          a record unread, or not parsed (see below)   no                 hold: book and cancel nothing
  *
  *     new            --sign-up of their own lands (Jollity)-->   taking-part
  *     taking-part    --opt out (Humanity)-->                     opted-out | opted-out-held
  *     opted-out(-held) --take part (Humanity, or the chat)-->    taking-part
  *     opted-out      --sign-up by hand lands (any surface)-->    taking-part
+ *
+ * Jollity's record unread is unknown. Humanity's unread is unknown only for a
+ * player Jollity saw take part: one it saw no act of is new, since Humanity
+ * offers the opt-out to a player who takes part, and only a wiped Jollity
+ * storage could hide one. So a host whose Humanity storage never answers
+ * still reminds a new player as before, and a taking-part player's standing
+ * waits for the answer.
  *
  * An automatic sign-up never changes the standing: it is the worker's, not an
  * act of the player's. The chain cannot take a sign-up back, so a player who
@@ -52,6 +59,12 @@ export const JOLLITY_PARTICIPATION_KEY = "jollity.participation"
 
 /** Humanity's record, under this key in Humanity's host storage. */
 export const HUMANITY_PARTICIPATION_KEY = "humanity.participation"
+
+/**
+ * The value of the `open` parameter of a link to Humanity's card that brings
+ * the weekly games, and the opt-out, into view: the chat's Opt out sends it.
+ */
+export const HUMANITY_OPEN_GAMES = "games"
 
 /**
  * Jollity's record as far as the standing reads it. The worker keeps more on
@@ -134,7 +147,8 @@ function newestIn(jollity: JollityParticipation | null | undefined, humanity: Hu
 
 /** The standing the inputs say. */
 export function participation({ jollity, humanity, game }: ParticipationInput): Participation {
-  if (jollity === undefined || humanity === undefined) return { state: "unknown" }
+  if (jollity === undefined) return { state: "unknown" }
+  if (humanity === undefined) return newestIn(jollity, null) === -Infinity ? { state: "new" } : { state: "unknown" }
   const inAt = newestIn(jollity, humanity)
   // an equal stamp goes to the opt-out, which signs nothing in the player's name
   if (humanity?.choice === "out" && humanity.at >= inAt) return { state: game?.registered === true ? "opted-out-held" : "opted-out" }
