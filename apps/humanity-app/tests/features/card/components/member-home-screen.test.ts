@@ -6,7 +6,6 @@
  *  tile only while a ticket is open, the name row only while the claim is on
  *  offer, no play button without a card, and nothing anywhere about money
  *  won or the chain's words. */
-import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { createElement } from "react";
@@ -244,7 +243,8 @@ describe("MemberHomeScreen card", () => {
     const person = render({ kind: "devicehood" }, { game: game(false), hints: { enabled: true } });
     expect(person).toContain('data-hint="register"');
     expect(render(candidate)).toContain('data-hint="stripe"');
-    expect(render({ kind: "devicehood", personhoodThreshold: 6 })).toContain('data-hint="stripe"');
+    // The device card has no progress line (card-looks/README.md), so no tip points at one.
+    expect(render({ kind: "devicehood", personhoodThreshold: 6 })).not.toContain('data-hint="stripe"');
     expect(html).not.toContain('role="tooltip"');
     expect(html).not.toContain("aria-describedby");
   });
@@ -444,30 +444,17 @@ describe("MemberHomeScreen, the caution deadline in calendar days", () => {
 });
 
 describe("MemberHomeScreen, the suspended card", () => {
-  it("fades the suspended card face", () => {
+  it("punches the member's own card through, rather than fading it", () => {
     mocks.cardHidden = false;
     try {
       const html = render({ kind: "suspended", reason: "attendance", tenureGames: 0 });
-      expect(html).toMatch(/class="idcard [^"]*\bis-faded\b[^"]*\bis-suspended\b/);
-      expect(render(member)).not.toContain("is-faded");
+      expect(html).toMatch(/class="idcard [^"]*\bhas-suspended\b/);
+      expect(html).toContain("--punch-mask:");
+      expect(html).toContain('data-rank="fresh"');
+      expect(render(member)).not.toContain("has-suspended");
     } finally {
       mocks.cardHidden = true;
     }
-  });
-
-  it("sinks the avatar and wordmark into the faded face but keeps the name at full ink", () => {
-    const css = readFileSync(
-      new URL("../../../../src/features/card/styles/idcard-states.css", import.meta.url),
-      "utf8",
-    );
-    const faded = (part: string): number | null => {
-      const rule = new RegExp(`\\.idcard\\.is-faded \\.${part} \\{ opacity: ([0-9.]+); \\}`).exec(css);
-      return rule == null ? null : Number(rule[1]);
-    };
-    expect(faded("idcard-avatar")).toBeLessThan(1);
-    // The wordmark's resting opacity on every other face is 0.14.
-    expect(faded("idcard-wordmark")).toBeLessThan(0.14);
-    expect(css).not.toMatch(/\.idcard\.is-faded \.idcard-(top|name|idcol)\b/);
   });
 
   it("picks the paused line from whether the games already cover the way back", () => {

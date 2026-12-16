@@ -74,7 +74,7 @@ interface DebugState {
   candidateProgress: CandidateProgress;
   setCandidateProgress: (progress: CandidateProgress) => void;
   /** The simulated member's streak in weeks, read when the scenario is Member
-   *  or Membership ready: what the app's own card and the home count. */
+   *  or Membership ready: what the home counts (the card is ranked by tenure). */
   memberWeeks: number;
   setMemberWeeks: (weeks: number) => void;
   /** The simulated member's tenure in games, the start of a rank: what ranks

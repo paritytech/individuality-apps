@@ -126,7 +126,7 @@ describe("PromotionScreen", () => {
     motionMode.reduced = true;
     for (const style of ["current", "fit", "sweep"] as const) {
       const html = renderStyle(style, vi.fn());
-      expect(html).toContain('sr-only" data-testid="card-label">Member<');
+      expect(html).toContain('sr-only" data-testid="card-label">Fresh Member<');
       expect(html).not.toContain('sr-only" data-testid="card-label">Candidate<');
     }
     expect(renderStyle("card-less", vi.fn())).toContain("promotion-medal");

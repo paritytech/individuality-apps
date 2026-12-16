@@ -25,13 +25,23 @@ export function cardQrPayload(card: { ownerAccount: string | null }): string | n
 /** The line under the code on the back. */
 export const CARD_QR_NOTE = "Scan from the Polkadot app to start a chat";
 
-/** Only the black materials want a light code: mid silver carries white
- *  text happily but would swallow a white code (the design's rule). Relative
- *  luminance puts mid grey near 0.18, so the threshold sits just above black.
- *  Painted at full strength, the tightest case is dark silver at about 3:1
- *  against its darker stop, which scans; every other material clears 3.9. */
+/** The ink the code on the back is filled with: dark or light, whichever
+ *  reads better against both ends of the card's body (its two tints,
+ *  `card-looks/designs.ts`). Plastic and silver take the dark ink, dark
+ *  silver and black the light one; the worst case, dark silver, still clears
+ *  3:1, which scans. */
 export function qrInkFor(base1: string, base2: string): string {
-  return (luminance(base1) + luminance(base2)) / 2 > 0.05 ? "#101114" : "#F4F4F5";
+  const worst = (ink: string) => Math.min(contrast(ink, base1), contrast(ink, base2));
+  return worst(DARK_QR_INK) >= worst(LIGHT_QR_INK) ? DARK_QR_INK : LIGHT_QR_INK;
+}
+
+const DARK_QR_INK = "#101114";
+const LIGHT_QR_INK = "#F4F4F5";
+
+/** WCAG contrast ratio of two colours. */
+function contrast(a: string, b: string): number {
+  const [hi, lo] = [luminance(a), luminance(b)].sort((x, y) => y - x) as [number, number];
+  return (hi + 0.05) / (lo + 0.05);
 }
 
 /** Relative luminance of a #rrggbb; unknown formats read as mid grey. */

@@ -1,27 +1,30 @@
 // Copyright 2026 Parity Technologies (UK) Ltd.
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-/** The humanity identity card — the designed material/status families driven
- *  by chain-derived HumanityCardState. Rank is material only: nothing prints
- *  on the face but the name, the wordmark, the QR glyph, a candidate's
- *  stripe and a warning sash. No fake rank, name, or product data.
+/** The humanity identity card: the same card the Pocket shows, from the
+ *  shared card looks (`@humanity/shared/card-looks/README.md`). The card
+ *  state becomes a look by the Pocket card's road (`cardLookOf`), so a
+ *  member's tenure rank, a candidate's progress and Caution's tab or
+ *  Suspended's punch are the Pocket card's own.
+ *
+ *  It is drawn with the materials on a canvas where the page has WebGL2
+ *  (`hooks/use-card-surface.ts`), lit by the device's tilt or a pointer, and
+ *  otherwise, and while the materials load, as a CSS card read from the same
+ *  look (`CardFace.tsx`). The name and the status stay in the DOM for screen
+ *  readers either way.
  *
  *  An interactive card turns over — the glyph, or a sideways drag — to a
  *  back that carries the person's code etched into the same material. The
  *  whole back is a button that turns it home, so a keyboard can go both
- *  ways, and focus follows the face that shows. The light
- *  (pointer/orientation) moves across both faces and honours reduced
- *  motion. */
-import { useEffect, useRef, type CSSProperties } from "react";
+ *  ways, and focus follows the face that shows. */
+import { useEffect, useMemo, useRef, type CSSProperties } from "react";
 import type { HumanityCardState } from "@humanity/shared/card/humanity-card-state.ts";
-import { segmentFills } from "@humanity/shared/card/progress-stripe.ts";
-import { cardStatusLabel } from "@features/card/domain/card-journey-hints.ts";
-import { CARD_QR_NOTE, qrInkFor } from "@features/card/domain/card-qr.ts";
+import { CARD_RADIUS } from "@humanity/shared/pocket/card-layout.ts";
+import { CARD_QR_NOTE } from "@features/card/domain/card-qr.ts";
+import { DP_UNIT, cardFaceOf, cardLookOf, cardReaderLabel, dp, punchMask } from "@features/card/domain/card-look.ts";
 import { useCardFlip } from "@features/card/hooks/use-card-flip.ts";
-import { useCardParallax } from "@features/card/hooks/use-card-parallax.ts";
-import { Icon } from "@shared/components/icons.tsx";
-import { PolkadotWordmark } from "./PolkadotWordmark.tsx";
-import { resolveCardStyle } from "./card-state-resolve.ts";
+import { useCardSurface } from "@features/card/hooks/use-card-surface.ts";
+import { CardBody, CardPrint, CardProgress, CardWords, QR_TARGET_STYLE, QrGlyph } from "./CardFace.tsx";
 
 export interface MemberCardProps {
   state: HumanityCardState;
@@ -66,17 +69,18 @@ function cardDataAttributes(state: HumanityCardState, ownerAccount: string | nul
   };
 }
 
-/** The card's identity label and avatar initial: the host-provided DotNS
- *  username when there is one, otherwise the shortened owner address. The
- *  initial keeps the name's own case, as the Pocket card prints it. */
-function identityLabels(accountAddress: string, displayName: string | undefined, state: HumanityCardState) {
+/** The name on the card: the host-provided DotNS username when there is
+ *  one, otherwise the shortened owner address. */
+function nameLabelOf(accountAddress: string, displayName: string | undefined, state: HumanityCardState): string {
   const name = memberDisplayName(state, displayName);
-  return name != null && name !== ""
-    ? { nameLabel: name, initial: name.charAt(0) }
-    : {
-        nameLabel: `${accountAddress.slice(0, 6)}…${accountAddress.slice(-4)}`,
-        initial: accountAddress.charAt(2).toUpperCase() || "H",
-      };
+  return name != null && name !== "" ? name : `${accountAddress.slice(0, 6)}…${accountAddress.slice(-4)}`;
+}
+
+/** What the progress line stands for, in the chain's figures; candidates only. */
+function progressLabel(state: HumanityCardState): string | null {
+  return state.kind === "candidate"
+    ? `Progress to membership: ${state.score} of ${state.personhoodThreshold}`
+    : null;
 }
 
 export function MemberCard({
@@ -91,9 +95,9 @@ export function MemberCard({
 }: MemberCardProps) {
   const rootRef = useRef<HTMLDivElement>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
+  const canvasRef = useRef<HTMLCanvasElement>(null);
   const glyphRef = useRef<HTMLButtonElement>(null);
   const backRef = useRef<HTMLButtonElement>(null);
-  useCardParallax(rootRef);
   const { flipped, qrMask, flip, rootProps } = useCardFlip(rootRef, bodyRef, {
     enabled: interactive,
     payload: qrPayload,
@@ -110,25 +114,24 @@ export function MemberCard({
     if (!flipped && focused === backRef.current) glyphRef.current?.focus({ preventScroll: true });
   }, [flipped]);
 
-  const { vars, hasPill, pillText, isSash, isFaded, isSuspended, stripe } =
-    resolveCardStyle(state);
-  const { nameLabel, initial } = identityLabels(accountAddress, displayName, state);
-  const candidateScore =
-    state.kind === "candidate"
-      ? { score: state.score, threshold: state.personhoodThreshold }
-      : state.kind === "devicehood" && state.personhoodThreshold != null
-        ? { score: 0, threshold: state.personhoodThreshold }
-        : null;
+  const stateKey = JSON.stringify(state);
+  // Keyed by the state's content: a card read again is a new object, not a new look.
+  const look = useMemo(() => cardLookOf(state), [stateKey]);
+  const face = useMemo(() => cardFaceOf(look), [look]);
+  const nameLabel = nameLabelOf(accountAddress, displayName, state);
+  const { render, canvas } = useCardSurface({ rootRef, canvasRef, name: nameLabel, look, back: flipped });
+  const progress = progressLabel(state);
+
   const style = {
-    ...vars,
-    "--c-qr": qrInkFor(String(vars["--c-b1" as keyof typeof vars] ?? ""), String(vars["--c-b2" as keyof typeof vars] ?? "")),
+    ...face.vars,
+    "--dp": DP_UNIT,
+    "--card-radius": dp(CARD_RADIUS),
+    ...(face.overlay === "suspended" ? { "--punch-mask": punchMask(flipped ? "back" : "front") } : {}),
     ...(qrMask == null ? {} : { "--qr-mask": `url("${qrMask}")` }),
   } as CSSProperties;
 
-  const classes = ["idcard", stripe != null ? "has-stripe" : "", hasPill ? "has-pill" : "",
-    isSash ? "is-sash" : "", isFaded ? "is-faded" : "",
-    isSuspended ? "is-suspended" : "", interactive ? "is-interactive" : "",
-    flipped ? "is-flipped" : ""].filter(Boolean).join(" ");
+  const classes = ["idcard", `is-${look.stage}`, face.overlay !== "none" ? `has-${face.overlay}` : "",
+    interactive ? "is-interactive" : "", flipped ? "is-flipped" : ""].filter(Boolean).join(" ");
 
   return (
     <div
@@ -137,50 +140,36 @@ export function MemberCard({
       style={style}
       data-summon-ignore=""
       data-testid="membership-card"
+      data-render={render}
+      {...(look.rank != null ? { "data-rank": look.rank.id } : {})}
       {...cardDataAttributes(state, ownerAccount)}
       {...(interactive ? rootProps : {})}
     >
       <div className="idcard-body" ref={bodyRef}>
         <div className="idcard-edge" aria-hidden="true" />
         <div className="idcard-inner">
-          <div className="idcard-holo" />
-          <div className="idcard-sheen" />
-          <div className="idcard-grain" />
-          <PolkadotWordmark className="idcard-wordmark" />
-
-          {isSash && <div className="idcard-sash" aria-hidden="true" />}
-
-          <div className="idcard-top">
-            <div className="idcard-avatar">{initial}</div>
-            <div className="idcard-idcol">
-              <div className="idcard-name" data-testid="card-username">{nameLabel}</div>
-              <span className="sr-only" data-testid="card-label">{cardStatusLabel(state)}</span>
-            </div>
-          </div>
+          <CardBody face={face} />
+          <CardPrint face={face} />
+          {canvas && <canvas className="idcard-canvas" ref={canvasRef} aria-hidden="true" />}
+          <CardWords name={nameLabel} status={look.status} label={cardReaderLabel(state, look)} />
+          {face.progress != null && progress != null && <CardProgress share={face.progress} label={progress} />}
 
           {interactive ? (
             <button
               type="button"
               className="idcard-qr"
               ref={glyphRef}
+              style={QR_TARGET_STYLE}
               aria-label="Flip the card"
               data-hint="card"
               onClick={flip}
             >
-              <Icon name="qr" size={24} />
+              <QrGlyph />
             </button>
           ) : (
-            <span className="idcard-qr" aria-hidden="true" data-hint="card">
-              <Icon name="qr" size={24} />
+            <span className="idcard-qr" style={QR_TARGET_STYLE} aria-hidden="true" data-hint="card">
+              <QrGlyph />
             </span>
-          )}
-
-          {stripe != null && candidateScore != null && (
-            <CandidateStripe share={stripe} score={candidateScore} />
-          )}
-
-          {hasPill && (
-            <div className="idcard-pill" role="status" data-testid="card-badge">{pillText}</div>
           )}
 
           {interactive && (
@@ -211,36 +200,6 @@ export function MemberCard({
           )}
         </div>
       </div>
-    </div>
-  );
-}
-
-/** A fixed row of skewed segments filled by the share of the threshold
- *  covered, lit in the current heat rank's accent. Each segment passes on
- *  how full it is and how much fill lies before it; the stylesheet turns that
- *  into one left-to-right sweep on mount and a width transition after. */
-function CandidateStripe({
-  share,
-  score,
-}: {
-  share: number;
-  /** The chain figures the stripe stands for. */
-  score: { score: number; threshold: number };
-}) {
-  const fills = segmentFills(share);
-  let before = 0;
-  return (
-    <div
-      className="idcard-stripe"
-      data-hint="stripe"
-      role="img"
-      aria-label={`Progress to membership: ${score.score} of ${score.threshold}`}
-    >
-      {fills.map((fill, i) => {
-        const style = { "--seg-fill": fill, "--seg-before": before } as CSSProperties;
-        before += fill;
-        return <i key={i} style={style} />;
-      })}
     </div>
   );
 }

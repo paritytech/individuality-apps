@@ -95,4 +95,15 @@ the catch to `apps/humanity-app/.card-gallery/cards.png` and each shot to `.card
 - **The flat card** (`pocket/humanity-face.ts`), for hosts that draw no materials, follows the materials
   card as far as the host's renderer nodes allow. It still reads the interim colours in
   `pocket/flat-designs.ts` and is to be moved onto `designs.ts`.
-- **The app's own card** is meant to read `lookOf` too; today only its tests do.
+- **The app's own card** (`apps/humanity-app/src/features/card/components/MemberCard.tsx`) draws
+  this card. It takes the card state the Pocket card's road (`toPocketFaceState`, then `lookOf`, in
+  `cardLookOf`), draws the art on a DOM canvas (`drawCardArt`) and the layers with `webgl.ts`, from the
+  local `material-sources.ts`, so nothing is fetched (`components/card-canvas.ts`). The back it turns
+  over to is the same body and coat with no art, mirrored. It is lit by the device's orientation where
+  the page may read it without a prompt, otherwise by a hovering pointer or a dragged finger, with the
+  material's idle drift when nothing drives it (none of it under reduced motion), and it draws only on
+  demand and only on screen (`hooks/use-card-surface.ts`). Where there is no WebGL2, the materials
+  fail, or while they load, it is a small CSS card (`cardFaceOf` in `domain/card-look.ts`,
+  `CardFace.tsx`) whose every colour is read from `designs.ts` and every position from
+  `pocket/card-layout.ts`: restyle here and both follow. The name and status stay in the DOM for
+  screen readers either way. Screenshots of it in every look: see the app's README.

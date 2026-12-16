@@ -1,0 +1,173 @@
+// Copyright 2026 Parity Technologies (UK) Ltd.
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+/**
+ * The app's own card, read from the shared card looks
+ * (`@humanity/shared/card-looks/README.md`), so it shows what the Pocket card
+ * shows.
+ *
+ * A card state becomes a look by the road the Pocket card takes,
+ * `toPocketFaceState` then `lookOf`, so the two cards cannot disagree on what
+ * a person's card is. The look is drawn with the materials where there is
+ * WebGL2 (`components/card-canvas.ts`), and otherwise as CSS from
+ * `cardFaceOf`, whose every value is read from `card-looks/designs.ts` and
+ * whose geometry is `pocket/card-layout.ts`: this file keeps no palette.
+ * No React.
+ */
+import {
+  CAUTION_TAB,
+  INK,
+  PROGRESS_LINE,
+  SUSPENDED_PUNCH,
+  candidatePrint,
+  designOf,
+  type CardDesign,
+} from "@humanity/shared/card-looks/designs.ts";
+import { lookOf, type CardLook, type CardOverlay } from "@humanity/shared/card-looks/look.ts";
+import { toPocketFaceState } from "@humanity/shared/pocket/pocket-face-state.ts";
+import { CARD_HEIGHT, CARD_MIN_WIDTH, NAME, QR_BOX } from "@humanity/shared/pocket/card-layout.ts";
+import type { HumanityCardState } from "@humanity/shared/card/humanity-card-state.ts";
+
+import { cardStatusLabel } from "./card-journey-hints.ts";
+import { qrInkFor } from "./card-qr.ts";
+
+/** The look of the card a person standing at `state` holds: the Pocket card's. */
+export function cardLookOf(state: HumanityCardState): CardLook {
+  return lookOf(toPocketFaceState(state));
+}
+
+/**
+ * The plain card of each stage, for what shows a card's material without a
+ * person's card: the journey's rungs, the card-less promotion's medal. A
+ * member's is the first rank's.
+ */
+export const STAGE_LOOKS = {
+  device: lookOf({ kind: "devicehood" }),
+  candidate: lookOf({ kind: "candidate", score: 0, threshold: 1 }),
+  member: lookOf({ kind: "member", weeks: 0, tenureGames: 0 }),
+} as const satisfies Record<CardLook["stage"], CardLook>;
+
+/**
+ * What a screen reader says the card is: the state's own words
+ * (`cardStatusLabel`), led by a member's rank, which the card shows and the
+ * words do not: "Strong Member", "Strong Member, at risk".
+ */
+export function cardReaderLabel(state: HumanityCardState, look: CardLook = cardLookOf(state)): string {
+  const label = cardStatusLabel(state);
+  if (look.rank === null) return label;
+  return state.kind === "suspended" ? `${look.rank.label} Member, suspended` : `${look.rank.label} ${label}`;
+}
+
+/** `n` dp as CSS: the card sets `--dp` to its height over the layout's `CARD_HEIGHT`. */
+export const dp = (n: number): string => `calc(var(--dp) * ${n})`;
+
+/** One dp at the card's height, from the card's container (`.idcard-body`). */
+export const DP_UNIT = `calc(100cqh / ${CARD_HEIGHT})`;
+
+/** Room for the name on the narrowest card, as the art fits it (`card-looks/art.ts`). */
+export const NAME_ROOM = CARD_MIN_WIDTH - NAME.left - QR_BOX.right - QR_BOX.size - 10;
+
+/** How the wordmark is laid on a card: not at all, printed in ink, or raised out of the metal. */
+export type WordmarkFinish = "none" | "printed" | "raised";
+
+/** The CSS card of a look: custom properties for its stylesheet, and which parts it has. */
+export interface CardFace {
+  vars: Record<`--${string}`, string>;
+  wordmark: WordmarkFinish;
+  /** A candidate's progress, 0 to 1; null on every other card. */
+  progress: number | null;
+  /** Whether the body carries the dark silver's polka stipple. */
+  stipple: boolean;
+  overlay: CardOverlay;
+}
+
+/** `#RRGGBB` at `alpha`, as `rgba()`. */
+export function rgba(hex: string, alpha: number): string {
+  const channel = (at: number) => Number.parseInt(hex.slice(at, at + 2), 16);
+  return `rgba(${channel(1)}, ${channel(3)}, ${channel(5)}, ${Math.round(alpha * 1000) / 1000})`;
+}
+
+/**
+ * The body's field as the material lays it: its tint at the top left, its
+ * second tint at the bottom right (`card-body.glsl` mixes them along
+ * `0.2 x + 0.8 y`, hence the angle), with the sheen added over it at the
+ * strength the material adds it.
+ */
+function bodyVars(design: CardDesign): CardFace["vars"] {
+  const { body } = design;
+  const [sheen, amount] = body.sheen;
+  return {
+    "--c-b1": body.tint,
+    "--c-b2": body.tint2,
+    "--c-bg": `linear-gradient(166deg, ${body.tint} 0%, ${body.tint2} 100%)`,
+    "--c-sheen": rgba(sheen, 0.3 * amount),
+    "--c-ink": design.ink,
+    "--c-name-o": String(INK.name.amount),
+    "--c-status-o": String(INK.name.amount * INK.status),
+    "--c-mark": design.mark.colour,
+    "--c-glyph": rgba(design.qr, INK.qr.amount),
+    // The code on the back: the ink that reads best against the body.
+    "--c-qr": qrInkFor(body.tint, body.tint2),
+  };
+}
+
+/** The wordmark of a look: a candidate's in the ink of their progress, a member's in the metal. */
+function wordmarkOf(look: CardLook): Pick<CardFace, "wordmark" | "vars"> {
+  if (look.stage === "device") return { wordmark: "none", vars: {} };
+  if (look.stage === "candidate") {
+    const print = candidatePrint(look.progress ?? 0);
+    return { wordmark: "printed", vars: { "--c-wordmark": print.colour, "--c-wordmark-o": String(print.amount) } };
+  }
+  // Raised: the body itself, standing out of it (the CSS card draws the field through it).
+  return { wordmark: "raised", vars: {} };
+}
+
+/** The overlays' colours: Caution's tab, Suspended's lit rim and shade. */
+function overlayVars(overlay: CardOverlay): CardFace["vars"] {
+  if (overlay === "caution") return { "--c-tab": CAUTION_TAB.colour, "--c-tab-symbol": CAUTION_TAB.symbol };
+  if (overlay === "suspended") {
+    const { rim, shade } = SUSPENDED_PUNCH;
+    return { "--c-rim": rgba(rim.colour, rim.amount), "--c-shade": rgba(shade.colour, shade.amount) };
+  }
+  return {};
+}
+
+/**
+ * The CSS card of `look`: every colour from the look's design
+ * (`designOf`), the candidate's print ramp, the progress line and the
+ * overlays, as `designs.ts` gives them.
+ */
+export function cardFaceOf(look: CardLook): CardFace {
+  const design = designOf(look);
+  const wordmark = wordmarkOf(look);
+  const progress = look.stage === "candidate" ? Math.min(1, Math.max(0, look.progress ?? 0)) : null;
+  return {
+    vars: {
+      ...bodyVars(design),
+      ...wordmark.vars,
+      ...(progress === null ? {} : { "--c-progress": PROGRESS_LINE.colour }),
+      ...overlayVars(look.overlay),
+    },
+    wordmark: wordmark.wordmark,
+    progress,
+    stipple: design.stipple > 0,
+    overlay: look.overlay,
+  };
+}
+
+/**
+ * Suspended's punch as a CSS mask: the hole and the cut corner taken out of
+ * the card, where `SUSPENDED_PUNCH` puts them, on the right of the front and
+ * so on the left of the back. The cut runs between the points `cut` dp from
+ * the corner along either edge, so it is `cut / sqrt 2` dp in from the corner
+ * along the diagonal.
+ */
+export function punchMask(side: "front" | "back" = "front"): string {
+  const { hole, cut } = SUSPENDED_PUNCH;
+  const across = side === "front" ? `calc(100% - ${dp(-hole.x)})` : dp(-hole.x);
+  const diagonal = Math.round((cut / Math.SQRT2) * 100) / 100;
+  return [
+    `radial-gradient(circle at ${across} ${dp(hole.y)}, transparent ${dp(hole.radius)}, #000 calc(${dp(hole.radius)} + 0.5px))`,
+    `linear-gradient(${side === "front" ? 315 : 45}deg, transparent ${dp(diagonal)}, #000 calc(${dp(diagonal)} + 0.5px))`,
+  ].join(", ");
+}
