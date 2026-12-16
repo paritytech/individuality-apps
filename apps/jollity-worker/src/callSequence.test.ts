@@ -2147,6 +2147,27 @@ describe("the chain poll works", () => {
     expect(claims.claim).toHaveBeenCalledWith(7, 0)
   })
 
+  it("holds a claim back while a sign-up is on its way, and asks for it on a later poll", async () => {
+    // Given: both sign with the game account, and two at once take one nonce
+    const { autoClaimFor } = await import("./index")
+    const claims = { claim: vi.fn(async () => {}), state: vi.fn(() => undefined) }
+    let signingUp = true
+    const autoClaim = autoClaimFor(claims, () => signingUp)
+
+    // When
+    autoClaim(7, 0)
+
+    // Then
+    expect(claims.claim).not.toHaveBeenCalled()
+
+    // When: the sign-up is done by the next poll
+    signingUp = false
+    autoClaim(7, 0)
+
+    // Then
+    expect(claims.claim).toHaveBeenCalledTimes(1)
+  })
+
   it("keeps the sign-up of a tracked game current, since a player signs up after the card", async () => {
     // Given
     const game = running()

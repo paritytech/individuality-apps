@@ -1233,7 +1233,6 @@ describe("a sign-up that fails after the broadcast reads the chain before it is 
   it.each<[string, string, ReturnType<typeof facts> | null, "fail" | "not-in"]>([
     ["Future, and the re-read fails", "Future", null, "fail"],
     ["Future, and the re-read answers not-in", "Future", null, "not-in"],
-    ["Stale, and the re-read answers not-in", "Stale", null, "not-in"],
   ])("never signs an automatic try a second time once its first send went out: the pool says %s (verification 1)", async (_case, code, after, reads) => {
     // Given: the first send is broadcast, then refused for its nonce
     const { signup, engine, host } = await run(
@@ -1253,6 +1252,30 @@ describe("a sign-up that fails after the broadcast reads the chain before it is 
     expect(journeys()[0]!.tags).toMatchObject({ "journey.outcome": "withdrawn", "signup.withdrawn": "broadcast", "signup.broadcast": "true" })
     expect(signup.state()).toEqual({ kind: "idle", unsettled: 7 })
     expect(host.store.get(GAME_REGISTRATION_KEY)).toMatchObject({ gameIndex: 7, phase: "sent" })
+  })
+
+  it("sends an automatic try once more when its first send cannot land: a Stale nonce and a read that answers not-in", async () => {
+    // Given: the first send is broadcast, another transaction of the account
+    // (the prize claim sent as the game settled) takes its nonce, and the
+    // chain says the player is not in, so the first is dead
+    const answers: Array<(options: RegisterOptions) => RegisterResult> = [(options) => (options.onBroadcast!(), poolRefusal("Stale")), () => ({ ok: true })]
+    const { signup, engine } = await run(async (options) => answers.shift()!(options), null, "not-in", { source: "auto" })
+    await flush()
+
+    // Then: the one resend lands, and it is counted as the automatic sign-up's
+    expect(engine.register).toHaveBeenCalledTimes(2)
+    expect(signup.state()).toEqual({ kind: "sent", gameIndex: 7 })
+    expect(telemetryRecords(sent, "chat.signup.resend", "metric").map((e) => e.tags["signup.source"])).toEqual(["auto"])
+  })
+
+  it("leaves an automatic try to the poll when its first send met a Stale nonce and the seat cannot be read", async () => {
+    // Given: nothing says whether the first landed
+    const { signup, engine } = await run(async (options) => (options.onBroadcast!(), poolRefusal("Stale")), null, "fail", { source: "auto" })
+    await flush()
+
+    // Then: one signature, and the game is left to what the chain says
+    expect(engine.register).toHaveBeenCalledTimes(1)
+    expect(signup.state()).toEqual({ kind: "idle", unsettled: 7 })
   })
 
   it("sends no second automatic signature when the player turned the weekly sign-up off before a resend", async () => {

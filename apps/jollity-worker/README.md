@@ -186,9 +186,15 @@ nothing.
   after its wait (at most three times a game, then it counts). With the marker
   it stops the game as `unconfirmed`. A try of this run that is thawed rather
   than restarted goes on, and runs every check above before it signs.
-- **Never a second signature**: an automatic try never signs again once its
-  first send went out: a nonce refusal after the broadcast ends it withdrawn,
-  with the sent record kept for every surface. A try that broadcast and was
+- **Never a second signature**: an automatic try never signs again while its
+  first send may still land: a nonce refusal after the broadcast ends it
+  withdrawn, with the sent record kept for every surface. One refusal says the
+  first cannot land, and the try sends once more: a Stale nonce with a seat
+  read that answers "not in", since another transaction of the account took
+  the nonce. That was seen on a phone: the prize claim the worker sends as a
+  game settles went out with the sign-up and took its nonce. So the two also
+  wait for each other: no automatic sign-up starts while a claim is on its
+  way, and no automatic claim while a sign-up is. A try that broadcast and was
   never confirmed (the watch ran out, the pool refused it after the
   broadcast), or a try cut short after its marker, stops the game as
   `unconfirmed`. So does a submit that was not on the wire three minutes after

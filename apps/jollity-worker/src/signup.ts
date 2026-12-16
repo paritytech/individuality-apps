@@ -846,11 +846,17 @@ export function createSignup(dependencies: SignupDependencies): Signup {
           return endJourney(trace, "sent", { kind: "sent", gameIndex }, { "signup.landed_by": "reread" })
         }
         if (result.code === "Stale" && read === null) return leaveToPoll(trace, gameIndex, "reread-failed")
-        // A sign-up nobody tapped for never signs a second time once anything
-        // of it went out: the first may still land. It ends with its broadcast
-        // on record, which stops the game for the weekly sign-up (`unconfirmed`
-        // in ./auto-signup.ts). The tap's resend is the player's, and stays.
-        if (trace.auto && trace.wired) return withdrawnAfterBroadcast(trace, gameIndex)
+        // A sign-up nobody tapped for never signs a second time while its
+        // first may still land: it ends with its broadcast on record, which
+        // stops the game for the weekly sign-up (`unconfirmed` in
+        // ./auto-signup.ts). One refusal says the first cannot land: a Stale
+        // nonce with a read that answers "not in". Another transaction of
+        // this account took the nonce (the prize claim the worker sends as a
+        // game settles does), since this one taking it would have put the
+        // player in. A Future one is still queued, and an unread seat says
+        // nothing. The tap's resend is the player's, and stays.
+        const firstIsDead = result.code === "Stale" && read?.registered === false
+        if (trace.auto && trace.wired && !firstIsDead) return withdrawnAfterBroadcast(trace, gameIndex)
         // a resend signs again: the weekly sign-up checks it still stands first
         const offBeforeResend = await withdrawn(trace, gameIndex, "send")
         if (offBeforeResend) return offBeforeResend

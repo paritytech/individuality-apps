@@ -416,6 +416,9 @@ let joiningGame: number | null = null
 let signupAfterLateHold: ((gameIndex: number) => void) | null = null
 // Set by main() to the chat's sign-up, which the poll's automatic sign-up runs.
 let chatSignup: Signup | null = null
+// The claims of this run, so a sign-up nobody tapped for waits out a claim on
+// its way: both sign with the game account, and two at once take one nonce.
+let chatClaims: Pick<Claims, "busy"> | null = null
 // Jollity's participation record (./auto-signup.ts): the player's last act of
 // taking part seen from Jollity, and the tries of the automatic sign-up.
 // Undefined until host storage answers (or while what it holds cannot be
@@ -2925,6 +2928,9 @@ async function keepAutoSignup(host: WorkerHost, read: ChainRead, records: SignUp
     humanity: records?.humanity ?? null,
     signup: state.kind === "idle" ? { kind: "idle" } : { kind: state.kind, gameIndex: state.gameIndex, ...(state.kind === "failed" && state.auto ? { auto: true } : {}) },
   })
+  // A claim on its way signs with the same account: the sign-up waits for the
+  // next poll, since two at once take one nonce and one of them is lost.
+  if (decision.act === "sign-up" && chatClaims?.busy()) return
   if (decision.act === "sign-up" && chatSignup && autoChoice !== undefined) void autoSignUp(host, chatSignup, decision.gameIndex, autoChoice)
 }
 
@@ -3559,10 +3565,13 @@ function claimsFor(host: WorkerHost): Claims {
  * try per game for this run of the worker, so a signing the player declined is
  * not asked again on every poll; the card's Claim button is there for another try.
  */
-export function autoClaimFor(claims: Pick<Claims, "claim" | "state">): AutoClaim {
+export function autoClaimFor(claims: Pick<Claims, "claim" | "state">, signingUp: () => boolean = () => false): AutoClaim {
   const tried = new Set<number>()
   return (gameIndex, drawIndex) => {
     if (tried.has(gameIndex) || claims.state(gameIndex) !== undefined) return
+    // A sign-up on its way signs with the same account: the claim waits for
+    // the next poll, since two at once take one nonce and one of them is lost.
+    if (signingUp()) return
     tried.add(gameIndex)
     void claims.claim(gameIndex, drawIndex)
   }
@@ -3621,7 +3630,9 @@ export async function main(host: WorkerHost): Promise<void> {
   }
   chatSignup = signup
   const claims = claimsFor(host)
-  const autoClaim = autoClaimFor(claims)
+  chatClaims = claims
+  // a try of the weekly sign-up counts from its start: it writes its count before the sign-up shows busy
+  const autoClaim = autoClaimFor(claims, () => autoTryRunning || signup.state().kind === "busy")
   const minting = mintingFor(host)
   artWellFor(host)
   const dailyDollar = createDailyDollar({ host, connect: () => connect(host), now: () => Math.floor(Date.now() / 1000) })
