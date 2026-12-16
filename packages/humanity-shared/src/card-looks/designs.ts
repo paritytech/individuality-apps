@@ -9,7 +9,8 @@
  * without touching the others:
  *
  * - **body**: the card's material, `PLASTIC` before membership and each
- *   rank's metal in `RANK_DESIGNS` after it;
+ *   rank's metal after it: its family's (`FAMILY_DESIGNS`) in its own style
+ *   (`RANK_STYLES`), as `RANK_DESIGNS`;
  * - **ink**: the name, status line and QR glyph, a satin ink on every card
  *   (`INK`);
  * - **mark**: the Polkadot mark, printed before membership and foil after it,
@@ -27,7 +28,13 @@
  * `#RRGGBB`.
  */
 import type { CardLook } from "@humanity/shared/card-looks/look.ts";
-import { TENURE_RANKS, type TenureRankId } from "@humanity/shared/card-looks/tenure.ts";
+import {
+  FIRST_RANK,
+  TENURE_RANKS,
+  type TenureFamily,
+  type TenureRank,
+  type TenureRankId,
+} from "@humanity/shared/card-looks/tenure.ts";
 
 /** A colour and how strongly it is applied, 0 to 1. */
 export type Tinted = readonly [colour: string, amount: number];
@@ -138,13 +145,34 @@ export function candidatePrint(p: number): { colour: string; amount: number; gra
  */
 export const PROGRESS_LINE = { colour: "#5A5F67", depth: 1, sheen: 0.6 } as const;
 
-/** Mid silver, brushed, with a sheen in `sheen` and a mark that catches `colour`. */
-function silver(sheen: string, amount: number, colour?: string): CardDesign {
+/**
+ * What sets one rank's card apart from the other cards of its family: the
+ * family's metal (`FAMILY_DESIGNS`, picked by the rank's `family` in
+ * `tenure.ts`) is the rest.
+ */
+export interface RankStyle {
+  /** The one broad sheen: white, or the rank's own colour, and how strong. */
+  readonly sheen: Tinted;
+  /**
+   * The rank's colour, or none for a plain card of its family: a cast in the
+   * body (silver and dark silver), and what the foil mark catches when the
+   * card is tilted the right way.
+   */
+  readonly colour?: string;
+  /**
+   * Any of the family's other values this rank draws differently, laid over
+   * the family's design: its ink, say, where its body needs one of its own.
+   */
+  readonly overrides?: Partial<Omit<CardDesign, "body">>;
+}
+
+/** Mid silver, brushed, with the rank's sheen and a mark that catches its colour. */
+function silver({ sheen, colour }: RankStyle): CardDesign {
   return {
     body: {
       tint: colour === undefined ? "#C9CDD2" : mixHex("#C9CDD2", colour, 0.06),
       tint2: colour === undefined ? "#8E939A" : mixHex("#8E939A", colour, 0.16),
-      sheen: [sheen, amount],
+      sheen,
       frost: 0.5,
       relief: 1.8,
       arc: 0,
@@ -160,12 +188,12 @@ function silver(sheen: string, amount: number, colour?: string): CardDesign {
 }
 
 /** Dark silver, barely shiny, with the polka stipple behind the wordmark. */
-function darkSilver(sheen: string, amount: number, colour?: string): CardDesign {
+function darkSilver({ sheen, colour }: RankStyle): CardDesign {
   return {
     body: {
       tint: colour === undefined ? "#80858D" : mixHex("#80858D", colour, 0.08),
       tint2: colour === undefined ? "#4A4E55" : mixHex("#4A4E55", colour, 0.16),
-      sheen: [sheen, amount],
+      sheen,
       frost: 0.35,
       relief: 1.6,
       arc: 0,
@@ -180,32 +208,55 @@ function darkSilver(sheen: string, amount: number, colour?: string): CardDesign 
   };
 }
 
-/** Black. The ranks past Veteran will vary its effects (`arc`, `glow`, `film`, the sheen). */
-function black(): CardDesign {
+/**
+ * Black, with no cast in its body: a rank's colour is only what its mark
+ * catches. The ranks past Veteran will vary its effects (`arc`, `glow`,
+ * `film`, the sheen).
+ */
+function black({ sheen, colour }: RankStyle): CardDesign {
   return {
-    body: { tint: "#2C2E33", tint2: "#0D0E11", sheen: ["#FFFFFF", 0.15], frost: 0, relief: 2, arc: 0, glow: NO_GLOW, film: 0 },
+    body: { tint: "#2C2E33", tint2: "#0D0E11", sheen, frost: 0, relief: 2, arc: 0, glow: NO_GLOW, film: 0 },
     ink: "#EDEDEF",
-    mark: { colour: "#D9DCE0", foil: true, catch: null },
+    mark: { colour: "#D9DCE0", foil: true, catch: colour ?? null },
     qr: "#8E9299",
     coat: 0.3,
     stipple: 0,
   };
 }
 
-/**
- * Each tenure rank's card. Keyed by the ladder's ids (`tenure.ts`), so a rank
- * added there does not compile until it has a design here.
- */
-export const RANK_DESIGNS: Record<TenureRankId, CardDesign> = {
-  fresh: silver("#FFFFFF", 0.3),
-  returning: silver("#FF9EC8", 0.8, "#FF5FA2"),
-  regular: silver("#7FE0D2", 0.8, "#22C7B0"),
-  familiar: silver("#9C8CFF", 0.85, "#7A62FF"),
-  reliable: darkSilver("#FFFFFF", 0.15),
-  strong: darkSilver("#F4B69A", 0.85, "#EE9A70"),
-  enduring: darkSilver("#C27AB0", 0.9, "#B4479A"),
-  veteran: black(),
+/** Each family's metal, which a rank of it is drawn in (`TenureRank.family`). */
+export const FAMILY_DESIGNS: Record<TenureFamily, (style: RankStyle) => CardDesign> = {
+  silver,
+  "dark-silver": darkSilver,
+  black,
 };
+
+/**
+ * Each tenure rank's style, over its family's metal. Keyed by the ladder's
+ * ids (`tenure.ts`), so a rank added there does not compile until it has a
+ * style here.
+ */
+export const RANK_STYLES: Record<TenureRankId, RankStyle> = {
+  fresh: { sheen: ["#FFFFFF", 0.3] },
+  returning: { sheen: ["#FF9EC8", 0.8], colour: "#FF5FA2" },
+  regular: { sheen: ["#7FE0D2", 0.8], colour: "#22C7B0" },
+  familiar: { sheen: ["#9C8CFF", 0.85], colour: "#7A62FF" },
+  reliable: { sheen: ["#FFFFFF", 0.15] },
+  strong: { sheen: ["#F4B69A", 0.85], colour: "#EE9A70" },
+  enduring: { sheen: ["#C27AB0", 0.9], colour: "#B4479A" },
+  veteran: { sheen: ["#FFFFFF", 0.15] },
+};
+
+/** A rank's card: its family's metal in the rank's style. */
+function rankDesign(rank: TenureRank): CardDesign {
+  const style = RANK_STYLES[rank.id];
+  return { ...FAMILY_DESIGNS[rank.family](style), ...style.overrides };
+}
+
+/** Each tenure rank's card, built once from its family and its style. */
+export const RANK_DESIGNS = Object.fromEntries(
+  TENURE_RANKS.map((rank) => [rank.id, rankDesign(rank)]),
+) as Readonly<Record<TenureRankId, CardDesign>>;
 
 /**
  * Caution's tab: an amber vinyl tab folded over the card's right edge, with
@@ -246,5 +297,5 @@ export const SUSPENDED_PUNCH = {
  */
 export function designOf(look: CardLook): CardDesign {
   if (look.stage !== "member") return PLASTIC;
-  return RANK_DESIGNS[(look.rank ?? TENURE_RANKS[0]!).id];
+  return RANK_DESIGNS[(look.rank ?? FIRST_RANK).id];
 }

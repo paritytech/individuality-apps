@@ -49,15 +49,29 @@ plain `Member` (`Member · Caution`, `Member · Suspended`), so it never claims 
 (`toPocketFaceState`, `sanitizePocketFaceState`); `lookOf` takes it from there.
 
 The ranks (`tenure.ts`): Fresh, Returning, Regular and Familiar are silver; Reliable, Strong and Enduring
-dark silver (Reliable stippled); Veteran black. Their colours are in `RANK_DESIGNS`, and the history of
-the design is in [the tenure ranks](../../../../apps/humanity-app/docs/card-tenure-ranks.md).
+dark silver (stippled); Veteran black. A rank's `family` picks its metal (`FAMILY_DESIGNS` in
+`designs.ts`), and its `RANK_STYLES` entry says what sets it apart: its sheen, its colour (a cast in the
+body and the foil mark's catch), and `overrides` for any other value of the family it draws differently
+(its ink, say). `RANK_DESIGNS` is the two put together. The history of the design is in
+[the tenure ranks](../../../../apps/humanity-app/docs/card-tenure-ranks.md).
 
 ## Changing a look
 
 - **Restyle an aspect.** Change its values in `designs.ts`. These are material arguments, so a change needs
   no publish: run the gallery and compare. Change a `.glsl` only when no argument can say it.
-- **Add a rank.** Add it to `TENURE_RANKS` in `tenure.ts`; `RANK_DESIGNS` is a `Record` over the rank ids,
-  so the type checker asks for its design. Build it from the `silver`, `darkSilver` or `black` helpers.
+- **Restyle a rank.** Change its `RANK_STYLES` entry, or give it `overrides`; change a family's metal in
+  its function (`silver`, `darkSilver`, `black`), which every rank of the family follows.
+- **Add, insert or move a rank.** Exactly these, and nothing else (tried by inserting a rank between two
+  others: the type checker asked for step 2, and the one test of step 3 failed, no other):
+  1. `tenure.ts`: its row in `LADDER`, where its `fromGames` falls (they rise strictly), with its `label`
+     and its `family`. Its id becomes a `TenureRankId`.
+  2. `designs.ts`: its entry in `RANK_STYLES`. The type checker fails until there is one.
+  3. `tests/card-looks/look.test.ts`: the table test "starts each rank where the notes put it", which pins
+     the notes' ladder on purpose and is meant to be updated with it. No other test names a rank's
+     place: they walk `TENURE_RANKS`.
+  4. `apps/humanity-app/docs/card-tenure-ranks.md`: its row in the tables.
+  5. Run the gallery and look at the new row, flat column included: it draws every rank of
+     `TENURE_RANKS`, as the debug panel lists them and the app's card and the Pocket card draw them.
 - **Add an overlay.** Add it to `CardOverlay` and `lookOf` in `look.ts`, give it a design constant in
   `designs.ts` and a box in `OVERLAY_BOX` (`layers.ts`), draw its mask in `art.ts` (beside `tabMasks` and
   `punchMasks`) and its layers in `overlayLayers`. Overlays draw last, over the coat, and never change the

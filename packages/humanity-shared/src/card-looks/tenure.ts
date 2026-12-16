@@ -22,8 +22,9 @@
  * This table is the only place the ladder is written down. A rank's look is
  * kept apart, in `designs.ts`, keyed by the same ids, so a rank can be
  * restyled without touching the ladder and the ladder can grow without
- * touching any other rank. To add a rank, add a row here and its design there;
- * the compiler names whatever else is missing.
+ * touching any other rank. To add a rank, follow "Add a rank" in `README.md`:
+ * a row here and its style there, and the compiler names whatever else is
+ * missing.
  *
  * The ranks and their times are bigboss's notes, see
  * `apps/humanity-app/docs/card-tenure-ranks.md`. The ranks after Veteran are
@@ -46,12 +47,17 @@ export function years(count: number): number {
   return weeks(count * WEEKS_PER_YEAR);
 }
 
-/** The families a rank's metal comes in: the card darkens as tenure grows. */
+/**
+ * The families a rank's metal comes in, so the card darkens as tenure grows.
+ * Each has its base in `designs.ts` (`FAMILY_DESIGNS`), which a rank's design
+ * is built on.
+ */
 export type TenureFamily = "silver" | "dark-silver" | "black";
 
-export interface TenureRank {
+/** One rung of the ladder, as `TENURE_RANKS` writes it. */
+interface TenureRankRow {
   /** Stable id, used as the key of the rank's design. */
-  readonly id: TenureRankId;
+  readonly id: string;
   /** The word on the card, before "Member": "Returning" reads "Returning Member". */
   readonly label: string;
   /**
@@ -59,21 +65,16 @@ export interface TenureRank {
    * with `weeks()` or `years()`, so the table reads as the notes do.
    */
   readonly fromGames: number;
+  /** The metal the rank's card is made of (`designs.ts`). */
   readonly family: TenureFamily;
 }
 
-export type TenureRankId =
-  | "fresh"
-  | "returning"
-  | "regular"
-  | "familiar"
-  | "reliable"
-  | "strong"
-  | "enduring"
-  | "veteran";
-
-/** The ladder, lowest rank first. `fromGames` rises strictly down the list. */
-export const TENURE_RANKS: readonly TenureRank[] = [
+/**
+ * The ladder, lowest rank first. `fromGames` rises strictly down the list.
+ * Its ids are `TenureRankId`, so a row added here is a rank the type checker
+ * asks a style for (`RANK_STYLES` in `designs.ts`).
+ */
+const LADDER = [
   { id: "fresh", label: "Fresh", fromGames: weeks(1), family: "silver" },
   { id: "returning", label: "Returning", fromGames: weeks(2), family: "silver" },
   { id: "regular", label: "Regular", fromGames: weeks(4), family: "silver" },
@@ -82,7 +83,21 @@ export const TENURE_RANKS: readonly TenureRank[] = [
   { id: "strong", label: "Strong", fromGames: years(1 / 2), family: "dark-silver" },
   { id: "enduring", label: "Enduring", fromGames: years(3 / 4), family: "dark-silver" },
   { id: "veteran", label: "Veteran", fromGames: years(1), family: "black" },
-];
+] as const satisfies readonly TenureRankRow[];
+
+/** A rank's id: one of the ladder's own, and nothing else. */
+export type TenureRankId = (typeof LADDER)[number]["id"];
+
+/** A rank of the ladder. */
+export interface TenureRank extends TenureRankRow {
+  readonly id: TenureRankId;
+}
+
+/** The ladder, lowest rank first (`LADDER`). */
+export const TENURE_RANKS: readonly TenureRank[] = LADDER;
+
+/** The first rank: every member's, from their first game. */
+export const FIRST_RANK: TenureRank = LADDER[0];
 
 /**
  * The rank a tenure of `games` earns: the highest rank whose `fromGames` it
@@ -92,10 +107,9 @@ export const TENURE_RANKS: readonly TenureRank[] = [
  * "Member".
  */
 export function rankForGames(games: number): TenureRank {
-  const ladder = TENURE_RANKS;
-  let rank = ladder[0]!;
+  let rank = FIRST_RANK;
   if (!Number.isFinite(games)) return rank;
-  for (const candidate of ladder) if (games >= candidate.fromGames) rank = candidate;
+  for (const candidate of TENURE_RANKS) if (games >= candidate.fromGames) rank = candidate;
   return rank;
 }
 

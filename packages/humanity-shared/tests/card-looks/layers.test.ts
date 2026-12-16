@@ -7,11 +7,11 @@ import { fileURLToPath } from "node:url";
 import type { MaterialInstance, Parameter } from "@parity/truapi";
 import { describe, expect, it } from "vitest";
 
-import { candidatePrint, designOf, RANK_DESIGNS } from "@humanity/shared/card-looks/designs.ts";
+import { candidatePrint, designOf, FAMILY_DESIGNS, RANK_DESIGNS, RANK_STYLES } from "@humanity/shared/card-looks/designs.ts";
 import { cardLayers, type CardArt } from "@humanity/shared/card-looks/layers.ts";
 import type { CardLook } from "@humanity/shared/card-looks/look.ts";
 import { CARD_MATERIALS, type CardMaterialName } from "@humanity/shared/card-looks/materials.ts";
-import { TENURE_RANKS } from "@humanity/shared/card-looks/tenure.ts";
+import { TENURE_RANKS, type TenureFamily } from "@humanity/shared/card-looks/tenure.ts";
 import { controlsOf } from "@humanity/shared/card-looks/webgl.ts";
 
 const DIR = fileURLToPath(new URL("../../src/card-looks/materials/", import.meta.url));
@@ -135,9 +135,21 @@ describe("designs", () => {
   });
 
   it("darkens the metal family by family", () => {
-    const families = TENURE_RANKS.map((rank) => RANK_DESIGNS[rank.id].body.tint2);
     const lightness = (hex: string) => Number.parseInt(hex.slice(1, 3), 16);
-    expect(lightness(families[0]!)).toBeGreaterThan(lightness(families[4]!));
-    expect(lightness(families[4]!)).toBeGreaterThan(lightness(families[7]!));
+    const darkest = (family: TenureFamily) =>
+      Math.min(...TENURE_RANKS.filter((rank) => rank.family === family).map((rank) => lightness(RANK_DESIGNS[rank.id].body.tint2)));
+    const lightest = (family: TenureFamily) =>
+      Math.max(...TENURE_RANKS.filter((rank) => rank.family === family).map((rank) => lightness(RANK_DESIGNS[rank.id].body.tint2)));
+    expect(darkest("silver")).toBeGreaterThan(lightest("dark-silver"));
+    expect(darkest("dark-silver")).toBeGreaterThan(lightest("black"));
+  });
+
+  it("draws each rank in its family's metal, in the rank's own style", () => {
+    for (const rank of TENURE_RANKS) {
+      const style = RANK_STYLES[rank.id];
+      expect(RANK_DESIGNS[rank.id], rank.id).toEqual({ ...FAMILY_DESIGNS[rank.family](style), ...style.overrides });
+      expect(RANK_DESIGNS[rank.id].body.sheen, rank.id).toEqual(style.sheen);
+      expect(RANK_DESIGNS[rank.id].mark.catch, rank.id).toBe(style.colour ?? null);
+    }
   });
 });

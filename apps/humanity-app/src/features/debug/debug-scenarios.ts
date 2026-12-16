@@ -6,7 +6,7 @@ import type {
   HumanityCardSnapshot,
 } from "@humanity/shared/card/humanity-card-state.ts";
 import type { RingPosition } from "@humanity/shared/chain/ring-membership.ts";
-import { rankForGames } from "@humanity/shared/card-looks/tenure.ts";
+import { rankForGames, tenureRank } from "@humanity/shared/card-looks/tenure.ts";
 
 /** Included in the Membership ring, as the states past Membership are. */
 const INCLUDED: RingPosition = {
@@ -117,9 +117,10 @@ export function clampMemberWeeks(weeks: number): number {
  * A member's tenure, the games attended while recognised that rank their card
  * (`card-looks/tenure.ts`), the app's own and the Pocket's alike: a different
  * number from the streak above, which only the home reads. Picked a rank at a
- * time, since every game between two ranks draws the same card.
+ * time, since every game between two ranks draws the same card. It starts at
+ * the first rank with a colour of its own, so a member's card shows one.
  */
-export const DEFAULT_TENURE_GAMES = 2;
+export const DEFAULT_TENURE_GAMES = tenureRank("returning").fromGames;
 
 /** The first game of the rank `games` falls in; below the first rank is the first. */
 export function clampTenureGames(games: number): number {

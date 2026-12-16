@@ -5,7 +5,15 @@ import { describe, expect, it } from "vitest";
 
 import { designOf, RANK_DESIGNS } from "@humanity/shared/card-looks/designs.ts";
 import { lookOf, progressOf, STATUS_DOT } from "@humanity/shared/card-looks/look.ts";
-import { GAMES_PER_WEEK, rankForGames, TENURE_RANKS, weeks, years } from "@humanity/shared/card-looks/tenure.ts";
+import {
+  FIRST_RANK,
+  GAMES_PER_WEEK,
+  rankForGames,
+  TENURE_RANKS,
+  tenureRank,
+  weeks,
+  years,
+} from "@humanity/shared/card-looks/tenure.ts";
 
 describe("the tenure ladder", () => {
   it("counts a week of tenure as one game, as a production network plays", () => {
@@ -14,41 +22,54 @@ describe("the tenure ladder", () => {
     expect(years(1)).toBe(52);
   });
 
+  // The one test that pins the notes' values: it is meant to be updated with
+  // the ladder (README.md, "Add a rank"). The others hold for any ladder.
   it("starts each rank where the notes put it, in weeks", () => {
-    expect(TENURE_RANKS.map((rank) => [rank.id, rank.fromGames])).toEqual([
-      ["fresh", 1],
-      ["returning", 2],
-      ["regular", 4],
-      ["familiar", 8],
-      ["reliable", 13],
-      ["strong", 26],
-      ["enduring", 39],
-      ["veteran", 52],
+    expect(TENURE_RANKS.map((rank) => [rank.id, rank.fromGames, rank.family])).toEqual([
+      ["fresh", 1, "silver"],
+      ["returning", 2, "silver"],
+      ["regular", 4, "silver"],
+      ["familiar", 8, "silver"],
+      ["reliable", 13, "dark-silver"],
+      ["strong", 26, "dark-silver"],
+      ["enduring", 39, "dark-silver"],
+      ["veteran", 52, "black"],
     ]);
   });
 
-  it("rises strictly, from one game", () => {
-    expect(TENURE_RANKS[0]?.fromGames).toBe(1);
+  it("rises strictly, from one game, with unique ids", () => {
+    expect(FIRST_RANK).toBe(TENURE_RANKS[0]);
+    expect(FIRST_RANK.fromGames).toBe(1);
     for (let i = 1; i < TENURE_RANKS.length; i++) {
       expect(TENURE_RANKS[i]!.fromGames).toBeGreaterThan(TENURE_RANKS[i - 1]!.fromGames);
     }
+    expect(new Set(TENURE_RANKS.map((rank) => rank.id)).size).toBe(TENURE_RANKS.length);
+  });
+
+  it("never lightens the family as tenure grows", () => {
+    const order = ["silver", "dark-silver", "black"];
+    const families = TENURE_RANKS.map((rank) => order.indexOf(rank.family));
+    expect(families).toEqual([...families].sort((a, b) => a - b));
   });
 
   it("ranks a tenure by the highest rank it has reached", () => {
-    expect(rankForGames(0).id).toBe("fresh");
-    expect(rankForGames(1).id).toBe("fresh");
-    expect(rankForGames(2).id).toBe("returning");
-    expect(rankForGames(7).id).toBe("regular");
-    expect(rankForGames(8).id).toBe("familiar");
-    expect(rankForGames(13).id).toBe("reliable");
-    expect(rankForGames(51).id).toBe("enduring");
-    expect(rankForGames(52).id).toBe("veteran");
-    expect(rankForGames(500).id).toBe("veteran");
+    TENURE_RANKS.forEach((rank, i) => {
+      expect(rankForGames(rank.fromGames)).toBe(rank);
+      const next = TENURE_RANKS[i + 1];
+      if (next !== undefined) expect(rankForGames(next.fromGames - 1)).toBe(rank);
+      if (i > 0) expect(rankForGames(rank.fromGames - 1)).toBe(TENURE_RANKS[i - 1]);
+    });
+    expect(rankForGames(TENURE_RANKS.at(-1)!.fromGames * 10)).toBe(TENURE_RANKS.at(-1));
+    expect(rankForGames(0)).toBe(FIRST_RANK);
+  });
+
+  it("finds a rank by its id", () => {
+    for (const rank of TENURE_RANKS) expect(tenureRank(rank.id)).toBe(rank);
   });
 
   it("gives a tenure it cannot read the first rank", () => {
-    expect(rankForGames(Number.NaN).id).toBe("fresh");
-    expect(rankForGames(-3).id).toBe("fresh");
+    expect(rankForGames(Number.NaN)).toBe(FIRST_RANK);
+    expect(rankForGames(-3)).toBe(FIRST_RANK);
   });
 });
 
@@ -70,17 +91,20 @@ describe("lookOf", () => {
     expect(progressOf(5, 0)).toBe(0);
   });
 
-  it("ranks a member by tenure, not by streak", () => {
-    const look = lookOf({ kind: "member", tenureGames: 30 });
-    expect(look.rank?.id).toBe("strong");
-    expect(look.status).toBe("Strong Member");
-    expect(lookOf({ kind: "membership-ready", tenureGames: 0 }).rank?.id).toBe("fresh");
+  it("ranks a member by tenure, its label on the status line", () => {
+    for (const rank of TENURE_RANKS) {
+      for (const kind of ["member", "membership-ready"] as const) {
+        const look = lookOf({ kind, tenureGames: rank.fromGames });
+        expect(look).toMatchObject({ stage: "member", rank, status: `${rank.label} Member`, overlay: "none" });
+        expect(designOf(look)).toBe(RANK_DESIGNS[rank.id]);
+      }
+    }
   });
 
   it("claims no rank for a tenure that is not known: the first rank's metal, read as plain Member", () => {
     const look = lookOf({ kind: "member", tenureGames: null });
     expect(look).toMatchObject({ stage: "member", rank: null, status: "Member", overlay: "none" });
-    expect(designOf(look)).toBe(RANK_DESIGNS[TENURE_RANKS[0]!.id]);
+    expect(designOf(look)).toBe(RANK_DESIGNS[FIRST_RANK.id]);
     expect(lookOf({ kind: "caution", tenureGames: null }).status).toBe(`Member${STATUS_DOT}Caution`);
     expect(lookOf({ kind: "suspended", tenureGames: null })).toMatchObject({
       rank: null,
@@ -91,15 +115,27 @@ describe("lookOf", () => {
 
   it("ranks a known tenure of no games as the first rank", () => {
     const look = lookOf({ kind: "member", tenureGames: 0 });
-    expect(look.rank).toBe(TENURE_RANKS[0]);
-    expect(look.status).toBe(`${TENURE_RANKS[0]!.label} Member`);
+    expect(look.rank).toBe(FIRST_RANK);
+    expect(look.status).toBe(`${FIRST_RANK.label} Member`);
   });
 
   it("keeps the rank under Caution and Suspended, and only adds the overlay", () => {
-    const caution = lookOf({ kind: "caution", tenureGames: 60 });
-    expect(caution).toMatchObject({ stage: "member", overlay: "caution", status: `Veteran Member${STATUS_DOT}Caution` });
-    expect(caution.rank?.id).toBe("veteran");
-    const suspended = lookOf({ kind: "suspended", tenureGames: 60 });
-    expect(suspended).toMatchObject({ stage: "member", overlay: "suspended", status: `Veteran Member${STATUS_DOT}Suspended` });
+    for (const rank of TENURE_RANKS) {
+      const tenureGames = rank.fromGames;
+      expect(lookOf({ kind: "caution", tenureGames })).toEqual({
+        stage: "member",
+        rank,
+        progress: null,
+        status: `${rank.label} Member${STATUS_DOT}Caution`,
+        overlay: "caution",
+      });
+      expect(lookOf({ kind: "suspended", tenureGames })).toEqual({
+        stage: "member",
+        rank,
+        progress: null,
+        status: `${rank.label} Member${STATUS_DOT}Suspended`,
+        overlay: "suspended",
+      });
+    }
   });
 });

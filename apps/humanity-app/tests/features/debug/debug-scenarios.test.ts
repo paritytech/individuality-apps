@@ -18,7 +18,7 @@ import {
 } from "@features/debug/debug-scenarios.ts";
 import { matrixLabel } from "@features/debug/debug-personhood.ts";
 import { lookOf } from "@humanity/shared/card-looks/look.ts";
-import { TENURE_RANKS } from "@humanity/shared/card-looks/tenure.ts";
+import { rankForGames, TENURE_RANKS } from "@humanity/shared/card-looks/tenure.ts";
 import { toPocketFaceState } from "@humanity/shared/pocket/pocket-face-state.ts";
 import {
   deriveHumanityCardState,
@@ -125,7 +125,7 @@ describe("isDebugScenarioId", () => {
       for (const weeks of [1, 2, 13, MAX_DEBUG_STREAK]) {
         const state = deriveHumanityCardState(scenarioSnapshot(id, undefined, weeks));
         expect(state, `${id} ${weeks}`).toMatchObject({ kind: id, activeWeeks: weeks });
-        expect(lookOf(toPocketFaceState(state)).rank?.id, `${id} ${weeks}`).toBe(TENURE_RANKS[1]!.id);
+        expect(lookOf(toPocketFaceState(state)).rank?.id, `${id} ${weeks}`).toBe(rankForGames(DEFAULT_TENURE_GAMES).id);
       }
     }
     const fallback = deriveHumanityCardState(scenarioSnapshot("member"));
