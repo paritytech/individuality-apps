@@ -10,16 +10,7 @@
  * (./host-failure.ts).
  */
 export type { PeopleApi, PeopleClient } from "./client"
-export {
-  gamePlayers,
-  scoreParticipants,
-  type EntryAt,
-  type PeopleEntry,
-  type PeopleKey,
-  type RawParticipantRow,
-  type RawPlayerRow,
-  type RawRecognition,
-} from "./entries"
+export { gamePlayers, scoreParticipants, type RawPlayerRow } from "./entries"
 export type { DispatchResult, PeopleSigner } from "./types"
 export { abortError, dispatchErrorName, isNonceRefusal, isTrackingStopped, submitToBestBlock, toDispatchResult, type TxEvent } from "./submit"
 export {

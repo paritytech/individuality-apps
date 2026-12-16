@@ -11,6 +11,8 @@ directly or through the other shared packages.
 `.` (`src/index.ts`):
 
 - `PeopleApi`, `PeopleClient` (types, `client.ts`): the client a surface connects.
+- `gamePlayers`, `scoreParticipants`, `RawPlayerRow` (`entries.ts`): `Game.Players`
+  and `Score.Participants` through the unsafe API, in either runtime's shape.
 - `PeopleSigner`, `DispatchResult` (types, `types.ts`): what a transaction is
   signed with and what it comes back as.
 - `submitToBestBlock`, `toDispatchResult`, `dispatchErrorName`,

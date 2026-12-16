@@ -23,11 +23,13 @@
   },
   "peerDependencies": {
     "@parity/product-sdk-descriptors": "0.17.0",
+    "@parity/product-sdk-individuality": "0.13.1",
     "@polkadot-api/signers-common": "^0.4.0",
     "polkadot-api": "^3.2.1"
   },
   "devDependencies": {
     "@parity/product-sdk-descriptors": "0.17.0",
+    "@parity/product-sdk-individuality": "0.13.1",
     "@polkadot-api/signers-common": "^0.4.0",
     "polkadot-api": "^3.2.1"
   }

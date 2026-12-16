@@ -46,8 +46,9 @@ yourself. A rule for one product goes in its guide, a rule for both goes here.
   with its draw entries, the encodings), the packages hold what a product
   does around it, and never a second copy of it:
   - `@individuality/people-chain`: the base, the People chain client types,
-    what a transaction is signed with and comes back as, and the words of a
-    host's failure;
+    the entries whose shape differs between the People runtimes
+    (`entries.ts`), what a transaction is signed with and comes back as, and
+    the words of a host's failure;
   - `@individuality/name-link`: the player's DotNS name on the prize draw,
     its PGAS deposit, and the gate a sign-up waits on;
   - `@individuality/sign-up`: one sign-up flow for any surface to run,
