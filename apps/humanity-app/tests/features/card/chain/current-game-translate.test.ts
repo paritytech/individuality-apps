@@ -155,6 +155,7 @@ describe("toRegistered over PlayerRegistration", () => {
   const cases: ReadonlyArray<[PlayerRegistration, boolean | null]> = [
     [{ tag: "Registered" }, true],
     [{ tag: "NotRegistered" }, false],
+    [{ tag: "Unregistered" }, false],
     [{ tag: "Unknown" }, null],
   ];
 
