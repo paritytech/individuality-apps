@@ -136,7 +136,7 @@ import {
   claimTry,
   cutShort,
   parseAutoSignup,
-  signedUpBefore,
+  ownSignUpSeen,
   type AutoSignupGame,
   type AutoSignupInput,
   type AutoSignupRecord,
@@ -434,9 +434,6 @@ let hostHeldSeen = false
 let autoTryRunning = false
 const AUTO_CHOICE_READS = 3
 const AUTO_CHOICE_WRITES = 3
-// The first game the chain holds for the player, from the backfill's read:
-// undefined until read, null for none.
-let firstGameOnChain: number | null | undefined
 // A live card drawn before the first chain read would guess its face from the
 // clock alone, so cards wait until the first poll has run, read or not.
 let firstPollDone = false
@@ -1271,7 +1268,7 @@ export async function tick(host: WorkerHost, autoClaim?: AutoClaim): Promise<voi
     if (address) {
       for (const game of games) await settleOutcome(host, people, address, read, game, autoClaim)
       stage = "auto-signup"
-      await keepAutoSignup(host, latest, games, records, hostReminds)
+      await keepAutoSignup(host, latest, records, hostReminds)
       stage = "backfill"
       await backfillPastGames(host, people, address, read)
       // After the game cards, so the news of a game lands under its result.
@@ -1842,7 +1839,6 @@ async function backfillPastGames(host: WorkerHost, people: People, address: stri
   if (watermark === undefined) return
   const past = await within(readPastGames(people, address))
   if (!past) return
-  firstGameOnChain = past.first
   if (past.first === null) {
     backfillCheckedFor = running
     return
@@ -2745,7 +2741,7 @@ async function noteHostHeld(host: WorkerHost): Promise<void> {
  * once per run, the chain read and the records are the ones the poll already
  * has, and only the one state that acts calls anything.
  */
-async function keepAutoSignup(host: WorkerHost, read: ChainRead, games: SeenGame[], records: SignUpView["records"], hostReminds: boolean): Promise<void> {
+async function keepAutoSignup(host: WorkerHost, read: ChainRead, records: SignUpView["records"], hostReminds: boolean): Promise<void> {
   // An unreadable choice stays undefined, so nothing below writes over it or acts.
   await loadAutoChoice(host)
   // A write that failed, the player's off or the count of a try, goes again,
@@ -2756,10 +2752,10 @@ async function keepAutoSignup(host: WorkerHost, read: ChainRead, games: SeenGame
   // Once: the host held this player's reminder, so its call prompts nothing.
   const held = hostReminds || hostHeldSeen
   if (autoChoice && held && !autoChoice.hostHeld) await storeAutoChoice(host, { ...autoChoice, hostHeld: true })
-  if (autoChoice === null && signedUpBefore({ read, games, firstGame: firstGameOnChain })) {
+  if (autoChoice === null && ownSignUpSeen(read)) {
     await storeAutoChoice(host, { on: true, by: "signed-up", at: Date.now(), ...(held ? { hostHeld: true as const } : {}) })
     chatCount("chat.autosignup.choice", { on: "true", by: "signed-up" }, { key: "signed-up" })
-    void workerLog.append(host, "info", "The player has signed up before, so the worker signs them up every week from now on.")
+    void workerLog.append(host, "info", "The player signed up for this game, so the worker signs them up for every game from now on.")
   }
   // A try of this run, a thawed one included, runs its own checks.
   if (autoTryRunning) return

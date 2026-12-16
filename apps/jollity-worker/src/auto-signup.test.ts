@@ -17,7 +17,7 @@ import {
   claimTry,
   cutShort,
   parseAutoSignup,
-  signedUpBefore,
+  ownSignUpSeen,
   type AutoSignupInput,
   type AutoSignupRecord,
 } from "./auto-signup"
@@ -130,23 +130,17 @@ describe("the weekly sign-up decides", () => {
 })
 
 describe("the choice turns on by itself", () => {
-  const none = { read: read(), games: [], firstGame: null }
-
-  it.each<[string, Parameters<typeof signedUpBefore>[0]]>([
-    ["a sign-up of any surface landed for the game the chain runs", { ...none, read: read(game({ registered: true })) }],
-    ["a game the worker remembers had them registered", { ...none, games: [{ registered: false }, { registered: true }] }],
-    ["the chain names a first game of theirs", { ...none, firstGame: 3 }],
-  ])("once %s", (_case, evidence) => {
-    expect(signedUpBefore(evidence)).toBe(true)
+  it("once a sign-up of any surface landed for the game the chain runs", () => {
+    expect(ownSignUpSeen(read(game({ registered: true })))).toBe(true)
   })
 
-  it.each<[string, Parameters<typeof signedUpBefore>[0]]>([
-    ["for a player who never signed up", none],
-    ["on a registration the chain could not read", { ...none, read: read(game({ registered: null })) }],
-    ["before the backfill has read the chain's history", { ...none, firstGame: undefined }],
-    ["on no read at all", { ...none, read: null }],
-  ])("never %s", (_case, evidence) => {
-    expect(signedUpBefore(evidence)).toBe(false)
+  it.each<[string, ChainRead | null]>([
+    ["for a player the chain does not hold for the game it runs", read()],
+    ["on a registration the chain could not read", read(game({ registered: null }))],
+    ["while the chain runs no game", read(null)],
+    ["on no read at all", null],
+  ])("never %s", (_case, seen) => {
+    expect(ownSignUpSeen(seen)).toBe(false)
   })
 })
 

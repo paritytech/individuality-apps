@@ -9234,38 +9234,39 @@ describe("the weekly sign-up signs the player up from the poll", () => {
     expect(card()).toContain(cardCopy.TURN_OFF)
   })
 
-  it("turns on for a player the worker remembers registered for a past game", async () => {
+  it("leaves a player the worker remembers registered for a past game as a new one, until they sign up again", async () => {
     // Given
     const game = running()
-    await withChain(chainRead({ running: game }), chainRead({ running: { ...game, registered: true } }))
+    await withChain(...Array.from({ length: 3 }, () => chainRead({ running: game })))
     const engine = await signupEngineWith(async () => ({ ok: true }))
     const host = signingHost()
     host.store.set("jollity.wg.games", [{ index: 6, gamePlayTime: game.gamePlayTime - 7 * 86_400, airdropsScheduled: 0, endsAt: 0, registered: true, memberBefore: null }])
 
     // When
-    await started(host)
-
-    // Then
-    await vi.waitFor(() => expect(engine.register).toHaveBeenCalledTimes(1))
-    expect(host.store.get(AUTO_KEY)).toMatchObject({ on: true, by: "signed-up" })
-  })
-
-  it("turns on for a player the chain names a first game for, on the poll after the backfill read it", async () => {
-    // Given
-    const game = running()
-    const chain = await withChain(chainRead({ running: game }), chainRead({ running: game }), chainRead({ running: { ...game, registered: true } }))
-    vi.mocked(chain.readPastGames).mockResolvedValue(pastGames([], 2))
-    const engine = await signupEngineWith(async () => ({ ok: true }))
-    const host = signingHost()
     const tick = await started(host)
-    expect(host.store.get(AUTO_KEY)).toBeUndefined()
-
-    // When
     await poll(tick, host)
 
     // Then
-    await vi.waitFor(() => expect(engine.register).toHaveBeenCalledTimes(1))
-    expect(host.store.get(AUTO_KEY)).toMatchObject({ on: true, by: "signed-up" })
+    expect(engine.register).not.toHaveBeenCalled()
+    expect(host.store.get(AUTO_KEY)).toBeUndefined()
+  })
+
+  it("leaves a player the chain names a first game for as a new one, until they sign up again", async () => {
+    // Given
+    const game = running()
+    const chain = await withChain(...Array.from({ length: 3 }, () => chainRead({ running: game })))
+    vi.mocked(chain.readPastGames).mockResolvedValue(pastGames([], 2))
+    const engine = await signupEngineWith(async () => ({ ok: true }))
+    const host = signingHost()
+
+    // When
+    const tick = await started(host)
+    await poll(tick, host)
+    await poll(tick, host)
+
+    // Then
+    expect(engine.register).not.toHaveBeenCalled()
+    expect(host.store.get(AUTO_KEY)).toBeUndefined()
   })
 
   it("never turns a choice the player turned off back on, a sign-up by hand included", async () => {

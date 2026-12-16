@@ -6,9 +6,10 @@
  * without a tap, and the rules the poll follows to act on it.
  *
  * The choice turns on by itself once the worker sees that the player signed
- * up for a game of their own accord: a sign-up of any surface that landed on
- * the chain while the choice was still open, a game the worker remembers them
- * registered for, or a first game the chain holds for them. A choice the
+ * up for a game of their own accord: a sign-up of any surface that the chain
+ * holds for the game it runs, while the choice was never made. Sign-ups for
+ * games gone by do not count, so a player from before this existed starts
+ * like a new one and signs up by hand once more. A choice the
  * player made on the card stands: once they turn it off, nothing but their
  * own tap on the card turns it back on, a later sign-up by hand included.
  *
@@ -148,14 +149,18 @@ export function parseAutoSignup(stored: unknown): AutoSignupRecord | null {
 }
 
 /**
- * Whether the player has signed up before, as far as the poll already knows:
- * the chain holds them registered for the game it runs, a game the worker
- * remembers had them registered, or the chain names a first game of theirs.
- * Only asked while the choice is open, when the automatic sign-up has never
- * run, so whatever sign-up it finds was the player's own.
+ * Whether the poll sees a sign-up of the player's own: the chain holds them
+ * registered for the game it runs. Only asked while the choice was never made,
+ * when the automatic sign-up has never run, so the sign-up it finds was the
+ * player's own.
+ *
+ * Sign-ups for games gone by do not count, neither the games the worker
+ * remembers nor the chain's history: a player who signed up before this
+ * existed starts like a new one, and the choice turns on with their next
+ * sign-up. An unread registration (`null`) is no sign-up.
  */
-export function signedUpBefore(evidence: { read: ChainRead | null; games: readonly { registered: boolean }[]; firstGame: number | null | undefined }): boolean {
-  return evidence.read?.running?.registered === true || evidence.games.some((game) => game.registered) || (evidence.firstGame !== null && evidence.firstGame !== undefined)
+export function ownSignUpSeen(read: ChainRead | null): boolean {
+  return read?.running?.registered === true
 }
 
 /** Why the poll leaves the game alone this time. */

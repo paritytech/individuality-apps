@@ -86,7 +86,7 @@ export interface CardUi {
   camera?: "off"
   /**
    * The player's choice to be signed up for every game, once they made it or
-   * signed up before (src/auto-signup.ts), which draws its line with the tap
+   * signed up for a game (src/auto-signup.ts), which draws its line with the tap
    * that turns it over. `signedUp` says this game's sign-up was the worker's,
    * and `stopped` that the worker gave up signing them up for this game, from
    * what host storage keeps, so it holds after a restart.

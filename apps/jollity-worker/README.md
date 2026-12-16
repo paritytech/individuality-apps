@@ -9,8 +9,8 @@ surface and the work that must happen while the app is closed:
   the results and what is left to collect (`src/card/`, `src/index.ts`);
 - signs the player up from the card's Register button, with the prize-draw
   tickets the host signs (`src/signup.ts`, over `@individuality/sign-up`);
-- signs a player who signed up before up for every game by itself, until
-  they turn it off on the card (`src/auto-signup.ts`, see below);
+- signs a player up for every game by itself once they signed up for one,
+  until they turn it off on the card (`src/auto-signup.ts`, see below);
 - asks the host for its game reminder, and books the player's own
   notifications for a game (`src/host.ts`, `src/index.ts`);
 - registers the person for the Daily Dollar draws and posts their news in the
@@ -41,16 +41,18 @@ is acted on minutes or hours late.
 
 - **The choice** is kept under `jollity.wg.autoSignup` in host storage, read
   once per run of the worker. It turns on by itself the first time the poll
-  finds that the player signed up: the chain holds them for the game it runs,
-  a game in `jollity.wg.games` had them registered, or the chain names a first
-  game for them. It is the player's from the first tap on the card on: off
+  finds that the player signed up: the chain holds them for the game it runs.
+  Games gone by do not count, neither the ones in `jollity.wg.games` nor the
+  chain's history, so a player from before this existed starts like a new
+  one: they sign up by hand once, and every game after that is signed up for
+  them. It is the player's from the first tap on the card on: off
   stays off, a later sign-up by hand included, until they turn it on again.
   A stored choice the worker cannot read counts as off and is never written
   over; an absent one is a new player's.
 - **Off lives on this device only.** The choice is in host storage, which
   belongs to this phone's Polkadot app. A storage wipe, a reinstall or a new
-  phone leaves no choice, and the next poll turns it on again for a player
-  who signed up before, the same as for a new player.
+  phone leaves no choice, and the player's next sign-up turns it on again,
+  the same as for a new player.
 - **Writing it**: Turn on and Turn off are two actions (`jollity.auto-signup.on`
   and `.off`), and each does nothing when the choice already says it, so a
   double tap cannot flip it back. A write that fails leaves the choice dirty:
