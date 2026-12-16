@@ -154,6 +154,12 @@ describe("homeScreen: the status", () => {
     expect(kind(registration({ seat }))).toBe("register")
   })
 
+  it("never asks for a top-up on a runtime without the play deposit, where no amount seats an account", () => {
+    const noDeposit = { ...FUNDS, deposit: null, required: null } as never
+    expect(kind(registration({ seat: { path: "unfunded" } as never, funds: noDeposit }))).toBe("register")
+    expect(kind(registration({ seat: { path: "ineligible" } as never, funds: noDeposit }))).toBe("register")
+  })
+
   it("hands Register the deadline and the sign-up under way", () => {
     expect(homeScreen(input(registration({ signup: "sending" })), NOW)).toEqual({
       kind: "register",

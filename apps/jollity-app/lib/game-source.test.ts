@@ -199,6 +199,7 @@ function seatOf(spec: SeatSpec, seatFacts: { litePerson: boolean; bound?: boolea
   return {
     ...deriveSeat({ blockers, free: spec.free, required: 20_000_000_000n, ...seatFacts }),
     registered: spec.blockers.includes("AlreadyRegistered"),
+    unregisteredFromGame: spec.blockers.includes("UnregisteredFromGame"),
     open: true,
     required: 20_000_000_000n,
     requirement: { blockers } as unknown as GameSeat["requirement"],

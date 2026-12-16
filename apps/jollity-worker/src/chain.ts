@@ -26,6 +26,7 @@ import {
   readCurrentGame,
   readPersonhoodState,
   readPrizeStatus,
+  toPlayerRegistrationState,
   type AirdropDraw,
   type ClaimChain,
   type CurrentGameResult,
@@ -35,6 +36,8 @@ import {
   type IndividualityChain,
   type PersonhoodState,
   type PrizeStatusChain,
+  type RawParticipant,
+  type RawPlayer,
 } from "@parity/product-sdk-individuality"
 import type { Claim, NftsChain, NftsCreditsChain } from "@parity/product-sdk-nfts"
 import type { CommonSignerTxCreator } from "@polkadot-api/signers-common"
@@ -151,6 +154,8 @@ function atBestBlock(client: PolkadotClient) {
     getFinalizedBlock: async () => (await client.getBestBlocks())[0]!,
     getBestBlocks: () => client.getBestBlocks(),
     getChainSpecData: () => client.getChainSpecData(),
+    // The SDK reads the rows whose shape differs between runtimes through it.
+    getUnsafeApi: () => client.getUnsafeApi(),
   }
 }
 
@@ -405,8 +410,9 @@ function toChainRead(result: CurrentGameResult, clockOffsetMs: number): ChainRea
       playEnds: playEndsSeconds(game),
       reportingEnds: game.reportingEnds,
       airdropsScheduled: game.airdropsScheduled,
+      // a player who left the game (Unregistered, on runtimes with Game.unregister) is not in it
       registered:
-        registration.tag === "Registered" ? true : registration.tag === "NotRegistered" ? false : null,
+        registration.tag === "Registered" ? true : registration.tag === "NotRegistered" || registration.tag === "Unregistered" ? false : null,
       drawOpen: null,
     },
     upcoming,
@@ -505,12 +511,14 @@ export async function readNameReady(people: People, address: string): Promise<bo
   try {
     const at = { at: "best" }
     const participant = (await people.api.query.Score?.Participants?.getValue(Enum("Account", address), at)) as
-      | { recognition?: { type?: string; value?: bigint } }
+      | { recognition?: RawParticipant["recognition"] }
       | undefined
     const recognition = participant?.recognition
     if (recognition?.type === "ExternallyRecognized") return true
     if (recognition?.type !== "Recognized" || recognition.value === undefined) return false
-    const person = (await people.api.query.People?.People?.getValue(recognition.value, at)) as { key?: unknown } | undefined
+    // `Recognized(id)`, or `Recognized { id, newly_recognized }` from individuality-community#270 on
+    const id = typeof recognition.value === "bigint" ? recognition.value : recognition.value.id
+    const person = (await people.api.query.People?.People?.getValue(id, at)) as { key?: unknown } | undefined
     if (person?.key === undefined) return false
     const member = (await people.api.query.Members?.Members?.getValue(PEOPLE_RING, person.key, at)) as
       | { type?: string; value?: { ring_index: number; ring_position: number } }
@@ -596,9 +604,9 @@ export async function readPastGames(people: People, address: string): Promise<Pa
   }
 }
 
-/** `Game.Players` as the unsafe API decodes it, as far as the verdict reads it. */
-interface RawAttendanceRow {
-  registered: boolean
+/** `Game.Players` as the unsafe API decodes it, in either runtime's shape
+ *  (`registered`, or the `registration` enum), as far as the verdict reads it. */
+type RawAttendanceRow = RawPlayer & {
   sent_report: boolean
   yes_person: number
   no_not_person: number
@@ -609,7 +617,7 @@ interface RawAttendanceRow {
 function attendanceRow(raw: RawAttendanceRow): AttendanceRow {
   const enacted = raw.early_attendance_enactment
   return {
-    registered: raw.registered,
+    registered: toPlayerRegistrationState(raw) === "Registered",
     sent_report: raw.sent_report,
     yes_person: Number(raw.yes_person),
     no_not_person: Number(raw.no_not_person),

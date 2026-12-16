@@ -583,6 +583,15 @@ export function createSignup(dependencies: SignupDependencies): Signup {
     trace.route = seat.path
     journey.set({ "signup.route": seat.path })
     if (seat.path === "unfunded") return handoff(gameIndex, trace, seat.path)
+    // A runtime without the play deposit seats no account that is not an
+    // active player and not a lite person, whatever it holds. Nothing is
+    // signed: the chain would refuse it (NotActivePlayer), and the app could
+    // do no more.
+    if (seat.path === "ineligible") {
+      // expected, as the app files a seat it does not allow
+      reportSignupFailure("not-eligible", seat.path, "NotActivePlayer")
+      return endJourney(trace, "failed", { kind: "failed", gameIndex, notice: cardCopy.SIGN_UP_FAILED }, { "signup.stage": "not-eligible", ...expectedAttrs("not-eligible") })
+    }
     const route = seat.path
     const submit = async () => {
       // trace.wired is not reset on a resend: once a send of this journey went
