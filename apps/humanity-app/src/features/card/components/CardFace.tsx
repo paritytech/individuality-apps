@@ -13,9 +13,7 @@
  */
 import type { CSSProperties, ReactNode } from "react";
 
-import markUrl from "@humanity/shared/card-looks/assets/polkadot-mark.svg?url";
-import qrUrl from "@humanity/shared/card-looks/assets/qr-code.svg?url";
-import wordmarkUrl from "@humanity/shared/card-looks/assets/wordmark-dark.svg?url";
+import { CARD_SVGS, svgUrl } from "@humanity/shared/card-looks/assets.ts";
 import { CAUTION_TAB, SUSPENDED_PUNCH } from "@humanity/shared/card-looks/designs.ts";
 import {
   CARD_HEIGHT,
@@ -28,6 +26,13 @@ import {
   WORDMARK,
 } from "@humanity/shared/card-looks/card-layout.ts";
 import { dp, type CardFace } from "@features/card/domain/card-look.ts";
+
+/** The brand shapes as masks: the same text the materials' art draws from, shipped once. */
+const MASKS = {
+  mark: `url("${svgUrl(CARD_SVGS.mark)}")`,
+  qr: `url("${svgUrl(CARD_SVGS.qr)}")`,
+  wordmark: `url("${svgUrl(CARD_SVGS.wordmark)}")`,
+} as const;
 
 /** Where a line of Inter set at `size` starts for its baseline to land on `baseline`, with `line-height: 1`. */
 const INTER_BASELINE = 0.863;
@@ -54,7 +59,7 @@ export function CardPrint({ face }: { face: CardFace }) {
           top: dp(MARK.top),
           width: dp(MARK.width),
           height: dp(MARK.height),
-          ["--mask" as string]: `url("${markUrl}")`,
+          ["--mask" as string]: MASKS.mark,
         }}
       />
       {face.wordmark !== "none" && <Wordmark finish={face.wordmark} />}
@@ -80,7 +85,7 @@ function Wordmark({ finish }: { finish: "printed" | "raised" }) {
     >
       <i
         style={{
-          ["--mask" as string]: `url("${wordmarkUrl}")`,
+          ["--mask" as string]: MASKS.wordmark,
           backgroundPosition: `${dp(-WORDMARK.left)} ${dp(-WORDMARK.top)}`,
           backgroundSize: `100cqw ${dp(CARD_HEIGHT)}`,
         }}
@@ -208,7 +213,7 @@ export function QrGlyph(): ReactNode {
     <i
       className="idcard-glyph"
       aria-hidden="true"
-      style={{ width: dp(QR_BOX.size), height: dp(QR_BOX.size), ["--mask" as string]: `url("${qrUrl}")` }}
+      style={{ width: dp(QR_BOX.size), height: dp(QR_BOX.size), ["--mask" as string]: MASKS.qr }}
     />
   );
 }

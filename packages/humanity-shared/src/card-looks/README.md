@@ -22,9 +22,16 @@ A card is drawn in three steps, each in its own file:
    `markLayer`, `qrLayer`, `progressLayer`, `coatLayer`, `overlayLayers`.
 
 The masks the layers read (name and status, mark, wordmark, QR glyph, the overlays' shapes) are drawn on a
-2D canvas by `art.ts` (`drawCardArt`), as inline PNGs under the host's 64 KiB limit. The worker calls it
-from `apps/humanity-worker/src/card-art.ts`; the gallery calls it in a browser. Every part sits where
-`card-layout.ts` puts it, the geometry every surface shares.
+2D canvas by `art.ts` (`drawCardArt`), as inline PNGs: for the host under its 64 KiB limit (`HOST_ART`,
+a lower scale when a mask comes out larger), for the app's own card at full scale with no cap. The worker
+calls it from `apps/humanity-worker/src/card-art.ts`; the gallery and the app call it in a browser. The
+brand shapes it draws are the SVG text in `assets.ts`, which the app's CSS card masks with too, so a page
+ships them once. Every part sits where `card-layout.ts` puts it, the geometry every surface shares.
+
+Two canvas features `art.ts` leans on are WebKit risks: `ctx.letterSpacing` (the name's and status
+line's tracking) and `ctx.filter` (the blur that rounds the wordmark's relief). Safari came to both late;
+where one is missing the art still draws, untracked or with a sharp relief. Check them on an iPhone after
+touching that code.
 
 This folder stands alone. It imports nothing from `pocket/`, `card/` or the app (the renderer vocabulary
 aside, whose types `flat.ts` speaks): they import it. A surface hands `lookOf` its own record of a
@@ -163,15 +170,19 @@ the design explorer's cards beside ours. Look at it after every change, the flat
 - **The app's own card** (`apps/humanity-app/src/features/card/components/MemberCard.tsx`) draws
   this card. It takes the card state the Pocket card's road (`toPocketFaceState`, then `lookOf`, in
   `cardLookOf`), draws the art on a DOM canvas (`drawCardArt`) and the layers with `webgl.ts`, from the
-  local `material-sources.ts`, so nothing is fetched (`components/card-canvas.ts`). The back it turns
-  over to is the same body and coat with no art, mirrored. It is lit by the device's orientation where
-  the page may read it without a prompt, otherwise by a hovering pointer or a dragged finger, with the
-  material's idle drift when nothing drives it (none of it under reduced motion), and it draws only on
-  demand and only on screen (`hooks/use-card-surface.ts`). Where there is no WebGL2, the materials
-  fail, or while they load, it is a small CSS card (`cardFaceOf` in `domain/card-look.ts`,
-  `CardFace.tsx`) whose every colour is read from `designs.ts` and every position from
-  `card-layout.ts`: restyle here and both follow. The name and status stay in the DOM for
-  screen readers either way. Screenshots of it in every look: see the app's README.
+  local `material-sources.ts`, so nothing is fetched (`components/card-canvas.ts`, loaded with
+  `import()` so none of it is in the app's first chunk). The noise image the materials read (32768
+  BLAKE2b hashes) is made a slice at a time while the page is idle (`noiseImageSoon`) and kept for the
+  page. The back it turns over to is the same body and coat with no art, mirrored. It is lit by the
+  device's orientation where the page may read it without a prompt, otherwise by a hovering pointer or a
+  dragged finger, with the material's idle drift when nothing drives it (none of it under reduced
+  motion), and it draws only on demand and only on screen (`domain/card-surface-engine.ts`, which the
+  hook `hooks/use-card-surface.ts` feeds; its tests run it frame by frame). Where there is no WebGL2,
+  the materials fail, or while they load, it is a small CSS card (`cardFaceOf` in
+  `domain/card-look.ts`, `CardFace.tsx`) whose every colour is read from `designs.ts` and every position
+  from `card-layout.ts`: restyle here and both follow. The name and status stay in the DOM for screen
+  readers either way. The gallery's materials columns are what it draws; to see it in a look, pick the
+  look in the app's debug panel (its scenario override, see the app's README).
 
 ## The flat card
 

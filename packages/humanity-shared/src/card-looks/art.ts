@@ -16,8 +16,10 @@
  * name outside Latin-1 falls back to the platform's font per glyph.
  *
  * A host takes an inline image of at most 64 KiB, so a mask that comes out
- * larger is drawn again at a lower scale.
+ * larger is drawn again at a lower scale (`HOST_ART`). The app's own card has
+ * no such limit and draws its masks at full scale.
  */
+import { CARD_SVGS } from "@humanity/shared/card-looks/assets.ts";
 import { CAUTION_TAB, INK, SUSPENDED_PUNCH } from "@humanity/shared/card-looks/designs.ts";
 import { OVERLAY_BOX, type CardArt, type PngHex } from "@humanity/shared/card-looks/layers.ts";
 import type { CardLook } from "@humanity/shared/card-looks/look.ts";
@@ -34,9 +36,6 @@ import {
 
 import interRegular from "./assets/inter-400.woff2?inline";
 import interMedium from "./assets/inter-500.woff2?inline";
-import markSvg from "./assets/polkadot-mark.svg?raw";
-import qrSvg from "./assets/qr-code.svg?raw";
-import wordmarkSvg from "./assets/wordmark-dark.svg?raw";
 
 /** What the art of a card is drawn from. */
 export interface ArtInput {
@@ -47,8 +46,18 @@ export interface ArtInput {
 
 /** The host's limit is 64 KiB; a little under it leaves room for the encoder's variance. */
 export const MAX_PNG_BYTES = 62 * 1024;
-/** Pixels per dp, tried in order until a mask fits. */
-const SCALES = [2, 1.75, 1.5] as const;
+
+/** How the art is drawn: at the first scale (pixels per dp) whose masks fit `maxBytes`. */
+export interface ArtLimits {
+  readonly scales: readonly number[];
+  readonly maxBytes: number;
+}
+
+/**
+ * The host's: a Pocket card's masks are inline images of at most 64 KiB, so
+ * one that comes out larger is drawn again at a lower scale.
+ */
+export const HOST_ART: ArtLimits = { scales: [2, 1.75, 1.5], maxBytes: MAX_PNG_BYTES };
 /** The wordmark's relief is blurred this many dp, so the body's light rounds its edges. */
 const RELIEF_BLUR = 0.8;
 
@@ -58,12 +67,6 @@ const FONT = `"${FONT_FAMILY}", sans-serif`;
 type Ctx = CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D;
 type Canvas = HTMLCanvasElement | OffscreenCanvas;
 type Draw = (ctx: Ctx) => void;
-
-/** Whether this context can draw the art at all: a 2D canvas and `Path2D`. */
-export function canDrawArt(): boolean {
-  if (typeof Path2D === "undefined") return false;
-  return typeof OffscreenCanvas !== "undefined" || typeof globalThis.document?.createElement === "function";
-}
 
 let fontLoad: Promise<boolean> | null = null;
 /**
@@ -140,8 +143,13 @@ interface Channel {
  * Draws up to three masks into one PNG, in red, green and blue, as hex. Each
  * is drawn on its own canvas and its brightness copied into its channel.
  */
-async function maskPng(widthDp: number, heightDp: number, channels: readonly (Channel | null)[]): Promise<PngHex> {
-  for (const scale of SCALES) {
+async function maskPng(
+  widthDp: number,
+  heightDp: number,
+  channels: readonly (Channel | null)[],
+  limits: ArtLimits,
+): Promise<PngHex> {
+  for (const scale of limits.scales) {
     const drawn = channels.map((channel) => {
       if (channel === null) return null;
       const [canvas, ctx] = blank(widthDp, heightDp, scale);
@@ -159,16 +167,17 @@ async function maskPng(widthDp: number, heightDp: number, channels: readonly (Ch
     }
     ctx.putImageData(image, 0, 0);
     const bytes = await pngOf(out);
-    if (bytes.length <= MAX_PNG_BYTES) return hexOf(bytes);
+    if (bytes.length <= limits.maxBytes) return hexOf(bytes);
   }
-  throw new Error("card art does not fit the host's inline image limit");
+  throw new Error(`card art does not fit in ${limits.maxBytes} bytes`);
 }
 
 const pathsOf = (svg: string): Path2D[] => [...svg.matchAll(/\sd="([^"]+)"/g)].map((match) => new Path2D(match[1]));
 
 /** Built on first use: `Path2D` is a canvas type, and a context without one draws no art. */
 let shapes: { mark: Path2D[]; wordmark: Path2D[]; qr: Path2D[] } | null = null;
-const shapesOf = () => (shapes ??= { mark: pathsOf(markSvg), wordmark: pathsOf(wordmarkSvg), qr: pathsOf(qrSvg) });
+const shapesOf = () =>
+  (shapes ??= { mark: pathsOf(CARD_SVGS.mark), wordmark: pathsOf(CARD_SVGS.wordmark), qr: pathsOf(CARD_SVGS.qr) });
 
 /** The mark at 44dp, in the top-left corner. */
 const mark: Draw = (ctx) => {
@@ -321,19 +330,21 @@ export function artKey({ name, look }: ArtInput): string {
 }
 
 /**
- * Draws the masks for `input`. Rejects where there is no canvas or a mask does
- * not fit the host's limit; call `loadCardFonts` first for the card's type.
+ * Draws the masks for `input`, within `limits` (the host's by default: a
+ * renderer of our own, the app's, takes them at full scale and any size).
+ * Rejects where there is no canvas or a mask does not fit; call
+ * `loadCardFonts` first for the card's type.
  */
-export async function drawCardArt({ name, look }: ArtInput): Promise<CardArt> {
+export async function drawCardArt({ name, look }: ArtInput, limits: ArtLimits = HOST_ART): Promise<CardArt> {
   const overlay =
     look.overlay === "none"
       ? null
       : look.overlay === "caution"
-        ? maskPng(OVERLAY_BOX.caution.width, OVERLAY_BOX.caution.height, tabMasks())
-        : maskPng(OVERLAY_BOX.suspended.width, OVERLAY_BOX.suspended.height, punchMasks());
+        ? maskPng(OVERLAY_BOX.caution.width, OVERLAY_BOX.caution.height, tabMasks(), limits)
+        : maskPng(OVERLAY_BOX.suspended.width, OVERLAY_BOX.suspended.height, punchMasks(), limits);
   const [art, glyph, over] = await Promise.all([
-    maskPng(ART_WIDTH, CARD_HEIGHT, [{ draw: words(name, look.status) }, wordmarkChannel(look), { draw: mark }]),
-    maskPng(QR_BOX.size, QR_BOX.size, [{ draw: qr }]),
+    maskPng(ART_WIDTH, CARD_HEIGHT, [{ draw: words(name, look.status) }, wordmarkChannel(look), { draw: mark }], limits),
+    maskPng(QR_BOX.size, QR_BOX.size, [{ draw: qr }], limits),
     overlay,
   ]);
   return over === null ? { art, qr: glyph } : { art, qr: glyph, overlay: over };

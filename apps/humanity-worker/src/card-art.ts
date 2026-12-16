@@ -9,7 +9,8 @@
  * Anything that fails (no canvas, a mask over the host's limit) answers null,
  * and the card is drawn flat.
  */
-import { artKey, canDrawArt, drawCardArt, loadCardFonts } from "@humanity/shared/card-looks/art.ts";
+import { canDrawArt } from "@humanity/shared/card-looks/art-support.ts";
+import { artKey, drawCardArt, loadCardFonts } from "@humanity/shared/card-looks/art.ts";
 import type { CardArt } from "@humanity/shared/card-looks/layers.ts";
 import { lookOf } from "@humanity/shared/card-looks/look.ts";
 import type { PocketFace } from "@humanity/shared/pocket/humanity-face.ts";

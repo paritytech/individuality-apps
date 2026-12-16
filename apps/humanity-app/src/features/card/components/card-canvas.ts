@@ -8,16 +8,21 @@
  * The materials' text ships with the app (`material-sources.ts`), so nothing
  * is fetched.
  *
+ * Loaded on demand (`import()` in `hooks/use-card-surface.ts`): the CSS card
+ * shows while it loads, so none of this is in the app's first chunk. What the
+ * page asks before loading it is in `card-canvas-support.ts`.
+ *
  * This module only draws; when to draw (the tilt, the clock, whether the card
- * is on screen) is the hook's (`hooks/use-card-surface.ts`). It holds two
- * stacks per face: the front, and the back the card turns over to, which is
- * the same body and coat with nothing printed on it (the hook mirrors the
+ * is on screen) is the surface's (`domain/card-surface-engine.ts`). It holds
+ * two stacks per face: the front, and the back the card turns over to, which
+ * is the same body and coat with nothing printed on it (the hook mirrors the
  * canvas, so Suspended's hole is where it would be seen from behind).
  *
  * Losing the GL context (the browser reclaims it, the GPU resets) is
- * survived: the stacks are prepared again on the context it hands back.
+ * survived, whenever it happens: a prepare it interrupts gives up quietly,
+ * and the face is prepared again on the context the canvas hands back.
  */
-import { canDrawArt, drawCardArt, loadCardFonts } from "@humanity/shared/card-looks/art.ts";
+import { drawCardArt, loadCardFonts, type ArtLimits } from "@humanity/shared/card-looks/art.ts";
 import { designOf } from "@humanity/shared/card-looks/designs.ts";
 import {
   bodyLayer,
@@ -31,6 +36,7 @@ import type { CardLook } from "@humanity/shared/card-looks/look.ts";
 import { CARD_MATERIAL_SOURCES } from "@humanity/shared/card-looks/material-sources.ts";
 import {
   createMaterialRenderer,
+  noiseImageSoon,
   noiseSeedOf,
   type MaterialRenderer,
   type PreparedStack,
@@ -38,65 +44,28 @@ import {
 import { POCKET_CARD_ID } from "@humanity/shared/pocket/pocket-card-link.ts";
 import type { MaterialInstance } from "@parity/truapi";
 
-import type { Tilt } from "@features/card/domain/card-tilt.ts";
-
-/** What a card's canvas shows: whose card, and its look. */
-export interface CanvasFace {
-  name: string;
-  look: CardLook;
-}
-
-/** One frame: which side, the tilt and the material clock. */
-export interface CanvasFrame {
-  back: boolean;
-  tilt: Tilt;
-  time: number;
-}
-
-export interface CardCanvas {
-  /** Draws `face`'s art and prepares both its stacks; resolves once a frame of it can be drawn. */
-  prepare(face: CanvasFace): Promise<void>;
-  /** Draws the prepared face; false when there is nothing to draw (not prepared, or the context is lost). */
-  draw(frame: CanvasFrame): boolean;
-  /** Matches the canvas's pixels to its box; true when they changed. */
-  resize(): boolean;
-  /** Frees every GL resource, and the context itself. */
-  dispose(): void;
-}
-
-export interface CardCanvasEvents {
-  /** The context was lost: nothing draws until `onRestored`. */
-  onLost(): void;
-  /** The context is back and the face prepared on it again. */
-  onRestored(): void;
-  /** The context came back but the face could not be prepared on it. */
-  onFailed(error: unknown): void;
-}
-
-/** Device pixels per CSS pixel, at most: a card is small, and past 2x nothing more is seen. */
-export const MAX_PIXEL_RATIO = 2;
-/** The longest side the canvas draws, in pixels, whatever the card's size. */
-export const MAX_CANVAS_SIDE = 1400;
+import {
+  canvasPixels,
+  type CanvasFace,
+  type CardCanvas,
+  type CardCanvasEvents,
+} from "@features/card/components/card-canvas-support.ts";
 
 /**
- * Whether this page can draw the card with materials: WebGL2, a 2D canvas
- * for the art, and image decoding without premultiplication. Asked before a
- * context is made, so a page without WebGL (jsdom, an old WebView) never
- * touches one.
+ * The app's art: at full scale (2 px a dp, the canvas's most) and any size.
+ * The host's 64 KiB cap on an inline image is the Pocket card's, not ours.
  */
-export function materialsAvailable(): boolean {
-  return (
-    typeof WebGL2RenderingContext !== "undefined" &&
-    typeof createImageBitmap === "function" &&
-    typeof IntersectionObserver !== "undefined" &&
-    canDrawArt()
-  );
-}
+export const APP_ART: ArtLimits = { scales: [2], maxBytes: Number.POSITIVE_INFINITY };
 
-/** The canvas's size in pixels for a box of `width` x `height` CSS px at `ratio`. */
-export function canvasPixels(width: number, height: number, ratio: number): { width: number; height: number } {
-  const scale = Math.min(Math.max(1, Math.min(ratio, MAX_PIXEL_RATIO)), MAX_CANVAS_SIDE / Math.max(width, height, 1));
-  return { width: Math.max(1, Math.round(width * scale)), height: Math.max(1, Math.round(height * scale)) };
+const NOISE_SEED = noiseSeedOf(POCKET_CARD_ID);
+
+/**
+ * Makes the card's noise image a slice at a time while the page is idle;
+ * resolves once it is ready. Call it before `createCardCanvas`, which would
+ * otherwise make it at once (32768 hashes on the main thread).
+ */
+export function cardNoiseSoon(): Promise<unknown> {
+  return noiseImageSoon(NOISE_SEED);
 }
 
 let blank: Promise<PngHex> | null = null;
@@ -136,27 +105,62 @@ export function backLayers(look: CardLook, art: CardArt, nothing: PngHex): Mater
   ];
 }
 
+/** What a card's canvas draws with: given in tests, the browser's own otherwise. */
+export interface CardCanvasDeps {
+  /** A renderer on `canvas`'s context; throws where there is no WebGL2. */
+  makeRenderer(canvas: HTMLCanvasElement): MaterialRenderer;
+  /** `face`'s art. */
+  drawArt(face: CanvasFace): Promise<CardArt>;
+  /** A black mask, for the back. */
+  blankArt(): Promise<PngHex>;
+}
+
+const BROWSER: CardCanvasDeps = {
+  makeRenderer: (canvas) => createMaterialRenderer(canvas, { sources: CARD_MATERIAL_SOURCES, noiseSeed: NOISE_SEED }),
+  drawArt: async (face) => {
+    await loadCardFonts();
+    return drawCardArt(face, APP_ART);
+  },
+  blankArt,
+};
+
 /** A canvas drawing a card's materials. Throws where WebGL2 cannot be had. */
-export function createCardCanvas(canvas: HTMLCanvasElement, events: CardCanvasEvents): CardCanvas {
-  const make = () =>
-    createMaterialRenderer(canvas, { sources: CARD_MATERIAL_SOURCES, noiseSeed: noiseSeedOf(POCKET_CARD_ID) });
-  let renderer: MaterialRenderer | null = make();
+export function createCardCanvas(
+  canvas: HTMLCanvasElement,
+  events: CardCanvasEvents,
+  deps: CardCanvasDeps = BROWSER,
+): CardCanvas {
+  let renderer: MaterialRenderer | null = deps.makeRenderer(canvas);
   let stacks: { front: PreparedStack; back: PreparedStack } | null = null;
   let face: CanvasFace | null = null;
-  /** Bumped by every prepare, so a slower, older one never lands over a newer. */
+  /** Bumped by every prepare and every loss, so a slower, older prepare never lands over a newer. */
   let generation = 0;
   let disposed = false;
 
-  async function prepareOn(target: MaterialRenderer, next: CanvasFace): Promise<void> {
+  /** Prepares `next` on `target`; false when it gave up because something newer, or a loss, overtook it. */
+  async function prepareOn(target: MaterialRenderer, next: CanvasFace): Promise<boolean> {
     const mine = ++generation;
-    await loadCardFonts();
-    const [art, nothing] = await Promise.all([drawCardArt(next), blankArt()]);
-    const [front, back] = await Promise.all([
-      target.prepare(cardLayers(next.look, art)),
-      target.prepare(backLayers(next.look, art, nothing)),
-    ]);
-    if (mine !== generation || target !== renderer || disposed) return;
+    const current = () => mine === generation && target === renderer && !disposed;
+    const [art, nothing] = await Promise.all([deps.drawArt(next), deps.blankArt()]);
+    if (!current() || target.lost()) return false;
+    let prepared: [PreparedStack, PreparedStack];
+    try {
+      prepared = await Promise.all([
+        target.prepare(cardLayers(next.look, art)),
+        target.prepare(backLayers(next.look, art, nothing)),
+      ]);
+    } catch (error) {
+      // A context lost mid-way fails its compiles: that is a wait for the
+      // context to come back (`onRestored`), not a broken material.
+      if (target.lost() || target !== renderer || disposed) return false;
+      throw error;
+    }
+    if (!current()) return false;
+    const [front, back] = prepared;
     stacks = { front, back };
+    // The previous face's art is not drawn again.
+    target.retain([front, back]);
+    return true;
   }
 
   const onLost = (event: Event) => {
@@ -170,13 +174,16 @@ export function createCardCanvas(canvas: HTMLCanvasElement, events: CardCanvasEv
   const onRestored = () => {
     if (disposed) return;
     try {
-      renderer = make();
+      renderer = deps.makeRenderer(canvas);
     } catch (error) {
       events.onFailed(error);
       return;
     }
-    if (face === null) return events.onRestored();
-    prepareOn(renderer, face).then(events.onRestored, events.onFailed);
+    // With no face yet, the first `prepare` draws on the new context.
+    if (face === null) return;
+    prepareOn(renderer, face).then((ready) => {
+      if (ready) events.onRestored();
+    }, events.onFailed);
   };
   canvas.addEventListener("webglcontextlost", onLost);
   canvas.addEventListener("webglcontextrestored", onRestored);
@@ -184,8 +191,8 @@ export function createCardCanvas(canvas: HTMLCanvasElement, events: CardCanvasEv
   return {
     async prepare(next) {
       face = next;
-      if (renderer === null) return;
-      await prepareOn(renderer, next);
+      if (renderer === null) return false;
+      return prepareOn(renderer, next);
     },
 
     draw({ back, tilt, time }) {

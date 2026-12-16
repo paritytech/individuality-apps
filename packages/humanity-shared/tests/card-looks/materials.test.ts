@@ -9,7 +9,14 @@ import { describe, expect, it } from "vitest";
 
 import { CARD_MATERIAL_SOURCES } from "@humanity/shared/card-looks/material-sources.ts";
 import { CARD_MATERIALS, type CardMaterialName } from "@humanity/shared/card-looks/materials.ts";
-import { controlsOf, fragmentOf, noiseImage, noiseSeedOf } from "@humanity/shared/card-looks/webgl.ts";
+import {
+  NOISE_SLICE,
+  controlsOf,
+  fragmentOf,
+  noiseImage,
+  noiseImageSoon,
+  noiseSeedOf,
+} from "@humanity/shared/card-looks/webgl.ts";
 
 const DIR = fileURLToPath(new URL("../../src/card-looks/materials/", import.meta.url));
 const NAMES = Object.keys(CARD_MATERIALS) as CardMaterialName[];
@@ -88,5 +95,24 @@ describe("the WebGL renderer's reading of a material", () => {
     };
     expect(image.slice(0, 32)).toEqual(chunk(0));
     expect(image.slice(32 * 32767)).toEqual(chunk(32767));
+  });
+
+  it("makes the same noise a slice at a time, pausing between, and keeps it for every caller", async () => {
+    const seed = noiseSeedOf("humanity, soon");
+    let pauses = 0;
+    const wait = async () => void pauses++;
+    const [soon, again] = await Promise.all([noiseImageSoon(seed, wait), noiseImageSoon(seed, wait)]);
+    expect(pauses).toBe((1024 * 1024) / 32 / NOISE_SLICE);
+    expect(again).toBe(soon);
+    expect(noiseImage(seed)).toBe(soon);
+    const input = new Uint8Array(8);
+    const view = new DataView(input.buffer);
+    view.setUint32(0, seed, true);
+    const expected = new Uint8Array(1024 * 1024);
+    for (let index = 0; index < expected.length / 32; index++) {
+      view.setUint32(4, index, true);
+      expected.set(Blake2256(input), index * 32);
+    }
+    expect(hex(soon) === hex(expected)).toBe(true);
   });
 });

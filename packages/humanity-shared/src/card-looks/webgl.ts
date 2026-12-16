@@ -116,25 +116,88 @@ export function noiseSeedOf(text: string): number {
 }
 
 export const NOISE_SIZE = 1024;
+const NOISE_CHUNKS = (NOISE_SIZE * NOISE_SIZE) / 32;
+/** Every noise image made, by seed: a page makes each once, whoever asks. */
 const noiseCache = new Map<number, Uint8Array>();
+const noiseMaking = new Map<number, Promise<Uint8Array>>();
+
+/** Writes chunks `from` up to `to` of `seed`'s noise into `image`. */
+function noiseChunks(image: Uint8Array, seed: number, from: number, to: number): void {
+  const input = new Uint8Array(8);
+  const view = new DataView(input.buffer);
+  view.setUint32(0, seed >>> 0, true);
+  for (let chunk = from; chunk < to; chunk++) {
+    view.setUint32(4, chunk, true);
+    image.set(Blake2256(input), chunk * 32);
+  }
+}
 
 /**
  * The host's noise image for `seed`: 1024 x 1024 bytes in row order, chunk `c`
  * the BLAKE2b-256 of the seed and then `c`, both little-endian u32.
+ *
+ * Made at once: 32768 hashes, a few hundred milliseconds on a phone. A page
+ * should make it ahead with `noiseImageSoon`, after which this returns the
+ * same image at no cost.
  */
 export function noiseImage(seed: number): Uint8Array {
   const cached = noiseCache.get(seed);
   if (cached !== undefined) return cached;
   const image = new Uint8Array(NOISE_SIZE * NOISE_SIZE);
-  const input = new Uint8Array(8);
-  const view = new DataView(input.buffer);
-  view.setUint32(0, seed >>> 0, true);
-  for (let chunk = 0; chunk < image.length / 32; chunk++) {
-    view.setUint32(4, chunk, true);
-    image.set(Blake2256(input), chunk * 32);
-  }
+  noiseChunks(image, seed, 0, NOISE_CHUNKS);
   noiseCache.set(seed, image);
   return image;
+}
+
+/** Chunks of noise made between two pauses: about 2 ms on a laptop, under a frame on a phone. */
+export const NOISE_SLICE = 1024;
+
+/** Resolves when the page has a moment: when it is idle, or soon after if it never is. */
+export function nextIdle(): Promise<void> {
+  return new Promise((resolve) => {
+    if (typeof requestIdleCallback === "function") requestIdleCallback(() => resolve(), { timeout: 100 });
+    else setTimeout(resolve, 0);
+  });
+}
+
+/**
+ * `noiseImage(seed)`, the same bytes, made `NOISE_SLICE` chunks at a time
+ * with a pause (`wait`) between, so the page keeps its frames. Once made it
+ * is cached for every renderer on the page, and `noiseImage` returns it.
+ */
+export function noiseImageSoon(seed: number, wait: () => Promise<void> = nextIdle): Promise<Uint8Array> {
+  const cached = noiseCache.get(seed);
+  if (cached !== undefined) return Promise.resolve(cached);
+  let making = noiseMaking.get(seed);
+  if (making === undefined) {
+    making = (async () => {
+      const image = new Uint8Array(NOISE_SIZE * NOISE_SIZE);
+      for (let from = 0; from < NOISE_CHUNKS; from += NOISE_SLICE) {
+        await wait();
+        // Made at once by someone else while this one waited.
+        const done = noiseCache.get(seed);
+        if (done !== undefined) return done;
+        noiseChunks(image, seed, from, Math.min(from + NOISE_SLICE, NOISE_CHUNKS));
+      }
+      noiseCache.set(seed, image);
+      return image;
+    })().finally(() => noiseMaking.delete(seed));
+    noiseMaking.set(seed, making);
+  }
+  return making;
+}
+
+/** An image argument's inline PNG hex; null for a number, or the noise. */
+function inlineOf(arg: Parameter): string | null {
+  switch (arg.tag) {
+    case "Float":
+    case "Vec2":
+    case "Vec3":
+    case "Vec4":
+      return null;
+    default:
+      return arg.value.tag === "Source" && arg.value.value.tag === "Inline" ? arg.value.value.value : null;
+  }
 }
 
 /** A number argument back from its bit pattern. */
@@ -166,6 +229,8 @@ interface Target {
 /** A stack whose programs are compiled and images loaded, ready to draw every frame. */
 export interface PreparedStack {
   readonly layers: readonly { program: Program; args: readonly (number | number[] | WebGLTexture)[] }[];
+  /** The inline images it draws, by their hex. */
+  readonly images: readonly string[];
 }
 
 export interface MaterialRenderer {
@@ -173,6 +238,14 @@ export interface MaterialRenderer {
   prepare(layers: readonly MaterialInstance[]): Promise<PreparedStack>;
   /** Draws `stack` into the canvas, at the canvas's size in pixels. */
   draw(stack: PreparedStack, frame?: Frame): void;
+  /**
+   * Frees every image that none of `stacks` draws. Images are kept by their
+   * bytes, so a card whose face changes calls this with its new stacks to let
+   * the old face's art go.
+   */
+  retain(stacks: readonly PreparedStack[]): void;
+  /** Whether its context is lost: then nothing draws or prepares until the canvas hands a new one back. */
+  lost(): boolean;
   /** Frees every texture and program it made. */
   dispose(): void;
 }
@@ -196,7 +269,10 @@ async function decodePng(hex: string): Promise<ImageBitmap> {
   });
 }
 
-/** A renderer drawing into `canvas`; throws where there is no WebGL2. */
+/**
+ * A renderer drawing into `canvas`; throws where there is no WebGL2. It makes
+ * `noiseImage(options.noiseSeed)` if the page has not yet (`noiseImageSoon`).
+ */
 export function createMaterialRenderer(
   canvas: HTMLCanvasElement | OffscreenCanvas,
   options: MaterialRendererOptions,
@@ -233,11 +309,20 @@ export function createMaterialRenderer(
     const source = options.sources[id];
     if (source === undefined) throw new Error(`no text for material ${id}`);
     const program = gl.createProgram();
-    gl.attachShader(program, compile(gl.VERTEX_SHADER, VERTEX));
-    gl.attachShader(program, compile(gl.FRAGMENT_SHADER, fragmentOf(source)));
+    const shaders = [compile(gl.VERTEX_SHADER, VERTEX), compile(gl.FRAGMENT_SHADER, fragmentOf(source))];
+    for (const shader of shaders) gl.attachShader(program, shader);
     gl.bindAttribLocation(program, 0, "position");
     gl.linkProgram(program);
-    if (!gl.getProgramParameter(program, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(program) ?? "link failed");
+    // A linked program keeps its code; the shaders are only taking up room.
+    for (const shader of shaders) {
+      gl.detachShader(program, shader);
+      gl.deleteShader(shader);
+    }
+    if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
+      const log = gl.getProgramInfoLog(program);
+      gl.deleteProgram(program);
+      throw new Error(log ?? "link failed");
+    }
     const made: Program = { program, controls: controlsOf(source), uniforms: new Map() };
     programs.set(id, made);
     return made;
@@ -330,6 +415,13 @@ export function createMaterialRenderer(
     return targets;
   }
 
+  function freeImage(hex: string): void {
+    const loading = images.get(hex);
+    if (loading === undefined) return;
+    images.delete(hex);
+    void loading.then((made) => gl.deleteTexture(made)).catch(() => undefined);
+  }
+
   return {
     async prepare(layers) {
       const prepared = await Promise.all(
@@ -341,7 +433,17 @@ export function createMaterialRenderer(
           return { program, args: await Promise.all(layer.args.map(argumentOf)) };
         }),
       );
-      return { layers: prepared };
+      const inline = layers.flatMap((layer) => layer.args.flatMap((arg) => inlineOf(arg) ?? []));
+      return { layers: prepared, images: [...new Set(inline)] };
+    },
+
+    retain(stacks) {
+      const kept = new Set(stacks.flatMap((stack) => stack.images));
+      for (const hex of [...images.keys()]) if (!kept.has(hex)) freeImage(hex);
+    },
+
+    lost() {
+      return gl.isContextLost();
     },
 
     draw(stack, frame = {}) {
@@ -403,8 +505,7 @@ export function createMaterialRenderer(
     dispose() {
       for (const { program } of programs.values()) gl.deleteProgram(program);
       programs.clear();
-      for (const loading of images.values()) void loading.then((made) => gl.deleteTexture(made)).catch(() => undefined);
-      images.clear();
+      for (const hex of [...images.keys()]) freeImage(hex);
       for (const old of targets ?? []) {
         gl.deleteTexture(old.texture);
         gl.deleteFramebuffer(old.framebuffer);
