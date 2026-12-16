@@ -53,7 +53,7 @@
  */
 import { attendanceStatus } from "@individuality/game-outcome"
 import { createPeopleClient, type PeopleApi } from "@jollity/game-chain"
-import { gameAirdropEventIds, groupSeats, numberOfGroups } from "@parity/product-sdk-individuality"
+import { gameAirdropEventIds, groupSeats, numberOfGroups, toPlayerRegistrationState, type RawPlayer } from "@parity/product-sdk-individuality"
 import { Enum } from "polkadot-api"
 import { readFileSync, renameSync, writeFileSync } from "node:fs"
 import { pathToFileURL } from "node:url"
@@ -73,8 +73,31 @@ export function positionalGame(args: readonly string[]): number | null {
 
 type Query = PeopleApi["query"]
 export type GameRec = NonNullable<Awaited<ReturnType<Query["Game"]["Game"]["getValue"]>>>
-export type PlayerRec = Awaited<ReturnType<Query["Game"]["Players"]["getEntries"]>>[number]["value"]
+type TypedPlayerRec = Awaited<ReturnType<Query["Game"]["Players"]["getEntries"]>>[number]["value"]
+/** A Game.Players row of either runtime: `registered: bool` on paseo's 3_006_000, the
+ *  `registration` enum (and no Deposit credibility) on PreviewNet's 3_007_000. */
+export type PlayerRec = Omit<TypedPlayerRec, "registered" | "credibility"> & RawPlayer & { credibility: { type: string } }
 export type ScoreRec = NonNullable<Awaited<ReturnType<Query["Score"]["Participants"]["getValue"]>>>
+
+const isRegistered = (player: PlayerRec) => toPlayerRegistrationState(player) === "Registered"
+
+/** Game.Players and Score.Participants change shape between runtimes, so the report
+ *  reads them without the descriptors' compatibility check. */
+type ShapeShiftingRows = {
+  Game: {
+    Players: {
+      getEntries(options: { at: string }): Promise<{ keyArgs: [PlayerKeyArg]; value: PlayerRec }[]>
+      getValue(key: PlayerKeyArg, options: { at: string }): Promise<PlayerRec | undefined>
+    }
+  }
+  Score: {
+    Participants: {
+      getValue(key: PlayerKeyArg, options?: { at: string }): Promise<ScoreRec | undefined>
+      getValues(keys: [PlayerKeyArg][], options: { at: string }): Promise<(ScoreRec | undefined)[]>
+    }
+  }
+}
+type PlayerKeyArg = Parameters<Query["Game"]["Players"]["getValue"]>[0]
 
 /** Where a block sits relative to one game: the Game singleton is null between games. */
 export type Phase = "before" | "reporting" | "after"
@@ -686,6 +709,7 @@ async function main() {
   const warnings: string[] = []
   if (network === "unknown") warnings.push(`the selected People RPC ${ws} is not a configured network endpoint`)
   const { client, api } = createPeopleClient(ws)
+  const rows = (client.getUnsafeApi() as unknown as { query: ShapeShiftingRows }).query
   try {
     const head = (await client.getFinalizedBlock()).number
     const hashes = new Map<number, Promise<string>>()
@@ -778,11 +802,11 @@ async function main() {
       if (captureStage === "kickoff") {
         if (!live || live.state.type !== "Reporting") throw new Error(`game ${game} has no Reporting record at kickoff block ${head}`)
         const playerCount = live.state.value.player_count
-        const entries = (await api.query.Game.Players.getEntries({ at: hash })).filter((entry) => entry.value.registered)
+        const entries = (await rows.Game.Players.getEntries({ at: hash })).filter((entry) => isRegistered(entry.value))
         const keys = entries.map((entry) => [entry.keyArgs[0]] as [(typeof entry.keyArgs)[0]])
         const [positions, before] = await Promise.all([
           api.query.Game.PlayerToIndex.getValues(keys, { at: hash }),
-          api.query.Score.Participants.getValues(keys, { at: hash }),
+          rows.Score.Participants.getValues(keys, { at: hash }),
         ])
         if (registrationOpens === null) warnings.push("registration-open time was not supplied; per-player registration lookup skipped")
         else {
@@ -817,7 +841,7 @@ async function main() {
           const key = Enum("Account", account.account)
           try {
             const block = await firstTrue(registrationOpensBlock, head, async (candidate) =>
-              (await api.query.Game.Players.getValue(key, { at: await hashAt(candidate) }))?.registered === true)
+              (await rows.Game.Players.getValue(key, { at: await hashAt(candidate) }).then((p) => p !== undefined && isRegistered(p))))
             if (block === null) return { ...account, registrationLookup: "not-found-after-complete-search" }
             const registration = registrationOf(await extrinsicsAt(block), account.account)
             return {
@@ -841,7 +865,7 @@ async function main() {
       } else if (captureStage === "last-live") {
         if (!live || live.state.type !== "Reporting") throw new Error(`game ${game} has no Reporting record at live block ${head}`)
         const playerCount = live.state.value.player_count
-        const entries = (await api.query.Game.Players.getEntries({ at: hash })).filter((entry) => entry.value.registered)
+        const entries = (await rows.Game.Players.getEntries({ at: hash })).filter((entry) => isRegistered(entry.value))
         const keys = entries.map((entry) => [entry.keyArgs[0]] as [(typeof entry.keyArgs)[0]])
         const positions = await api.query.Game.PlayerToIndex.getValues(keys, { at: hash })
         const kickoffByAccount = new Map((current?.stages.kickoff?.accounts ?? []).map((account) => [account.account, account] as const))
@@ -868,7 +892,7 @@ async function main() {
         const kickoffAccounts = current?.stages.kickoff?.accounts ?? []
         if (!kickoffAccounts.length) throw new Error(`game ${game} has no retained kickoff roster`)
         const scores = await Promise.all(kickoffAccounts.map((account) =>
-          api.query.Score.Participants.getValue(Enum("Account", account.account), { at: hash })))
+          rows.Score.Participants.getValue(Enum("Account", account.account), { at: hash })))
         const scoresAfter = Object.fromEntries(kickoffAccounts.map((account, i) => [account.account, scoreRow(scores[i])]))
         const record = current?.stages.kickoff?.record
         if (!record) throw new Error(`game ${game} has no retained kickoff record`)
@@ -950,7 +974,7 @@ async function main() {
     const maxGroupSize = rec.max_group_size
 
     // 3. registered accounts and their seats, at the last Reporting block; positions, votes and both scores are one batched read each
-    const entries = (await api.query.Game.Players.getEntries({ at: atVotes })).filter((e) => e.value.registered)
+    const entries = (await rows.Game.Players.getEntries({ at: atVotes })).filter((e) => isRegistered(e.value))
     if (entries.length !== playerCount) {
       warnings.push(`Game.Players holds ${entries.length} registered accounts but the game's player_count is ${playerCount}`)
     }
@@ -993,12 +1017,12 @@ async function main() {
 
     const asPlayers = (rows: typeof entries) => new Map(rows.map((e) => [String(e.keyArgs[0].value), e.value]))
     const laterBlock = laterCandidate !== null && laterCandidate > lastReporting && (await gameAt(laterCandidate))?.index === game ? laterCandidate : null
-    const later = laterBlock === null ? null : { block: laterBlock, players: asPlayers((await api.query.Game.Players.getEntries({ at: await hashAt(laterBlock) })).filter((e) => e.value.registered)) }
+    const later = laterBlock === null ? null : { block: laterBlock, players: asPlayers((await rows.Game.Players.getEntries({ at: await hashAt(laterBlock) })).filter((e) => isRegistered(e.value))) }
 
     const [pti, before, after] = await Promise.all([
       api.query.Game.PlayerToIndex.getValues(keys, { at: atVotes }),
-      api.query.Score.Participants.getValues(keys, { at: atKickoff }),
-      interim ? Promise.resolve(keys.map(() => undefined)) : api.query.Score.Participants.getValues(keys, { at: atEnd }),
+      rows.Score.Participants.getValues(keys, { at: atKickoff }),
+      interim ? Promise.resolve(keys.map(() => undefined)) : rows.Score.Participants.getValues(keys, { at: atEnd }),
     ])
     const positions = new Map(entries.map((e, i) => [String(e.keyArgs[0].value), pti[i] ?? []] as const))
 
@@ -1061,7 +1085,7 @@ async function main() {
       if (openedBlock === null) return { status: "skipped-pruned-or-unavailable" as const, block: null, at: null, call: null, origin: null }
       const key = Enum("Account", a.account)
       try {
-        const block = await firstTrue(openedBlock, kickoffBlock, async (n) => (await api.query.Game.Players.getValue(key, { at: await hashAt(n) }))?.registered === true)
+        const block = await firstTrue(openedBlock, kickoffBlock, async (n) => (await rows.Game.Players.getValue(key, { at: await hashAt(n) }).then((p) => p !== undefined && isRegistered(p))))
         if (block === null) return { status: "not-found-after-complete-search" as const, block: null, at: null, call: null, origin: null }
         const reg = registrationOf(await extrinsicsAt(block), a.account)
         return { status: reg ? "found" as const : "block-found-call-unknown" as const, block, at: iso(await tsMs(block)), call: reg?.call ?? null, origin: reg?.origin ?? null }
