@@ -8,12 +8,12 @@ sheet.
 - `@humanity/shared/pocket/card-face.ts` decides which of the card's three faces is drawn (below), and
   the faces are built in `@humanity/shared/pocket/` (`card-blueprint.ts`, `humanity-face.ts` for the flat
   face) and `@humanity/shared/card-looks/` (the materials: [its guide](../../packages/humanity-shared/src/card-looks/README.md)),
-  all laid out by `card-layout.ts`. **The same modules for both surfaces.**
+  all laid out by `card-looks/card-layout.ts`. **The same modules for both surfaces.**
 - `public/pocket/*.json` are generated from them — `npm run humanity:pocket:faces` from the repo root. Never
   edit them by hand; the sheet must not disagree with the card it offers.
 - `public/pocket/*.png` and the wordmark's slices in `public/pocket/*wordmark-slices/` (the mark, the QR glyph
   and the wordmark, flat in dark and light and traced, and the flat body's `shade.png` and `sheen.png`) are
-  rendered from the SVGs in `packages/humanity-shared/src/card-looks/assets/` at the spots `card-layout.ts`
+  rendered from the SVGs in `packages/humanity-shared/src/card-looks/assets/` at the spots `card-looks/card-layout.ts`
   gives them — `npm run humanity:pocket:images`.
 
 ## Which face the card shows
@@ -103,7 +103,7 @@ Two rules that catch most first attempts:
 The flat face is the materials card at rest, built in the host's vocabulary (`humanity-face.ts`). It asks
 `lookOf` for the look, like the materials card, and takes its colours from the same `CardDesign`
 through `card-looks/flat.ts`, so a look is restyled once, in `card-looks/designs.ts`, for both. Every part
-is where the materials card's art puts it (`card-layout.ts`). The vocabulary names no colours, but opacity
+is where the materials card's art puts it (`card-looks/card-layout.ts`). The vocabulary names no colours, but opacity
 composes: the body is `FgPrimary`, `FgSecondary` and a hue token (`FgError`, `FgWarning`, `FgSuccess`)
 laid over the `BgSurfaceMain` ground at the opacities closest to the design's colour at rest, with
 `shade.png` and `sheen.png` over it for the body's gradient and its sheen. The ink is the ground's near-black
@@ -191,7 +191,7 @@ standing looks like, and how to change it, is in [the card looks' guide](../../p
 - **The materials card is the design; the flat card follows it.** Change a look on the materials card
   first, then bring the flat card as close as the host's renderer nodes allow. Never shrink the materials
   card to what the flat card can draw: where the flat card falls short (its text comes only in the SDK's
-  presets, so the name is 16 there against the art's 21), the gap stays and is noted in `card-layout.ts`.
+  presets, so the name is 16 there against the art's 21), the gap stays and is noted in `card-looks/card-layout.ts`.
 - The materials are `packages/humanity-shared/src/card-looks/materials/*.glsl`, named by their BLAKE2b-256,
   which the tests check. The host fetches them from the network's Bulletin by that ID, so **each network
   needs them published, and renewed before Bulletin's retention (about 14 days) runs out**; a missing one

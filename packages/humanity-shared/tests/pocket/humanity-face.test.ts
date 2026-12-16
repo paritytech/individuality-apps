@@ -8,7 +8,7 @@ import { CAUTION_TAB, INK, PLASTIC, RANK_DESIGNS, SUSPENDED_PUNCH, designOf, typ
 import { DARK_THEME, FLAT_LIGHT, colourOf, deltaE, flatCardOf, luminance } from "@humanity/shared/card-looks/flat.ts";
 import { lookOf, STATUS_DOT, type CardLook } from "@humanity/shared/card-looks/look.ts";
 import { TENURE_RANKS } from "@humanity/shared/card-looks/tenure.ts";
-import { MARK, NAME, QR_BOX, STATUS, STRIPE_BOX, STRIPE_WIDTH, WORDMARK_CROP, WORDMARK_SLICES } from "@humanity/shared/pocket/card-layout.ts";
+import { MARK, NAME, QR_BOX, STATUS, STRIPE_BOX, STRIPE_WIDTH, WORDMARK_CROP, WORDMARK_SLICES } from "@humanity/shared/card-looks/card-layout.ts";
 import { humanityFace, type PocketFaceState } from "@humanity/shared/pocket/humanity-face.ts";
 
 import { androidVerdict, hostLayoutProblems, imagesIn, missingImages } from "./face-rules.ts";
@@ -239,7 +239,7 @@ describe("humanityFace's colours", () => {
   it("draws a foil mark light on every metal and a printed one dark on the plastic", () => {
     expect(flatCardOf(lookOf({ kind: "devicehood" })).mark.tone).toBe("dark");
     for (const rank of TENURE_RANKS) {
-      expect(flatCardOf(lookOf({ kind: "member", weeks: 1, tenureGames: rank.fromGames })).mark.tone, rank.id).toBe("light");
+      expect(flatCardOf(lookOf({ kind: "member", tenureGames: rank.fromGames })).mark.tone, rank.id).toBe("light");
     }
   });
 });

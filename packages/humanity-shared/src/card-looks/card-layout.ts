@@ -2,20 +2,20 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 /**
- * Where everything sits on the Pocket card, in dp from its top-left corner.
+ * Where everything sits on a Humanity card, in dp from its top-left corner.
  *
- * The card is drawn three ways (`card-face.ts`): as a blueprint while it is
- * being prepared, with materials (shaders) where the host draws them, and
- * flat where it does not or they fail. All three read their geometry from
- * here, so the mark, the name, the QR glyph and the wordmark sit in the same
- * place whichever one is showing, and a swap from one to the next moves
- * nothing.
+ * Every surface reads its geometry from here: the Pocket card as a blueprint
+ * while it is being prepared (`pocket/card-blueprint.ts`), with materials
+ * where the host draws them and flat where it does not
+ * (`pocket/humanity-face.ts`), and the app's own card. So the mark, the name,
+ * the QR glyph and the wordmark sit in the same place whichever one is
+ * showing, and a swap from one to the next moves nothing.
  *
  * The materials card is the reference: its art is a canvas drawing
- * (`card-looks/art.ts`) that places each part at exactly
- * these numbers. The flat card and the blueprint are renderer trees, which
- * place text by its box rather than its baseline and images by whole dp, so
- * they carry their own offsets for the same spots (`NAME.top`, `STATUS.top`).
+ * (`art.ts`) that places each part at exactly these numbers. The flat card
+ * and the blueprint are renderer trees, which place text by its box rather
+ * than its baseline and images by whole dp, so they carry their own offsets
+ * for the same spots (`NAME.top`, `STATUS.top`).
  */
 
 /** Pocket cards are this tall on every host; their width is the column's. */
@@ -50,6 +50,12 @@ export const STATUS = { left: 69, baseline: 56, size: 12, tracking: 0.4, top: 44
 
 /** The QR glyph's box (`card-looks/assets/qr-code.svg`, a 24-unit icon, squared), anchored to the top-right corner. */
 export const QR_BOX = { right: 16, top: 16, size: 26 } as const;
+
+/**
+ * Room for the name on the narrowest card: from beside the mark to 10dp short
+ * of the QR glyph. A longer name is cut short with an ellipsis.
+ */
+export const NAME_ROOM = CARD_MIN_WIDTH - NAME.left - QR_BOX.right - QR_BOX.size - 10;
 
 /**
  * A candidate's stripe, under the status word: from the name's left edge,

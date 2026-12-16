@@ -13,7 +13,7 @@ import { cardLayers } from "@humanity/shared/card-looks/layers.ts";
 import { lookOf } from "@humanity/shared/card-looks/look.ts";
 import { CARD_MATERIAL_SOURCES } from "@humanity/shared/card-looks/material-sources.ts";
 import { createMaterialRenderer, noiseSeedOf } from "@humanity/shared/card-looks/webgl.ts";
-import { CARD_HEIGHT, CARD_RADIUS } from "@humanity/shared/pocket/card-layout.ts";
+import { CARD_HEIGHT, CARD_RADIUS } from "@humanity/shared/card-looks/card-layout.ts";
 import { POCKET_CARD_ID } from "@humanity/shared/pocket/pocket-card-link.ts";
 import { humanityFace, type PocketFace } from "@humanity/shared/pocket/humanity-face.ts";
 

@@ -9,7 +9,7 @@
  * the card shows, like every surface, and takes its colours from the look's
  * design through `card-looks/flat.ts`, so a look is restyled in
  * `card-looks/designs.ts` once for both cards. Every part sits where the
- * materials card's art puts it (`card-layout.ts`): the Polkadot mark in the
+ * materials card's art puts it (`card-looks/card-layout.ts`): the Polkadot mark in the
  * top-left corner, the name and the status line beside it, the QR glyph in
  * the top-right corner, a candidate's progress line under the status, the
  * wordmark large and bleeding off the bottom, and an overlay's tab or punch
@@ -67,11 +67,13 @@ import {
   STRIPE_BOX,
   STRIPE_WIDTH,
   WORDMARK_CROP,
-} from "@humanity/shared/pocket/card-layout.ts";
+} from "@humanity/shared/card-looks/card-layout.ts";
 import { wordmarkSlices } from "@humanity/shared/pocket/wordmark-slices.ts";
 
 /**
- * Where a person stands, in the only detail the face shows.
+ * Where a person stands, as the Pocket card stores it: the card looks'
+ * standing (`CardStanding`, what `lookOf` reads), with the detail the worker
+ * and the debug panel keep beside it.
  *
  * `weeks` is the current streak of attended games; `tenureGames` is the total
  * of games attended while recognised (`Score.Participants`'

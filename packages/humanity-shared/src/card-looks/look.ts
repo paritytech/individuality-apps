@@ -25,8 +25,22 @@
  * so changing one never needs a change here, and this table is what to read
  * to know what a card will show.
  */
-import type { PocketFaceState } from "@humanity/shared/pocket/humanity-face.ts";
 import { rankForGames, type TenureRank } from "@humanity/shared/card-looks/tenure.ts";
+
+/**
+ * Where a person stands, in what a card reads of it: the only input `lookOf`
+ * takes. Each surface hands it its own record of the standing (the Pocket
+ * card its stored face, `PocketFaceState`, which carries more), so this
+ * module depends on none of them.
+ *
+ * `tenureGames` is a member's tenure: the games attended while recognised
+ * (`tenure.ts`). Optional because a face stored by an older build has none;
+ * a missing tenure draws the first rank.
+ */
+export type CardStanding =
+  | { readonly kind: "not-enrolled" | "devicehood" }
+  | { readonly kind: "candidate"; readonly score: number; readonly threshold: number }
+  | { readonly kind: "membership-ready" | "member" | "caution" | "suspended"; readonly tenureGames?: number };
 
 export type CardStage = "device" | "candidate" | "member";
 export type CardOverlay = "none" | "caution" | "suspended";
@@ -52,7 +66,7 @@ export function progressOf(score: number, threshold: number): number {
 }
 
 /** What the card of a person standing at `state` shows. */
-export function lookOf(state: PocketFaceState): CardLook {
+export function lookOf(state: CardStanding): CardLook {
   switch (state.kind) {
     case "not-enrolled":
     case "devicehood":

@@ -9,7 +9,7 @@
  * Materials read images, not renderer nodes, so what the card shows (the name
  * and status, the Polkadot mark, the wordmark, the QR glyph, an overlay) is
  * drawn here as white-on-black masks, one per colour channel, every part where
- * `pocket/card-layout.ts` puts it. Drawing them, rather than as Text and Image
+ * `card-layout.ts` puts it. Drawing them, rather than as Text and Image
  * nodes, also keeps the mark and the wordmark at their real proportions. The
  * name and status are set in Inter (`assets/inter-*.woff2`, Latin-1), the font
  * the phone draws the flat card's text in, so both cards share one face; a
@@ -24,13 +24,13 @@ import type { CardLook } from "@humanity/shared/card-looks/look.ts";
 import {
   ART_WIDTH,
   CARD_HEIGHT,
-  CARD_MIN_WIDTH,
   MARK,
   NAME,
+  NAME_ROOM,
   QR_BOX,
   STATUS,
   WORDMARK,
-} from "@humanity/shared/pocket/card-layout.ts";
+} from "@humanity/shared/card-looks/card-layout.ts";
 
 import interRegular from "./assets/inter-400.woff2?inline";
 import interMedium from "./assets/inter-500.woff2?inline";
@@ -178,9 +178,6 @@ const mark: Draw = (ctx) => {
   shapesOf().mark.forEach((path) => ctx.fill(path));
   ctx.restore();
 };
-
-/** Room for the name on the narrowest card (330dp): from beside the mark to short of the QR glyph. */
-const NAME_ROOM = CARD_MIN_WIDTH - NAME.left - QR_BOX.right - QR_BOX.size - 10;
 
 /** `text`, cut short with an ellipsis where it would run past `room` dp. */
 function fit(ctx: Ctx, text: string, room: number): string {

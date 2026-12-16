@@ -10,7 +10,7 @@ publishing the materials, trying it on a phone) is in
 
 A card is drawn in three steps, each in its own file:
 
-1. **State to look** (`look.ts`): `lookOf(state)` turns a `PocketFaceState` into a `CardLook`, made of
+1. **State to look** (`look.ts`): `lookOf(standing)` turns a `CardStanding` into a `CardLook`, made of
    independent aspects: `stage` (device, candidate, member), `rank` (a member's tenure rank, `tenure.ts`),
    `progress` (a candidate's share of the threshold), `status` (the line under the name) and `overlay`
    (none, caution, suspended). Every surface asks this one function, so none decides a look on its own.
@@ -23,11 +23,17 @@ A card is drawn in three steps, each in its own file:
 
 The masks the layers read (name and status, mark, wordmark, QR glyph, the overlays' shapes) are drawn on a
 2D canvas by `art.ts` (`drawCardArt`), as inline PNGs under the host's 64 KiB limit. The worker calls it
-from `apps/humanity-worker/src/card-art.ts`; the gallery calls it in a browser.
+from `apps/humanity-worker/src/card-art.ts`; the gallery calls it in a browser. Every part sits where
+`card-layout.ts` puts it, the geometry every surface shares.
+
+This folder stands alone. It imports nothing from `pocket/`, `card/` or the app (the renderer vocabulary
+aside, whose types `flat.ts` speaks): they import it. A surface hands `lookOf` its own record of a
+standing, which only has to be a `CardStanding` (the Pocket card's stored `PocketFaceState` is one, with
+more beside it). `eslint.config.mjs` holds the rule, so a reach back fails `npm run humanity:lint`.
 
 ## What each standing shows
 
-| State (`PocketFaceState.kind`) | Look | Card |
+| Standing (`CardStanding.kind`) | Look | Card |
 | :-- | :-- | :-- |
 | `not-enrolled`, `devicehood` | device, no status | White plastic: name, mark and QR glyph. No wordmark, no line. |
 | `candidate` | candidate, `Candidate`, progress | The same plastic, the wordmark printed in an ink that darkens and thickens as progress rises (`candidatePrint`), and the progress line under the status. |
@@ -108,7 +114,7 @@ the design explorer's cards beside ours. Look at it after every change, the flat
   demand and only on screen (`hooks/use-card-surface.ts`). Where there is no WebGL2, the materials
   fail, or while they load, it is a small CSS card (`cardFaceOf` in `domain/card-look.ts`,
   `CardFace.tsx`) whose every colour is read from `designs.ts` and every position from
-  `pocket/card-layout.ts`: restyle here and both follow. The name and status stay in the DOM for
+  `card-layout.ts`: restyle here and both follow. The name and status stay in the DOM for
   screen readers either way. Screenshots of it in every look: see the app's README.
 
 ## The flat card

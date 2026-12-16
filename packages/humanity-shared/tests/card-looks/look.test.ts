@@ -70,18 +70,18 @@ describe("lookOf", () => {
   });
 
   it("ranks a member by tenure, not by streak", () => {
-    const look = lookOf({ kind: "member", weeks: 1, tenureGames: 30 });
+    const look = lookOf({ kind: "member", tenureGames: 30 });
     expect(look.rank?.id).toBe("strong");
     expect(look.status).toBe("Strong Member");
-    expect(lookOf({ kind: "membership-ready", weeks: 0, tenureGames: 0 }).rank?.id).toBe("fresh");
+    expect(lookOf({ kind: "membership-ready", tenureGames: 0 }).rank?.id).toBe("fresh");
   });
 
   it("draws a face stored without a tenure as the first rank", () => {
-    expect(lookOf({ kind: "member", weeks: 40 }).rank?.id).toBe("fresh");
+    expect(lookOf({ kind: "member" }).rank?.id).toBe("fresh");
   });
 
   it("keeps the rank under Caution and Suspended, and only adds the overlay", () => {
-    const caution = lookOf({ kind: "caution", misses: 1, allowedMisses: 2, tenureGames: 60 });
+    const caution = lookOf({ kind: "caution", tenureGames: 60 });
     expect(caution).toMatchObject({ stage: "member", overlay: "caution", status: `Veteran Member${STATUS_DOT}Caution` });
     expect(caution.rank?.id).toBe("veteran");
     const suspended = lookOf({ kind: "suspended", tenureGames: 60 });

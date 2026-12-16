@@ -11,7 +11,7 @@
  * a person's card is. The look is drawn with the materials where there is
  * WebGL2 (`components/card-canvas.ts`), and otherwise as CSS from
  * `cardFaceOf`, whose every value is read from `card-looks/designs.ts` and
- * whose geometry is `pocket/card-layout.ts`: this file keeps no palette.
+ * whose geometry is `card-looks/card-layout.ts`: this file keeps no palette.
  * No React.
  */
 import {
@@ -25,7 +25,7 @@ import {
 } from "@humanity/shared/card-looks/designs.ts";
 import { lookOf, type CardLook, type CardOverlay } from "@humanity/shared/card-looks/look.ts";
 import { toPocketFaceState } from "@humanity/shared/pocket/pocket-face-state.ts";
-import { CARD_HEIGHT, CARD_MIN_WIDTH, NAME, QR_BOX } from "@humanity/shared/pocket/card-layout.ts";
+import { CARD_HEIGHT } from "@humanity/shared/card-looks/card-layout.ts";
 import type { HumanityCardState } from "@humanity/shared/card/humanity-card-state.ts";
 
 import { cardStatusLabel } from "./card-journey-hints.ts";
@@ -44,7 +44,7 @@ export function cardLookOf(state: HumanityCardState): CardLook {
 export const STAGE_LOOKS = {
   device: lookOf({ kind: "devicehood" }),
   candidate: lookOf({ kind: "candidate", score: 0, threshold: 1 }),
-  member: lookOf({ kind: "member", weeks: 0, tenureGames: 0 }),
+  member: lookOf({ kind: "member", tenureGames: 0 }),
 } as const satisfies Record<CardLook["stage"], CardLook>;
 
 /**
@@ -63,9 +63,6 @@ export const dp = (n: number): string => `calc(var(--dp) * ${n})`;
 
 /** One dp at the card's height, from the card's container (`.idcard-body`). */
 export const DP_UNIT = `calc(100cqh / ${CARD_HEIGHT})`;
-
-/** Room for the name on the narrowest card, as the art fits it (`card-looks/art.ts`). */
-export const NAME_ROOM = CARD_MIN_WIDTH - NAME.left - QR_BOX.right - QR_BOX.size - 10;
 
 /** How the wordmark is laid on a card: not at all, printed in ink, or raised out of the metal. */
 export type WordmarkFinish = "none" | "printed" | "raised";

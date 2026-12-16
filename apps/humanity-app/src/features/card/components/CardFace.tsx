@@ -7,7 +7,7 @@
  * and what stays DOM over the materials too (`CardWords` for screen readers,
  * the progress line's label, the QR glyph's control).
  *
- * Every part sits where the materials' art puts it (`pocket/card-layout.ts`,
+ * Every part sits where the materials' art puts it (`card-looks/card-layout.ts`,
  * in dp through `--dp`), in the colours `cardFaceOf` reads from
  * `card-looks/designs.ts`. The stylesheet is `styles/idcard.css`.
  */
@@ -17,8 +17,17 @@ import markUrl from "@humanity/shared/card-looks/assets/polkadot-mark.svg?url";
 import qrUrl from "@humanity/shared/card-looks/assets/qr-code.svg?url";
 import wordmarkUrl from "@humanity/shared/card-looks/assets/wordmark-dark.svg?url";
 import { CAUTION_TAB, SUSPENDED_PUNCH } from "@humanity/shared/card-looks/designs.ts";
-import { CARD_HEIGHT, MARK, NAME, QR_BOX, STATUS, STRIPE_BOX, WORDMARK } from "@humanity/shared/pocket/card-layout.ts";
-import { NAME_ROOM, dp, type CardFace } from "@features/card/domain/card-look.ts";
+import {
+  CARD_HEIGHT,
+  MARK,
+  NAME,
+  NAME_ROOM,
+  QR_BOX,
+  STATUS,
+  STRIPE_BOX,
+  WORDMARK,
+} from "@humanity/shared/card-looks/card-layout.ts";
+import { dp, type CardFace } from "@features/card/domain/card-look.ts";
 
 /** Where a line of Inter set at `size` starts for its baseline to land on `baseline`, with `line-height: 1`. */
 const INTER_BASELINE = 0.863;

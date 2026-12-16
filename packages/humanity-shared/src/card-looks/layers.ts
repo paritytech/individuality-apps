@@ -25,7 +25,7 @@ import type { MaterialInstance, Parameter } from "@parity/truapi";
 import { designOf, candidatePrint, CAUTION_TAB, INK, PROGRESS_LINE, SUSPENDED_PUNCH, TILT, type CardDesign } from "@humanity/shared/card-looks/designs.ts";
 import type { CardLook } from "@humanity/shared/card-looks/look.ts";
 import { CARD_MATERIALS } from "@humanity/shared/card-looks/materials.ts";
-import { ART_WIDTH, CARD_HEIGHT, QR_BOX, STRIPE_BOX } from "@humanity/shared/pocket/card-layout.ts";
+import { ART_WIDTH, CARD_HEIGHT, QR_BOX, STRIPE_BOX } from "@humanity/shared/card-looks/card-layout.ts";
 
 /** A PNG as `0x`-prefixed hex, at most 64 KiB (the host's inline image limit). */
 export type PngHex = `0x${string}`;

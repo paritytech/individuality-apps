@@ -4,7 +4,7 @@
 /**
  * Renders the images the flat Pocket card and its blueprint draw, from the
  * brand SVGs in `packages/humanity-shared/src/card-looks/assets/`, at the spots
- * `card-layout.ts` gives them.
+ * `card-looks/card-layout.ts` gives them.
  *
  * A face can draw no curve of its own and the iOS host decodes no SVG, so the
  * mark, the QR glyph and the wordmark reach a face as PNGs in the worker
@@ -45,7 +45,7 @@ import {
   WORDMARK,
   WORDMARK_CROP,
   WORDMARK_SLICES,
-} from "../../../packages/humanity-shared/src/pocket/card-layout.ts";
+} from "../../../packages/humanity-shared/src/card-looks/card-layout.ts";
 
 const ASSETS = fileURLToPath(new URL("../../../packages/humanity-shared/src/card-looks/assets/", import.meta.url));
 const OUT = fileURLToPath(new URL("../../humanity-worker/public/pocket/", import.meta.url));

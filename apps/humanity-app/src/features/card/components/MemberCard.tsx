@@ -19,7 +19,7 @@
  *  ways, and focus follows the face that shows. */
 import { useEffect, useMemo, useRef, type CSSProperties } from "react";
 import type { HumanityCardState } from "@humanity/shared/card/humanity-card-state.ts";
-import { CARD_RADIUS } from "@humanity/shared/pocket/card-layout.ts";
+import { CARD_RADIUS } from "@humanity/shared/card-looks/card-layout.ts";
 import { CARD_QR_NOTE } from "@features/card/domain/card-qr.ts";
 import { DP_UNIT, cardFaceOf, cardLookOf, cardReaderLabel, dp, punchMask } from "@features/card/domain/card-look.ts";
 import { useCardFlip } from "@features/card/hooks/use-card-flip.ts";
