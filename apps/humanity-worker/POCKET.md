@@ -72,7 +72,11 @@ scenario to the product's host storage, and a worker built with the same flag po
 seconds while its card is on screen, so **Candidate**, **Caution** and the rest show up on the
 native card as well as in the app. With **Candidate** picked, the panel's **Score** and
 **Threshold** steppers move the progress stripe, its heat and the home copy on both cards (past
-twelve point is a tenth of the threshold's share of the stripe). **Read from chain** clears it. A
+twelve point is a tenth of the threshold's share of the stripe). With **Membership ready**,
+**Member**, **Caution** or **Suspended** picked, the **Tenure** chips pick the rank the card is
+drawn at (each rank's first week, carried as the record's games while recognised); Member and
+Membership ready also have a **Streak** stepper, the run of weeks the home and the app's own card
+count. **Devicehood** is the plain card. **Read from chain** clears it. A
 worker built without the flag compiles that read out, so picking a state in the panel then leaves
 the card alone.
 

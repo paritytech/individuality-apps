@@ -22,10 +22,11 @@ export function usePocketFaceMirror(): void {
   const scenario = useDebugStore((state) => state.scenario);
   const candidateProgress = useDebugStore((state) => state.candidateProgress);
   const memberWeeks = useDebugStore((state) => state.memberWeeks);
+  const tenureWeeks = useDebugStore((state) => state.tenureWeeks);
 
   useEffect(() => {
     void writePocketFaceOverride(
-      scenario == null ? null : toPocketFaceState(deriveHumanityCardState(scenarioSnapshot(scenario, candidateProgress, memberWeeks))),
+      scenario == null ? null : toPocketFaceState(deriveHumanityCardState(scenarioSnapshot(scenario, candidateProgress, memberWeeks, tenureWeeks))),
     );
-  }, [scenario, candidateProgress, memberWeeks]);
+  }, [scenario, candidateProgress, memberWeeks, tenureWeeks]);
 }

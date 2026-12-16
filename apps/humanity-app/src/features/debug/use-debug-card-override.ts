@@ -21,12 +21,13 @@ export function useDebugCardOverride(query: HumanityCardQueryWithFinalized): Hum
   const scenario = useDebugStore((state) => state.scenario);
   const candidateProgress = useDebugStore((state) => state.candidateProgress);
   const memberWeeks = useDebugStore((state) => state.memberWeeks);
+  const tenureWeeks = useDebugStore((state) => state.tenureWeeks);
   useEffect(() => setDebugContext(DEBUG_PANEL ? scenario : null), [scenario]);
 
   return useMemo(() => {
     if (!DEBUG_PANEL || scenario == null) return query;
 
-    const snapshot = scenarioSnapshot(scenario, candidateProgress, memberWeeks);
+    const snapshot = scenarioSnapshot(scenario, candidateProgress, memberWeeks, tenureWeeks);
     const liveCard = query.data?.kind === "card" ? query.data : null;
     const card: ResolvedHumanityCard = {
       kind: "card",
@@ -58,5 +59,5 @@ export function useDebugCardOverride(query: HumanityCardQueryWithFinalized): Hum
       snapshot,
     };
     return { data: card, error: null, isPending: false, finalizedData: query.finalizedData };
-  }, [scenario, candidateProgress, memberWeeks, query.data, query.error, query.isPending, query.finalizedData, query.signedInCard, query.signedInAt]);
+  }, [scenario, candidateProgress, memberWeeks, tenureWeeks, query.data, query.error, query.isPending, query.finalizedData, query.signedInCard, query.signedInAt]);
 }

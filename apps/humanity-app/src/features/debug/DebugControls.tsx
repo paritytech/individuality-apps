@@ -2,13 +2,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 /**
- * Card-scenario flows (with the candidate's score and threshold, and a
- * member's weeks) and the daily-dollar win/miss/live simulation chips, split
+ * Card-scenario flows (with the candidate's score and threshold, a member's
+ * streak and tenure rank) and the daily-dollar win/miss/live simulation chips, split
  * out of `DebugPanel` to keep that file within the LOC convention.
  */
 import { useCallback } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 
+import { TENURE_RANKS } from "@humanity/shared/card-looks/tenure.ts";
 import { clearLastCard } from "@features/card/storage/last-card-store.ts";
 import { PROMOTION_STYLES } from "@features/card/domain/promotion-style.ts";
 
@@ -89,9 +90,12 @@ export function DebugControls() {
   const setCandidateProgress = useDebugStore((state) => state.setCandidateProgress);
   const memberWeeks = useDebugStore((state) => state.memberWeeks);
   const setMemberWeeks = useDebugStore((state) => state.setMemberWeeks);
+  const tenureWeeks = useDebugStore((state) => state.tenureWeeks);
+  const setTenureWeeks = useDebugStore((state) => state.setTenureWeeks);
   const picked = pendingScenario ?? scenario;
   const candidatePicked = picked === "candidate";
   const memberPicked = picked === "member" || picked === "membership-ready";
+  const rankedPicked = memberPicked || picked === "caution" || picked === "suspended";
   const queryClient = useQueryClient();
 
   const readFromChain = useCallback(() => {
@@ -198,10 +202,36 @@ export function DebugControls() {
             />
           </>
         ) : null}
+        {rankedPicked ? (
+          // The tenure that ranks the card (games attended while recognised),
+          // picked a rank at a time: every week between two ranks draws the same card.
+          <div className="debug-field">
+            <span>Tenure</span>
+            <div className="debug-flows">
+              {TENURE_RANKS.map((rank) => {
+                const active = tenureWeeks === rank.fromWeeks;
+                return (
+                  <button
+                    key={rank.id}
+                    type="button"
+                    className="debug-chip"
+                    aria-pressed={active}
+                    data-active={active || undefined}
+                    title={`${rank.fromWeeks} weeks`}
+                    onClick={() => setTenureWeeks(rank.fromWeeks)}
+                  >
+                    {rank.label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        ) : null}
         {memberPicked ? (
-          // Steps a tier at a time: every week between two tiers draws the same card.
+          // The streak, which the home and the app's own card read today. Steps a
+          // tier at a time: every week between two tiers draws the same card.
           <Stepper
-            label="Weeks"
+            label="Streak"
             value={memberWeeks}
             min={MEMBER_TIER_WEEKS[0] ?? memberWeeks}
             max={MEMBER_TIER_WEEKS.at(-1) ?? memberWeeks}

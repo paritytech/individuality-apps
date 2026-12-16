@@ -31,8 +31,10 @@ import {
 import {
   clampCandidateProgress,
   clampMemberWeeks,
+  clampTenureWeeks,
   DEFAULT_CANDIDATE_PROGRESS,
   DEFAULT_MEMBER_WEEKS,
+  DEFAULT_TENURE_WEEKS,
   isDebugScenarioId,
   type CandidateProgress,
   type DebugScenarioId,
@@ -71,9 +73,14 @@ interface DebugState {
   /** The simulated candidate's score and threshold, read when the scenario is Candidate. */
   candidateProgress: CandidateProgress;
   setCandidateProgress: (progress: CandidateProgress) => void;
-  /** The simulated member's weeks, read when the scenario is Member or Membership ready. */
+  /** The simulated member's streak in weeks, read when the scenario is Member
+   *  or Membership ready: what the app's own card and the home count. */
   memberWeeks: number;
   setMemberWeeks: (weeks: number) => void;
+  /** The simulated member's tenure in weeks, the start of a rank: what ranks
+   *  the card. Read for Membership ready, Member, Caution and Suspended. */
+  tenureWeeks: number;
+  setTenureWeeks: (weeks: number) => void;
   /** The scenario the card override reads, applied after `APPLY_DELAY_MS`. */
   scenario: DebugScenarioId | null;
   /** The scenario the chips show as picked, ahead of it landing. */
@@ -111,6 +118,8 @@ export const useDebugStore = create<DebugState>()(
       setCandidateProgress: (progress) => set({ candidateProgress: clampCandidateProgress(progress) }),
       memberWeeks: DEFAULT_MEMBER_WEEKS,
       setMemberWeeks: (weeks) => set({ memberWeeks: clampMemberWeeks(weeks) }),
+      tenureWeeks: DEFAULT_TENURE_WEEKS,
+      setTenureWeeks: (weeks) => set({ tenureWeeks: clampTenureWeeks(weeks) }),
       scenario: null,
       pendingScenario: null,
       applying: false,
@@ -157,7 +166,7 @@ export const useDebugStore = create<DebugState>()(
       // override would then derive a state from nothing and crash the card.
       // `open` and the old dock `pos` are dropped the same way: earlier builds
       // wrote them, and a rehydrated `open: true` would show a panel nobody
-      // summoned. A stored candidate progress or member weeks is clamped,
+      // summoned. A stored candidate progress, member weeks or tenure is clamped,
       // never trusted.
       merge: (persisted, current) => {
         const stored = (persisted ?? {}) as Partial<DebugState> & { pos?: unknown };
@@ -175,6 +184,7 @@ export const useDebugStore = create<DebugState>()(
             ...stored.candidateProgress,
           }),
           memberWeeks: clampMemberWeeks(stored.memberWeeks ?? DEFAULT_MEMBER_WEEKS),
+          tenureWeeks: clampTenureWeeks(stored.tenureWeeks ?? DEFAULT_TENURE_WEEKS),
         };
       },
       partialize: (state) => ({
@@ -183,6 +193,7 @@ export const useDebugStore = create<DebugState>()(
         promotionStyle: state.promotionStyle,
         candidateProgress: state.candidateProgress,
         memberWeeks: state.memberWeeks,
+        tenureWeeks: state.tenureWeeks,
         scenario: state.scenario,
         prize: state.prize,
       }),
