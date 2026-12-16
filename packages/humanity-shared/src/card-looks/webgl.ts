@@ -29,10 +29,14 @@
 import type { MaterialInstance, Parameter } from "@parity/truapi";
 import { Blake2256 } from "@polkadot-api/substrate-bindings";
 
-/** A material's parameter, from one `// @control` line. */
+import type { ControlType } from "@humanity/shared/card-looks/materials.ts";
+
+/** A material's parameter, from one `// @control` line: its name, its type, and a number's limits where it has them. */
 export interface Control {
   name: string;
-  type: "float" | "vec2" | "vec3" | "vec4" | "samplerFloat" | "samplerVec2" | "samplerVec3" | "samplerVec4";
+  type: ControlType;
+  min?: number;
+  max?: number;
 }
 
 const SAMPLER_SWIZZLE: Partial<Record<Control["type"], string>> = {
@@ -47,8 +51,8 @@ export function controlsOf(source: string): Control[] {
     .split("\n")
     .filter((line) => line.startsWith("// @control "))
     .map((line) => {
-      const control = JSON.parse(line.slice("// @control ".length)) as Control;
-      return { name: control.name, type: control.type };
+      const { name, type, min, max } = JSON.parse(line.slice("// @control ".length)) as Control;
+      return { name, type, ...(min === undefined ? {} : { min }), ...(max === undefined ? {} : { max }) };
     });
 }
 

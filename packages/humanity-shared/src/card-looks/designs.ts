@@ -20,13 +20,17 @@
  *   (`CANDIDATE_PRINT`), absent from the device card;
  * - **progress line**: a candidate's, inlaid in the card (`PROGRESS_LINE`);
  * - **overlays**: Caution's tab (`CAUTION_TAB`) and Suspended's punched hole
- *   and cut corner (`SUSPENDED_PUNCH`).
+ *   and cut corner (`SUSPENDED_PUNCH`), each with the box its mask is drawn
+ *   in;
+ * - **coat**: the clear coat's highlight, each card's `coat` at the
+ *   sharpness every card shares (`COAT`).
  *
  * The values are Philip's picks from the card explorer (see `README.md`).
  * `layers.ts` turns them into materials, `art.ts` draws the masks they read,
  * and `flat.ts` turns them into the flat card's tokens. Every colour is
  * `#RRGGBB`.
  */
+import { CARD_HEIGHT } from "@humanity/shared/card-looks/card-layout.ts";
 import type { CardLook } from "@humanity/shared/card-looks/look.ts";
 import {
   FIRST_RANK,
@@ -258,14 +262,33 @@ export const RANK_DESIGNS = Object.fromEntries(
   TENURE_RANKS.map((rank) => [rank.id, rankDesign(rank)]),
 ) as Readonly<Record<TenureRankId, CardDesign>>;
 
+/** The clear coat's highlight: how sharp it is on every card (`materials/card-coat.glsl`). */
+export const COAT = { sharpness: 0.9 } as const;
+
+/**
+ * Where an overlay's mask is drawn, in dp: `x` is how far its left edge is
+ * in from the card's right edge, so it sits on the edge of a card of any
+ * width. It holds the overlay's shapes with room for their soft edges and
+ * shadow (`tests/card-looks/layers.test.ts` checks they fit); the mask is
+ * drawn at this size, so a larger box is a larger image.
+ */
+export interface OverlayBox {
+  readonly x: number;
+  readonly y: number;
+  readonly width: number;
+  readonly height: number;
+}
+
 /**
  * Caution's tab: an amber vinyl tab folded over the card's right edge, with
  * a "!" printed on it (`materials/card-sticker.glsl`). Geometry is in dp,
  * `x` measured from the card's right edge (negative: inside the card), so it
  * sits on the edge of a card of any width. `shape` is the die-cut vinyl,
- * `field` the printed amber inside its white border, `glyph` the "!".
+ * `field` the printed amber inside its white border, `glyph` the "!", and
+ * `box` the mask they are drawn in.
  */
 export const CAUTION_TAB = {
+  box: { x: 36, y: 54, width: 36, height: 52 },
   shape: { x: -32, y: 58, width: 40, height: 44, radius: 5 },
   field: { x: -29, y: 61, width: 37, height: 38, radius: 3 },
   glyph: { x: -14, y: 80, size: 12 },
@@ -281,9 +304,11 @@ export const CAUTION_TAB = {
  * Both go right through: the host composites the card's alpha, so what is
  * behind the card shows. The hole's lower rim and the cut's edge catch the
  * light, and the hole's upper rim is in shade. `x` is from the card's right
- * edge, as for the tab.
+ * edge, as for the tab, and `box` is the mask they are drawn in, down to the
+ * card's bottom edge.
  */
 export const SUSPENDED_PUNCH = {
+  box: { x: 64, y: 98, width: 64, height: CARD_HEIGHT - 98 },
   hole: { x: -45, y: 112, radius: 10 },
   /** The corner cut off: this many dp along the bottom and the right edge. */
   cut: 58,

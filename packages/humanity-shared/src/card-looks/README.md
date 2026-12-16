@@ -73,15 +73,29 @@ body and the foil mark's catch), and `overrides` for any other value of the fami
   5. Run the gallery and look at the new row, flat column included: it draws every rank of
      `TENURE_RANKS`, as the debug panel lists them and the app's card and the Pocket card draw them.
 - **Add an overlay.** Add it to `CardOverlay` and `lookOf` in `look.ts`, give it a design constant in
-  `designs.ts` and a box in `OVERLAY_BOX` (`layers.ts`), draw its mask in `art.ts` (beside `tabMasks` and
-  `punchMasks`) and its layers in `overlayLayers`. Overlays draw last, over the coat, and never change the
-  card under them.
+  `designs.ts` with the `box` its mask is drawn in (the type checker then asks `OVERLAY_BOX` in `layers.ts`
+  for it), draw its mask in `art.ts` (beside `tabMasks` and `punchMasks`) and its layers in
+  `overlayLayers`, and add its shapes to the box test in `tests/card-looks/layers.test.ts`. Overlays draw
+  last, over the coat, and never change the card under them.
 - **Add an aspect.** A new field on `CardLook` (the shape of `look.ts` is shared with the app and the
   flat face: agree it first), its values in `designs.ts`, and one function in `layers.ts` added to
   `cardLayers`.
 
-The tests in `tests/card-looks/` check every look's layers against their materials' controls (names,
-types, order and limits), so a wrong argument fails there rather than on a phone.
+A layer's arguments are given by name (`materialLayer` in `layers.ts`) and laid out in the order of
+`CARD_MATERIALS[..].controls` (`materials.ts`), so two arguments of one type cannot trade places unseen.
+`tests/card-looks/layers.test.ts` checks, for every look (the device card, candidates, each rank plain,
+under Caution and under Suspended, and a member whose tenure is not known):
+
+- that each material's `controls` are its file's `// @control` lines, names and types in order, so a named
+  argument lands where the host reads it;
+- that each layer has one argument per control, of the control's type;
+- that each number is finite and within its control's `min` and `max`;
+- the stack's materials, in order, and the aspect each layer draws (the fill, the relief, the catch, the
+  cut);
+- that each overlay's shapes, as `art.ts` draws them, fit their `box` with room for soft edges.
+
+It cannot tell a right value under a wrong name (`relief: float(body.frost)` passes): the gallery is how
+that is seen.
 
 ## The materials
 
