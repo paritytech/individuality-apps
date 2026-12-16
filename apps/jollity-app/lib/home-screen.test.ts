@@ -154,6 +154,11 @@ describe("homeScreen: the status", () => {
     expect(kind(registration({ seat }))).toBe("register")
   })
 
+  it("tells an account no route seats that it cannot join, whatever it holds", () => {
+    const seat = { path: "ineligible" } as never
+    expect(homeScreen(input(registration({ seat, funds: FUNDS as never })), NOW)).toEqual({ kind: "ineligible", gameAt: GAME_AT })
+  })
+
   it("hands Register the deadline and the sign-up under way", () => {
     expect(homeScreen(input(registration({ signup: "sending" })), NOW)).toEqual({
       kind: "register",

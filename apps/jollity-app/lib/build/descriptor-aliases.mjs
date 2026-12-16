@@ -15,8 +15,8 @@ const KEPT_CHAINS = {
 }
 
 // The package exports hide its package.json from require.resolve, so each copy is read by path: the hoisted one, and
-// the older ones SDK packages pinned behind it keep under their own node_modules (chain-client and cloud-storage). Every
-// chain any copy exports is listed, and `stacks` is not a chain: the individuality SDK reads the network values there.
+// the older copies that chain-client and cloud-storage pin under their own node_modules. Every chain any copy exports
+// is listed, and `stacks` is not a chain: the individuality SDK reads the network values there.
 export function descriptorChains() {
   const manifests = [
     new URL("product-sdk-descriptors/package.json", PARITY),
