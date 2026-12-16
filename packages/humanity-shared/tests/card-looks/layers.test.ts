@@ -247,6 +247,17 @@ describe("designs", () => {
     expect(Math.min(...tints("dark-silver"))).toBeGreaterThan(Math.max(...tints("black")));
   });
 
+  it("keeps Reliable a step lighter than the dark silvers after it, and every dark silver lighter than black", () => {
+    const luma = (hex: string) => {
+      const [r, g, b] = [1, 3, 5].map((at) => Number.parseInt(hex.slice(at, at + 2), 16)) as [number, number, number];
+      return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    };
+    const top = (id: keyof typeof RANK_DESIGNS) => luma(RANK_DESIGNS[id].body.tint);
+    expect(RANK_STYLES.reliable.base).toBeDefined();
+    expect(luma(RANK_STYLES.reliable.base!.tint)).toBeGreaterThan(luma(FAMILY_DESIGNS["dark-silver"]({ sheen: ["#FFFFFF", 0] }).body.tint));
+    for (const id of ["reliable", "strong", "enduring"] as const) expect(top(id), id).toBeGreaterThan(top("veteran"));
+  });
+
   it("draws each rank in its family's metal, in the rank's own style", () => {
     for (const rank of TENURE_RANKS) {
       const style = RANK_STYLES[rank.id];

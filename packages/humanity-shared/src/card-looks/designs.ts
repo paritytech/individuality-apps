@@ -25,7 +25,12 @@
  * - **coat**: the clear coat's highlight, each card's `coat` at the
  *   sharpness every card shares (`COAT`).
  *
- * The values are Philip's picks from the card explorer (see `README.md`).
+ * The values are Philip's picks from the card explorer (see `README.md`),
+ * but for two later decisions, made for legibility: the dark silver is darker
+ * and its coloured sheens fainter than the explorer's (`DARK_SILVER`, Strong's
+ * and Enduring's sheens, Reliable's own lighter `base`), so its white ink
+ * reads at 4:1; and the silvers' foil mark is a mid grey (`SILVER_MARK`), so
+ * it reads at rest. `apps/humanity-app/docs/card-tenure-ranks.md` has both.
  * `layers.ts` turns them into materials, `art.ts` draws the masks they read,
  * and `flat.ts` turns them into the flat card's tokens. Every colour is
  * `#RRGGBB`.
@@ -164,18 +169,47 @@ export interface RankStyle {
    */
   readonly colour?: string;
   /**
+   * The family's base metal (`tint` and `tint2` before the rank's cast) where
+   * this rank's is its own: Reliable's dark silver is a step lighter than
+   * Strong's and Enduring's, so the step down to Veteran's black stays seen.
+   */
+  readonly base?: { readonly tint: string; readonly tint2: string };
+  /**
    * Any of the family's other values this rank draws differently, laid over
    * the family's design: its ink, say, where its body needs one of its own.
    */
   readonly overrides?: Partial<Omit<CardDesign, "body">>;
 }
 
-/** Mid silver, brushed, with the rank's sheen and a mark that catches its colour. */
-function silver({ sheen, colour }: RankStyle): CardDesign {
+/**
+ * A family's body from its base metal, `tint` and `tint2`, with the rank's
+ * colour cast into it: `light` of the way to it at the top left, `shade` at
+ * the bottom right.
+ */
+function cast(base: { tint: string; tint2: string }, colour: string | undefined, light: number, shade: number) {
+  return colour === undefined
+    ? base
+    : { tint: mixHex(base.tint, colour, light), tint2: mixHex(base.tint2, colour, shade) };
+}
+
+/** Mid silver's base metal. */
+const SILVER = { tint: "#C9CDD2", tint2: "#8E939A" } as const;
+/**
+ * Mid silver's foil mark: dark enough that it reads at rest as a mid grey
+ * (about `#9DA3AB`, 2:1 on the metal), where the first pass's near-white foil
+ * (`#E3E6EA`) all but vanished. The foil's sweep lifts it, so the argument is
+ * darker than what shows; tilted, it still catches the rank's colour.
+ */
+const SILVER_MARK = "#565C64";
+
+/**
+ * Mid silver, brushed, with the rank's sheen and a mark that catches its
+ * colour. The mark reads at rest before it catches anything (`SILVER_MARK`).
+ */
+function silver({ sheen, colour, base = SILVER }: RankStyle): CardDesign {
   return {
     body: {
-      tint: colour === undefined ? "#C9CDD2" : mixHex("#C9CDD2", colour, 0.06),
-      tint2: colour === undefined ? "#8E939A" : mixHex("#8E939A", colour, 0.16),
+      ...cast(base, colour, 0.06, 0.16),
       sheen,
       frost: 0.5,
       relief: 1.8,
@@ -184,19 +218,27 @@ function silver({ sheen, colour }: RankStyle): CardDesign {
       film: 0,
     },
     ink: "#1C1E22",
-    mark: { colour: "#E3E6EA", foil: true, catch: colour ?? null },
+    mark: { colour: SILVER_MARK, foil: true, catch: colour ?? null },
     qr: "#555A62",
     coat: 0.35,
     stipple: 0,
   };
 }
 
+/**
+ * Dark silver's base metal: dark enough that its white name reads at 4:1 and
+ * its status line at 3:1, at rest and tilted, under each rank's cast and
+ * sheen. The explorer's `#80858D` to `#4A4E55` printed the name at about 2:1
+ * on Strong and Enduring; the review's `#45484F` to `#24262B` still left
+ * Strong's status line under 3:1, so it is a step darker again.
+ */
+const DARK_SILVER = { tint: "#3B3E45", tint2: "#1F2126" } as const;
+
 /** Dark silver, barely shiny, with the polka stipple behind the wordmark. */
-function darkSilver({ sheen, colour }: RankStyle): CardDesign {
+function darkSilver({ sheen, colour, base = DARK_SILVER }: RankStyle): CardDesign {
   return {
     body: {
-      tint: colour === undefined ? "#80858D" : mixHex("#80858D", colour, 0.08),
-      tint2: colour === undefined ? "#4A4E55" : mixHex("#4A4E55", colour, 0.16),
+      ...cast(base, colour, 0.08, 0.16),
       sheen,
       frost: 0.35,
       relief: 1.6,
@@ -204,22 +246,25 @@ function darkSilver({ sheen, colour }: RankStyle): CardDesign {
       glow: NO_GLOW,
       film: 0,
     },
-    ink: "#F0F1F3",
+    ink: "#FFFFFF",
     mark: { colour: "#C8CCD2", foil: true, catch: colour ?? null },
-    qr: "#B4B8BF",
+    qr: "#C9CCD2",
     coat: 0.25,
     stipple: 0.35,
   };
 }
+
+/** Black's base metal. */
+const BLACK = { tint: "#2C2E33", tint2: "#0D0E11" } as const;
 
 /**
  * Black, with no cast in its body: a rank's colour is only what its mark
  * catches. The ranks past Veteran will vary its effects (`arc`, `glow`,
  * `film`, the sheen).
  */
-function black({ sheen, colour }: RankStyle): CardDesign {
+function black({ sheen, colour, base = BLACK }: RankStyle): CardDesign {
   return {
-    body: { tint: "#2C2E33", tint2: "#0D0E11", sheen, frost: 0, relief: 2, arc: 0, glow: NO_GLOW, film: 0 },
+    body: { ...base, sheen, frost: 0, relief: 2, arc: 0, glow: NO_GLOW, film: 0 },
     ink: "#EDEDEF",
     mark: { colour: "#D9DCE0", foil: true, catch: colour ?? null },
     qr: "#8E9299",
@@ -245,9 +290,11 @@ export const RANK_STYLES: Record<TenureRankId, RankStyle> = {
   returning: { sheen: ["#FF9EC8", 0.8], colour: "#FF5FA2" },
   regular: { sheen: ["#7FE0D2", 0.8], colour: "#22C7B0" },
   familiar: { sheen: ["#9C8CFF", 0.85], colour: "#7A62FF" },
-  reliable: { sheen: ["#FFFFFF", 0.15] },
-  strong: { sheen: ["#F4B69A", 0.85], colour: "#EE9A70" },
-  enduring: { sheen: ["#C27AB0", 0.9], colour: "#B4479A" },
+  // Its own, lighter dark silver, so the step down to Veteran stays plain.
+  reliable: { sheen: ["#FFFFFF", 0.15], base: { tint: "#50545B", tint2: "#2B2E33" } },
+  // The explorer's sheens were ("#F4B69A", 0.85) and ("#C27AB0", 0.9): too light for white ink.
+  strong: { sheen: ["#F2A37C", 0.4], colour: "#EE9A70" },
+  enduring: { sheen: ["#C46BB0", 0.45], colour: "#B4479A" },
   veteran: { sheen: ["#FFFFFF", 0.15] },
 };
 

@@ -616,12 +616,16 @@
                   {
                     "tag": "Height",
                     "value": 44
+                  },
+                  {
+                    "tag": "Opacity",
+                    "value": 77
                   }
                 ],
                 "props": {
                   "source": {
                     "tag": "Archive",
-                    "value": "pocket/mark-light.png"
+                    "value": "pocket/mark.png"
                   },
                   "fit": "Contain"
                 }

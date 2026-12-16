@@ -17,6 +17,7 @@ import {
 } from "@humanity/shared/card-looks/designs.ts";
 import { cardLayers, type CardArt } from "@humanity/shared/card-looks/layers.ts";
 import { lookOf } from "@humanity/shared/card-looks/look.ts";
+import { foilAtRest } from "@humanity/shared/card-looks/material-constants.ts";
 import { CARD_MATERIALS, type CardMaterialName } from "@humanity/shared/card-looks/materials.ts";
 import { TENURE_RANKS } from "@humanity/shared/card-looks/tenure.ts";
 import { toPocketFaceState } from "@humanity/shared/pocket/pocket-face-state.ts";
@@ -126,7 +127,8 @@ describe("the layers the card draws", () => {
 /**
  * The body colours a design gives its CSS card: the material's gradient
  * (`0.2 x + 0.8 y`, 166 degrees), and its sheen at the strength it adds it
- * (0.3 of the amount), its band across 38 degrees.
+ * (0.3 of the amount), its band across 38 degrees; a foil mark as it shows
+ * at rest.
  */
 const bodyOf = (design: CardDesign) => ({
   "--c-b1": design.body.tint,
@@ -135,7 +137,7 @@ const bodyOf = (design: CardDesign) => ({
   "--c-sheen": rgba(design.body.sheen[0], 0.3 * design.body.sheen[1]),
   "--c-sheen-angle": "38deg",
   "--c-ink": design.ink,
-  "--c-mark": design.mark.colour,
+  "--c-mark": design.mark.foil ? foilAtRest(design.mark.colour) : design.mark.colour,
   "--c-qr": qrInkFor(design.body.tint, design.body.tint2),
 });
 
@@ -191,7 +193,13 @@ describe("cardFaceOf, the CSS card", () => {
     const designs = [PLASTIC, ...Object.values(RANK_DESIGNS)];
     const known = new Set(
       [
-        ...designs.flatMap((d) => [d.body.tint, d.body.tint2, d.ink, d.mark.colour, qrInkFor(d.body.tint, d.body.tint2)]),
+        ...designs.flatMap((d) => [
+          d.body.tint,
+          d.body.tint2,
+          d.ink,
+          d.mark.foil ? foilAtRest(d.mark.colour) : d.mark.colour,
+          qrInkFor(d.body.tint, d.body.tint2),
+        ]),
         PROGRESS_LINE.colour,
         CAUTION_TAB.colour,
         CAUTION_TAB.symbol,

@@ -54,17 +54,38 @@ point, not a spec.
 | Enduring Member  |            39 | Dark silver with an aubergine sheen                              | The same dark silver with an aubergine sheen                          |
 | Veteran Member   |   52 (1 year) | Black                                                            | Black, a faint white sheen                                            |
 
-The first-pass values, in the terms of a card design
+The values, in the terms of a card design
 (`packages/humanity-shared/src/card-looks/designs.ts`, which holds the
 values the card draws today). The coloured sheen and the stipple are
 arguments of the body material
 (`packages/humanity-shared/src/card-looks/materials/card-body.glsl`).
 
-| Family      | Body (`tint` → `tint2`) | `frost` | `relief` | Ink       | Mark           |
-| :---------- | :---------------------- | ------: | -------: | :-------- | :------------- |
-| Mid-silver  | `#C9CDD2` → `#8E939A`   |     0.5 |      1.8 | `#1C1E22` | foil `#E3E6EA` |
-| Dark silver | `#80858D` → `#4A4E55`   |    0.35 |      1.6 | `#F0F1F3` | foil `#C8CCD2` |
-| Black       | `#2C2E33` → `#0D0E11`   |       0 |        2 | `#EDEDEF` | foil `#D9DCE0` |
+| Family      | Body (`tint` → `tint2`) | `frost` | `relief` | Ink       | Mark           | QR        |
+| :---------- | :---------------------- | ------: | -------: | :-------- | :------------- | :-------- |
+| Mid-silver  | `#C9CDD2` → `#8E939A`   |     0.5 |      1.8 | `#1C1E22` | foil `#565C64` | `#555A62` |
+| Dark silver | `#3B3E45` → `#1F2126`   |    0.35 |      1.6 | `#FFFFFF` | foil `#C8CCD2` | `#C9CCD2` |
+| Black       | `#2C2E33` → `#0D0E11`   |       0 |        2 | `#EDEDEF` | foil `#D9DCE0` | `#8E9299` |
+
+Reliable draws its dark silver a step lighter, `#50545B` → `#2B2E33`, so the
+step from it down to Veteran's black stays plain.
+
+Two of these values changed after the first pass, for legibility:
+
+- **The dark silver is darker.** The first pass's `#80858D` → `#4A4E55`,
+  with Strong's and Enduring's strong, light sheens, printed the white name
+  at about 2:1 on those two cards. The metal is now dark enough that the name
+  reads at 4:1 or better and the status line at 3:1 or better on all three
+  dark silver ranks, at rest, tilted and at the catch, on the materials card
+  and the flat card alike. The ink went to pure white (`#F0F1F3` before), the
+  QR glyph to `#C9CCD2` (`#B4B8BF`), and Strong's and Enduring's sheens are
+  fainter (below). A first step to `#45484F` → `#24262B` still left Strong's
+  status line just under 3:1, so the family's metal is a step darker than
+  that; Reliable keeps a lighter one of its own.
+- **The silvers' foil mark is a mid grey.** The first pass's near-white foil
+  (`#E3E6EA`) all but vanished on the light metal at rest, at about 1.2:1.
+  `#565C64` shows at rest as a mid grey of about `#9DA3AB`, about 2:1 (the
+  foil's sweep lifts it over its colour), and still turns the rank's colour
+  at the catch.
 
 Each rank but Fresh, Reliable and Veteran has a colour of its own, and the
 colour shows in three places, so neighbouring ranks are easy to tell apart:
@@ -83,8 +104,8 @@ colour shows in three places, so neighbouring ranks are easy to tell apart:
 | Regular   | `#7FE0D2`    |          0.8 | `#22C7B0`   |                     |
 | Familiar  | `#9C8CFF`    |         0.85 | `#7A62FF`   |                     |
 | Reliable  | `#FFFFFF`    |         0.15 |             | polka stipple, 0.35 |
-| Strong    | `#F4B69A`    |         0.85 | `#EE9A70`   | polka stipple, 0.35 |
-| Enduring  | `#C27AB0`    |          0.9 | `#B4479A`   | polka stipple, 0.35 |
+| Strong    | `#F2A37C`    |          0.4 | `#EE9A70`   | polka stipple, 0.35 |
+| Enduring  | `#C46BB0`    |         0.45 | `#B4479A`   | polka stipple, 0.35 |
 | Veteran   | `#FFFFFF`    |         0.15 |             |                     |
 
 On the metal cards the surface is rougher than today's emerald glass:

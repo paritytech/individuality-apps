@@ -24,11 +24,12 @@
  *   light of `FgPrimary` at the opacity that lands on it.
  *
  * The flat card is the card at rest: no tilt, so no catch. The foil mark is
- * drawn in its foil colour, not the rank's catch, which the materials card
- * shows only when the phone is turned the right way; the rank's colour is in
- * the body. The light theme swaps `BgSurfaceMain` and `FgPrimary`, so the
- * whole card inverts there (white plastic draws dark), as the earlier flat
- * card did: that gap and the others are in `README.md`, "The flat card".
+ * drawn in its foil colour as it shows at rest (`foilAtRest`), not the
+ * rank's catch, which the materials card shows only when the phone is turned
+ * the right way; the rank's colour is in the body. The light theme swaps
+ * `BgSurfaceMain` and `FgPrimary`, so the whole card inverts there (white
+ * plastic draws dark), as the earlier flat card did: that gap and the others
+ * are in `README.md`, "The flat card".
  */
 import type { ColorToken } from "@humanity/shared/renderer/index.ts";
 
@@ -42,7 +43,7 @@ import {
   type CardDesign,
 } from "@humanity/shared/card-looks/designs.ts";
 import type { CardLook } from "@humanity/shared/card-looks/look.ts";
-import { BODY_FIELD, PROGRESS_ENAMEL } from "@humanity/shared/card-looks/material-constants.ts";
+import { BODY_FIELD, PROGRESS_ENAMEL, foilAtRest } from "@humanity/shared/card-looks/material-constants.ts";
 
 type Rgb = readonly [number, number, number];
 
@@ -107,8 +108,6 @@ export interface FlatCard {
  *   of its colour), and `sheenMax`, the most it is ever laid at.
  * - `shade`: how much of the gap between `tint` and `tint2` the shade image
  *   draws; the lit coat and the sheen flatten the gradient at rest.
- * - `foil`: how far a foil mark is lifted towards white: at rest it
- *   catches the light the printed ink does not.
  * - `relief`: a member's raised wordmark, which the materials draw as light
  *   and shadow along its edges, as a faint near-black print that darkens the
  *   body by this much luma (0 to 255) whatever its colour: the light makes
@@ -128,7 +127,6 @@ export const FLAT_LIGHT = {
   sheen: 0.75,
   sheenMax: 0.15,
   shade: 1.25,
-  foil: 0.8,
   relief: 12,
   reliefMax: 0.35,
   minPrint: 0.3,
@@ -300,7 +298,7 @@ function flatOfDesign(design: CardDesign): DesignFlat {
     sheen: step(sheenOf(design, colour)),
     name: textInk(inkOver(colour, design.ink, INK.name.amount)),
     status: textInk(inkOver(colour, design.ink, INK.name.amount * INK.status)),
-    mark: atLeast(inkOver(colour, design.mark.foil ? hexOf(mix(rgbOf(design.mark.colour), [255, 255, 255], FLAT_LIGHT.foil)) : design.mark.colour, 1)),
+    mark: atLeast(inkOver(colour, design.mark.foil ? foilAtRest(design.mark.colour) : design.mark.colour, 1)),
     qr: atLeast(inkOver(colour, design.qr, INK.qr.amount)),
     relief: step(Math.min(FLAT_LIGHT.reliefMax, FLAT_LIGHT.relief / Math.max(luma(lowered) - luma(tokenRgb("BgSurfaceMain")), 1))),
   };

@@ -61,8 +61,11 @@ plain `Member` (`Member · Caution`, `Member · Suspended`), so it never claims 
 The ranks (`tenure.ts`): Fresh, Returning, Regular and Familiar are silver; Reliable, Strong and Enduring
 dark silver (stippled); Veteran black. A rank's `family` picks its metal (`FAMILY_DESIGNS` in
 `designs.ts`), and its `RANK_STYLES` entry says what sets it apart: its sheen, its colour (a cast in the
-body and the foil mark's catch), and `overrides` for any other value of the family it draws differently
-(its ink, say). `RANK_DESIGNS` is the two put together. The history of the design is in
+body and the foil mark's catch), its own `base` metal where it is lighter or darker than the family's
+(Reliable's), and `overrides` for any other value of the family it draws differently (its ink, say).
+`RANK_DESIGNS` is the two put together. The dark silver and the silvers' foil mark were changed after the
+explorer's first pass, so the white ink and the mark read (the reasons and the numbers are in the tenure
+ranks doc). The history of the design is in
 [the tenure ranks](../../../../apps/humanity-app/docs/card-tenure-ranks.md).
 
 ## Changing a look
@@ -228,7 +231,8 @@ What the renderer leaves out, so the flat card cannot match:
   hole and cut corner show `BgSurfaceMain`, the Pocket's ground, rather than what is really behind the card.
   It matches wherever the Pocket's ground is that token.
 - **Light.** No tilt, no coat, no grain or satin: the sheen sits where it rests, the foil never catches, the
-  relief is flat, and Reliable's stipple (barely visible at rest) is left out.
+  relief is flat, and the dark silvers' stipple (Reliable's, Strong's and Enduring's, 0.35 on each, barely
+  visible at rest) is left out.
 - **Theme.** The arithmetic is the dark theme's. In a light theme `BgSurfaceMain` and `FgPrimary` swap, so the
   card inverts (white plastic draws dark), while the images keep their colours.
 - **Text.** The name is `TitleMediumRegular` (16, regular) against the art's Inter Medium 21: no larger

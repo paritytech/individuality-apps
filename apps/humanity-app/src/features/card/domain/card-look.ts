@@ -24,7 +24,7 @@ import {
   type CardDesign,
 } from "@humanity/shared/card-looks/designs.ts";
 import { lookOf, type CardLook, type CardOverlay } from "@humanity/shared/card-looks/look.ts";
-import { BODY_FIELD, cssAngleOf } from "@humanity/shared/card-looks/material-constants.ts";
+import { BODY_FIELD, cssAngleOf, foilAtRest } from "@humanity/shared/card-looks/material-constants.ts";
 import { toPocketFaceState } from "@humanity/shared/pocket/pocket-face-state.ts";
 import { CARD_HEIGHT } from "@humanity/shared/card-looks/card-layout.ts";
 import type { HumanityCardState } from "@humanity/shared/card/humanity-card-state.ts";
@@ -109,7 +109,8 @@ function bodyVars(design: CardDesign): CardFace["vars"] {
     "--c-ink": design.ink,
     "--c-name-o": String(INK.name.amount),
     "--c-status-o": String(INK.name.amount * INK.status),
-    "--c-mark": design.mark.colour,
+    // A foil mark as it shows at rest: its sweep lifts it well over its colour.
+    "--c-mark": design.mark.foil ? foilAtRest(design.mark.colour) : design.mark.colour,
     "--c-glyph": rgba(design.qr, INK.qr.amount),
     // The code on the back: the ink that reads best against the body.
     "--c-qr": qrInkFor(body.tint, body.tint2),

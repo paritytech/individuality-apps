@@ -136,10 +136,12 @@
   position: absolute;
   background: var(--c-mark);
 }
-/* A member's foil mark: the same ink, with a glint that slides with the light. */
+/* A member's foil mark: its colour at rest (`foilAtRest`), with a glint that
+   slides with the light, faint enough that the silvers' grey foil still
+   reads at rest, as it does on the materials card. */
 .idcard-mark.is-foil {
   background:
-    linear-gradient(125deg, transparent 30%, rgba(255, 255, 255, 0.75) 50%, transparent 70%)
+    linear-gradient(125deg, transparent 30%, rgba(255, 255, 255, 0.3) 50%, transparent 70%)
       calc(50% - var(--tilt-x, 0) * 60%) 50% / 300% 100%,
     var(--c-mark);
 }

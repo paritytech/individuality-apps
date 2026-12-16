@@ -249,10 +249,20 @@ describe("humanityFace's colours", () => {
     expect(strengths[0]).toBeGreaterThan(0);
   });
 
-  it("draws a foil mark light on every metal and a printed one dark on the plastic", () => {
+  it("draws a foil mark as it looks at rest: mid grey on the silvers, light on the darker metals", () => {
     expect(flatCardOf(lookOf({ kind: "devicehood" })).mark.tone).toBe("dark");
     for (const rank of TENURE_RANKS) {
-      expect(flatCardOf(lookOf({ kind: "member", tenureGames: rank.fromGames })).mark.tone, rank.id).toBe("light");
+      const mark = flatCardOf(lookOf({ kind: "member", tenureGames: rank.fromGames })).mark;
+      expect(mark.tone, rank.id).toBe(rank.family === "silver" ? "dark" : "light");
+    }
+  });
+
+  it("keeps a member's mark readable at rest on every metal", () => {
+    for (const rank of TENURE_RANKS) {
+      const flat = flatCardOf(lookOf({ kind: "member", tenureGames: rank.fromGames }));
+      const body = colourOf(flat.body);
+      const tone = rgbOf(DARK_THEME[flat.mark.tone === "dark" ? "BgSurfaceMain" : "FgPrimary"]);
+      expect(contrast(mix(body, tone, flat.mark.alpha), body), rank.id).toBeGreaterThan(1.6);
     }
   });
 });

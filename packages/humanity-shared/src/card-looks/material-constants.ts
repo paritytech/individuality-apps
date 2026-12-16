@@ -51,6 +51,24 @@ export const DRIFT_RATE = { x: 0.37, y: 0.29 } as const;
 /** The progress line's enamel (`materials/card-progress.glsl`): its colour times `base + lit * ndl`. */
 export const PROGRESS_ENAMEL = { base: 0.78, lit: 0.26 } as const;
 
+/**
+ * A foil mark at rest (`materials/card-ink.glsl`, `metal`): its colour times
+ * `gain`, plus `lift` of white (0 to 255), the foil's sweep and sparkle where
+ * they lie with the light at rest. Not a literal of the shader but fitted to
+ * it in the gallery (`#565C64` shows about `#9DA3AB`, `#9AA0A8` about
+ * `#E7EDF6`), so the test of the literals does not cover it: refit it after
+ * an edit to the foil.
+ */
+export const FOIL_AT_REST = { gain: 1.07, lift: 65 } as const;
+
+/** The colour a foil mark of `hex` (`#RRGGBB`) shows at rest, as `#RRGGBB`. */
+export function foilAtRest(hex: string): string {
+  return `#${[1, 3, 5]
+    .map((at) => Number.parseInt(hex.slice(at, at + 2), 16) * FOIL_AT_REST.gain + FOIL_AT_REST.lift)
+    .map((v) => Math.round(Math.min(255, Math.max(0, v))).toString(16).padStart(2, "0"))
+    .join("")}`.toUpperCase();
+}
+
 /** `smoothstep(0, 1, t)`, as GLSL defines it. */
 function smoothstep(t: number): number {
   const x = Math.min(1, Math.max(0, t));
