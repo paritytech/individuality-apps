@@ -72,10 +72,11 @@ concurrency:
 jobs:
   deploy:
     name: ${{ matrix.display-name }}
-    # GitHub withholds secrets from pull requests opened from a fork. An empty
-    # matrix fails the run, so the label clause is false exactly when the
-    # matrix is empty (scripts/ci/deploy-matrix.test.ts).
+    # GitHub withholds secrets from pull requests opened from a fork or by
+    # Dependabot. An empty matrix fails the run, so the label clause is false
+    # exactly when the matrix is empty (scripts/ci/deploy-matrix.test.ts).
     if: >-
+      github.actor != 'dependabot[bot]' &&
       (github.event_name != 'pull_request' ||
       github.event.pull_request.head.repo.full_name == github.repository) &&
       (github.event.action != 'labeled' ||
@@ -648,9 +649,10 @@ jobs:
     name: Comment
     # always(), so one network failing still leaves the other's link on the PR.
     # The last clause is the deploy job's, so an unrelated label leaves the
-    # comment alone. Fork pull requests get no write token.
+    # comment alone. Fork and Dependabot pull requests get no write token.
     if: >-
       always() &&
+      github.actor != 'dependabot[bot]' &&
       github.event_name == 'pull_request' &&
       github.event.pull_request.head.repo.full_name == github.repository &&
       (github.event.action != 'labeled' ||
