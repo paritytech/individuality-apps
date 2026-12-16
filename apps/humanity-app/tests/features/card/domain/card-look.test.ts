@@ -185,9 +185,13 @@ describe("cardFaceOf, the CSS card", () => {
     expect(veteran.vars).toMatchObject({
       ...bodyOf(RANK_DESIGNS.veteran),
       "--c-rim": rgba(SUSPENDED_PUNCH.rim.colour, SUSPENDED_PUNCH.rim.amount),
-      "--c-shade": rgba(SUSPENDED_PUNCH.shade.colour, SUSPENDED_PUNCH.shade.amount),
+      // Black: the upper rim is a faint light edge, where a shade would not show.
+      "--c-shade": rgba(SUSPENDED_PUNCH.edge.colour, SUSPENDED_PUNCH.edge.amount),
     });
     expect(veteran.overlay).toBe("suspended");
+    expect(cardFaceOf(cardLookOf(suspended(2))).vars).toMatchObject({
+      "--c-shade": rgba(SUSPENDED_PUNCH.shade.colour, SUSPENDED_PUNCH.shade.amount),
+    });
   });
 
   it("lays the sheen's band through the material's centre line at rest", () => {

@@ -30,6 +30,7 @@ import {
   designOf,
   INK,
   PROGRESS_LINE,
+  punchShadeOf,
   SUSPENDED_PUNCH,
   TILT,
   type CardDesign,
@@ -273,7 +274,8 @@ export function overlayLayers(look: CardLook, art: CardArt): MaterialInstance[] 
   }
   const box = overlayBox(OVERLAY_BOX.suspended);
   const at = { image: art.overlay, box, anchor: ANCHOR.right, grain: 0 } as const;
-  const { rim, shade } = SUSPENDED_PUNCH;
+  const { rim } = SUSPENDED_PUNCH;
+  const shade = punchShadeOf(designOf(look));
   return [
     ink({ ...at, channel: 0, colour: rim.colour, amount: rim.amount }),
     ink({ ...at, channel: 1, colour: shade.colour, amount: shade.amount }),

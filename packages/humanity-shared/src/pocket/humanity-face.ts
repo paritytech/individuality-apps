@@ -57,8 +57,15 @@ import {
 } from "@humanity/shared/renderer/index.ts";
 
 import { CAUTION_TAB, SUSPENDED_PUNCH } from "@humanity/shared/card-looks/designs.ts";
-import { FLAT_CAUTION, FLAT_PUNCH, flatCardOf, type FlatLayer, type FlatPrint } from "@humanity/shared/card-looks/flat.ts";
-import { lookOf, type TenureGames } from "@humanity/shared/card-looks/look.ts";
+import {
+  FLAT_CAUTION,
+  FLAT_PUNCH,
+  flatCardOf,
+  flatPunchShadeOf,
+  type FlatLayer,
+  type FlatPrint,
+} from "@humanity/shared/card-looks/flat.ts";
+import { lookOf, type CardLook, type TenureGames } from "@humanity/shared/card-looks/look.ts";
 import {
   CARD_RADIUS,
   MARK,
@@ -235,7 +242,7 @@ function cautionTab(): RendererNode[] {
 
 /**
  * Suspended's punch (`SUSPENDED_PUNCH`): the hole, its lit lower rim and
- * shaded upper rim, and the cut corner with its lit edge. Nothing can be
+ * shaded upper rim (a faint light edge on a black card), and the cut corner with its lit edge. Nothing can be
  * taken out of a flat card, so both are painted in the Pocket's ground
  * (`FLAT_PUNCH`). The rims are the hole's own circle, under it and moved
  * down (lit) or up (in shade), so a crescent of each shows. The cut is a 45
@@ -243,7 +250,7 @@ function cautionTab(): RendererNode[] {
  * rows, each as wide as the cut is at that height, in a column against the
  * bottom-right corner, over a lit stair a little wider.
  */
-function suspendedPunch(): RendererNode[] {
+function suspendedPunch(look: CardLook): RendererNode[] {
   const { hole, cut } = SUSPENDED_PUNCH;
   const size = 2 * hole.radius;
   const end = -hole.x - hole.radius;
@@ -261,7 +268,7 @@ function suspendedPunch(): RendererNode[] {
       "BottomEnd",
     );
   return [
-    ring(-RIM_SHADE, FLAT_PUNCH.shade),
+    ring(-RIM_SHADE, flatPunchShadeOf(look)),
     ring(RIM_LIT, FLAT_PUNCH.rim),
     fromRight(patch({ width: size, height: size }, FLAT_PUNCH.hole, circle()), top, end),
     // Wider by a step less one, so its rows overlap and the lit edge stays a line.
@@ -309,7 +316,7 @@ export function humanityFace({ name, state, fill: shown }: PocketFace): Renderer
         : [at(progressLine(shown ?? look.progress ?? 0, flat.progress.track, flat.progress.bar), STRIPE_BOX.top, STRIPE_BOX.left)]),
       ...(look.stage === "member" ? [litEdge()] : []),
       ...(look.overlay === "caution" ? cautionTab() : []),
-      ...(look.overlay === "suspended" ? suspendedPunch() : []),
+      ...(look.overlay === "suspended" ? suspendedPunch(look) : []),
     ],
     {
       modifiers: [fillWidth(), fillHeight(), background("BgSurfaceMain", rounded(CARD_RADIUS))],

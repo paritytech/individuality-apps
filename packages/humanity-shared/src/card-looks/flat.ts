@@ -40,6 +40,7 @@ import {
   SUSPENDED_PUNCH,
   candidatePrint,
   designOf,
+  punchShadeOf,
   type CardDesign,
 } from "@humanity/shared/card-looks/designs.ts";
 import type { CardLook } from "@humanity/shared/card-looks/look.ts";
@@ -377,10 +378,17 @@ export const FLAT_CAUTION = {
  * Suspended's punch, flat. The renderer cannot take anything out of a card
  * (no clear or erase blending), so the hole and the cut corner are painted in
  * `BgSurfaceMain`, the Pocket's own ground, which is what shows through them
- * on the materials card. The lit rims are `FgPrimary`, the shade the ground.
+ * on the materials card. The lit rims are `FgPrimary`, the shade the ground
+ * (or a faint `FgPrimary` edge on a black card).
  */
 export const FLAT_PUNCH = {
   hole: "BgSurfaceMain",
   rim: { token: "FgPrimary", alpha: step(SUSPENDED_PUNCH.rim.amount) },
   shade: { token: "BgSurfaceMain", alpha: step(SUSPENDED_PUNCH.shade.amount) },
-} as const satisfies { hole: ColorToken; rim: FlatLayer; shade: FlatLayer };
+  edge: { token: "FgPrimary", alpha: step(SUSPENDED_PUNCH.edge.amount) },
+} as const satisfies { hole: ColorToken; rim: FlatLayer; shade: FlatLayer; edge: FlatLayer };
+
+/** The hole's upper rim on `look`'s flat card: in shade, or a faint light edge on a black card (`punchShadeOf`). */
+export function flatPunchShadeOf(look: CardLook): FlatLayer {
+  return punchShadeOf(designOf(look)) === SUSPENDED_PUNCH.edge ? FLAT_PUNCH.edge : FLAT_PUNCH.shade;
+}

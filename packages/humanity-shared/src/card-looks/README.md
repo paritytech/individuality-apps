@@ -49,7 +49,7 @@ more beside it). `eslint.config.mjs` holds the rule, so a reach back fails `npm 
 | `candidate` | candidate, `Candidate`, progress | The same plastic, the wordmark printed in an ink that darkens and thickens as progress rises (`candidatePrint`), and the progress line under the status. |
 | `membership-ready`, `member` | member, `<Rank> Member` | The rank's metal (`RANK_DESIGNS`) with a raised wordmark, a foil mark that catches the rank's colour at the tilt's edge, and a white sheen or the rank's own. |
 | `caution` | member, `<Rank> Member · Caution`, overlay caution | The member's card unchanged, with an amber sticker tab on the right edge. |
-| `suspended` | member, `<Rank> Member · Suspended`, overlay suspended | The member's card unchanged, with a punched hole and a cut corner, both truly transparent. |
+| `suspended` | member, `<Rank> Member · Suspended`, overlay suspended | The member's card unchanged, with a punched hole and a cut corner, both truly transparent. The hole's upper rim is in shade, or on the black card, where a shade cannot show, a faint light edge (`punchShadeOf`). |
 
 A member's rank is their tenure's (`tenureGames`, the games attended while recognised). Where the tenure
 is not known (`null`: no participant record, a runtime that does not keep the count, a face stored
@@ -230,7 +230,8 @@ presets and images from the worker archive. `flat.ts` turns a look's `CardDesign
 - **Caution.** The member's card unchanged, with the tab at `CAUTION_TAB`'s box: white vinyl, `FgWarning`
   field, the "!" as a bar and a dot.
 - **Suspended.** The member's card unchanged, with the hole and the cut corner painted in `BgSurfaceMain`
-  (see the gaps), the hole's rims as crescents of its own circle, and the cut as a stair of 1dp rows over a
+  (see the gaps), the hole's rims as crescents of its own circle (the upper one a faint light edge on
+  Veteran's black, as on the materials card), and the cut as a stair of 1dp rows over a
   lit stair a little wider. Those two stairs are 116 of its 161 nodes, where any other face has under 50;
   the gallery shows the cheaper corners worse (2dp rows saw the lit edge, and without the lit stair the cut
   all but vanishes), so they stay. `humanity-face.test.ts` pins a node budget for every face, Suspended's

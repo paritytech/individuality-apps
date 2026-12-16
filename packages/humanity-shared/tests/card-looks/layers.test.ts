@@ -170,6 +170,16 @@ describe("cardLayers", () => {
     }
   });
 
+  it("shades the hole's upper rim, but edges it in a faint light on the black card, where a shade would not show", () => {
+    for (const rank of TENURE_RANKS) {
+      const upper = named(cardLayers(member(rank, "suspended"), ART).at(-2)!);
+      const light = rank.family === "black";
+      const expected = light ? SUSPENDED_PUNCH.edge : SUSPENDED_PUNCH.shade;
+      expect(upper["amount"], rank.id).toBeCloseTo(expected.amount, 5);
+      expect((upper["colour"] as number[])[0], rank.id).toBe(light ? 1 : 0);
+    }
+  });
+
   it("draws no overlay without its mask", () => {
     const { overlay: _, ...plain } = ART;
     expect(cardLayers(member(FIRST_RANK, "caution"), plain)).toEqual(cardLayers(member(FIRST_RANK), plain));

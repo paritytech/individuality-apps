@@ -21,6 +21,7 @@ import {
   SUSPENDED_PUNCH,
   candidatePrint,
   designOf,
+  punchShadeOf,
   type CardDesign,
 } from "@humanity/shared/card-looks/designs.ts";
 import { lookOf, type CardLook, type CardOverlay } from "@humanity/shared/card-looks/look.ts";
@@ -159,11 +160,12 @@ function wordmarkOf(look: CardLook): Pick<CardFace, "wordmark" | "vars"> {
   return { wordmark: "raised", vars: {} };
 }
 
-/** The overlays' colours: Caution's tab, Suspended's lit rim and shade. */
-function overlayVars(overlay: CardOverlay): CardFace["vars"] {
+/** The overlays' colours: Caution's tab, Suspended's lit rim and shade (a faint light edge on a black card). */
+function overlayVars(overlay: CardOverlay, design: CardDesign): CardFace["vars"] {
   if (overlay === "caution") return { "--c-tab": CAUTION_TAB.colour, "--c-tab-symbol": CAUTION_TAB.symbol };
   if (overlay === "suspended") {
-    const { rim, shade } = SUSPENDED_PUNCH;
+    const { rim } = SUSPENDED_PUNCH;
+    const shade = punchShadeOf(design);
     return { "--c-rim": rgba(rim.colour, rim.amount), "--c-shade": rgba(shade.colour, shade.amount) };
   }
   return {};
@@ -183,7 +185,7 @@ export function cardFaceOf(look: CardLook): CardFace {
       ...bodyVars(design),
       ...wordmark.vars,
       ...(progress === null ? {} : { "--c-progress": PROGRESS_LINE.colour }),
-      ...overlayVars(look.overlay),
+      ...overlayVars(look.overlay, design),
     },
     wordmark: wordmark.wordmark,
     progress,

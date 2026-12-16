@@ -350,9 +350,9 @@ export const CAUTION_TAB = {
  * it and its bottom-right corner cut off, over an otherwise unchanged card.
  * Both go right through: the host composites the card's alpha, so what is
  * behind the card shows. The hole's lower rim and the cut's edge catch the
- * light, and the hole's upper rim is in shade. `x` is from the card's right
- * edge, as for the tab, and `box` is the mask they are drawn in, down to the
- * card's bottom edge.
+ * light, and the hole's upper rim is in shade (`punchShadeOf`). `x` is from
+ * the card's right edge, as for the tab, and `box` is the mask they are drawn
+ * in, down to the card's bottom edge.
  */
 export const SUSPENDED_PUNCH = {
   box: { x: 64, y: 98, width: 64, height: CARD_HEIGHT - 98 },
@@ -361,7 +361,22 @@ export const SUSPENDED_PUNCH = {
   cut: 58,
   rim: { colour: "#FFFFFF", amount: 0.85, width: 2 },
   shade: { colour: "#000000", amount: 0.35, width: 1.5 },
+  /**
+   * The upper rim on a card too dark for its shade to show (black): a faint
+   * light instead, the edge of the cut metal, so the hole's top is not lost
+   * against the dark behind it.
+   */
+  edge: { colour: "#FFFFFF", amount: 0.22 },
+  /** A body darker than this at its top (Rec. 709 luma, 0 to 255) takes the `edge`. */
+  darkBody: 52,
 } as const;
+
+/** How the hole's upper rim is drawn on `design`'s card: in shade, or, on a black card, with a faint light edge. */
+export function punchShadeOf(design: CardDesign): { colour: string; amount: number } {
+  const channel = (at: number) => Number.parseInt(design.body.tint.slice(at, at + 2), 16);
+  const luma = 0.2126 * channel(1) + 0.7152 * channel(3) + 0.0722 * channel(5);
+  return luma < SUSPENDED_PUNCH.darkBody ? SUSPENDED_PUNCH.edge : SUSPENDED_PUNCH.shade;
+}
 
 /**
  * The design of the card `look` describes: its rank's for a member (the first
