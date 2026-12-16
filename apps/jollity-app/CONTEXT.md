@@ -116,21 +116,23 @@ flowchart TD
   SEAT -- "no binding" --> BIND["bind in the background<br/>(dim2 mints the proof, set_alias_account)<br/>I'll be there shows, and hides on the tap"] --> SEAT
   SEAT -- "stale (ring moved on)" --> REV["revised sign-up leg on the press<br/>AsLiteAliasWithAccountRevised, fresh proof"] --> A
   L -- "full person" --> E["E · sign_up_with_alias<br/>personal alias origin<br/>typed, NOT IMPLEMENTED"]
-  L -- "no lite handle" --> C["C · sign_up_with_account<br/>PlayDepositAmount held, pays fees"]
+  L -- "no lite handle" --> C["C · sign_up_with_account<br/>PlayDepositAmount held, pays fees<br/>(no deposit runtime: ineligible)"]
   I["D · sign_up_with_invite<br/>GameAsInvited — UNSUPPORTED in the product"] -.-> C
 ```
 
 The SDK's seat (`@parity/product-sdk-individuality`) is the home screen's contract for this decision:
-`SeatPath = "free" | "returning" | "deposit" | "unfunded"` — **free**
-(A), **returning** (B), **deposit** (C, funds held) and **unfunded** (C without
-the funds — the screen says how much is missing and shows the address); E is
-not a path. `deriveSeat` is the one decision function; `Seat.ready` says
+`SeatPath = "free" | "returning" | "deposit" | "unfunded" | "ineligible"` —
+**free** (A), **returning** (B), **deposit** (C, funds held), **unfunded** (C
+without the funds — the screen says how much is missing and shows the
+address) and **ineligible** (no route at all, see C below); E is not a path.
+`deriveSeat` is the one decision function; `Seat.ready` says
 whether the path can be taken NOW (for the free path: the bind is in a best
 block, and the name is linked, `packages/individuality-sign-up/src/seat.ts`).
 The flow (`readSeat` → `register()`, run by `lib/game-source.ts`) reads it
 with the SDK's `readGameSeat` from the blockers, the lite-key handle, the
-balance, `Game.PlayDepositAmount` and the runtime's fee estimate, and re-reads
-it when the balance or the binding moves.
+balance, the play deposit (`Game.PlayDepositAmount`, where the runtime has
+one) and the runtime's fee estimate, and re-reads it when the balance or the
+binding moves.
 
 **Policy.** The free lite route is the default and it is ONE
 TAP: dim2 mints the proof and binds in the background, I'll be there signs up.
@@ -276,6 +278,16 @@ When the game has draws the sign-up carries the tickets too (one host-signed
 VRF per draw, as on route A); the draws are skipped, never the sign-up, when
 they cannot be entered — a wrong ticket count would fail the whole call and
 cost the deposit.
+
+**Runtimes without the deposit.** Previewnet's People runtime (spec 3007000,
+individuality-community#284) has no `Game.PlayDepositAmount`: there
+`sign_up_with_account` takes an active player only (B), and refuses anyone
+else with `Game.NotActivePlayer`. Route C does not exist there, so the SDK
+seats whoever would take it as **ineligible**, whatever the balance, and its
+funds read a `null` deposit. The tap ends with `SeatIneligibleError` and
+signs nothing, the chat hands the sign-up to the app, and the home says the
+account cannot join yet. Paseo Next V2 (3006000) still has the deposit and
+route C.
 
 ### D · Invite ticket — `sign_up_with_invite` — UNSUPPORTED
 
