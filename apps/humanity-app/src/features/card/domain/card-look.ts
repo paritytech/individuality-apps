@@ -24,6 +24,7 @@ import {
   type CardDesign,
 } from "@humanity/shared/card-looks/designs.ts";
 import { lookOf, type CardLook, type CardOverlay } from "@humanity/shared/card-looks/look.ts";
+import { BODY_FIELD, cssAngleOf } from "@humanity/shared/card-looks/material-constants.ts";
 import { toPocketFaceState } from "@humanity/shared/pocket/pocket-face-state.ts";
 import { CARD_HEIGHT } from "@humanity/shared/card-looks/card-layout.ts";
 import type { HumanityCardState } from "@humanity/shared/card/humanity-card-state.ts";
@@ -86,11 +87,15 @@ export function rgba(hex: string, alpha: number): string {
   return `rgba(${channel(1)}, ${channel(3)}, ${channel(5)}, ${Math.round(alpha * 1000) / 1000})`;
 }
 
+/** The body's gradient and its sheen's band as CSS angles, from the material's own axes (`BODY_FIELD`). */
+const GRADIENT_ANGLE = cssAngleOf(BODY_FIELD.gradient);
+const SHEEN_ANGLE = cssAngleOf(BODY_FIELD.sheen.across);
+
 /**
  * The body's field as the material lays it: its tint at the top left, its
- * second tint at the bottom right (`card-body.glsl` mixes them along
- * `0.2 x + 0.8 y`, hence the angle), with the sheen added over it at the
- * strength the material adds it.
+ * second tint at the bottom right, along the material's axis, with the sheen
+ * added over it at the strength the material adds it, its band lying as the
+ * material's does (`BODY_FIELD`).
  */
 function bodyVars(design: CardDesign): CardFace["vars"] {
   const { body } = design;
@@ -98,8 +103,9 @@ function bodyVars(design: CardDesign): CardFace["vars"] {
   return {
     "--c-b1": body.tint,
     "--c-b2": body.tint2,
-    "--c-bg": `linear-gradient(166deg, ${body.tint} 0%, ${body.tint2} 100%)`,
-    "--c-sheen": rgba(sheen, 0.3 * amount),
+    "--c-bg": `linear-gradient(${GRADIENT_ANGLE}deg, ${body.tint} 0%, ${body.tint2} 100%)`,
+    "--c-sheen": rgba(sheen, BODY_FIELD.sheen.strength * amount),
+    "--c-sheen-angle": `${SHEEN_ANGLE}deg`,
     "--c-ink": design.ink,
     "--c-name-o": String(INK.name.amount),
     "--c-status-o": String(INK.name.amount * INK.status),

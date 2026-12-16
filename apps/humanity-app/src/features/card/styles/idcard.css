@@ -104,11 +104,13 @@
   inset: 0;
   pointer-events: none;
 }
-/* The material's one broad sheen, added over the field, sliding with the light. */
+/* The material's one broad sheen, added over the field, sliding with the
+   light. Its band lies as the material's does: `--c-sheen-angle` is the
+   direction across it (`BODY_FIELD` in card-looks/material-constants.ts). */
 .idcard-sheen {
   position: absolute;
   inset: 0;
-  background: linear-gradient(128deg, transparent 34%, var(--c-sheen) 50%, transparent 66%);
+  background: linear-gradient(var(--c-sheen-angle), transparent 34%, var(--c-sheen) 50%, transparent 66%);
   background-size: 260% 260%;
   background-position:
     calc(50% - var(--tilt-x, 0) * 40%)

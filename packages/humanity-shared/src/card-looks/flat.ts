@@ -42,6 +42,7 @@ import {
   type CardDesign,
 } from "@humanity/shared/card-looks/designs.ts";
 import type { CardLook } from "@humanity/shared/card-looks/look.ts";
+import { BODY_FIELD, PROGRESS_ENAMEL } from "@humanity/shared/card-looks/material-constants.ts";
 
 type Rgb = readonly [number, number, number];
 
@@ -102,8 +103,8 @@ export interface FlatCard {
  * - `tint`: how much of the sheen's colour the body takes, as a share of its
  *   amount: a coloured sheen is most of a rank's hue at rest.
  * - `sheen`: the sheen band (`sheen.png`, near-white) as a share of what
- *   `card-body.glsl` adds at its centre (`0.3 * amount` of its colour), and
- *   `sheenMax`, the most it is ever laid at.
+ *   `card-body.glsl` adds at its centre (`BODY_FIELD.sheen.strength * amount`
+ *   of its colour), and `sheenMax`, the most it is ever laid at.
  * - `shade`: how much of the gap between `tint` and `tint2` the shade image
  *   draws; the lit coat and the sheen flatten the gradient at rest.
  * - `foil`: how far a foil mark is lifted towards white: at rest it
@@ -115,6 +116,9 @@ export interface FlatCard {
  * - `minPrint`: the least a mark or QR glyph is drawn at, where the design's
  *   colour is close to the body's (Strong's QR glyph): the satin and grain
  *   that set it apart on the materials card are not there to do it.
+ * - `enamel`: how much light a candidate's progress bar catches at rest, as
+ *   `card-progress.glsl`'s `ndl` (`PROGRESS_ENAMEL`): its enamel then lays
+ *   0.9 of the line's colour.
  *
  * Fitted against the gallery (`npm run humanity:card:gallery`), which draws
  * both cards side by side.
@@ -128,12 +132,13 @@ export const FLAT_LIGHT = {
   relief: 12,
   reliefMax: 0.35,
   minPrint: 0.3,
+  enamel: 6 / 13,
 } as const;
 
 /** The track a candidate's progress bar is laid in: the channel's floor, a shade darker than the card. */
 const TRACK = 0.08;
-/** The bar's enamel, at rest, against the line's colour (`card-progress.glsl`: `0.78 + 0.26 * ndl`). */
-const ENAMEL = 0.9;
+/** The bar's enamel, at rest, against the line's colour (`card-progress.glsl`: `base + lit * ndl`). */
+const ENAMEL = PROGRESS_ENAMEL.base + PROGRESS_ENAMEL.lit * FLAT_LIGHT.enamel;
 
 const rgbOf = (hex: string): Rgb => [1, 3, 5].map((at) => Number.parseInt(hex.slice(at, at + 2), 16)) as unknown as Rgb;
 const tokenRgb = (token: ColorToken): Rgb => rgbOf(DARK_THEME[token]);
@@ -242,7 +247,7 @@ function shadeOf(design: CardDesign): number {
 /** How strongly `sheen.png` lies over a body of `colour`: the sheen's lift at its centre. */
 function sheenOf(design: CardDesign, colour: Rgb): number {
   const [tone, amount] = design.body.sheen;
-  const lift = 0.3 * amount * luma(rgbOf(tone)) * FLAT_LIGHT.sheen;
+  const lift = BODY_FIELD.sheen.strength * amount * luma(rgbOf(tone)) * FLAT_LIGHT.sheen;
   const room = luma(tokenRgb("FgPrimary")) - luma(colour);
   return room <= 0 ? 0 : Math.min(FLAT_LIGHT.sheenMax, lift / room);
 }

@@ -103,6 +103,27 @@ The last layer's output is drawn over whatever is behind the card by its alpha, 
 on Android and iOS alike (the RFC above; `MaterialsSurface.kt` and `MaterialLayerCompilation.swift` in
 `trinity-user-agents`). That is what lets the punch cut the card out.
 
+The surfaces that draw a card without a shader (the flat card, the app's CSS card, the Pocket images under
+the flat card) copy the body's look at rest, so they read the shaders' numbers from `material-constants.ts`
+(`BODY_FIELD`: the gradient's axis, the sheen's direction, centre, width and strength, the radius; the
+drift; the progress line's enamel) rather than writing their own. The `.glsl` files cannot import it, so
+`tests/card-looks/material-constants.test.ts` checks each literal in them against it.
+
+### After editing a .glsl
+
+An edited file is a new material. In order:
+
+1. `materials.ts`: the material's new `id`. `npm run humanity:test` (`tests/card-looks/materials.test.ts`)
+   names the hash.
+2. If a literal that `material-constants.ts` holds moved (the test of that name fails), move the constant
+   with it, then run `npm run humanity:pocket:images` (`shade.png`, `sheen.png`) and commit what changed
+   under `apps/humanity-worker/public/pocket/`.
+3. Run the gallery and compare: the materials columns for the edit, the flat column for what the flat card
+   copies of it (`FLAT_LIGHT` in `flat.ts` is fitted against the gallery).
+4. Publish the new material on every network before a build that names it reaches one (POCKET.md,
+   "Publishing and renewing the materials"). The app's card carries the text itself
+   (`material-sources.ts`), so it needs nothing more.
+
 ## The gallery
 
 ```sh

@@ -19,15 +19,16 @@
  *   itself (`card-looks/flat.ts`).
  * - `shade.png`: the flat card's body gradient, the ground's near-black
  *   fading in from the top as the body material's `tint` turns to `tint2`
- *   (`smoothstep(0.8 y + 0.2 x)`), stretched over the card.
+ *   (`bodyGradientAt`), stretched over the card.
  * - `sheen.png`: the body's broad sheen at rest, a soft diagonal band of
- *   `FgPrimary`'s near-white where `card-body.glsl` lays it, stretched over
- *   the card.
+ *   `FgPrimary`'s near-white where `card-body.glsl` lays it (`bodySheenAt`),
+ *   stretched over the card.
  * - `blueprint-mark.png`, `blueprint-qr.png`, `blueprint-wordmark.png` and
  *   `blueprint-wordmark-slices/`: the blueprint's, the same shapes traced in
  *   a 1dp white line.
  *
- * Each is rendered at 3x. Re-run after editing an SVG or the layout:
+ * Each is rendered at 3x. Re-run after editing an SVG, the layout or the
+ * body material's field (`card-looks/material-constants.ts`):
  *
  *   npm run humanity:pocket:images
  */
@@ -46,17 +47,17 @@ import {
   WORDMARK_CROP,
   WORDMARK_SLICES,
 } from "../../../packages/humanity-shared/src/card-looks/card-layout.ts";
+import { DARK_THEME } from "../../../packages/humanity-shared/src/card-looks/flat.ts";
+import { bodyGradientAt, bodySheenAt } from "../../../packages/humanity-shared/src/card-looks/material-constants.ts";
 
 const ASSETS = fileURLToPath(new URL("../../../packages/humanity-shared/src/card-looks/assets/", import.meta.url));
 const OUT = fileURLToPath(new URL("../../humanity-worker/public/pocket/", import.meta.url));
 const DENSITY = 3;
 /** `BgSurfaceMain` in the default theme: the flat card's ink is that token, so its images are too. */
-const INK = "#0B0C0F";
+const INK = DARK_THEME.BgSurfaceMain;
 const LINE = "#FFFFFF";
 /** `FgPrimary` in the default theme: the light prints. */
-const LIGHT = "#F4F4F5";
-/** The sheen's centre, down the card, at rest: the light's idle drift lifts it a little off the middle. */
-const SHEEN_CENTRE = 0.5 - 0.04 * 0.3;
+const LIGHT = DARK_THEME.FgPrimary;
 /** The shade's and the sheen's size in pixels, the narrowest card's at half a pixel per dp: the host stretches them over the card. */
 const RAMP = { width: CARD_MIN_WIDTH / 2, height: CARD_HEIGHT / 2 };
 
@@ -104,19 +105,11 @@ async function ramp(name: string, colour: string, alpha: (u: number, v: number) 
   console.log(`wrote ${name}`);
 }
 
-/** `card-body.glsl`'s gradient from `tint` to `tint2`: `smoothstep(0, 1, 0.8 v + 0.2 u)`. */
-function shade(u: number, v: number): number {
-  const t = Math.min(1, Math.max(0, v * 0.8 + u * 0.2));
-  return t * t * (3 - 2 * t);
-}
+/** `card-body.glsl`'s gradient from `tint` to `tint2` (`BODY_FIELD.gradient`). */
+const shade = bodyGradientAt;
 
-/** `card-body.glsl`'s sheen with the phone at rest: a band across `(0.62, -0.78)`, in card heights. */
-function sheen(u: number, v: number): number {
-  const aspect = RAMP.width / RAMP.height;
-  const [dx, dy] = [0.62, -0.78].map((d) => d / Math.hypot(0.62, 0.78)) as [number, number];
-  const across = (u * aspect - aspect * 0.45) * dx + (v - SHEEN_CENTRE) * dy;
-  return Math.exp((-across * across) / 0.07);
-}
+/** `card-body.glsl`'s sheen with the phone at rest, on the narrowest card (`BODY_FIELD.sheen`). */
+const sheen = (u: number, v: number) => bodySheenAt(u, v, RAMP.width / RAMP.height);
 
 const mark = pathsOf("polkadot-mark.svg");
 const qr = pathsOf("qr-code.svg");

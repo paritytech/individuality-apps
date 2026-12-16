@@ -123,12 +123,17 @@ describe("the layers the card draws", () => {
   });
 });
 
-/** The body colours a design gives its CSS card. */
+/**
+ * The body colours a design gives its CSS card: the material's gradient
+ * (`0.2 x + 0.8 y`, 166 degrees), and its sheen at the strength it adds it
+ * (0.3 of the amount), its band across 38 degrees.
+ */
 const bodyOf = (design: CardDesign) => ({
   "--c-b1": design.body.tint,
   "--c-b2": design.body.tint2,
   "--c-bg": `linear-gradient(166deg, ${design.body.tint} 0%, ${design.body.tint2} 100%)`,
   "--c-sheen": rgba(design.body.sheen[0], 0.3 * design.body.sheen[1]),
+  "--c-sheen-angle": "38deg",
   "--c-ink": design.ink,
   "--c-mark": design.mark.colour,
   "--c-qr": qrInkFor(design.body.tint, design.body.tint2),
