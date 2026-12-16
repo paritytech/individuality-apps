@@ -26,7 +26,10 @@ The masks the layers read (name and status, mark, wordmark, QR glyph, the overla
 a lower scale when a mask comes out larger), for the app's own card at full scale with no cap. The worker
 calls it from `apps/humanity-worker/src/card-art.ts`; the gallery and the app call it in a browser. The
 brand shapes it draws are the SVG text in `assets.ts`, which the app's CSS card masks with too, so a page
-ships them once. Every part sits where `card-layout.ts` puts it, the geometry every surface shares.
+ships them once. Every part sits where `card-layout.ts` puts it, the geometry every surface shares. The
+wordmark runs whole to the widest phone's card (`CARD_PHONE_MAX_WIDTH`, 412dp) and fades out over the next
+`WORDMARK_FADE` dp, so a wider card sees it end softly; a longer fade means a wider art, and 24dp put the
+caution and suspended cards' art past the host's limit at full scale.
 
 Two canvas features `art.ts` leans on are WebKit risks: `ctx.letterSpacing` (the name's and status
 line's tracking) and `ctx.filter` (the blur that rounds the wordmark's relief). Safari came to both late;

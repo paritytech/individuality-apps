@@ -24,8 +24,22 @@ export const CARD_HEIGHT = 234;
 export const CARD_RADIUS = 24;
 /** The narrowest Pocket column: anything fixed-width is laid out for it. */
 export const CARD_MIN_WIDTH = 330;
-/** The card art's canvas: wider than any Pocket column, drawn from the card's top-left. */
-export const ART_WIDTH = 420;
+/** The widest phone's Pocket column: the wordmark runs whole to here. */
+export const CARD_PHONE_MAX_WIDTH = 412;
+/**
+ * Past the widest phone's column the wordmark fades out over this many dp
+ * (`art.ts`), so a wider card sees it end softly rather than at a hard edge.
+ * Short, as the art is a host image of at most 64 KiB: a 24dp fade, on an
+ * art as much wider, put a caution or suspended card past it at the full
+ * scale (`HOST_ART`), and this one costs about 1 KiB.
+ */
+export const WORDMARK_FADE = 7;
+/**
+ * The card art's canvas, drawn from the card's top-left: wider than any
+ * Pocket column, the wordmark's fade and 1dp of nothing past it. A card wider
+ * still reads the art's last column again past it, which is black.
+ */
+export const ART_WIDTH = CARD_PHONE_MAX_WIDTH + WORDMARK_FADE + 1;
 /** The inset of everything from the card's edges. */
 export const EDGE = 16;
 

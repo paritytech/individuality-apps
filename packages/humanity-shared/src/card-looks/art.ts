@@ -26,12 +26,14 @@ import type { CardLook } from "@humanity/shared/card-looks/look.ts";
 import {
   ART_WIDTH,
   CARD_HEIGHT,
+  CARD_PHONE_MAX_WIDTH,
   MARK,
   NAME,
   NAME_ROOM,
   QR_BOX,
   STATUS,
   WORDMARK,
+  WORDMARK_FADE,
 } from "@humanity/shared/card-looks/card-layout.ts";
 
 import interRegular from "./assets/inter-400.woff2?inline";
@@ -211,19 +213,27 @@ const words =
   };
 
 /**
- * The wordmark, large, bleeding off the bottom and both sides. It stops short
+ * The wordmark, large, bleeding off the bottom and both sides. Past the
+ * widest phone's card it fades out over `WORDMARK_FADE`, and it is gone short
  * of the art's right edge: a card wider than the art reads that edge again
  * past it, and a letter there would draw as a streak.
  */
 const wordmark: Draw = (ctx) => {
   const scale = WORDMARK.height / 90.5553;
+  const fadeEnd = CARD_PHONE_MAX_WIDTH + WORDMARK_FADE;
   ctx.save();
-  ctx.beginPath();
-  ctx.rect(0, 0, ART_WIDTH - 8, CARD_HEIGHT);
-  ctx.clip();
   ctx.translate(WORDMARK.left, WORDMARK.top);
   ctx.scale(scale, scale);
   shapesOf().wordmark.forEach((path) => ctx.fill(path));
+  ctx.restore();
+  ctx.save();
+  const fade = ctx.createLinearGradient(CARD_PHONE_MAX_WIDTH, 0, fadeEnd, 0);
+  fade.addColorStop(0, "rgba(0, 0, 0, 0)");
+  fade.addColorStop(1, "#000");
+  ctx.fillStyle = fade;
+  ctx.fillRect(CARD_PHONE_MAX_WIDTH, 0, WORDMARK_FADE, CARD_HEIGHT);
+  ctx.fillStyle = "#000";
+  ctx.fillRect(fadeEnd, 0, ART_WIDTH - fadeEnd + 1, CARD_HEIGHT);
   ctx.restore();
 };
 
