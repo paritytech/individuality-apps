@@ -60,6 +60,7 @@ function participant(
     reachedPersonhood: false,
     hasEverReachedPersonhood: false,
     recognition: "NotRecognized",
+    newlyRecognized: false,
     lastAttendedGame: 42,
     ...overrides,
   };

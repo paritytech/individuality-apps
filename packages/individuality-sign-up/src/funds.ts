@@ -9,7 +9,7 @@
 export interface Funds {
   /** the player's spendable balance */
   free: bigint
-  /** the play deposit the account route holds */
+  /** the play deposit the account route holds, zero on a runtime without one */
   deposit: bigint
   /** deposit plus fee headroom — what the account must hold to register */
   required: bigint
