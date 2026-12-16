@@ -212,6 +212,9 @@ const INDIVIDUALITY: SymbolPin[] = [
   ["readGameSeat", "function", 2],
   ["registerForGame", "function", 3],
   ["registrationRetryDelay", "function", 1],
+  // the rows whose shape differs between runtimes, read through the unsafe api
+  ["toPersonhoodParticipant", "function", 1],
+  ["toPlayerRegistrationState", "function", 1],
 ]
 
 const NFTS: SymbolPin[] = [
