@@ -1,0 +1,246 @@
+// Copyright 2026 Parity Technologies (UK) Ltd.
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+/**
+ * How each aspect of a card looks: plain data, no drawing.
+ *
+ * A look (`look.ts`) says which card someone has; this module says what that
+ * card is made of. Each aspect has its own entry, so one can be restyled
+ * without touching the others:
+ *
+ * - **body**: the card's material, `PLASTIC` before membership and each
+ *   rank's metal in `RANK_DESIGNS` after it;
+ * - **ink**: the name, status line and QR glyph, a satin ink on every card
+ *   (`INK`);
+ * - **mark**: the Polkadot mark, printed before membership and foil after it,
+ *   catching the rank's colour when the card is tilted the right way;
+ * - **wordmark**: raised out of a member's metal (the body's `relief`),
+ *   printed on a candidate's plastic in an ink that darkens with progress
+ *   (`CANDIDATE_PRINT`), absent from the device card;
+ * - **progress line**: a candidate's, inlaid in the card (`PROGRESS_LINE`);
+ * - **overlays**: Caution's tab (`CAUTION_TAB`) and Suspended's punched hole
+ *   and cut corner (`SUSPENDED_PUNCH`).
+ *
+ * The values are Philip's picks from the card explorer (see `README.md`).
+ * `layers.ts` turns them into materials, `art.ts` draws the masks they read,
+ * and the flat card takes its colours from here too. Every colour is
+ * `#RRGGBB`.
+ */
+import type { CardLook } from "@humanity/shared/card-looks/look.ts";
+import type { TenureRankId } from "@humanity/shared/card-looks/tenure.ts";
+
+/** A colour and how strongly it is applied, 0 to 1. */
+export type Tinted = readonly [colour: string, amount: number];
+
+/** The card's material (`materials/card-body.glsl`). */
+export interface Body {
+  /** The field's colour at the top left, and at the bottom right. */
+  readonly tint: string;
+  readonly tint2: string;
+  /** One broad, soft sheen that moves with the tilt. */
+  readonly sheen: Tinted;
+  /** Matte, 0 (polished) to 1 (frosted). */
+  readonly frost: number;
+  /** How far the wordmark stands out of the body; 0 for none, negative for pressed in. */
+  readonly relief: number;
+  /** Effects kept for the ranks to come (none of today's uses them): an iridescent arc, an inner glow, a thin film. */
+  readonly arc: number;
+  readonly glow: Tinted;
+  readonly film: number;
+}
+
+/** The Polkadot mark. */
+export interface Mark {
+  readonly colour: string;
+  /** Hot-foil metal, or printed. */
+  readonly foil: boolean;
+  /** The colour a foil mark turns to when the card is tilted the right way, or none. */
+  readonly catch: string | null;
+}
+
+/** One card's materials and colours. */
+export interface CardDesign {
+  readonly body: Body;
+  /** The name, status line and the progress line's surround. */
+  readonly ink: string;
+  readonly mark: Mark;
+  readonly qr: string;
+  /** The clear coat's highlight. */
+  readonly coat: number;
+  /** A polka stipple of dots raised out of the body (the body material draws it), 0 for none. */
+  readonly stipple: number;
+}
+
+/** The light follows tilt eased in around the resting pose, never flat, with a slow idle drift. */
+export const TILT = { amount: 0.7, rangeDegrees: 22, restPitchDegrees: 40, tail: 0.18, drift: 0.04 } as const;
+
+/**
+ * The satin ink every card prints its name, status line and QR glyph in: a
+ * soft sheen of its own that slides across it with the tilt. `grain` is the
+ * ink's texture, heavier on the name than on the finer QR glyph.
+ */
+export const INK = {
+  satin: 0.6,
+  name: { amount: 0.92, grain: 0.5 },
+  qr: { amount: 0.9, grain: 0.3 },
+  /** The status line is drawn at this share of the name's ink (in the art's red channel). */
+  status: 0.7,
+} as const;
+
+/** `#RRGGBB` mixed from `a` to `b` by `k`, rounded per channel as the explorer did. */
+export function mixHex(a: string, b: string, k: number): string {
+  const channel = (hex: string, at: number) => Number.parseInt(hex.slice(at, at + 2), 16);
+  return `#${[1, 3, 5]
+    .map((at) => Math.round(channel(a, at) * (1 - k) + channel(b, at) * k).toString(16).padStart(2, "0"))
+    .join("")}`.toUpperCase();
+}
+
+const NO_GLOW: Tinted = ["#FFFFFF", 0];
+
+/**
+ * The card before membership, for a device and a candidate alike: white
+ * matte plastic, a neutral grey mark printed rather than foiled, no relief
+ * (embossing is kept for members), and a faint clear coat.
+ */
+export const PLASTIC: CardDesign = {
+  body: { tint: "#F4F5F6", tint2: "#E2E3E5", sheen: ["#7E838B", 0.06], frost: 0.9, relief: 0, arc: 0, glow: NO_GLOW, film: 0 },
+  ink: "#2E3036",
+  mark: { colour: "#7E838B", foil: false, catch: null },
+  qr: "#9CA1AA",
+  coat: 0.12,
+  stipple: 0,
+};
+
+/**
+ * A candidate's wordmark, printed flat on the plastic in an ink that darkens
+ * with progress `p` (0 to 1): from a faint grey to a clear dark grey, and
+ * from thin to full. A touch of foil gives it a sheen unlike the card's.
+ */
+export const CANDIDATE_PRINT = {
+  from: "#C3C6CA",
+  to: "#62666E",
+  amount: { from: 0.55, to: 0.9 },
+  grain: 0.45,
+  foil: 0.18,
+} as const;
+
+/** The wordmark's print at progress `p`, clamped to 0..1. */
+export function candidatePrint(p: number): { colour: string; amount: number; grain: number; foil: number } {
+  const t = Math.min(1, Math.max(0, Number.isFinite(p) ? p : 0));
+  const { from, to, amount, grain, foil } = CANDIDATE_PRINT;
+  return { colour: mixHex(from, to, t), amount: amount.from + (amount.to - amount.from) * t, grain, foil };
+}
+
+/**
+ * A candidate's progress line (`materials/card-progress.glsl`): one
+ * continuous line under the status, in `STRIPE_BOX`, inlaid in the card as a
+ * shallow channel with an enamel bar laid into it to the share reached.
+ */
+export const PROGRESS_LINE = { colour: "#5A5F67", depth: 1, sheen: 0.6 } as const;
+
+/** Mid silver, brushed, with a sheen in `sheen` and a mark that catches `colour`. */
+function silver(sheen: string, amount: number, colour?: string): CardDesign {
+  return {
+    body: {
+      tint: colour === undefined ? "#C9CDD2" : mixHex("#C9CDD2", colour, 0.06),
+      tint2: colour === undefined ? "#8E939A" : mixHex("#8E939A", colour, 0.16),
+      sheen: [sheen, amount],
+      frost: 0.5,
+      relief: 1.8,
+      arc: 0,
+      glow: NO_GLOW,
+      film: 0,
+    },
+    ink: "#1C1E22",
+    mark: { colour: "#E3E6EA", foil: true, catch: colour ?? null },
+    qr: "#555A62",
+    coat: 0.35,
+    stipple: 0,
+  };
+}
+
+/** Dark silver, barely shiny, with the polka stipple behind the wordmark. */
+function darkSilver(sheen: string, amount: number, colour?: string): CardDesign {
+  return {
+    body: {
+      tint: colour === undefined ? "#80858D" : mixHex("#80858D", colour, 0.08),
+      tint2: colour === undefined ? "#4A4E55" : mixHex("#4A4E55", colour, 0.16),
+      sheen: [sheen, amount],
+      frost: 0.35,
+      relief: 1.6,
+      arc: 0,
+      glow: NO_GLOW,
+      film: 0,
+    },
+    ink: "#F0F1F3",
+    mark: { colour: "#C8CCD2", foil: true, catch: colour ?? null },
+    qr: "#B4B8BF",
+    coat: 0.25,
+    stipple: 0.35,
+  };
+}
+
+/** Black. The ranks past Veteran will vary its effects (`arc`, `glow`, `film`, the sheen). */
+function black(): CardDesign {
+  return {
+    body: { tint: "#2C2E33", tint2: "#0D0E11", sheen: ["#FFFFFF", 0.15], frost: 0, relief: 2, arc: 0, glow: NO_GLOW, film: 0 },
+    ink: "#EDEDEF",
+    mark: { colour: "#D9DCE0", foil: true, catch: null },
+    qr: "#8E9299",
+    coat: 0.3,
+    stipple: 0,
+  };
+}
+
+/**
+ * Each tenure rank's card. Keyed by the ladder's ids (`tenure.ts`), so a rank
+ * added there does not compile until it has a design here.
+ */
+export const RANK_DESIGNS: Record<TenureRankId, CardDesign> = {
+  fresh: silver("#FFFFFF", 0.3),
+  returning: silver("#FF9EC8", 0.8, "#FF5FA2"),
+  regular: silver("#7FE0D2", 0.8, "#22C7B0"),
+  familiar: silver("#9C8CFF", 0.85, "#7A62FF"),
+  reliable: darkSilver("#FFFFFF", 0.15),
+  strong: darkSilver("#F4B69A", 0.85, "#EE9A70"),
+  enduring: darkSilver("#C27AB0", 0.9, "#B4479A"),
+  veteran: black(),
+};
+
+/**
+ * Caution's tab: an amber vinyl tab folded over the card's right edge, with
+ * a "!" printed on it (`materials/card-sticker.glsl`). Geometry is in dp,
+ * `x` measured from the card's right edge (negative: inside the card), so it
+ * sits on the edge of a card of any width. `shape` is the die-cut vinyl,
+ * `field` the printed amber inside its white border, `glyph` the "!".
+ */
+export const CAUTION_TAB = {
+  shape: { x: -32, y: 58, width: 40, height: 44, radius: 5 },
+  field: { x: -29, y: 61, width: 37, height: 38, radius: 3 },
+  glyph: { x: -14, y: 80, size: 12 },
+  colour: "#E08A12",
+  symbol: "#2A1C05",
+  lift: 0.8,
+  gloss: 0.45,
+} as const;
+
+/**
+ * Suspended: the card cancelled the way an ID card is, a hole punched through
+ * it and its bottom-right corner cut off, over an otherwise unchanged card.
+ * Both go right through: the host composites the card's alpha, so what is
+ * behind the card shows. The hole's lower rim and the cut's edge catch the
+ * light, and the hole's upper rim is in shade. `x` is from the card's right
+ * edge, as for the tab.
+ */
+export const SUSPENDED_PUNCH = {
+  hole: { x: -45, y: 112, radius: 10 },
+  /** The corner cut off: this many dp along the bottom and the right edge. */
+  cut: 58,
+  rim: { colour: "#FFFFFF", amount: 0.85, width: 2 },
+  shade: { colour: "#000000", amount: 0.35, width: 1.5 },
+} as const;
+
+/** The design of the card `look` describes: its rank's for a member, the plastic before. */
+export function designOf(look: CardLook): CardDesign {
+  return look.stage === "member" && look.rank !== null ? RANK_DESIGNS[look.rank.id] : PLASTIC;
+}

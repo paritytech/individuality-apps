@@ -7,7 +7,9 @@
 // @control {"name":"amount","label":"Ink amount","type":"float","default":0.92,"min":0,"max":1}
 // @control {"name":"grain","label":"Ink texture","type":"float","default":0.3,"min":0,"max":1}
 // @control {"name":"foil","label":"Foil (metallic ink)","type":"float","default":0,"min":0,"max":1}
-// @control {"name":"etch","label":"Etched into the glass","type":"float","default":0,"min":0,"max":1}
+// @control {"name":"catch","label":"Foil catch (rgb, amount)","type":"vec4","default":[1,1,1,0]}
+// @control {"name":"satin","label":"Satin sheen","type":"float","default":0.6,"min":0,"max":1}
+// @control {"name":"cut","label":"Cut through the card","type":"float","default":0,"min":0,"max":1}
 // @control {"name":"cardHeight","label":"Card height (dp)","type":"float","default":234,"min":50,"max":1000}
 // @control {"name":"tiltAmount","label":"Tilt response","type":"float","default":0.7,"min":0,"max":1.5}
 // @control {"name":"tiltRange","label":"Tilt range (deg)","type":"float","default":22,"min":5,"max":90}
@@ -15,9 +17,12 @@
 // @control {"name":"tiltTail","label":"Tilt beyond the range","type":"float","default":0.18,"min":0,"max":1}
 // @control {"name":"drift","label":"Idle drift","type":"float","default":0.04,"min":0,"max":0.3}
 // Ink laid through one channel of an image placed at real size in a box anchored
-// to the card's left or right edge, or stretched between two insets: printed with
-// a faint grain and soft relief, hot-foil metal with a sweeping highlight, or
-// etched glass.
+// to the card's left or right edge, or stretched between two insets. Printed
+// with a faint grain and soft relief, with a satin sheen that slides across it
+// as the card tilts; or hot-foil metal with a sweeping highlight that turns to
+// a second colour, the catch, only when the card is tilted the right way. With
+// cut it is no ink at all: it takes the card away where it covers, so what is
+// behind the card shows through.
 vec2 lightFromTilt() {
   // Eased around the resting pose, never flat: past the range the light keeps
   // moving at the tail's rate, and a slow drift keeps a still phone alive.
@@ -45,6 +50,10 @@ vec4 material(vec2 uv) {
   vec2 at = (q - vec2(fromLeft, p_box.y)) / boxSize;
   float cover = coverAt(at);
   if (cover <= 0.0) return colour;
+  if (p_cut > 0.0) {
+    colour.a *= 1.0 - cover * p_cut;
+    return colour;
+  }
   vec2 light = lightFromTilt();
   vec2 tap = 0.8 / boxSize;
   float gx = coverAt(at + vec2(tap.x, 0.0)) - coverAt(at - vec2(tap.x, 0.0));
@@ -56,12 +65,20 @@ vec4 material(vec2 uv) {
   float speck = texture(r_noise, floor(q * 0.7) / 1024.0 + 0.5);
   float density = 1.0 - p_grain * (0.18 * fibre + 0.12 * speck);
   vec3 printed = p_colour * (0.82 + 0.18 * ndl) + vec3(p_grain * 0.04 * (fibre - 0.5));
+  // Satin: a soft sheen of the ink's own that slides across it as the card
+  // tilts, unlike the card around it. It shows on dark and light inks.
+  float satinBand = exp(-pow((uv.x * 1.2 + uv.y * 0.7) - 0.9 - light.x * 0.9 + light.y * 0.6, 2.0) / 0.05);
+  printed = mix(printed, printed * 0.85 + vec3(0.32) * (0.75 + 0.25 * fibre), satinBand * p_satin);
   float sweep = 0.5 + 0.5 * sin((uv.x * 1.4 + uv.y * 0.8) * 5.0 - light.x * 3.0 + light.y * 2.0);
   vec3 halfway = normalize(lightDir + vec3(0.0, 0.0, 1.0));
   float glint = pow(max(dot(n, halfway), 0.0), 50.0);
   vec3 metal = p_colour * (0.45 + 0.8 * sweep * sweep) + vec3(glint * 0.7) + vec3(0.25 * fibre * sweep);
-  vec3 etched = mix(colour.rgb, vec3(1.0), 0.35) * (0.9 + 0.2 * ndl) - vec3(0.12) * (1.0 - ndl);
-  vec3 ink = mix(mix(printed, metal, p_foil), etched, p_etch);
+  // The catch: a second, narrower sweep, out of step with the first, so the
+  // foil only turns to its colour when the card is tilted the right way.
+  float turn = 0.5 + 0.5 * sin((uv.x * 1.4 + uv.y * 0.8) * 5.0 - light.x * 3.6 + light.y * 2.4 + 2.8);
+  float caught = smoothstep(0.84, 1.0, turn) * p_catch.a;
+  metal = mix(metal, p_catch.rgb * (0.7 + 0.5 * sweep) + vec3(glint * 0.35), caught);
+  vec3 ink = mix(printed, metal, p_foil);
   colour.rgb = mix(colour.rgb, clamp(ink, 0.0, 1.0), cover * p_amount * density);
   return colour;
 }

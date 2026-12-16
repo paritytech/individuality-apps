@@ -12,7 +12,7 @@
  * nothing.
  *
  * The materials card is the reference: its art is a canvas drawing
- * (`apps/humanity-worker/src/card-art.ts`) that places each part at exactly
+ * (`card-looks/art.ts`) that places each part at exactly
  * these numbers. The flat card and the blueprint are renderer trees, which
  * place text by its box rather than its baseline and images by whole dp, so
  * they carry their own offsets for the same spots (`NAME.top`, `STATUS.top`).
@@ -30,7 +30,7 @@ export const ART_WIDTH = 420;
 export const EDGE = 16;
 
 /**
- * The Polkadot mark in the top-left corner (`assets/pocket/polkadot-mark.svg`,
+ * The Polkadot mark in the top-left corner (`card-looks/assets/polkadot-mark.svg`,
  * 58x65), drawn 44dp tall.
  */
 export const MARK = { left: 16, top: 14, width: 39, height: 44, scale: 44 / 65 } as const;
@@ -48,7 +48,7 @@ export const MARK = { left: 16, top: 14, width: 39, height: 44, scale: 44 / 65 }
 export const NAME = { left: 68, baseline: 38, size: 21, tracking: 0, top: 20 } as const;
 export const STATUS = { left: 69, baseline: 56, size: 12, tracking: 0.4, top: 44 } as const;
 
-/** The QR glyph's box (`assets/pocket/qr-code.svg`, a 24-unit icon), anchored to the top-right corner. */
+/** The QR glyph's box (`card-looks/assets/qr-code.svg`, a 24-unit icon, squared), anchored to the top-right corner. */
 export const QR_BOX = { right: 16, top: 16, size: 26 } as const;
 
 /**
@@ -61,7 +61,7 @@ export const STRIPE_WIDTH = CARD_MIN_WIDTH - STRIPE_BOX.left - STRIPE_BOX.right;
 export const STRIPE_GAP = 4;
 
 /**
- * The Polkadot wordmark (`assets/pocket/wordmark-dark.svg`, 420.362x90.5553),
+ * The Polkadot wordmark (`card-looks/assets/wordmark-dark.svg`, 420.362x90.5553),
  * large and bleeding off the card's left edge and bottom: `left` and `top` are
  * where its box starts, `height` is its drawn height.
  */

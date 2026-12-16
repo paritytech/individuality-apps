@@ -278,7 +278,7 @@ describe("pocket card follows the app's newer read", () => {
 });
 
 describe("pocket card materials", () => {
-  const ART = { art: "0x01", qr: "0x02" };
+  const ART = { art: "0x01", qr: "0x02" } as const;
   const member: PocketFace = { name: "frank.01", state: { kind: "member", weeks: 3 } };
 
   beforeEach(() => {
@@ -378,9 +378,11 @@ describe("pocket card materials", () => {
     expect(sent).toEqual([member]);
   });
 
-  it("keeps a cautioned card plain", async () => {
+  it("draws Caution and Suspended with materials too", async () => {
     const caution: PocketFace = { name: "frank.01", state: { kind: "caution", misses: 1, allowedMisses: 3 } };
-    expect(await drawn(caution, true)).toEqual([caution]);
+    const suspended: PocketFace = { name: "frank.01", state: { kind: "suspended" } };
+    expect((await drawn(caution, true)).map(tagOf)).toEqual(["Materials"]);
+    expect((await drawn(suspended, true)).map(tagOf)).toEqual(["Materials"]);
   });
 
   it("draws a candidate's stripe at its standing at once, without easing frames", async () => {
@@ -392,7 +394,7 @@ describe("pocket card materials", () => {
 });
 
 describe("pocket card materials that fall back", () => {
-  const ART = { art: "0x01", qr: "0x02" };
+  const ART = { art: "0x01", qr: "0x02" } as const;
   const member: PocketFace = { name: "frank.01", state: { kind: "member", weeks: 3 } };
   const ours: MaterialsFallback = { context: { tag: "PocketCard", value: { cardId: "humanity" } }, reason: "NotFound" };
 

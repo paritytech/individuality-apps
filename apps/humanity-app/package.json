@@ -26,7 +26,8 @@
     "dev:host": "node scripts/dev-host.mjs",
     "pocket:faces": "tsx scripts/write-pocket-faces.mts",
     "pocket:images": "tsx scripts/render-pocket-images.mts",
-    "pocket:publish": "tsx scripts/publish-pocket-cards.mts"
+    "pocket:publish": "tsx scripts/publish-pocket-cards.mts",
+    "card:gallery": "tsx scripts/card-gallery.mts"
   },
   "dependencies": {
     "@humanity/shared": "*",

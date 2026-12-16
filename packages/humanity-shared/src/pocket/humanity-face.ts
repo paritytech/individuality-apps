@@ -9,10 +9,11 @@
  * materials card's art puts it (`card-layout.ts`): the Polkadot mark in the
  * top-left corner, the name and the status word beside it, the QR glyph in
  * the top-right corner, a candidate's stripe under the status word, and the
- * wordmark large and bleeding off the bottom. Its colours are the standing's design
- * (`card-designs.ts`), the same one the materials draw, so a host that falls
- * back from one to the other shows the same card, only flat. Caution and
- * Suspended have no design and keep their own greys, edge and ribbon.
+ * wordmark large and bleeding off the bottom. Its colours are, for now, the
+ * earlier designs in `flat-designs.ts`: the materials card has moved on to the
+ * card looks (`card-looks/designs.ts`), and this face follows it when it is
+ * drawn from them (`card-looks/flat.ts`, to come). Caution and Suspended keep
+ * their own greys, edge and ribbon.
  *
  * The vocabulary names no colours: nine semantic tokens resolved by the host's
  * theme, five typography presets, opacity, borders and Row/Column/Box layout.
@@ -67,7 +68,7 @@ import {
 } from "@humanity/shared/renderer/index.ts";
 
 import { PROGRESS_SEGMENTS, progressShare, segmentFills } from "@humanity/shared/card/progress-stripe.ts";
-import { STRIPE_UNLIT, cardDesignOf, type Design } from "@humanity/shared/pocket/card-designs.ts";
+import { STRIPE_UNLIT, cardDesignOf, type Design } from "@humanity/shared/pocket/flat-designs.ts";
 import {
   CARD_RADIUS,
   MARK,
@@ -122,7 +123,7 @@ const RIBBON_TOP = 22;
 const RIBBON_HEIGHT = 28;
 const QR_UNDER_RIBBON = RIBBON_TOP + RIBBON_HEIGHT + 6;
 
-/** The materials card's ink is laid at these strengths (`card-designs.ts`'s ink layers). */
+/** The materials card's ink is laid at these strengths (`card-looks/designs.ts`'s `INK`). */
 const NAME_INK = 0.92;
 /** The status word is drawn at 70% of the name's ink in the art (`card-art.ts`). */
 const STATUS_INK = 0.7;

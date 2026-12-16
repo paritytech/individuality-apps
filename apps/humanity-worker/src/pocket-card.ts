@@ -23,7 +23,7 @@
  */
 import type { RendererNode } from "@humanity/shared/renderer/index.ts";
 import type { PocketFace, PocketFaceState } from "@humanity/shared/pocket/humanity-face.ts";
-import { blueprintFace, cardLook, flatFace, materialsFace } from "@humanity/shared/pocket/card-face.ts";
+import { blueprintFace, cardFaceKind, flatFace, materialsFace } from "@humanity/shared/pocket/card-face.ts";
 import { readPocketFaceOverride } from "@humanity/shared/pocket/pocket-face-override.ts";
 import {
   clearPocketFaceHint,
@@ -126,7 +126,7 @@ export interface CardRead {
 export interface PocketCardDeps {
   /** What to draw: who the person is and where they stand, re-read on each refresh. */
   resolveFace(): Promise<CardRead>;
-  /** Drawing the card with materials, where the host can (`card-designs.ts`). */
+  /** Drawing the card with materials, where the host can (`@humanity/shared/card-looks/layers.ts`). */
   materials?: CardMaterials;
 }
 
@@ -298,14 +298,14 @@ export function createPocketCardRenderer(deps: PocketCardDeps): PocketCardRender
           const current = override == null ? face : { name: face?.name ?? "Your card", state: override };
           clearTimeout(tween);
           const token = ++painted;
-          const look = cardLook({ face: current, hostDrawsMaterials: materials != null, materialsFailed: materialsFailed() });
-          if (current == null || look === "blueprint") {
+          const kind = cardFaceKind({ face: current, hostDrawsMaterials: materials != null, materialsFailed: materialsFailed() });
+          if (current == null || kind === "blueprint") {
             settle(0);
             sendFace(blueprintFace(), true);
             return;
           }
           const state = current.state;
-          if (look === "materials" && materials != null) {
+          if (kind === "materials" && materials != null) {
             // Drawn at its standing at once: easing the stripe would draw the art
             // a frame at a time.
             settle(state.kind === "candidate" ? progressShare(state.score, state.threshold) : 0);

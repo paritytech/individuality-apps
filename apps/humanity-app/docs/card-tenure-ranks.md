@@ -1,10 +1,10 @@
 # Card tenure ranks
 
 The ranks a member's card is meant to move through as they stay a member,
-and how the card would look at each one. Nothing here is built yet: today
-every member gets the same emerald glass card (`cardDesignOf` in
-`packages/humanity-shared/src/pocket/card-designs.ts`). This page is where
-the design is worked out until it is.
+and how the card looks at each one. The materials card draws them
+(`RANK_DESIGNS` in `packages/humanity-shared/src/card-looks/designs.ts`, see
+[the card looks' guide](../../../packages/humanity-shared/src/card-looks/README.md));
+the flat card does not yet. This page is where the design was worked out.
 
 The names, weeks and looks come from the product notes quoted in full at the
 end. The values under "The card so far" are a first pass, drawn with the
@@ -52,10 +52,10 @@ point, not a spec.
 | Veteran Member   |   52 (1 year) | Black                                                            | Black, a faint white sheen                                            |
 
 The first-pass values, in the terms of a card design
-(`packages/humanity-shared/src/pocket/card-designs.ts`). The coloured sheen
-and the stipple are new: today's glass material
-(`packages/humanity-shared/src/pocket/materials/card-glass.glsl`) has a white
-sheen only and no stipple.
+(`packages/humanity-shared/src/card-looks/designs.ts`, which holds the
+values the card draws today). The coloured sheen and the stipple are
+arguments of the body material
+(`packages/humanity-shared/src/card-looks/materials/card-body.glsl`).
 
 | Family      | Body (`tint` → `tint2`) | `frost` | `relief` | Ink       | Mark           |
 | :---------- | :---------------------- | ------: | -------: | :-------- | :------------- |

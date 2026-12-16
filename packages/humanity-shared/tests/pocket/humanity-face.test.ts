@@ -4,7 +4,7 @@
 import type { RendererNode } from "@parity/product-sdk/renderer";
 import { describe, expect, it } from "vitest";
 
-import { cardDesignOf } from "@humanity/shared/pocket/card-designs.ts";
+import { cardDesignOf } from "@humanity/shared/pocket/flat-designs.ts";
 import { MARK, NAME, QR_BOX, STATUS, STRIPE_BOX, WORDMARK_CROP, WORDMARK_SLICES } from "@humanity/shared/pocket/card-layout.ts";
 import { humanityFace, type PocketFaceState } from "@humanity/shared/pocket/humanity-face.ts";
 

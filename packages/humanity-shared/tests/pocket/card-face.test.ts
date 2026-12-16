@@ -5,17 +5,18 @@ import type { RendererNode } from "@parity/truapi";
 import { describe, expect, it } from "vitest";
 
 import { blueprintFace } from "@humanity/shared/pocket/card-blueprint.ts";
-import { cardLook, materialsFace } from "@humanity/shared/pocket/card-face.ts";
-import type { CardArt } from "@humanity/shared/pocket/card-designs.ts";
-import { humanityFace, type PocketFace } from "@humanity/shared/pocket/humanity-face.ts";
+import type { CardArt } from "@humanity/shared/card-looks/layers.ts";
+import { cardFaceKind, materialsFace } from "@humanity/shared/pocket/card-face.ts";
+import type { PocketFace } from "@humanity/shared/pocket/humanity-face.ts";
 
 const ART: CardArt = { art: "0x89504e47", qr: "0x89504e47" };
 const member: PocketFace = { name: "alice.01", state: { kind: "member", weeks: 3 } };
 const caution: PocketFace = { name: "alice.01", state: { kind: "caution", misses: 1, allowedMisses: 3 } };
+const suspended: PocketFace = { name: "alice.01", state: { kind: "suspended" } };
 
-describe("cardLook", () => {
+describe("cardFaceKind", () => {
   const look = (face: PocketFace | null, hostDrawsMaterials: boolean, materialsFailed = false) =>
-    cardLook({ face, hostDrawsMaterials, materialsFailed });
+    cardFaceKind({ face, hostDrawsMaterials, materialsFailed });
 
   it("draws the blueprint while the card is not set up, on every host", () => {
     expect(look(null, true)).toBe("blueprint");
@@ -32,8 +33,9 @@ describe("cardLook", () => {
     expect(look(member, true, true)).toBe("flat");
   });
 
-  it("draws a standing with no design flat everywhere", () => {
-    expect(look(caution, true)).toBe("flat");
+  it("draws Caution and Suspended with materials too", () => {
+    expect(look(caution, true)).toBe("materials");
+    expect(look(suspended, true)).toBe("materials");
   });
 });
 
@@ -44,8 +46,10 @@ describe("materialsFace", () => {
     expect(node.value.children).toEqual([blueprintFace()]);
   });
 
-  it("draws a standing with no design as its flat face", () => {
-    expect(materialsFace(caution, ART)).toEqual(humanityFace(caution));
+  it("draws Caution's look, the member's card with its tab on top", () => {
+    const node = materialsFace(caution, { ...ART, overlay: "0x89504e47" }) as Extract<RendererNode, { tag: "Materials" }>;
+    expect(node.tag).toBe("Materials");
+    expect(node.value.props.layers.length).toBe((materialsFace(member, ART) as typeof node).value.props.layers.length + 1);
   });
 
   it("adds little to the shader card: the blueprint under it is a small, fixed size", () => {
