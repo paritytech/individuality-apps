@@ -23,6 +23,8 @@ describe("descriptor aliasing works", () => {
       "paseo-asset-hub",
       "paseo-bulletin",
       "polkadot-asset-hub",
+      "polkadot-bulletin",
+      "polkadot-individuality",
       "previewnet-asset-hub",
       "previewnet-bulletin",
       "previewnet-individuality",
@@ -45,6 +47,8 @@ describe("descriptor aliasing works", () => {
       "paseo-asset-hub",
       "paseo-bulletin",
       "polkadot-asset-hub",
+      "polkadot-bulletin",
+      "polkadot-individuality",
       "previewnet-asset-hub",
       "previewnet-bulletin",
     ].map(specifier)

@@ -188,6 +188,7 @@ const INDIVIDUALITY: SymbolPin[] = [
   ["signUpWithAccountTx", "function", 2],
   ["signUpWithLiteInviteTx", "function", 2],
   ["toCurrentGame", "function", 1],
+  ["toPlayerRegistrationState", "function", 1],
   ["watchCurrentGame", "function", 3],
   ["watchPlayer", "function", 4],
   ["withLiteAlias", "function", 2],

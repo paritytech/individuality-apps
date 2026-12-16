@@ -22,12 +22,12 @@
     "typecheck": "tsc --noEmit"
   },
   "peerDependencies": {
-    "@parity/product-sdk-descriptors": "0.14.0",
+    "@parity/product-sdk-descriptors": "0.17.0",
     "@polkadot-api/signers-common": "^0.4.0",
     "polkadot-api": "^3.2.1"
   },
   "devDependencies": {
-    "@parity/product-sdk-descriptors": "0.14.0",
+    "@parity/product-sdk-descriptors": "0.17.0",
     "@polkadot-api/signers-common": "^0.4.0",
     "polkadot-api": "^3.2.1"
   }

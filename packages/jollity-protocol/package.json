@@ -21,6 +21,6 @@
   },
   "devDependencies": {
     "@noble/hashes": "^2.4.0",
-    "@parity/trinity-stack": "0.2.1"
+    "@parity/trinity-stack": "0.4.1"
   }
 }
