@@ -187,7 +187,7 @@ For a card that is set up, all of these must hold, or it is flat:
 | | |
 | :-- | :-- |
 | Host | The Android or iOS app, with materials on: both follow the `materials_enabled` remote flag, read at launch (a missing flag is off). An Android debug-menu switch for it is in review ([trinity-user-agents#2391](https://github.com/paritytech/trinity-user-agents/pull/2391)). |
-| Standing | Devicehood and not enrolled: frosted plastic. Candidate: smoky plastic with the progress stripe. Membership ready and member: emerald glass. Caution and suspended: flat. Later tenures get designs of their own in `cardDesignOf`. |
+| Standing | Devicehood and not enrolled: frosted plastic. Candidate: smoky plastic with the progress stripe. Membership ready and member: emerald glass. Caution and suspended: flat. Later tenures get designs of their own in `cardDesignOf` ([the tenure ranks](../humanity-app/docs/card-tenure-ranks.md)). |
 | Materials | All three published on the network's Bulletin and not yet expired. |
 | Art | The worker could draw the masks (a canvas, and each PNG under 64 KiB). |
 
