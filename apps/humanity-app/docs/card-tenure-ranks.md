@@ -92,7 +92,7 @@ meant before building these.
 
 ## Before membership
 
-Before membership the card is glossy white plastic. Devicehood is plain. A
+Before membership the card is white plastic. Devicehood is plain. A
 candidate then moves through one rank per game played out of the six needed to
 become a member. Each rank warms the accent, and the progress stripe fills one
 more segment. The accent colours the mark (printed, not foil), the stripe and
@@ -108,9 +108,21 @@ stripe, and today's Devicehood card is frosted white plastic.
 | Fire       | Candidate · Fire     |    4/6 | `#F4F5F6` → `#E1D2D1`   | `#D23A33` |
 | Blaze      | Candidate · Blaze    |    5/6 | `#F4F5F6` → `#DDCDD0`   | `#8A2233` |
 
-All of them use `frost` 0.35, `relief` 1, ink `#2E3036`, QR `#9CA1AA` and a
-sheen of 0.25 in the accent colour. The notes' "background/texture variation"
-per rank isn't designed yet.
+These cards must look cheaper than any member card, so that membership is the
+step up. Where a member card is metal with a raised wordmark and a foil mark,
+the cards before membership are matte plastic, printed:
+
+- **Matte.** `frost` 0.9, a coat of 0.12, a sheen of 0.06 in the accent
+  colour. Ink `#2E3036`, QR `#9CA1AA`.
+- **The mark is printed** in the accent colour, never foil.
+- **The wordmark has no shine.** Two finishes are being compared:
+  - _Pressed in:_ the wordmark is debossed into the card like a stamp in
+    paper (`relief` -1.6), its floor in a little shade, with no glint.
+  - _Printed:_ no relief at all. The wordmark is printed flat in a satin ink,
+    `#BCC0C6` mixed 22% toward the accent, that catches the light a little
+    differently from the card.
+
+The notes' "background/texture variation" per rank isn't designed yet.
 
 ## Decided so far
 
