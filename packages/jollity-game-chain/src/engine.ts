@@ -9,10 +9,7 @@
  * Where the SDK has no read in the shape a method needs, the method reads the
  * storage entry over papi: the clock, the game and its schedule and phases,
  * the player and participant records, the threshold, the free balance, and
- * the prize draws in `chain/airdrop.ts`. The player and participant records
- * go through the unsafe API in both shapes the People runtimes store
- * (@individuality/people-chain `entries.ts`), and every other entry through
- * the typed API (`chain/client.ts`).
+ * the prize draws in `chain/airdrop.ts`.
  *
  * The game comes decoded by the SDK, so an unknown state variant throws where
  * the raw read passed it through, as does an unknown player registration.
@@ -39,6 +36,7 @@ import {
   reportTx,
   claimPrizeTx,
   toCurrentGame,
+  toPersonhoodParticipant,
   toPlayerRegistrationState,
   watchCurrentGame,
   watchPlayer as watchPlayerRecord,
@@ -64,8 +62,10 @@ const FRESH_FOLLOW_TIMEOUT_MS = 15_000
 
 const accountKey = (address: string): PlayerKey => Enum("Account", address)
 
+const toPlayerStanding = (raw: RawPlayerRow) => ({ registered: toPlayerRegistrationState(raw) === "Registered", sent_report: raw.sent_report })
+
 /** `Game.Players` with the votes, as protocol carries it. The SDK's player
- *  read and watch keep the registration alone, so this maps the storage row. */
+ *  read and watch return the registration alone, so this maps the storage row. */
 function toPlayerRow(raw: RawPlayerRow): PalletPlayerRow {
   const enacted = raw.early_attendance_enactment
   return {
@@ -113,21 +113,24 @@ function toPalletGame(game: CurrentGame): PalletGame {
 export function createChainEngine(client: PeopleClient, options: { tld: string }): GameEngine {
   const api = client.api
   const chain = fromPapi(client.client, api)
+  const players = gamePlayers(client.client)
+  const participants = scoreParticipants(client.client)
   // the sign-up's calls: @individuality/sign-up's chain side, which sits on the SDK
   const signUp = signUpFlowChain(client, { tld: options.tld })
 
   /** `Score.Participants(address)` at the best block, in the protocol's shape */
   const readParticipant = async (address: string): Promise<PalletParticipant | undefined> => {
-    const participant = await scoreParticipants(client.client).getValue(accountKey(address), { at: "best" })
-    if (participant === undefined) return undefined
+    const raw = await participants.getValue(accountKey(address), { at: "best" })
+    if (raw === undefined) return undefined
+    const participant = toPersonhoodParticipant(raw)
     return {
       score: participant.score,
-      streak: { type: participant.streak.type, count: participant.streak.value },
-      attendance_history: participant.attendance_history,
-      last_attended_game: participant.last_attended_game ?? null,
-      recognition: { type: participant.recognition.type },
-      reached_personhood: participant.reached_personhood,
-      has_ever_reached_personhood: participant.has_ever_reached_personhood,
+      streak: { type: participant.streak.tag, count: participant.streak.count },
+      attendance_history: participant.attendanceHistory,
+      last_attended_game: participant.lastAttendedGame,
+      recognition: { type: participant.recognition },
+      reached_personhood: participant.reachedPersonhood,
+      has_ever_reached_personhood: participant.hasEverReachedPersonhood,
     }
   }
   return {
@@ -176,12 +179,12 @@ export function createChainEngine(client: PeopleClient, options: { tld: string }
     },
 
     async player(address) {
-      const record = await gamePlayers(client.client).getValue(accountKey(address), { at: "best" })
-      return record === undefined ? undefined : { registered: toPlayerRegistrationState(record) === "Registered", sent_report: record.sent_report }
+      const record = await players.getValue(accountKey(address), { at: "best" })
+      return record === undefined ? undefined : toPlayerStanding(record)
     },
 
     async playerRow(address) {
-      const raw = await gamePlayers(client.client).getValue(accountKey(address), { at: "best" })
+      const raw = await players.getValue(accountKey(address), { at: "best" })
       return raw === undefined ? undefined : toPlayerRow(raw)
     },
 
@@ -218,12 +221,11 @@ export function createChainEngine(client: PeopleClient, options: { tld: string }
       const best = blocks[0]
       if (!best) throw new Error("no best block to read the report's standing at")
       const key = accountKey(address)
-      const row = (record: RawPlayerRow | undefined) =>
-        record === undefined ? undefined : { registered: toPlayerRegistrationState(record) === "Registered", sent_report: record.sent_report }
+      const row = (record: RawPlayerRow | undefined) => (record === undefined ? undefined : toPlayerStanding(record))
       const [raw, record, participant] = await Promise.all([
         api.query.Game.Game.getValue({ at: best.hash }),
-        gamePlayers(client.client).getValue(key, { at: best.hash }),
-        scoreParticipants(client.client).getValue(key, { at: best.hash }),
+        players.getValue(key, { at: best.hash }),
+        participants.getValue(key, { at: best.hash }),
       ])
       const game = raw === undefined ? undefined : toPalletGame(toCurrentGame(raw))
       const player = row(record)
@@ -241,7 +243,7 @@ export function createChainEngine(client: PeopleClient, options: { tld: string }
           const phase = toPalletGame(toCurrentGame(earlier)).state.type
           if (phase === "PlayerProcess") continue
           if (phase !== "Reporting") break
-          return { ...standing, reportingRow: row(await gamePlayers(client.client).getValue(key, { at: block.hash })) ?? null }
+          return { ...standing, reportingRow: row(await players.getValue(key, { at: block.hash })) ?? null }
         }
       } catch {
         // an older block no longer served: no final row, attendance decides
@@ -399,7 +401,7 @@ export function createChainEngine(client: PeopleClient, options: { tld: string }
     // goes out only when it differs from the last one
     watchPlayerRow(address, cb, onError) {
       let last: string | undefined
-      const subscription = gamePlayers(client.client).watchValue(accountKey(address), { at: "best" }).subscribe({
+      const subscription = players.watchValue(accountKey(address), { at: "best" }).subscribe({
         next: ({ value }) => {
           let row: PalletPlayerRow | undefined
           try {

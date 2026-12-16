@@ -96,8 +96,32 @@ function fakeClient(overrides: Record<string, unknown> = {}): PeopleClient {
     constants: { Game: { airdrop_event_id_base: vi.fn().mockResolvedValue(GAME_AIRDROP_EVENT_ID_BASE) } },
     ...overrides,
   }
-  // one object for both: the typed API in the test is the unsafe one too
-  return { api, client: { destroy: vi.fn(), getUnsafeApi: () => api } } as unknown as PeopleClient
+  // the engine takes both entries of the unsafe API as it is built, whichever a test reads
+  const query: Record<string, unknown> = api.query
+  const unsafe = { ...api, query: { Game: {}, Score: {}, ...query } }
+  return { api: typedOnPreviewnet(api), client: { destroy: vi.fn(), getUnsafeApi: () => unsafe } } as unknown as PeopleClient
+}
+
+/** `api` as the paseo descriptors type it on previewnet: `Game.Players` and
+ *  `Score.Participants` reject, so only a read through the unsafe API passes. */
+function typedOnPreviewnet<Api extends { query?: Record<string, Record<string, unknown>> }>(api: Api): Api {
+  const incompatible = () => {
+    throw new Error("Incompatible runtime entry")
+  }
+  const entry = { getValue: vi.fn(async () => incompatible()), watchValue: vi.fn(incompatible) }
+  const query = api.query ?? {}
+  return {
+    ...api,
+    query: { ...query, Game: { ...query.Game, Players: entry }, Score: { ...query.Score, Participants: entry } },
+  }
+}
+
+type Read = { getValue: ReturnType<typeof vi.fn> }
+type UnsafeQuery = { Game: { Game: Read; Players: Read }; Score: { Participants: Read } }
+/** The unsafe API of a fake client, where the tests set and read the two entries. */
+function unsafeQuery(client: PeopleClient): UnsafeQuery {
+  const unsafe = client.client.getUnsafeApi() as unknown as { query: UnsafeQuery }
+  return unsafe.query
 }
 
 /** `Airdrop.Events[id]` while it takes entries */
@@ -234,7 +258,7 @@ describe("createChainEngine", () => {
   it("narrows the player record to registration", async () => {
     const client = fakeClient()
     expect(await createChainEngine(client, { tld: "paseo" }).player("5F...")).toEqual({ registered: true })
-    expect(client.api.query.Game.Players.getValue).toHaveBeenCalledWith(
+    expect(unsafeQuery(client).Game.Players.getValue).toHaveBeenCalledWith(
       expect.objectContaining({ type: "Account", value: "5F..." }),
       { at: "best" },
     )
@@ -252,7 +276,7 @@ describe("createChainEngine", () => {
       has_ever_reached_personhood: false,
     })
     // at BEST, so the row matches the settled game that `watchGame` (also at best) reported
-    expect(client.api.query.Score.Participants.getValue).toHaveBeenCalledWith(
+    expect(unsafeQuery(client).Score.Participants.getValue).toHaveBeenCalledWith(
       expect.objectContaining({ type: "Account", value: "5F..." }),
       { at: "best" },
     )
@@ -267,8 +291,8 @@ describe("createChainEngine", () => {
   it("reads the player and the participant in previewnet's shapes, as Paseo Next V2's", async () => {
     // Given: `registration` in place of `registered`, and `Recognized { id, newly_recognized }`
     const client = fakeClient()
-    vi.mocked(client.api.query.Game.Players.getValue).mockResolvedValue({ registration: { type: "Registered" }, sent_report: false } as never)
-    vi.mocked(client.api.query.Score.Participants.getValue).mockResolvedValue({
+    unsafeQuery(client).Game.Players.getValue.mockResolvedValue({ registration: { type: "Registered" }, sent_report: false })
+    unsafeQuery(client).Score.Participants.getValue.mockResolvedValue({
       score: 6,
       streak: { type: "Attended", value: 3 },
       attendance_history: 0xff,
@@ -276,13 +300,13 @@ describe("createChainEngine", () => {
       has_ever_reached_personhood: true,
       recognition: { type: "Recognized", value: { id: 3n, newly_recognized: true } },
       last_attended_game: 9,
-    } as never)
+    })
     const engine = createChainEngine(client, { tld: "paseo" })
 
     // When / Then
     expect(await engine.player("5F...")).toEqual({ registered: true, sent_report: false })
     expect(await engine.participant("5F...")).toMatchObject({ recognition: { type: "Recognized" }, last_attended_game: 9 })
-    vi.mocked(client.api.query.Game.Players.getValue).mockResolvedValue({ registration: { type: "Unregistered" }, sent_report: false } as never)
+    unsafeQuery(client).Game.Players.getValue.mockResolvedValue({ registration: { type: "Unregistered" }, sent_report: false })
     expect(await engine.player("5F...")).toEqual({ registered: false, sent_report: false })
   })
 
@@ -385,10 +409,7 @@ describe("report: the second report and the deadline", () => {
 
   it("reads the report's standing (game, player row, attendance) at ONE best block", async () => {
     const client = fakeClient()
-    type Read = { getValue: ReturnType<typeof vi.fn> }
-    const query = (client.api as unknown as {
-      query: { Game: { Game: Read; Players: Read }; Score: { Participants: Read } }
-    }).query
+    const query = unsafeQuery(client)
     query.Game.Players.getValue.mockResolvedValue({ registered: true, sent_report: true })
     query.Score.Participants.getValue.mockResolvedValue({
       score: 6,
@@ -414,7 +435,6 @@ describe("report: the second report and the deadline", () => {
 })
 
 describe("the report's standing past Reporting (#596)", () => {
-  type Read = { getValue: ReturnType<typeof vi.fn> }
   const game = (type: string) => ({
     index: 7,
     registration_ends: 100,
@@ -429,9 +449,7 @@ describe("the report's standing past Reporting (#596)", () => {
   })
   function processed(states: Record<string, string>, rows: Record<string, unknown>) {
     const client = fakeClient()
-    const query = (client.api as unknown as {
-      query: { Game: { Game: Read; Players: Read } }
-    }).query
+    const query = unsafeQuery(client)
     query.Game.Game.getValue.mockImplementation(async ({ at }: { at: string }) => game(states[at]!))
     query.Game.Players.getValue.mockImplementation(async (_key: unknown, { at }: { at: string }) => rows[at])
     ;(client as unknown as { client: Record<string, unknown> }).client.getBestBlocks = vi.fn().mockResolvedValue([
@@ -489,17 +507,19 @@ describe("reading through the SDK works", () => {
 
   /** Builds a client whose raw half answers the block pins the SDK asks for. */
   function sdkClient(
-    api: Record<string, unknown>,
+    api: { query?: Record<string, Record<string, unknown>> } & Record<string, unknown>,
     properties: Record<string, unknown> = { tokenDecimals: 10, tokenSymbol: "PAS" },
   ): PeopleClient {
+    // the engine takes both entries of the unsafe API as it is built, whichever a test reads
+    const unsafe = { ...api, query: { Game: {}, Score: {}, ...api.query } }
     const client = {
       destroy: vi.fn(),
       getFinalizedBlock: vi.fn().mockResolvedValue(FINALIZED),
       getBestBlocks: vi.fn().mockResolvedValue([BEST, FINALIZED]),
       getChainSpecData: vi.fn().mockResolvedValue({ properties }),
-      getUnsafeApi: () => api,
+      getUnsafeApi: () => unsafe,
     }
-    return { api, client } as unknown as PeopleClient
+    return { api: typedOnPreviewnet(api), client } as unknown as PeopleClient
   }
 
   const replaying = (values: unknown[]) => ({
