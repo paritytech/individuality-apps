@@ -206,7 +206,7 @@ describe("game reading works", () => {
   it("keeps an unreadable registration apart from a missing one", async () => {
     // Given
     const sdk = await withDraws("Registering")
-    for (const tag of ["NotRegistered", "Unknown", "Unchecked"]) {
+    for (const tag of ["NotRegistered", "Unregistered", "Unknown", "Unchecked"]) {
       vi.mocked(sdk.readCurrentGame).mockResolvedValueOnce({
         ok: true,
         value: { tag: "Running", at, game, registration: { tag }, upcoming: [], durations: {} },
@@ -216,11 +216,13 @@ describe("game reading works", () => {
 
     // When
     const notRegisteredRead = await readGame(storage(), people(), ADDRESS)
+    const unregisteredRead = await readGame(storage(), people(), ADDRESS)
     const unknownRead = await readGame(storage(), people(), ADDRESS)
     const uncheckedRead = await readGame(storage(), people(), ADDRESS)
 
     // Then
     expect(notRegisteredRead?.running?.registered).toBe(false)
+    expect(unregisteredRead?.running?.registered).toBe(false)
     expect(unknownRead?.running?.registered).toBe(null)
     expect(uncheckedRead?.running?.registered).toBe(null)
   })
@@ -509,12 +511,13 @@ describe("name readiness reading works", () => {
 
   function ringChain(recognition: unknown, member?: unknown, included = 0) {
     const members = vi.fn().mockResolvedValue(member)
+    const person = vi.fn().mockResolvedValue({ key: "0xd6" })
     const query = {
       Score: { Participants: { getValue: vi.fn().mockResolvedValue(recognition === undefined ? undefined : { recognition }) } },
-      People: { People: { getValue: vi.fn().mockResolvedValue({ key: "0xd6" }) } },
+      People: { People: { getValue: person } },
       Members: { Members: { getValue: members }, RingKeysStatus: { getValue: vi.fn().mockResolvedValue({ included }) } },
     }
-    return { people: { client: {}, chain: {}, api: { query } } as never, members }
+    return { people: { client: {}, chain: {}, api: { query } } as never, members, person }
   }
   const included = { type: "Included", value: { ring_index: 67, ring_page: 0, ring_position: 22 } }
 
@@ -543,6 +546,14 @@ describe("name readiness reading works", () => {
     const chain = await import("./chain")
 
     expect(await chain.readNameReady(ringChain({ type: "Recognized", value: 126n }, included, 23).people, ADDRESS)).toBe(true)
+  })
+
+  it("looks the person up by the id of previewnet's Recognized { id, newly_recognized }", async () => {
+    const chain = await import("./chain")
+    const { people, person } = ringChain({ type: "Recognized", value: { id: 126n, newly_recognized: true } }, included, 23)
+
+    expect(await chain.readNameReady(people, ADDRESS)).toBe(true)
+    expect(person).toHaveBeenCalledWith(126n, { at: "best" })
   })
 
   it("is null when the chain does not answer", async () => {

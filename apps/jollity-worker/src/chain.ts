@@ -28,6 +28,7 @@ import {
   readPrizeStatus,
   toPlayerRegistrationState,
   type AirdropDraw,
+  type RawParticipant,
   type ClaimChain,
   type CurrentGameResult,
   type GameChain,
@@ -207,7 +208,7 @@ export async function connect(host: WorkerHost): Promise<People | null> {
     }
     const client = createClient(provider)
     const api = client.getUnsafeApi()
-    return { client, api, chain: fromPapi(atBestBlock(client), api) as unknown as SdkChain }
+    return { client, api, chain: fromPapi(atBestBlock(client), api as unknown as SdkChain["individuality"]) }
   })
 }
 
@@ -508,9 +509,7 @@ const PEOPLE_RING = `0x${Array.from(new TextEncoder().encode("pop:polkadot.netwo
 export async function readNameReady(people: People, address: string): Promise<boolean | null> {
   try {
     const at = { at: "best" }
-    const participant = (await people.api.query.Score?.Participants?.getValue(Enum("Account", address), at)) as
-      | { recognition?: { type?: string; value?: bigint | { id: bigint } } }
-      | undefined
+    const participant = (await people.api.query.Score?.Participants?.getValue(Enum("Account", address), at)) as RawParticipant | undefined
     const recognition = participant?.recognition
     if (recognition?.type === "ExternallyRecognized") return true
     // `Recognized(id)` on Paseo Next V2, `Recognized { id, newly_recognized }` on previewnet
