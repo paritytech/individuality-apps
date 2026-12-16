@@ -1,10 +1,12 @@
 # @individuality/people-chain
 
 The base the other `packages/individuality-*` packages build on: the People
-chain client types (`client.ts`), what a transaction is signed with and comes
-back as (`types.ts`), settling one at the best block and the pallet's error
-name of a failed dispatch (`submit.ts`), and the words of a host's failure
-(`host-failure.ts`). It depends on no other shared package.
+chain client types (`client.ts`), the two entries whose shape differs between
+the People runtimes, `Game.Players` and `Score.Participants`, read through the
+unsafe API in either shape (`entries.ts`), what a transaction is signed with
+and comes back as (`types.ts`), settling one at the best block and the
+pallet's error name of a failed dispatch (`submit.ts`), and the words of a
+host's failure (`host-failure.ts`). It depends on no other shared package.
 
 Rules, as for every `packages/individuality-*` package (root `AGENTS.md`,
 "Shared packages"):
