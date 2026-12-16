@@ -46,7 +46,7 @@ export {
   soundCommunicationKey,
   type CommunicationKeyPair,
 } from "./communication-key"
-export { namedSeat, SeatUnfundedError } from "./seat"
+export { namedSeat, SeatIneligibleError, SeatUnfundedError } from "./seat"
 export { formatAmount, shortfall, type Funds } from "./funds"
 export { BIND_TIMEOUT_MS, readSequence, type ReadSequence } from "./free-seat"
 export {

@@ -26,3 +26,13 @@ export class SeatUnfundedError extends Error {
     this.name = "SeatUnfundedError"
   }
 }
+
+/** Thrown by `register()` when no route seats the account: the runtime has no
+ *  play deposit, and the account is neither an active player nor a lite
+ *  person (the SDK's `ineligible` seat). No balance changes that. */
+export class SeatIneligibleError extends Error {
+  constructor() {
+    super("no route seats this account: the runtime has no play deposit, and the account is neither an active player nor a lite person")
+    this.name = "SeatIneligibleError"
+  }
+}

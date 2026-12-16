@@ -3,7 +3,8 @@
 
 /**
  * The People chain the sign-up reads and submits through: a papi client and
- * its typed API over the SDK descriptors at spec 3004000.
+ * its typed API over the SDK's paseo descriptors, which serve previewnet too,
+ * except for the entries ./entries.ts reads through the unsafe API.
  *
  * Types only. Each surface connects its own client (through the host, or over
  * a chat worker's provider) and hands it in.

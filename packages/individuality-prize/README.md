@@ -16,7 +16,7 @@ chat worker and its chain packages use it.
     `PrizeTopUp`, `TopUpOutcome` and others).
 - `./chain` (`src/chain/index.ts`): `createPrizeChain`, `claimEligibility`,
   `claimStanding`, `evaluateClaimEligibility`, `fetchPrizeBalances`,
-  `prizeAssetKey`, with `PrizeChain`, `PrizeBalance`, `ScoreParticipant`. It
+  `prizeAssetKey`, with `PrizeChain` and `PrizeBalance`. It
   is a subpath of its own so that the pure rules do not bundle the SDK and
   papi.
 

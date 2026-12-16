@@ -68,24 +68,23 @@ function client(
     }
     return participant
   })
-  return {
-    client: {},
-    api: {
-      query: {
-        Score: { Participants: { getValue: participants }, PersonhoodThreshold: { getValue: read(10) } },
-        People: {
-          AccountToAlias: {
-            getValue: aliasRead,
-          },
-        },
-        Game: {
-          Players: { getValue: vi.fn(async () => ({ registered: true })) },
-          Game: { getValue: vi.fn(async () => ({ index: 7, state: { type: "Registration" }, registration_ends: 900 })) },
+  const api = {
+    query: {
+      Score: { Participants: { getValue: participants }, PersonhoodThreshold: { getValue: read(10) } },
+      People: {
+        AccountToAlias: {
+          getValue: aliasRead,
         },
       },
-      constants: { Score: { score_context: scoreContext } },
+      Game: {
+        Players: { getValue: vi.fn(async () => ({ registered: true })) },
+        Game: { getValue: vi.fn(async () => ({ index: 7, state: { type: "Registration" }, registration_ends: 900 })) },
+      },
     },
-  } as unknown as PeopleClient
+    constants: { Score: { score_context: scoreContext } },
+  }
+  // one object for both: the typed API in the test is the unsafe one too
+  return { client: { getUnsafeApi: () => api }, api } as unknown as PeopleClient
 }
 
 const signVrf = vi.fn()
@@ -183,6 +182,14 @@ describe("the sign-up", () => {
     expect(await chain.register(capabilities(), new Uint8Array(65))).toEqual({ ok: false, error: "AlreadyRegistered" })
     sdk.registerForGame.mockResolvedValueOnce(ok({ kind: "not-open", report: { steps: {} } }))
     expect(await chain.register(capabilities(), new Uint8Array(65))).toEqual({ ok: false, error: "NoRegistration" })
+  })
+
+  it("names a sign-up the SDK held back on a runtime without the play deposit by the chain's own refusals", async () => {
+    const chain = signUpFlowChain(client(), { tld: "paseo" })
+    sdk.registerForGame.mockResolvedValueOnce(ok({ kind: "ineligible", report: { steps: {} } }))
+    expect(await chain.register(capabilities(), new Uint8Array(65))).toMatchObject({ ok: false, code: "NotActivePlayer" })
+    sdk.registerForGame.mockResolvedValueOnce(ok({ kind: "unregistered-from-game", report: { steps: {} } }))
+    expect(await chain.register(capabilities(), new Uint8Array(65))).toMatchObject({ ok: false, code: "UnregisteredFromGame" })
   })
 
   it("hands back a failure with its code and words, and whether it may still land", async () => {
@@ -304,5 +311,18 @@ describe("the flow's reads", () => {
     const chain = signUpFlowChain(client(), { tld: "paseo" })
     expect(await chain.player(PLAYER)).toEqual({ registered: true })
     expect(await chain.game()).toEqual({ index: 7, state: { type: "Registration" }, registration_ends: 900 })
+  })
+
+  it("reads the player as registered in either runtime's Game.Players shape", async () => {
+    const people = client()
+    const players = vi.mocked(people.api.query.Game.Players.getValue)
+    const chain = signUpFlowChain(people, { tld: "paseo" })
+
+    players.mockResolvedValueOnce({ registration: { type: "Registered" } } as never)
+    expect(await chain.player(PLAYER)).toEqual({ registered: true })
+    players.mockResolvedValueOnce({ registration: { type: "Unregistered" } } as never)
+    expect(await chain.player(PLAYER)).toEqual({ registered: false })
+    players.mockResolvedValueOnce({ registered: false } as never)
+    expect(await chain.player(PLAYER)).toEqual({ registered: false })
   })
 })

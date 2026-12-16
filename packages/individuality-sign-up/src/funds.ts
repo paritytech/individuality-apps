@@ -9,10 +9,12 @@
 export interface Funds {
   /** the player's spendable balance */
   free: bigint
-  /** the play deposit the account route holds */
-  deposit: bigint
-  /** deposit plus fee headroom — what the account must hold to register */
-  required: bigint
+  /** the play deposit the account route holds; null on a runtime without
+   *  one, where no amount seats a new account */
+  deposit: bigint | null
+  /** deposit plus fee headroom — what the account must hold to register;
+   *  null without a deposit */
+  required: bigint | null
   decimals: number
   symbol: string
 }
@@ -36,7 +38,7 @@ export function formatAmount(
   return `${text} ${symbol}`
 }
 
-/** what is missing to take the deposit route; zero when funded */
+/** what is missing to take the deposit route; zero when funded, or with no deposit route */
 export function shortfall(funds: Funds): bigint {
-  return funds.required > funds.free ? funds.required - funds.free : 0n
+  return funds.required !== null && funds.required > funds.free ? funds.required - funds.free : 0n
 }

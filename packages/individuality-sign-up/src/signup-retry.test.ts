@@ -116,6 +116,9 @@ describe("classifyPermanent", () => {
     ["CreditCapacityExhausted", "refused"],
     ["Invalid transaction: Payment", "refused"],
     ["BadOrigin", "refused"],
+    // a runtime without the play deposit (previewnet, spec 3007000)
+    ["Game.NotActivePlayer", "refused"],
+    ["Game.UnregisteredFromGame", "refused"],
   ])("%s ends it as %s", (error, kind) => {
     expect(classifyPermanent(error)).toBe(kind)
   })

@@ -4,15 +4,24 @@
 /**
  * Connects a PAPI client to the individuality People chain.
  *
- * The descriptors come from `@parity/product-sdk-descriptors`, pinned to spec
- * 3004000 in the same release as `@parity/product-sdk-individuality`, so the
+ * The descriptors come from `@parity/product-sdk-descriptors`, its paseo set,
+ * pinned in the same release as `@parity/product-sdk-individuality`, so the
  * typed API and the SDK reads over it cannot drift apart.
  *
- * Paseo and previewnet no longer run the same runtime: on 30 November 2026
- * Paseo Next V2 is at spec 3004000 and previewnet, relaunched on 26 November,
- * at 3006000. The paseo descriptor set still serves both: papi checks each
- * entry against the live chain's metadata when it is used and refuses one
- * that does not fit, and the entries the game uses fit on both.
+ * Paseo and previewnet do not run the same runtime: on 16 December 2026
+ * Paseo Next V2 is at spec 3006000 and previewnet at 3007000. The paseo
+ * descriptor set serves both: papi checks each entry against the live chain's
+ * metadata when it is used and refuses one that does not fit. Two entries the
+ * game reads do not fit previewnet: `Game.Players`, whose `registered` became
+ * the `registration` enum, and `Score.Participants`, whose `Recognized`
+ * gained `newly_recognized`. Those go through the unsafe API in both shapes
+ * (@individuality/people-chain `entries.ts`), as the SDK reads them, and so
+ * does the play deposit previewnet no longer has, inside the SDK. Every other
+ * entry the game and the SDK use through this typed API fits both runtimes,
+ * `System.Events` and the call wrappers (`People.under_alias`,
+ * `PeopleLite.dispatch_as_signer`) for every variant but those that changed.
+ * A new descriptor release, or a runtime upgrade on either network, needs
+ * that checked again against both live chains.
  */
 import {
   createClient,

@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { describe, expect, it, vi } from "vitest"
-import type { PeopleClient } from "@individuality/people-chain"
-import { claimStanding, evaluateClaimEligibility, fetchPrizeBalances, prizeAssetKey, type ScoreParticipant } from "./prize"
+import type { PeopleClient, RawParticipantRow } from "@individuality/people-chain"
+import { claimEligibility, claimStanding, evaluateClaimEligibility, fetchPrizeBalances, prizeAssetKey } from "./prize"
 
 describe("prize balances", () => {
   const PUSD = { parents: 1, interior: { type: "X3", value: [{ type: "Parachain", value: 1500 }, { type: "GeneralIndex", value: 50000413n }] } }
@@ -27,7 +27,7 @@ describe("prize balances", () => {
 })
 
 describe("claim eligibility from the score row", () => {
-  const row = (overrides: Partial<ScoreParticipant> = {}) =>
+  const row = (overrides: Partial<RawParticipantRow> = {}) =>
     ({
       score: 3,
       streak: { type: "Attended", value: 1 },
@@ -39,7 +39,7 @@ describe("claim eligibility from the score row", () => {
       recognition: { type: "NotRecognized", value: undefined },
       last_attended_game: 7,
       ...overrides,
-    }) as unknown as ScoreParticipant
+    }) as unknown as RawParticipantRow
 
   it("reads the recognition, personhood and last game off the row", () => {
     expect(claimStanding(row({ recognition: { type: "ExternallyRecognized", value: 1n } } as never))).toEqual({
@@ -53,5 +53,22 @@ describe("claim eligibility from the score row", () => {
   it("pays a member of the last game attended, and no candidate", () => {
     expect(evaluateClaimEligibility(row({ reached_personhood: true }), 7).eligible).toBe(true)
     expect(evaluateClaimEligibility(row(), 7)).toMatchObject({ eligible: false, personhood: false })
+  })
+
+  it("pays a recognized member on either runtime's Score.Participants shape", async () => {
+    // Given: Paseo Next V2 stores Recognized(id), previewnet Recognized { id, newly_recognized }
+    const shapes = [{ type: "Recognized", value: 4n }, { type: "Recognized", value: { id: 4n, newly_recognized: true } }]
+
+    for (const recognition of shapes) {
+      const getValue = vi.fn(async () => row({ recognition, reached_personhood: true } as never))
+      const client = { client: { getUnsafeApi: () => ({ query: { Score: { Participants: { getValue } } } }) } }
+
+      // When
+      const eligibility = await claimEligibility(client as unknown as PeopleClient, { gameIndex: 7, player: "5Alice" })
+
+      // Then
+      expect(eligibility.eligible).toBe(true)
+      expect(getValue).toHaveBeenCalledWith({ type: "Account", value: "5Alice" }, { at: "best" })
+    }
   })
 })

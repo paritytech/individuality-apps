@@ -22,11 +22,12 @@ import {
   holdsLiteKey,
   readGameSeat,
   registerForGame,
+  toPlayerRegistrationState,
   type GameRegistrationCapabilities,
   type GameRegistrationChain,
   type PlayerKey,
 } from "@parity/product-sdk-individuality"
-import type { PeopleClient } from "@individuality/people-chain"
+import { gamePlayers, scoreParticipants, type PeopleClient } from "@individuality/people-chain"
 import { drawTicketCanPay, gamesToMembership, type ScoreStanding } from "../draw-ticket"
 import type { BindResult, SignUpDraws, SignUpFlowChain } from "../sign-up-types"
 import { verifyVrf } from "./vrf"
@@ -54,12 +55,16 @@ const messageOf = (error: unknown) => (error instanceof Error ? error.message : 
  *  SDK keeps the ticket: with no Account row, a failed read cannot tell a
  *  first-time player from an externally recognized member, and the member
  *  must not lose their ticket to an RPC hiccup. No binding, or a binding under
- *  another context, is a read that succeeded: no row. */
+ *  another context, is a read that succeeded: no row.
+ *
+ *  `Score.Participants` goes through the unsafe API, since its shape differs
+ *  between the People runtimes (@individuality/people-chain `entries.ts`). */
 async function readStanding(client: PeopleClient, address: string): Promise<{ row: ScoreStanding | undefined; threshold: number }> {
   const api = client.api
+  const participants = scoreParticipants(client.client)
   const at = { at: "best" } as const
   const [participant, threshold] = await Promise.all([
-    api.query.Score.Participants.getValue(accountKey(address), at),
+    participants.getValue(accountKey(address), at),
     api.query.Score.PersonhoodThreshold.getValue(at),
   ])
   // the alias fallback, only for an empty Account row, and never fatal on its own
@@ -72,7 +77,7 @@ async function readStanding(client: PeopleClient, address: string): Promise<{ ro
     // no binding (read fine, nothing there) is a first-time player: no row
     if (binding === undefined) return undefined
     if (binding.ca.context.toLowerCase() !== scoreContext.toLowerCase()) return undefined
-    return api.query.Score.Participants.getValue(personKey(binding.ca.alias), at)
+    return participants.getValue(personKey(binding.ca.alias), at)
   }
   const raw = participant ?? (await aliasParticipant())
   const row =
@@ -170,6 +175,11 @@ export function signUpFlowChain(client: PeopleClient, options: { tld: string }):
             return { ok: false, error: "NoRegistration" }
           case "unfunded":
             return { ok: false, error: `the account is ${result.value.missing} short of the deposit` }
+          // nothing was signed: the chain's own refusals, by name, for the retry policy
+          case "unregistered-from-game":
+            return { ok: false, error: "UnregisteredFromGame: the account left this game", code: "UnregisteredFromGame" }
+          case "ineligible":
+            return { ok: false, error: "NotActivePlayer: no play deposit on this runtime, and no route seats the account", code: "NotActivePlayer" }
         }
       }
       const error = result.error
@@ -179,8 +189,8 @@ export function signUpFlowChain(client: PeopleClient, options: { tld: string }):
     },
 
     async player(address) {
-      const record = await api.query.Game.Players.getValue(accountKey(address), { at: "best" })
-      return record === undefined ? undefined : { registered: record.registered }
+      const record = await gamePlayers(client.client).getValue(accountKey(address), { at: "best" })
+      return record === undefined ? undefined : { registered: toPlayerRegistrationState(record) === "Registered" }
     },
 
     async game() {

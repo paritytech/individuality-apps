@@ -16,5 +16,4 @@ export {
   prizeAssetKey,
   type PrizeBalance,
   type PrizeChain,
-  type ScoreParticipant,
 } from "./prize"

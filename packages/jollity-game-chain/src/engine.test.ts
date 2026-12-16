@@ -96,7 +96,8 @@ function fakeClient(overrides: Record<string, unknown> = {}): PeopleClient {
     constants: { Game: { airdrop_event_id_base: vi.fn().mockResolvedValue(GAME_AIRDROP_EVENT_ID_BASE) } },
     ...overrides,
   }
-  return { api, client: { destroy: vi.fn() } } as unknown as PeopleClient
+  // one object for both: the typed API in the test is the unsafe one too
+  return { api, client: { destroy: vi.fn(), getUnsafeApi: () => api } } as unknown as PeopleClient
 }
 
 /** `Airdrop.Events[id]` while it takes entries */
@@ -261,6 +262,28 @@ describe("createChainEngine", () => {
     const client = fakeClient()
     expect(await createChainEngine(client, { tld: "paseo" }).personhoodThreshold()).toBe(21)
     expect(client.api.query.Score.PersonhoodThreshold.getValue).toHaveBeenCalledWith({ at: "best" })
+  })
+
+  it("reads the player and the participant in previewnet's shapes, as Paseo Next V2's", async () => {
+    // Given: `registration` in place of `registered`, and `Recognized { id, newly_recognized }`
+    const client = fakeClient()
+    vi.mocked(client.api.query.Game.Players.getValue).mockResolvedValue({ registration: { type: "Registered" }, sent_report: false } as never)
+    vi.mocked(client.api.query.Score.Participants.getValue).mockResolvedValue({
+      score: 6,
+      streak: { type: "Attended", value: 3 },
+      attendance_history: 0xff,
+      reached_personhood: true,
+      has_ever_reached_personhood: true,
+      recognition: { type: "Recognized", value: { id: 3n, newly_recognized: true } },
+      last_attended_game: 9,
+    } as never)
+    const engine = createChainEngine(client, { tld: "paseo" })
+
+    // When / Then
+    expect(await engine.player("5F...")).toEqual({ registered: true, sent_report: false })
+    expect(await engine.participant("5F...")).toMatchObject({ recognition: { type: "Recognized" }, last_attended_game: 9 })
+    vi.mocked(client.api.query.Game.Players.getValue).mockResolvedValue({ registration: { type: "Unregistered" }, sent_report: false } as never)
+    expect(await engine.player("5F...")).toEqual({ registered: false, sent_report: false })
   })
 
 })
@@ -474,6 +497,7 @@ describe("reading through the SDK works", () => {
       getFinalizedBlock: vi.fn().mockResolvedValue(FINALIZED),
       getBestBlocks: vi.fn().mockResolvedValue([BEST, FINALIZED]),
       getChainSpecData: vi.fn().mockResolvedValue({ properties }),
+      getUnsafeApi: () => api,
     }
     return { api, client } as unknown as PeopleClient
   }
