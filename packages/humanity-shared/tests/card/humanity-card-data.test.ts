@@ -89,6 +89,7 @@ describe("toHumanityCardParticipant", () => {
       reachedPersonhood: true,
       hasEverReachedPersonhood: true,
       recognition: "Recognized",
+      newlyRecognized: false,
       lastAttendedGame: 7_777,
     });
   });
