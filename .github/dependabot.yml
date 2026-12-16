@@ -1,0 +1,48 @@
+# Copyright 2026 Parity Technologies (UK) Ltd.
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+version: 2
+updates:
+  # One root lockfile covers every npm workspace.
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+    # Keeps exact pins exact, so the SDK versions stay the ones the apps were tested with.
+    versioning-strategy: increase
+    # Dependabot titles a dev-only bump `chore(deps-dev)`, a scope the repo doesn't take.
+    commit-message:
+      prefix: "chore(deps)"
+    # @types/node stays on the Node.js major in .nvmrc.
+    ignore:
+      - dependency-name: "@types/node"
+        update-types:
+          - version-update:semver-major
+    # Groups take a dependency in the order listed. The Parity SDKs and polkadot-api release
+    # against each other, so they move in one PR; other majors get a PR each.
+    groups:
+      parity:
+        applies-to: version-updates
+        patterns:
+          - "@parity/*"
+          - "polkadot-api"
+          - "@polkadot-api/*"
+      dependencies:
+        applies-to: version-updates
+        patterns:
+          - "*"
+        update-types:
+          - minor
+          - patch
+      security:
+        applies-to: security-updates
+        patterns:
+          - "*"
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        patterns:
+          - "*"
