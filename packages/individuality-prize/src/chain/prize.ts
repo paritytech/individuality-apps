@@ -12,22 +12,15 @@
  * directly or through an engine of its own that carries the same calls.
  */
 import { Enum, type SS58String } from "polkadot-api"
-import { claimPrizeTx, fromPapi, withScoreParticipant, type PlayerKey } from "@parity/product-sdk-individuality"
-import {
-  scoreParticipants,
-  submitToBestBlock,
-  type DispatchResult,
-  type PeopleSigner,
-  type PeopleClient,
-  type RawParticipantRow,
-} from "@individuality/people-chain"
+import { claimPrizeTx, fromPapi, withScoreParticipant, type PlayerKey, type RawParticipant } from "@parity/product-sdk-individuality"
+import { scoreParticipants, submitToBestBlock, type DispatchResult, type PeopleSigner, type PeopleClient } from "@individuality/people-chain"
 import { CLAIM_RECOGNITIONS, prizeClaimEligibility, type ClaimEligibility, type ClaimStanding } from "../claim-eligibility"
 import type { PrizeBalanceHeld } from "../prize-sweep"
 
 const accountKey = (player: SS58String | PlayerKey): PlayerKey => (typeof player === "string" ? Enum("Account", player) : player)
 
 /** The claim's view of a `Score.Participants` row (none: no row). */
-export function claimStanding(participant: RawParticipantRow | undefined): ClaimStanding | undefined {
+export function claimStanding(participant: RawParticipant | undefined): ClaimStanding | undefined {
   if (participant === undefined) return undefined
   return {
     recognized: CLAIM_RECOGNITIONS.has(participant.recognition.type),
@@ -44,12 +37,11 @@ export function claimStanding(participant: RawParticipantRow | undefined): Claim
  * Pure, so a caller already watching `Score.Participants` does not need a
  * second read — see {@link claimEligibility} for the fetching version.
  */
-export function evaluateClaimEligibility(participant: RawParticipantRow | undefined, gameIndex: number): ClaimEligibility {
+export function evaluateClaimEligibility(participant: RawParticipant | undefined, gameIndex: number): ClaimEligibility {
   return prizeClaimEligibility(claimStanding(participant), gameIndex)
 }
 
-/** {@link evaluateClaimEligibility} over a fresh `Score.Participants` read,
- *  through the unsafe API since its shape differs between the People runtimes */
+/** {@link evaluateClaimEligibility} over a fresh `Score.Participants` read */
 export async function claimEligibility(
   client: Pick<PeopleClient, "client">,
   options: { gameIndex: number; player: SS58String | PlayerKey },

@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { describe, expect, it, vi } from "vitest"
-import type { PeopleClient, RawParticipantRow } from "@individuality/people-chain"
+import type { RawParticipant } from "@parity/product-sdk-individuality"
+import type { PeopleClient } from "@individuality/people-chain"
 import { claimEligibility, claimStanding, evaluateClaimEligibility, fetchPrizeBalances, prizeAssetKey } from "./prize"
 
 describe("prize balances", () => {
@@ -27,7 +28,7 @@ describe("prize balances", () => {
 })
 
 describe("claim eligibility from the score row", () => {
-  const row = (overrides: Partial<RawParticipantRow> = {}) =>
+  const row = (overrides: Partial<RawParticipant> = {}) =>
     ({
       score: 3,
       streak: { type: "Attended", value: 1 },
@@ -39,7 +40,7 @@ describe("claim eligibility from the score row", () => {
       recognition: { type: "NotRecognized", value: undefined },
       last_attended_game: 7,
       ...overrides,
-    }) as unknown as RawParticipantRow
+    }) as unknown as RawParticipant
 
   it("reads the recognition, personhood and last game off the row", () => {
     expect(claimStanding(row({ recognition: { type: "ExternallyRecognized", value: 1n } } as never))).toEqual({
