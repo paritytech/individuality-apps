@@ -96,7 +96,7 @@ function fakeFlow() {
   };
 }
 
-function setup(options: { name?: string | null; signUp?: "none"; attended?: number; game?: CurrentGameResult; initialization?: Promise<void> } = {}) {
+function setup(options: { name?: string | null; signUp?: "none"; game?: CurrentGameResult; initialization?: Promise<void> } = {}) {
   const fake = fakeFlow();
   let name = options.name ?? null;
   mocks.createGameSignUp.mockImplementation(async () => {
@@ -106,13 +106,14 @@ function setup(options: { name?: string | null; signUp?: "none"; attended?: numb
   const client = new QueryClient();
   const invalidate = vi.spyOn(client, "invalidateQueries");
   const handOff = vi.fn();
+  const onTapSent = vi.fn();
   const wrapper = ({ children }: { children: ReactNode }) =>
     createElement(QueryClientProvider, { client }, children);
   const hook = renderHook(
-    ({ game }: { game: CurrentGameResult }) => useRegisterForGame(SEAT, game, handOff, options.attended, null, "owner"),
+    ({ game }: { game: CurrentGameResult }) => useRegisterForGame(SEAT, game, handOff, null, "owner", true, onTapSent),
     { wrapper, initialProps: { game: options.game ?? openGame() } },
   );
-  return { ...fake, hook, handOff, invalidate, setName: (next: string | null) => (name = next) };
+  return { ...fake, hook, handOff, onTapSent, invalidate, setName: (next: string | null) => (name = next) };
 }
 
 describe("useRegisterForGame", () => {
@@ -124,45 +125,37 @@ describe("useRegisterForGame", () => {
     mocks.readGameRegistration.mockReset().mockResolvedValue(null);
   });
 
-  it("shows Register after a lost confirmation and never automatically retries in the visit", async () => {
-    mocks.renew.mockResolvedValue("unknown");
-    const { hook, flow } = setup({ attended: 6, name: "already-linked" });
-    await waitFor(() => expect(hook.result.current.error).toContain("Tap Register"));
-    hook.rerender({ game: openGame() });
-    expect(hook.result.current.registering).toBe(false);
-    await act(async () => hook.result.current.register());
-    expect(flow.register).toHaveBeenCalledOnce();
-    expect(mocks.renew).toHaveBeenCalledOnce();
-  });
-
-  it("remembers the attempt across a temporary loss of the game and retries on the next visit", async () => {
-    mocks.renew.mockResolvedValue("failed");
-    const { hook } = setup({ attended: 6 });
-    await waitFor(() => expect(mocks.renew).toHaveBeenCalledOnce());
-    const { signal } = mocks.renew.mock.lastCall![0];
-    hook.rerender({ game: { kind: "no-game", gameIndex: 7, nextGame: null } });
-    hook.rerender({ game: openGame() });
-    expect(mocks.renew).toHaveBeenCalledOnce();
-    act(() => window.dispatchEvent(new Event("pagehide")));
-    expect(signal.aborted).toBe(true);
+  // Humanity signs nothing up by itself: the weekly sign-up is Jollity's chat worker's.
+  it("signs nothing up on open, for a player who played the last game, on this visit or the next", async () => {
+    const { hook, flow } = setup({ name: "already-linked" });
+    await waitFor(() => expect(flow.setSlot).toHaveBeenCalled());
     act(() => window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true })));
-    await waitFor(() => expect(mocks.renew).toHaveBeenCalledTimes(2));
+    await act(async () => {});
+    expect(flow.register).not.toHaveBeenCalled();
+    expect(mocks.renew).not.toHaveBeenCalled();
+    expect(hook.result.current.registering).toBe(false);
+    expect(hook.result.current.error).toBeNull();
   });
 
-  it.each(["visibilitychange", "pagehide"])("aborts an active renewal on %s", async (event) => {
-    const response = Promise.withResolvers<string>();
-    mocks.renew.mockReturnValueOnce(response.promise);
-    const { hook } = setup({ attended: 6 });
-    await waitFor(() => expect(mocks.renew).toHaveBeenCalledOnce());
-    const { signal } = mocks.renew.mock.lastCall![0];
-    expect(signal.aborted).toBe(false);
-    const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
-    try {
-      act(() => (event === "pagehide" ? window : document).dispatchEvent(new Event(event)));
-      expect(signal.aborted).toBe(true);
-      hook.unmount();
-      response.resolve("failed");
-    } finally { visibility.mockRestore(); }
+  it("tells the home when a tap's sign-up goes on the wire, which is the player taking part", async () => {
+    const { hook, flow, state, changed, onTapSent } = setup({ name: "linked" });
+    await waitFor(() => expect(flow.setSlot).toHaveBeenCalled());
+    flow.register.mockImplementation(async () => {
+      state.registered = true;
+      changed();
+    });
+    await act(async () => hook.result.current.register());
+    expect(onTapSent).toHaveBeenCalledOnce();
+  });
+
+  it("never tells the home of a sign-up the chain shows without a tap here, the weekly one included", async () => {
+    const { flow, state, changed, onTapSent } = setup({ name: "linked" });
+    await waitFor(() => expect(flow.setSlot).toHaveBeenCalled());
+    act(() => {
+      state.registered = true;
+      changed();
+    });
+    expect(onTapSent).not.toHaveBeenCalled();
   });
 
   it.each(["ready", "handoff", "changed"] as const)("retains one tap during initialization: %s", async (outcome) => {
@@ -180,7 +173,7 @@ describe("useRegisterForGame", () => {
     vi.useFakeTimers();
     const init = Promise.withResolvers<void>();
     try {
-      const { hook, handOff, flow } = setup({ initialization: init.promise, attended: 6 });
+      const { hook, handOff, flow } = setup({ initialization: init.promise });
       act(() => hook.result.current.register());
       await act(async () => {
         vi.advanceTimersByTime(15_000);
@@ -193,19 +186,6 @@ describe("useRegisterForGame", () => {
       await act(async () => hook.result.current.register());
       expect(flow.register).toHaveBeenCalledOnce();
       expect(handOff).toHaveBeenCalledOnce();
-    } finally { vi.useRealTimers(); }
-  });
-
-  it("leaves renewal to the next visit if setup answers past its deadline before the timer runs", async () => {
-    vi.useFakeTimers();
-    const init = Promise.withResolvers<void>();
-    try {
-      setup({ initialization: init.promise, attended: 6 });
-      vi.setSystemTime(Date.now() + 15_001);
-      await act(async () => init.resolve());
-      expect(mocks.renew).not.toHaveBeenCalled();
-      await act(async () => window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true })));
-      expect(mocks.renew).toHaveBeenCalledOnce();
     } finally { vi.useRealTimers(); }
   });
 
@@ -227,13 +207,13 @@ describe("useRegisterForGame", () => {
   });
 
   it.each([
-    ["missed last game", 5, openGame()],
-    ["already registered", 6, openGame(true)],
-    ["registration unknown", 6, { ...openGame(), registered: null }],
-    ["registration expired", 6, { ...openGame(), registrationEndsSeconds: 1 }],
-  ] as const)("leaves the seat alone when %s", async (_why, attended, game) => {
-    const { flow } = setup({ attended, game, name: "linked" });
+    ["already registered", openGame(true)],
+    ["registration unknown", { ...openGame(), registered: null }],
+    ["registration expired", { ...openGame(), registrationEndsSeconds: 1 }],
+  ] as const)("leaves the seat alone when %s", async (_why, game) => {
+    const { flow } = setup({ game, name: "linked" });
     await waitFor(() => expect(flow.setSlot).toHaveBeenCalled());
+    expect(flow.register).not.toHaveBeenCalled();
     expect(mocks.renew).not.toHaveBeenCalled();
   });
 

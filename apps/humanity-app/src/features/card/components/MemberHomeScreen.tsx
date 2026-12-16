@@ -20,6 +20,8 @@ import type { HumanityCardState } from "@humanity/shared/card/humanity-card-stat
 import type { CurrentGameResult } from "@features/card/domain/current-game.ts";
 import type { SuspensionRecovery } from "@features/card/domain/suspension-recovery.ts";
 import type { RegisterForGameState } from "@features/card/hooks/use-register-for-game.ts";
+import type { ParticipationControl } from "@features/card/hooks/use-participation.ts";
+import { openGamesPending, settleOpenGames } from "@shared/navigation/open-scratch-intent.ts";
 import { useDebugStore } from "@features/debug/debug-store.ts";
 import { MemberCard } from "./MemberCard.tsx";
 import { DailyDollarTile, NameClaimRow, UnderCard } from "./home-blocks.tsx";
@@ -92,6 +94,8 @@ export interface MemberHomeScreenProps {
   cautionSheet?: { enabled: boolean; persist?: boolean };
   /** The live registration session. Fixtures only draw the button. */
   signUp?: RegisterForGameState;
+  /** Where the player stands with the weekly games. Fixtures draw a new player. */
+  participation?: ParticipationControl;
   /** For a suspended member, whether their games already cover the way back;
    *  picks the line under the card. */
   suspendedRecovery?: SuspensionRecovery;
@@ -128,9 +132,12 @@ export function MemberHomeScreen({
   hints = { enabled: false },
   cautionSheet = { enabled: false },
   signUp,
+  participation,
   suspendedRecovery = "unknown",
   membershipNote = null,
 }: MemberHomeScreenProps) {
+  // The chat card's Opt out opens the home with its weekly games in view.
+  const [gamesAsked, setGamesAsked] = useState(openGamesPending);
   const cardWrapRef = useRef<HTMLDivElement>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
   /** Blocks the entrance moved into place; one mounting later fades in alone. */
@@ -342,12 +349,17 @@ export function MemberHomeScreen({
             tone={kind === "caution" ? "caution" : undefined}
             chip={caution == null ? undefined : cautionChip(caution)}
             note={kind === "caution" ? CAUTION_GAME_NOTE : undefined}
-            registrationNote={signUp ? "After you play, we’ll try to register you for the next game when you open Humanity during sign-up." : undefined}
             onOpenGame={() => hint.retireId("register")}
             onRegister={register}
             registering={signUp?.registering}
             registeringLabel={signUp?.registeringLabel}
             registerError={signUp?.error}
+            participation={participation}
+            bringIntoView={gamesAsked}
+            onBroughtIntoView={() => {
+              settleOpenGames();
+              setGamesAsked(false);
+            }}
           />
         )}
 

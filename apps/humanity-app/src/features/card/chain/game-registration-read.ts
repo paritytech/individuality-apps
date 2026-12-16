@@ -41,14 +41,14 @@ const logger = loggerFor("card", "game-registration");
 const READ_TIMEOUT_MS = 5_000;
 
 /** The host refused the read: `AccessNotGranted` when Jollity's manifest grants this product no storage. */
-class ReadRefused extends Error {
+export class ReadRefused extends Error {
   constructor(readonly reason: string) {
     super(`Jollity's storage refused the read: ${reason}`);
   }
 }
 
 /** Jollity's storage as this product may read it, or null outside a host. */
-async function jollityStorage(): Promise<JSONStorage | null> {
+export async function jollityStorage(): Promise<JSONStorage | null> {
   const truApi = await getTruApi();
   if (truApi == null) return null;
   return {

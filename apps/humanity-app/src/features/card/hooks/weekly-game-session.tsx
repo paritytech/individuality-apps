@@ -3,10 +3,14 @@
 
 import { createContext, useContext, type ReactNode } from "react";
 import { openGame } from "@features/card/domain/game-link.ts";
+import { useParticipation } from "./use-participation.ts";
 import { useRegisterForGame } from "./use-register-for-game.ts";
 import { useWeeklyGameData } from "./use-weekly-game-data.ts";
 
-type Session = ReturnType<typeof useWeeklyGameData> & { signUp: ReturnType<typeof useRegisterForGame> };
+type Session = ReturnType<typeof useWeeklyGameData> & {
+  signUp: ReturnType<typeof useRegisterForGame>;
+  participation: ReturnType<typeof useParticipation>;
+};
 const Context = createContext<Session | null>(null);
 
 /** Keep registration alive when a launch opens the daily prize or username screen. */
@@ -16,10 +20,13 @@ export function WeeklyGameSession({ enabled, register, prepareForTap = true, chi
   const card = cardQuery.signedInCard;
   const game = enabled ? data.observedGame : null;
   const seat = register && enabled ? card?.playerIdentities.accountAddress ?? null : null;
-  const previousGame = data.canStart && card?.state.kind !== "not-enrolled" &&
-    card?.playerIdentities.accountAddress === seat ? card?.participant?.lastAttendedGame : null;
-  const signUp = useRegisterForGame(seat, game, openGame, previousGame, data.registration, card?.accountAddress ?? null, prepareForTap);
-  return <Context.Provider value={{ ...data, signUp }}>{children}</Context.Provider>;
+  const participation = useParticipation(enabled, game);
+  // A sign-up of the player's own tap here is them taking part in the weekly games.
+  const tookPart = () => {
+    if (participation.standing.state !== "taking-part" && participation.standing.state !== "unknown") participation.act("take-part");
+  };
+  const signUp = useRegisterForGame(seat, game, openGame, data.registration, card?.accountAddress ?? null, prepareForTap, tookPart);
+  return <Context.Provider value={{ ...data, signUp, participation }}>{children}</Context.Provider>;
 }
 
 export function useWeeklyGameSession(): Session {

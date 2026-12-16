@@ -1,0 +1,97 @@
+// @vitest-environment jsdom
+// Copyright 2026 Parity Technologies (UK) Ltd.
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+/** The home's standing in the weekly games follows what storage holds: a
+ *  choice shows once it is saved, and one that was not saved never looks
+ *  like it was. */
+import { createElement, type ReactNode } from "react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+const mocks = vi.hoisted(() => ({ read: vi.fn(), write: vi.fn() }));
+vi.mock("@features/card/chain/participation-read.ts", () => ({
+  readParticipationRecords: mocks.read,
+  writeParticipationAct: mocks.write,
+}));
+
+import { PARTICIPATION_SAVE_FAILED, participationGame, useParticipation } from "@features/card/hooks/use-participation.ts";
+import type { CurrentGameResult } from "@features/card/domain/current-game.ts";
+
+const NOW_S = Math.floor(Date.now() / 1000);
+const REGISTERED: CurrentGameResult = {
+  kind: "game",
+  gameIndex: 7,
+  gameDateSeconds: NOW_S + 3_600,
+  registrationEndsSeconds: NOW_S + 3_500,
+  playEndsSeconds: NOW_S + 3_900,
+  airdropsScheduled: 0,
+  phase: { label: "registration", nextDeadlineSeconds: NOW_S + 3_500, secondsRemaining: 3_500 },
+  registered: true,
+  liteSignUp: null,
+};
+
+function setup(game: CurrentGameResult | null = REGISTERED) {
+  const client = new QueryClient();
+  const wrapper = ({ children }: { children: ReactNode }) => createElement(QueryClientProvider, { client }, children);
+  return renderHook(() => useParticipation(true, game), { wrapper });
+}
+
+afterEach(cleanup);
+beforeEach(() => {
+  mocks.read.mockReset().mockResolvedValue({ jollity: { tookPartAt: 5 }, humanity: null });
+  mocks.write.mockReset();
+});
+
+describe("useParticipation", () => {
+  it("is unknown until both records are read, then where they say", async () => {
+    const hook = setup();
+    expect(hook.result.current.standing).toEqual({ state: "unknown" });
+    await waitFor(() => expect(hook.result.current.standing).toEqual({ state: "taking-part", game: "registered" }));
+  });
+
+  it("turns to opted out, still on the list, once the opt-out is saved", async () => {
+    mocks.write.mockImplementation(async () => {
+      mocks.read.mockResolvedValue({ jollity: { tookPartAt: 5 }, humanity: { choice: "out", at: 6 } });
+      return { choice: "out", at: 6 };
+    });
+    const hook = setup();
+    await waitFor(() => expect(hook.result.current.standing.state).toBe("taking-part"));
+    act(() => hook.result.current.act("opt-out"));
+    await waitFor(() => expect(hook.result.current.standing).toEqual({ state: "opted-out-held" }));
+    expect(mocks.write).toHaveBeenCalledWith("opt-out", { jollity: { tookPartAt: 5 }, humanity: null });
+    expect(hook.result.current.error).toBeNull();
+  });
+
+  it("keeps the standing it has and says so when the opt-out was not saved", async () => {
+    mocks.write.mockRejectedValue(new Error("storage full"));
+    const hook = setup();
+    await waitFor(() => expect(hook.result.current.standing.state).toBe("taking-part"));
+    act(() => hook.result.current.act("opt-out"));
+    await waitFor(() => expect(hook.result.current.error).toBe(PARTICIPATION_SAVE_FAILED));
+    expect(hook.result.current.standing).toEqual({ state: "taking-part", game: "registered" });
+    expect(hook.result.current.acting).toBe(false);
+  });
+
+  it("turns back to taking part once the way back in is saved", async () => {
+    mocks.read.mockResolvedValue({ jollity: null, humanity: { choice: "out", at: 6 } });
+    mocks.write.mockImplementation(async () => {
+      mocks.read.mockResolvedValue({ jollity: null, humanity: { choice: "in", at: 7 } });
+      return { choice: "in", at: 7 };
+    });
+    const hook = setup({ ...REGISTERED, registered: false } as CurrentGameResult);
+    await waitFor(() => expect(hook.result.current.standing).toEqual({ state: "opted-out" }));
+    act(() => hook.result.current.act("take-part"));
+    await waitFor(() => expect(hook.result.current.standing).toEqual({ state: "taking-part", game: "signing" }));
+  });
+});
+
+describe("participationGame", () => {
+  it("reads the running game from its registration until its play ends", () => {
+    expect(participationGame(REGISTERED, NOW_S)).toEqual({ index: 7, registered: true, open: true });
+    expect(participationGame(REGISTERED, NOW_S + 3_600)).toEqual({ index: 7, registered: true, open: false });
+    expect(participationGame(REGISTERED, NOW_S + 3_900)).toBeNull();
+    expect(participationGame({ kind: "no-game", gameIndex: 6, nextGame: null } as CurrentGameResult, NOW_S)).toBeNull();
+  });
+});

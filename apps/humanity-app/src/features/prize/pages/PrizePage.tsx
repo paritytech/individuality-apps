@@ -234,6 +234,7 @@ export function PrizePage({ demo, demoHint = false, routeScreen = "home" }: Priz
   return (
     <PrizeLiveHomeBlock
       signUp={weekly.signUp}
+      participation={weekly.participation}
       cardResult={cardResult}
       game={gameError ? null : live.gameQuery.data ?? null}
       gamePending={live.gameQuery.isPending}

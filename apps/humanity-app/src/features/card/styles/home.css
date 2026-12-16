@@ -47,6 +47,7 @@
    secondary step instead. */
 .block-note { font: 400 11px var(--font-body); color: var(--fg-secondary); }
 .game-block .block-note { text-align: center; }
+.game-block .block-participation .block-note { text-align: left; }
 .chip.is-warning { color: var(--warning); }
 /* A caution deadline colours the block's edge: a warning, never red. */
 .game-block.is-caution { border: 1px solid color-mix(in srgb, var(--ds-stroke-warning) 40%, transparent); }

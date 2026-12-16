@@ -9,13 +9,29 @@
  * `resolveWeeklyGameView`, which owns the deadline/cancellation/unknown
  * rules so they remain unit-testable. The home may colour the block for a
  * caution deadline, swap the chip for the days left, and add a line under
- * the action; the rules above never change. */
-import type { ReactNode } from "react";
+ * the action; the rules above never change.
+ *
+ * Where the player stands with the weekly games (`participation`) changes the
+ * action. A player who takes part, whom Jollity's chat signs up for every
+ * game, reads so beside Opt out, in place of Register and Registered. One who
+ * opted out keeps Register, with a way back in. One who opted out while on
+ * the list of a game reads that they are, and may take part again. A new
+ * player, or one whose standing is not read yet, sees the block as before. */
+import type { ReactNode, Ref } from "react";
+import type { ParticipationAct } from "@individuality/shared-records";
 
 import { Icon } from "@shared/components/icons.tsx";
 import type { CurrentGameResult } from "@features/card/domain/current-game.ts";
 import { openGame } from "@features/card/domain/game-link.ts";
 import { resolveWeeklyGameView } from "@features/card/domain/weekly-game-view.ts";
+import type { ParticipationControl } from "@features/card/hooks/use-participation.ts";
+
+export const TAKING_PART = "You’re signed up for every game automatically.";
+export const OPT_OUT = "Opt out";
+export const AUTO_SIGNUP_OFF = "Automatic sign-up is off.";
+export const TAKE_PART_AGAIN = "Take part again";
+export const STILL_ON_THE_LIST = "You opted out. You’re still on the list for this game, since a sign-up can’t be taken back.";
+export const NOT_SIGNED_UP_AUTOMATICALLY = "You weren’t signed up automatically for this game. Register to join.";
 
 export interface WeeklyGameBlockProps {
   game: CurrentGameResult | null;
@@ -45,15 +61,48 @@ export interface WeeklyGameBlockProps {
   /** The safe error from a failed sign-up, shown under the button, which
    *  stays available to try again. `null` means nothing to show. */
   registerError?: string | null;
-  registrationNote?: string;
+  /** Where the player stands with the weekly games, and the acts that change
+   *  it; none draws the block as for a new player. */
+  participation?: ParticipationControl;
+  /** Brings the block into view once it is drawn, as the chat card's Opt out asks (`open=games`). */
+  bringIntoView?: boolean;
+  onBroughtIntoView?: () => void;
 }
 
-function Shell({ children, tone }: { children: ReactNode; tone?: "caution" }) {
+function Shell({ children, tone, focus }: { children: ReactNode; tone?: "caution"; focus?: Ref<HTMLElement> }) {
   const className = tone === "caution" ? "card-block game-block is-caution" : "card-block game-block";
   return (
-    <section className={className} aria-label="Next game">
+    <section className={className} aria-label="Next game" ref={focus}>
       {children}
     </section>
+  );
+}
+
+/** A line of where the player stands, with the one act that changes it, and what went wrong saving the last. */
+function Standing({ line, label, act, control }: { line: string; label: string; act: ParticipationAct; control: ParticipationControl }) {
+  return (
+    <>
+      <div className="block-row block-participation">
+        <span className="block-note">{line}</span>
+        <button type="button" className="cta-ghost" disabled={control.acting} onClick={() => control.act(act)}>
+          {label}
+        </button>
+      </div>
+      <Note text={control.error ?? undefined} />
+    </>
+  );
+}
+
+/** For a player who opted out while on the list of this game: no way into it, only back into the weekly games. */
+function StillOnTheList({ control }: { control: ParticipationControl }) {
+  return (
+    <>
+      <div className="block-note">{STILL_ON_THE_LIST}</div>
+      <button type="button" className="cta-pill" disabled={control.acting} onClick={() => control.act("take-part")}>
+        {TAKE_PART_AGAIN}
+      </button>
+      <Note text={control.error ?? undefined} />
+    </>
   );
 }
 
@@ -98,7 +147,9 @@ export function WeeklyGameBlock({
   registering = false,
   registeringLabel = null,
   registerError = null,
-  registrationNote,
+  participation,
+  bringIntoView = false,
+  onBroughtIntoView,
 }: WeeklyGameBlockProps) {
   const view = resolveWeeklyGameView(game, pending, unavailable, nowSeconds, firstGame);
   const warnChip = tone === "caution";
@@ -106,6 +157,25 @@ export function WeeklyGameBlock({
     onOpenGame?.();
     openGame();
   };
+  const standing = participation?.standing;
+  const focus = bringIntoView
+    ? (node: HTMLElement | null) => {
+        if (node == null) return;
+        node.scrollIntoView?.({ block: "center", behavior: "smooth" });
+        onBroughtIntoView?.();
+      }
+    : undefined;
+  // The line of a player who takes part or opted out, with what changes it.
+  const standingRow =
+    participation == null
+      ? null
+      : standing?.state === "taking-part"
+        ? <Standing line={TAKING_PART} label={OPT_OUT} act="opt-out" control={participation} />
+        : standing?.state === "opted-out"
+          ? <Standing line={AUTO_SIGNUP_OFF} label={TAKE_PART_AGAIN} act="take-part" control={participation} />
+          : null;
+  const takingPart = standing?.state === "taking-part";
+  const gaveUp = standing?.state === "taking-part" && standing.game === "gave-up";
 
   switch (view.mode) {
     // Nothing until the game is read: the block rises in when it lands.
@@ -115,15 +185,34 @@ export function WeeklyGameBlock({
 
     case "no-game":
       return (
-        <Shell tone={tone}>
+        <Shell tone={tone} focus={focus}>
           <Head value="Not scheduled yet" chip="no date" />
+          {standingRow}
           <Note text={note} />
         </Shell>
       );
 
     case "confirmed":
+      if (standing?.state === "opted-out-held" && participation) {
+        return (
+          <Shell tone={tone} focus={focus}>
+            <Head value={view.value} chip={chip ?? view.chip} warn={warnChip} />
+            <StillOnTheList control={participation} />
+            <Note text={note} />
+          </Shell>
+        );
+      }
+      if (takingPart) {
+        return (
+          <Shell tone={tone} focus={focus}>
+            <Head value={view.value} chip={chip ?? view.chip} warn={warnChip} />
+            {standingRow}
+            <Note text={confirmedNote ?? note} />
+          </Shell>
+        );
+      }
       return (
-        <Shell tone={tone}>
+        <Shell tone={tone} focus={focus}>
           <Head value={view.value} chip={chip ?? view.chip} warn={warnChip} />
           <button
             type="button"
@@ -140,8 +229,19 @@ export function WeeklyGameBlock({
 
     case "registration-open": {
       const label = view.cta;
+      // The chat signs a player who takes part up by itself; Register stays
+      // for one it gave up on, and for one who opted out.
+      if (takingPart && !gaveUp) {
+        return (
+          <Shell tone={tone} focus={focus}>
+            <Head value={view.value} chip={chip ?? view.chip} warn={warnChip} label={view.eyebrow} />
+            {standingRow}
+            <Note text={note} />
+          </Shell>
+        );
+      }
       return (
-        <Shell tone={tone}>
+        <Shell tone={tone} focus={focus}>
           <Head value={view.value} chip={chip ?? view.chip} warn={warnChip} label={view.eyebrow} />
           <button
             type="button"
@@ -153,15 +253,25 @@ export function WeeklyGameBlock({
           >
             {registering ? (registeringLabel ?? "Registering…") : label}
           </button>
-          <Note text={registerError ?? registrationNote} />
+          <Note text={registerError ?? (gaveUp ? NOT_SIGNED_UP_AUTOMATICALLY : undefined)} />
+          {standingRow}
           <Note text={note} />
         </Shell>
       );
     }
 
     case "play-now":
+      if (standing?.state === "opted-out-held" && participation) {
+        return (
+          <Shell tone={tone} focus={focus}>
+            <Head value={view.value} chip={chip ?? view.chip} warn={warnChip} />
+            <StillOnTheList control={participation} />
+            <Note text={note} />
+          </Shell>
+        );
+      }
       return (
-        <Shell tone={tone}>
+        <Shell tone={tone} focus={focus}>
           <Head value={view.value} chip={chip ?? view.chip} warn={warnChip} />
           <button
             type="button"
@@ -177,7 +287,7 @@ export function WeeklyGameBlock({
 
     case "results-pending":
       return (
-        <Shell tone={tone}>
+        <Shell tone={tone} focus={focus}>
           <Head value={view.value} chip={chip ?? view.chip} warn={warnChip} />
           <button type="button" className="cta-pill" disabled aria-label={view.cta}>
             {view.cta}
@@ -188,8 +298,9 @@ export function WeeklyGameBlock({
 
     case "upcoming":
       return (
-        <Shell tone={tone}>
+        <Shell tone={tone} focus={focus}>
           <Head value={view.value} chip={chip ?? view.chip} warn={warnChip} />
+          {standingRow}
           <Note text={note ?? view.note} />
         </Shell>
       );
@@ -197,7 +308,7 @@ export function WeeklyGameBlock({
     case "closed":
     case "cancelled":
       return (
-        <Shell tone={tone}>
+        <Shell tone={tone} focus={focus}>
           <Head value={view.value} chip={view.chip} warn={view.warn} />
           <div className="block-note">{view.note}</div>
         </Shell>
@@ -205,7 +316,7 @@ export function WeeklyGameBlock({
 
     case "unknown":
       return (
-        <Shell tone={tone}>
+        <Shell tone={tone} focus={focus}>
           <Head value={view.value} chip={chip ?? view.chip} warn={warnChip} />
           <Note text={note} />
         </Shell>
