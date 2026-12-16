@@ -43,8 +43,12 @@ const FACES: Record<string, PocketFaceState> = {
 const outDir = fileURLToPath(new URL("../../humanity-worker/public/pocket/", import.meta.url));
 mkdirSync(outDir, { recursive: true });
 
+/** The face as JSON, every character past ASCII escaped (a status line's middle dot), so the file is ASCII like the worker. */
+const jsonOf = (face: unknown) =>
+  JSON.stringify(face, null, 2).replaceAll(/[^\x00-\x7f]/g, (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, "0")}`);
+
 const write = (name: string, face: unknown) => {
-  writeFileSync(`${outDir}${name}.json`, `${JSON.stringify(face, null, 2)}\n`);
+  writeFileSync(`${outDir}${name}.json`, `${jsonOf(face)}\n`);
   console.log(`wrote ${name}.json`);
 };
 

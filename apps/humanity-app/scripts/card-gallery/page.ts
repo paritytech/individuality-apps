@@ -3,8 +3,10 @@
 
 /**
  * The gallery's page: draws a face's look with the real materials through
- * `card-looks/webgl.ts`, the way the app's card does, and lays the shots out
- * in a contact sheet. Driven by `../card-gallery.mts` in headless Chromium.
+ * `card-looks/webgl.ts`, the way the app's card does, lays out its flat face
+ * (`pocket/humanity-face.ts`) as the DOM for the driver to shoot, and lays
+ * the shots out in a contact sheet. Driven by `../card-gallery.mts` in
+ * headless Chromium.
  */
 import { drawCardArt, loadCardFonts } from "@humanity/shared/card-looks/art.ts";
 import { cardLayers } from "@humanity/shared/card-looks/layers.ts";
@@ -13,7 +15,9 @@ import { CARD_MATERIAL_SOURCES } from "@humanity/shared/card-looks/material-sour
 import { createMaterialRenderer, noiseSeedOf } from "@humanity/shared/card-looks/webgl.ts";
 import { CARD_HEIGHT, CARD_RADIUS } from "@humanity/shared/pocket/card-layout.ts";
 import { POCKET_CARD_ID } from "@humanity/shared/pocket/pocket-card-link.ts";
-import type { PocketFace } from "@humanity/shared/pocket/humanity-face.ts";
+import { humanityFace, type PocketFace } from "@humanity/shared/pocket/humanity-face.ts";
+
+import { domOf, imagesLoaded } from "./flat-face.ts";
 
 const glCanvas = document.createElement("canvas");
 const renderer = createMaterialRenderer(glCanvas, {
@@ -40,6 +44,25 @@ async function shot(face: PocketFace, tilt: [number, number], width: number, sca
   ctx.clip();
   ctx.drawImage(glCanvas, 0, 0, width, CARD_HEIGHT);
   return out.toDataURL("image/png");
+}
+
+/**
+ * Lays out `face`'s flat card in `#flat`, `width` dp wide and clipped to the
+ * card's corners as the host clips it, for the driver to shoot.
+ */
+async function flat(face: PocketFace, width: number): Promise<void> {
+  await loadCardFonts();
+  let holder = document.getElementById("flat");
+  if (holder === null) {
+    holder = document.createElement("div");
+    holder.id = "flat";
+    Object.assign(holder.style, { position: "absolute", left: "0", top: "0", overflow: "hidden" });
+    document.body.append(holder);
+  }
+  Object.assign(holder.style, { width: `${width}px`, height: `${CARD_HEIGHT}px`, borderRadius: `${CARD_RADIUS}px` });
+  holder.replaceChildren(domOf(humanityFace(face)));
+  await imagesLoaded(holder);
+  await document.fonts.ready;
 }
 
 interface SheetRow {
@@ -91,5 +114,5 @@ async function sheet(columns: string[], rows: SheetRow[], cell: { width: number;
   return out.toDataURL("image/png");
 }
 
-Object.assign(window, { gallery: { shot, sheet } });
+Object.assign(window, { gallery: { shot, flat, sheet } });
 document.title = "ready";

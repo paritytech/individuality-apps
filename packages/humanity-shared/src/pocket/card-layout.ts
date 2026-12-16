@@ -56,9 +56,8 @@ export const QR_BOX = { right: 16, top: 16, size: 26 } as const;
  * stretched across the card to short of the QR glyph's column.
  */
 export const STRIPE_BOX = { left: NAME.left, right: QR_BOX.right + QR_BOX.size + 16, top: 66, height: 7 } as const;
-/** The stripe's ten segments share this width on the narrowest card. */
+/** The progress line's length on the narrowest card, which the flat card draws it at. */
 export const STRIPE_WIDTH = CARD_MIN_WIDTH - STRIPE_BOX.left - STRIPE_BOX.right;
-export const STRIPE_GAP = 4;
 
 /**
  * The Polkadot wordmark (`card-looks/assets/wordmark-dark.svg`, 420.362x90.5553),

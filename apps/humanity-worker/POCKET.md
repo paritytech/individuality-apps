@@ -12,8 +12,9 @@ sheet.
 - `public/pocket/*.json` are generated from them — `npm run humanity:pocket:faces` from the repo root. Never
   edit them by hand; the sheet must not disagree with the card it offers.
 - `public/pocket/*.png` and the wordmark's slices in `public/pocket/*wordmark-slices/` (the mark, the QR glyph
-  and the wordmark, flat and traced) are rendered from the
-  SVGs in `packages/humanity-shared/src/card-looks/assets/` at the spots `card-layout.ts` gives them — `npm run humanity:pocket:images`.
+  and the wordmark, flat in dark and light and traced, and the flat body's `shade.png` and `sheen.png`) are
+  rendered from the SVGs in `packages/humanity-shared/src/card-looks/assets/` at the spots `card-layout.ts`
+  gives them — `npm run humanity:pocket:images`.
 
 ## Which face the card shows
 
@@ -35,9 +36,9 @@ Every standing has a materials face, Caution and Suspended included.
   children, which a host draws while it loads the materials. So the blueprint means the materials card
   is coming.
 - **Materials** (`card-looks/layers.ts`): see [Materials](#materials).
-- **Flat** (`humanity-face.ts`): the materials card without the light, for a host that draws none or
+- **Flat** (`humanity-face.ts`): the materials card at rest, for a host that draws none or
   reports them failing (`renderer.failureSubscribe`: an expired material, one it could not check or
-  compile). The same layout and the same design's colours, reached with tokens and opacity. Once the host
+  compile). The same look, layout and design's colours, reached with tokens and opacity (`card-looks/flat.ts`). Once the host
   reports a failure for the card the worker draws it flat, and a render opened ten minutes later tries
   the materials again (a missing material may be a fetch that failed offline).
 
@@ -99,27 +100,24 @@ Two rules that catch most first attempts:
 
 ## The flat card
 
-The flat face is the materials card without the light, built in the host's vocabulary
-(`humanity-face.ts`). Every part is where the materials card's art puts it (`card-layout.ts`). The body
-is the design's colour halfway down its gradient. The vocabulary names no colours, but opacity composes:
-an opaque `BgSurfaceMain` ground under `FgPrimary` at an opacity is any neutral grey in the dark theme,
-and `FgSuccess` over that gives the member's green. `flatFill` searches for the pair of opacities closest
-to the design's colour, and the tests check each design lands within a few steps of it. The ink is the
-ground token at the opacity that reads as the design's ink over that body. Caution and Suspended keep the
-greys, edge and ribbon of the app's card.
+The flat face is the materials card at rest, built in the host's vocabulary (`humanity-face.ts`). It asks
+`lookOf` for the look, like the materials card, and takes its colours from the same `CardDesign`
+through `card-looks/flat.ts`, so a look is restyled once, in `card-looks/designs.ts`, for both. Every part
+is where the materials card's art puts it (`card-layout.ts`). The vocabulary names no colours, but opacity
+composes: the body is `FgPrimary`, `FgSecondary` and a hue token (`FgError`, `FgWarning`, `FgSuccess`)
+laid over the `BgSurfaceMain` ground at the opacities closest to the design's colour at rest, with
+`shade.png` and `sheen.png` over it for the body's gradient and its sheen. The ink is the ground's near-black
+or `FgPrimary`'s near-white at the opacity that lands on the design's ink. Caution adds the amber tab and
+Suspended the hole and the cut corner, over the member's unchanged card. How each look maps, and what it
+cannot match, is in [the card looks' guide](../../packages/humanity-shared/src/card-looks/README.md#the-flat-card);
+`npm run humanity:card:gallery` draws each flat card beside its materials card.
 
-The flat face still reads the interim colours in `pocket/flat-designs.ts` (the old frosted, smoky and
-emerald designs, one per stage), not the looks in `card-looks/designs.ts`: it has yet to be brought in
-line with the materials card's ranks, tab and punch.
-
-The candidate's stripe is ten segments on every card (`packages/humanity-shared/src/card/progress-stripe.ts`),
-under the status word, from the name's left edge to short of the QR glyph (`STRIPE_BOX`),
-filled by the share of the threshold covered, the last lit one partway: a point is always the same
-length of it, whatever the threshold. On the flat face the worker eases it: the host shows the card's
-last face before the worker runs, so the worker keeps the share it last drew (`pocket:last-fill` in
-the product's storage) and eases from there. An unchanged standing holds still, a moved one eases
-across, and a card that has never drawn a stripe fills in from empty. The materials card draws it at
-its standing at once, since easing would redraw the art every frame.
+A candidate's progress line is one continuous bar under the status line, at `STRIPE_BOX`, laid out for
+the narrowest card (`STRIPE_WIDTH`) and filled by the share of the threshold covered. On the flat face the
+worker eases it: the host shows the card's last face before the worker runs, so the worker keeps the share
+it last drew (`pocket:last-fill` in the product's storage) and eases from there. An unchanged standing holds
+still, a moved one eases across, and a card that has never drawn a line fills in from empty. The materials
+card draws it at its standing at once, since easing would redraw the art every frame.
 
 ### Gaps to take to the renderer
 
@@ -128,24 +126,30 @@ against the Android host. Each is a protocol change (`truapi` `custom_renderer`)
 fake here, and has been raised with the host:
 
 - **Colour.** Nine theme-bound tokens and no literal colour. Greys are reachable only by stacking
-  two tokens with opacity, which inverts in a light theme (`BgSurfaceMain` and `FgPrimary` swap
-  ends, so white plastic draws dark), and hues are limited to red, amber and green: no lilac for
-  the foil. The Android host already models a
+  tokens with opacity, which inverts in a light theme (`BgSurfaceMain` and `FgPrimary` swap
+  ends, so white plastic draws dark), and hues are limited to red, amber and green: no blue or
+  violet, so Familiar's lilac and Enduring's plum draw as greys. The Android host already models a
   `FG_STATIC_WHITE` the core enum cannot reach.
-- **Gradients.** None, so each material is a solid fill (stacked bands faking a ramp drew lines on iOS); vertical, diagonal and conic
-  gradients, and the diagonal sheen, are out of reach. `Effect::Rainbow` is a single fixed
-  six-colour linear gradient drawn over its children.
+- **Gradients.** None in the vocabulary (stacked bands faking a ramp drew lines on iOS). The body's
+  gradient and its sheen are near-black and near-white alpha ramps in the archive (`shade.png`,
+  `sheen.png`) stretched over the card, which follow no theme and carry no hue: a rank's coloured
+  sheen is a white one over a tinted body. `Effect::Rainbow` is a single fixed six-colour linear
+  gradient drawn over its children.
+- **Transparency.** Nothing takes paint away: the blending modes have no clear or erase, and there is
+  no clip shape. Suspended's hole and cut corner are painted `BgSurfaceMain`, the Pocket's ground,
+  where the materials card truly cuts them out.
 - **Typography.** Five presets: no serif and nothing above 32sp (the wordmark is an image in the archive for that reason),
-  no weight choice (the name is 700), no letter-spacing (the status word and ribbon are tracked
-  0.14-0.2em), no `text-transform`, no `maxLines`/ellipsis/alignment.
-- **Transforms.** No rotate, skew or offset: the ribbon lies flat instead of crossing the corner at
-  33deg and the stripe does not lean. The wordmark bleeds off the left edge only because its image is
+  nothing between 16 and the bold 32 (the name is 16 regular against the art's Inter Medium 21), no
+  weight choice, no letter-spacing (the status line is tracked 0.4), no `text-transform`, no
+  `maxLines`/ellipsis/alignment.
+- **Transforms.** No rotate, skew or offset, and no triangle: Suspended's cut corner is a stair of
+  1dp rows. The wordmark bleeds off the left edge only because its image is
   cut that way, and off the right as a row of 12dp slices past the narrowest card (`WORDMARK_SLICES`):
   Android fits an image wider than its card into the card instead of clipping it.
-- **Layout.** No flex weight or fractional fill, so stripe segments are sized for a 330dp card and
-  spread with `SpaceBetween` rather than sharing the width. No per-corner radius, no `Clip`.
-- **Filters and shadows.** No blur (holo), no drop shadow under the card, no inset shadow (the
-  hairlines are 1dp boxes).
+- **Layout.** No flex weight or fractional fill, so the progress line is sized for a 330dp card and
+  ends short of the materials line on a wider one. No per-corner radius (the caution tab squares its
+  right-hand corners with a second box), no `Clip`.
+- **Filters and shadows.** No blur, no drop shadow under the card or the tab, no inset shadow.
 - **Image formats.** Android decodes SVG, iOS does not (SwiftUI `AsyncImage`), so a face ships
   PNG or WebP only. The mark, the QR glyph and the wordmark are rendered at 3x from the SVGs in
   `packages/humanity-shared/src/card-looks/assets/`, which do not ship (`npm run humanity:pocket:images`). An image
@@ -154,7 +158,7 @@ fake here, and has been raised with the host:
 - **Images in a dev loop.** `Image` resolves only from Bulletin or the *published* worker archive,
   so a face served from a laptop draws none, and the grain texture cannot be iterated on
   from there.
-- **Animation.** None in the format. The stripe's fill is eased by the worker sending about fifteen
+- **Animation.** None in the format. The progress line's fill is eased by the worker sending about fifteen
   trees over 0.9s (`apps/humanity-worker/src/pocket-card.ts`), which the host decodes, redraws and keeps
   one by one: it works for a short fill, and could not carry anything continuous. The parallax
   tilt has no home.

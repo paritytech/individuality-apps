@@ -4,14 +4,20 @@
 /**
  * The card gallery: every look drawn with the real materials, through the
  * same WebGL renderer as the app's card (`card-looks/webgl.ts`), at rest and
- * tilted, in one contact sheet. It is how a change to a look is seen before a
- * phone: run it, open the sheet.
+ * tilted, and its flat face beside the one at rest, in one contact sheet. It
+ * is how a change to a look is seen before a phone: run it, open the sheet.
+ *
+ * The flat column is the face a host without materials draws
+ * (`pocket/humanity-face.ts`), laid out as the DOM the way the Android host
+ * lays it out (`card-gallery/flat-face.ts`), in the dark theme, with the
+ * archive's PNGs from `apps/humanity-worker/public/` (`npm run
+ * humanity:pocket:images`).
  *
  *   npm run humanity:card:gallery
  *   npm run humanity:card:gallery -- --explorer .card-explorer-ref/explorer.html
  *
  * Writes `apps/humanity-app/.card-gallery/cards.png` (gitignored), and each
- * shot on its own under `.card-gallery/shots/`. With
+ * shot on its own under `.card-gallery/shots/` (the flat one as `<look>-flat.png`). With
  * `--explorer` and a copy of the card explorer, the explorer's rendering of
  * the same look is added after each of ours, to compare against the picks.
  *
@@ -115,6 +121,8 @@ async function explorerShots(page: Page, scenario: Scenario): Promise<string[]> 
 
 const server = await createServer({
   root: resolve(HERE, "card-gallery"),
+  // The worker's archive, where the flat face's images are: `pocket/mark.png` is served at `/pocket/mark.png`.
+  publicDir: resolve(HERE, "../../humanity-worker/public"),
   configFile: false,
   logLevel: "error",
   define: { global: "globalThis" },
@@ -126,7 +134,8 @@ if (url === undefined) throw new Error("the gallery's server has no address");
 
 const browser = await chromium.launch({ args: ["--use-gl=angle", "--use-angle=swiftshader", "--enable-unsafe-swiftshader"] });
 try {
-  const page = await browser.newPage();
+  // Two device pixels per CSS pixel, so the flat shots match the materials shots' `SCALE`.
+  const page = await browser.newPage({ deviceScaleFactor: SCALE, viewport: { width: 1280, height: 800 } });
   page.on("pageerror", (error) => console.error("gallery page:", error.message));
   await page.goto(url);
   await page.waitForFunction(() => document.title === "ready", null, { timeout: 120_000 });
@@ -154,18 +163,28 @@ try {
         ),
       );
     }
+    await page.evaluate(
+      ({ face, width }) => (globalThis as unknown as { gallery: { flat(...args: unknown[]): Promise<void> } }).gallery.flat(face, width),
+      { face, width: WIDTH },
+    );
+    const flat = `data:image/png;base64,${(await page.locator("#flat").screenshot({ omitBackground: true })).toString("base64")}`;
     const theirs = explorer === null ? [] : await explorerShots(explorer, scenario);
     const slug = scenario.label.replaceAll(/[^a-z0-9.]+/g, "-");
+    png(`shots/${slug}-flat.png`, flat);
     for (const [i, [key]] of POSES.entries()) {
       const name = `${slug}-${key}`;
       png(`shots/${name}.png`, ours[i]!);
       if (theirs[i]) png(`shots/${name}-explorer.png`, theirs[i]!);
     }
-    rows.push({ label: scenario.label, shots: explorer === null ? ours : ours.flatMap((shot, i) => [shot, theirs[i] ?? ""]) });
+    const shots = explorer === null ? ours : ours.flatMap((shot, i) => [shot, theirs[i] ?? ""]);
+    // The flat card goes right after the materials card at rest: the pose it stands for.
+    shots.splice(explorer === null ? 1 : 2, 0, flat);
+    rows.push({ label: scenario.label, shots });
     console.log(`drew ${scenario.label}`);
   }
 
   const columns = POSES.flatMap(([, name]) => (explorer === null ? [name] : [name, `${name}, explorer`]));
+  columns.splice(explorer === null ? 1 : 2, 0, "flat (no materials)");
   const sheet = await page.evaluate(
     ({ columns, rows, cell }) =>
       (globalThis as unknown as { gallery: { sheet(...args: unknown[]): Promise<string> } }).gallery.sheet(columns, rows, cell),

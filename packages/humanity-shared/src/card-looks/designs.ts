@@ -23,7 +23,7 @@
  *
  * The values are Philip's picks from the card explorer (see `README.md`).
  * `layers.ts` turns them into materials, `art.ts` draws the masks they read,
- * and the flat card takes its colours from here too. Every colour is
+ * and `flat.ts` turns them into the flat card's tokens. Every colour is
  * `#RRGGBB`.
  */
 import type { CardLook } from "@humanity/shared/card-looks/look.ts";

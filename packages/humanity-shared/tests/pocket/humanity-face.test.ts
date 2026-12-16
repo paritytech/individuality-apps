@@ -1,40 +1,65 @@
 // Copyright 2026 Parity Technologies (UK) Ltd.
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import type { RendererNode } from "@parity/product-sdk/renderer";
+import { androidLimits, type RendererNode } from "@parity/product-sdk/renderer";
 import { describe, expect, it } from "vitest";
 
-import { cardDesignOf } from "@humanity/shared/pocket/flat-designs.ts";
-import { MARK, NAME, QR_BOX, STATUS, STRIPE_BOX, WORDMARK_CROP, WORDMARK_SLICES } from "@humanity/shared/pocket/card-layout.ts";
+import { CAUTION_TAB, INK, PLASTIC, RANK_DESIGNS, SUSPENDED_PUNCH, designOf, type CardDesign } from "@humanity/shared/card-looks/designs.ts";
+import { DARK_THEME, FLAT_LIGHT, colourOf, deltaE, flatCardOf, luminance } from "@humanity/shared/card-looks/flat.ts";
+import { lookOf, STATUS_DOT, type CardLook } from "@humanity/shared/card-looks/look.ts";
+import { TENURE_RANKS } from "@humanity/shared/card-looks/tenure.ts";
+import { MARK, NAME, QR_BOX, STATUS, STRIPE_BOX, STRIPE_WIDTH, WORDMARK_CROP, WORDMARK_SLICES } from "@humanity/shared/pocket/card-layout.ts";
 import { humanityFace, type PocketFaceState } from "@humanity/shared/pocket/humanity-face.ts";
 
 import { androidVerdict, hostLayoutProblems, imagesIn, missingImages } from "./face-rules.ts";
 
-/** Every state the face distinguishes. */
-const STATES: Record<string, PocketFaceState> = {
-  "not-enrolled": { kind: "not-enrolled" },
-  devicehood: { kind: "devicehood" },
-  "candidate-low": { kind: "candidate", score: 1, threshold: 10 },
-  "candidate-full": { kind: "candidate", score: 10, threshold: 10 },
-  "candidate-shares": { kind: "candidate", score: 30, threshold: 50 },
-  "membership-ready": { kind: "membership-ready", weeks: 1 },
-  member: { kind: "member", weeks: 3 },
-  "member-long": { kind: "member", weeks: 500 },
-  caution: { kind: "caution", misses: 2, allowedMisses: 3, window: 8 },
-  suspended: { kind: "suspended" },
-};
-
+type Rgb = readonly [number, number, number];
 type Node = {
   tag: string;
   value?: { modifiers?: { tag: string; value: unknown }[]; props?: Record<string, unknown>; children?: Node[] };
 };
 
-const faceOf = (state: PocketFaceState) => humanityFace({ name: "alice.01", state }) as Node;
-const imagesOf = (state: PocketFaceState) => imagesIn(faceOf(state) as RendererNode);
+/** Every standing a card can be in: each rank as a member, membership-ready, under Caution and Suspended, the device card and candidates along the line. */
+const STATES: Record<string, PocketFaceState> = {
+  "not-enrolled": { kind: "not-enrolled" },
+  devicehood: { kind: "devicehood" },
+  ...Object.fromEntries(
+    [0, 1, 3, 5, 9, 10, 12].map((score) => [`candidate ${score}/10`, { kind: "candidate", score, threshold: 10 } as PocketFaceState]),
+  ),
+  "member without a tenure": { kind: "member", weeks: 3 },
+  ...Object.fromEntries(
+    TENURE_RANKS.flatMap((rank) => {
+      const tenureGames = rank.fromGames;
+      const states: [string, PocketFaceState][] = [
+        [`${rank.id}`, { kind: "member", weeks: 3, tenureGames }],
+        [`${rank.id}, membership ready`, { kind: "membership-ready", weeks: 0, tenureGames }],
+        [`${rank.id}, caution`, { kind: "caution", misses: 2, allowedMisses: 3, window: 8, tenureGames }],
+        [`${rank.id}, suspended`, { kind: "suspended", tenureGames }],
+      ];
+      return states;
+    }),
+  ),
+};
 
-/** The layers directly under the face's root. */
+const NAME_TEXT = "alice.01";
+const faceOf = (state: PocketFaceState, fill?: number) =>
+  humanityFace(fill === undefined ? { name: NAME_TEXT, state } : { name: NAME_TEXT, state, fill }) as Node;
+const imagesOf = (state: PocketFaceState) => imagesIn(faceOf(state) as RendererNode);
 const layersOf = (state: PocketFaceState) => faceOf(state).value?.children ?? [];
 const modifier = (node: Node | undefined, tag: string) => node?.value?.modifiers?.find((m) => m.tag === tag)?.value;
+const opacityOf = (node: Node | undefined) => ((modifier(node, "Opacity") as number | undefined) ?? 255) / 255;
+const rgbOf = (hex: string): Rgb => [1, 3, 5].map((at) => Number.parseInt(hex.slice(at, at + 2), 16)) as unknown as Rgb;
+
+/** Every node of `node`'s tree. */
+function nodesOf(node: Node): Node[] {
+  return [node, ...(node.value?.children ?? []).flatMap(nodesOf)];
+}
+
+/** The texts a face draws. */
+const textsOf = (state: PocketFaceState) =>
+  nodesOf(faceOf(state))
+    .filter((node) => node.tag === "String")
+    .map((node) => (node.value as unknown as { text: string }).text);
 
 /** The padding of the layer holding the Text `content`. */
 function textAt(state: PocketFaceState, content: string): unknown {
@@ -46,142 +71,244 @@ function textAt(state: PocketFaceState, content: string): unknown {
   );
 }
 
-/** The opacity, 0 to 1, of the root's full-card fill in `color`. */
-function fillOf(state: PocketFaceState, color: string): number {
-  const fill = layersOf(state).find(
-    (layer) =>
-      (layer.value?.children ?? []).length === 0 &&
-      (modifier(layer, "Background") as { color?: string } | undefined)?.color === color &&
-      modifier(layer, "FillHeight") === true,
+/** The full-card fills directly under the root, as the colour they make over the ground. */
+function bodyOf(state: PocketFaceState): Rgb {
+  const fills = layersOf(state).filter(
+    (layer) => layer.tag === "Box" && (layer.value?.children ?? []).length === 0 && modifier(layer, "FillHeight") === true,
   );
-  return fill === undefined ? 0 : ((modifier(fill, "Opacity") as number | undefined) ?? 255) / 255;
+  return colourOf(
+    fills.map((layer) => ({
+      token: (modifier(layer, "Background") as { color: keyof typeof DARK_THEME }).color,
+      alpha: opacityOf(layer),
+    })),
+  );
 }
 
-const hex = (value: string) => [1, 3, 5].map((at) => Number.parseInt(value.slice(at, at + 2), 16));
+/** A face's layers with its status line blanked, to compare a card under an overlay with the member's. */
+function layersWithoutStatus(state: PocketFaceState): string[] {
+  const status = JSON.stringify(lookOf(state).status?.toUpperCase() ?? "");
+  return layersOf(state).map((layer) => JSON.stringify(layer).replace(status, '"STATUS"'));
+}
 
-describe("humanityFace", () => {
+const contrast = (a: Rgb, b: Rgb) => {
+  const [hi, lo] = [luminance(a), luminance(b)].sort((x, y) => y - x) as [number, number];
+  return (hi + 0.05) / (lo + 0.05);
+};
+const mix = (a: Rgb, b: Rgb, t: number): Rgb => a.map((v, i) => v + (b[i]! - v) * t) as unknown as Rgb;
+
+describe("humanityFace, for every look the ladder can produce", () => {
+  it("covers every rank under every overlay, the device card and candidates", () => {
+    const looks = Object.values(STATES).map(lookOf);
+    const seen = new Set(looks.map((look: CardLook) => `${look.stage} ${look.rank?.id ?? "-"} ${look.overlay}`));
+    for (const rank of TENURE_RANKS) {
+      for (const overlay of ["none", "caution", "suspended"]) expect(seen).toContain(`member ${rank.id} ${overlay}`);
+    }
+    expect(seen).toContain("device - none");
+    expect(seen).toContain("candidate - none");
+  });
+
   for (const [name, state] of Object.entries(STATES)) {
-    it(`${name} is a face the Android host can draw`, () => {
+    it(`builds ${name} within the Android host's limits`, () => {
+      // The protocol (known nodes, tokens and enums, whole sizes, opacities 0 to 255) and Android's own
+      // bounds: a depth of 32 and 256 KiB, measured as the pretty-printed file `write-pocket-faces.mts` writes.
       expect(androidVerdict(faceOf(state) as RendererNode)).toEqual({ errors: [], warnings: [] });
+      expect(JSON.stringify(faceOf(state), null, 2).length).toBeLessThan(androidLimits.maxBytes);
     });
   }
-
-  it("stays ASCII, since the host reads worker JS as Latin-1", () => {
-    for (const state of Object.values(STATES)) {
-      expect(JSON.stringify(faceOf(state))).toMatch(/^[\x20-\x7e]*$/);
-    }
-  });
 
   it("draws only PNG or WebP images the worker archive carries", () => {
     for (const state of Object.values(STATES)) expect(missingImages(faceOf(state) as RendererNode)).toEqual([]);
   });
 
   it("uses only layouts both hosts draw alike", () => {
-    const problems = Object.entries(STATES).flatMap(([name, state]) =>
-      hostLayoutProblems(faceOf(state) as RendererNode, name),
-    );
+    const problems = Object.entries(STATES).flatMap(([name, state]) => hostLayoutProblems(faceOf(state) as RendererNode, name));
     expect(problems).toEqual([]);
   });
 
-  it("puts the mark, the name, the status word and the QR glyph where the materials card does", () => {
-    const state: PocketFaceState = { kind: "member", weeks: 3 };
-    const padding = (path: string) => imagesOf(state).find((image) => image.path === path)?.padding;
-
-    expect(padding("pocket/mark.png")).toEqual({ top: MARK.top, end: 0, bottom: 0, start: MARK.left });
-    expect(padding("pocket/qr.png")).toEqual({ top: QR_BOX.top, end: QR_BOX.right, bottom: 0, start: 0 });
-    expect(textAt(state, "alice.01")).toEqual({ top: NAME.top, end: 0, bottom: 0, start: NAME.left });
-    expect(textAt(state, "MEMBER")).toEqual({ top: STATUS.top, end: 0, bottom: 0, start: STATUS.left });
-  });
-
-  it("keeps the QR glyph just under the ribbon on a caution or suspended card", () => {
-    const qrTop = (state: PocketFaceState) =>
-      (imagesOf(state).find(({ path }) => path === "pocket/qr.png")?.padding as { top: number } | null)?.top;
-
-    expect(qrTop({ kind: "devicehood" })).toBe(QR_BOX.top);
-    expect(qrTop({ kind: "caution", misses: 2, allowedMisses: 3 })).toBe(56);
-    expect(qrTop({ kind: "suspended" })).toBe(56);
-  });
-
-  it("draws the wordmark on every card, from the same image", () => {
+  it("spells its text in ASCII but for the status line's middle dot", () => {
+    const dot = STATUS_DOT.trim();
     for (const state of Object.values(STATES)) {
-      expect(imagesOf(state).filter(({ path }) => path === "pocket/wordmark.png")).toHaveLength(1);
+      for (const content of textsOf(state)) expect(content.replaceAll(dot, "")).toMatch(/^[\x20-\x7e]*$/);
+    }
+  });
+});
+
+describe("humanityFace's layout", () => {
+  it("puts the mark, the name, the status line and the QR glyph where the materials card does", () => {
+    const state: PocketFaceState = { kind: "member", weeks: 3, tenureGames: 60 };
+    const padding = (path: RegExp) => imagesOf(state).find((image) => path.test(image.path))?.padding;
+
+    expect(padding(/^pocket\/mark(-light)?\.png$/)).toEqual({ top: MARK.top, end: 0, bottom: 0, start: MARK.left });
+    expect(padding(/^pocket\/qr(-light)?\.png$/)).toEqual({ top: QR_BOX.top, end: QR_BOX.right, bottom: 0, start: 0 });
+    expect(textAt(state, NAME_TEXT)).toEqual({ top: NAME.top, end: 0, bottom: 0, start: NAME.left });
+    expect(textAt(state, "VETERAN MEMBER")).toEqual({ top: STATUS.top, end: 0, bottom: 0, start: STATUS.left });
+  });
+
+  it("sets the look's status line, in capitals, and none on the device card", () => {
+    expect(textsOf({ kind: "devicehood" })).toEqual([NAME_TEXT]);
+    expect(textsOf({ kind: "candidate", score: 1, threshold: 10 })).toEqual([NAME_TEXT, "CANDIDATE"]);
+    expect(textsOf({ kind: "caution", misses: 1, allowedMisses: 2, tenureGames: 2 })).toEqual([
+      NAME_TEXT,
+      `RETURNING MEMBER${STATUS_DOT}CAUTION`,
+    ]);
+  });
+
+  it("draws the wordmark on candidates and members only, from the same images", () => {
+    const wordmarks = (state: PocketFaceState) => imagesOf(state).filter(({ path }) => path.startsWith("pocket/wordmark"));
+    expect(wordmarks({ kind: "devicehood" })).toEqual([]);
+    for (const state of [STATES["candidate 3/10"]!, STATES["fresh"]!, STATES["veteran, suspended"]!]) {
+      const paths = wordmarks(state).map(({ path }) => path);
+      expect(paths).toEqual(["pocket/wordmark.png", ...WORDMARK_SLICES.map(({ file }) => `pocket/wordmark-slices/${file}`)]);
+      expect(
+        wordmarks(state)
+          .slice(1)
+          .map(({ padding }) => (padding as { start: number }).start),
+      ).toEqual(WORDMARK_SLICES.map(() => WORDMARK_CROP.width));
     }
   });
 
-  it("draws the rest of the wordmark past the narrowest card, in a row of slices", () => {
-    const slices = imagesOf({ kind: "devicehood" }).filter(({ path }) => path.startsWith("pocket/wordmark-slices/"));
-    expect(slices.map(({ path }) => path.split("/").pop())).toEqual(WORDMARK_SLICES.map(({ file }) => file));
-    expect(slices.map(({ padding }) => (padding as { start: number }).start)).toEqual(
-      WORDMARK_SLICES.map(() => WORDMARK_CROP.width),
-    );
-  });
-
   it("keeps the slices' layer from widening the card on iOS", () => {
-    const layer = layersOf({ kind: "devicehood" }).find((node) =>
-      JSON.stringify(node).includes("pocket/wordmark-slices/"),
-    );
+    const layer = layersOf({ kind: "member", weeks: 1 }).find((node) => JSON.stringify(node).includes("pocket/wordmark-slices/"));
     expect(modifier(layer, "MinWidth")).toBe(0);
   });
+});
 
-  it.each(["devicehood", "candidate-low", "member"])("paints a %s card in its design's colour", (name) => {
-    const state = STATES[name] as PocketFaceState;
-    const design = cardDesignOf(state)!;
-    const target = hex(design.body.tint).map((channel, i) => (channel + (hex(design.body.tint2)[i] ?? 0)) / 2);
-    // The ground, FgPrimary over it, and FgSuccess over that, as the dark theme draws them.
-    const grey = [11, 12, 15].map((ground, i) => ground + ([244, 244, 245][i]! - ground) * fillOf(state, "FgPrimary"));
-    const drawn = grey.map((channel, i) => channel + ([34, 197, 94][i]! - channel) * fillOf(state, "FgSuccess"));
-    for (const [i, channel] of drawn.entries()) expect(Math.abs(channel - target[i]!)).toBeLessThan(12);
+describe("humanityFace's colours", () => {
+  it("paints each card in its design's body, as close as the tokens reach", () => {
+    // The tokens have no blue and no violet: Familiar's lilac and Enduring's plum land on their nearest greys.
+    const reach: Record<string, number> = { familiar: 16, enduring: 12, regular: 9, returning: 9 };
+    // The body at rest, at the top: the tint, lifted by its share of the sheen's colour.
+    const atRest = ({ body }: CardDesign): Rgb => {
+      const [sheen, amount] = body.sheen;
+      return rgbOf(body.tint).map((v, i) => Math.min(255, v + rgbOf(sheen)[i]! * amount * FLAT_LIGHT.tint)) as unknown as Rgb;
+    };
+    for (const rank of TENURE_RANKS) {
+      const state: PocketFaceState = { kind: "member", weeks: 1, tenureGames: rank.fromGames };
+      expect(deltaE(bodyOf(state), atRest(RANK_DESIGNS[rank.id])), rank.id).toBeLessThan(reach[rank.id] ?? 3);
+    }
+    expect(deltaE(bodyOf({ kind: "devicehood" }), atRest(PLASTIC))).toBeLessThan(3);
   });
 
-  it("tints a member's card green, and leaves the plastics grey", () => {
-    expect(fillOf({ kind: "member", weeks: 3 }, "FgSuccess")).toBeGreaterThan(0);
-    expect(fillOf({ kind: "devicehood" }, "FgSuccess")).toBe(0);
-    expect(fillOf({ kind: "candidate", score: 1, threshold: 10 }, "FgSuccess")).toBe(0);
+  it("keeps a rank's hue where a token carries it, and darkens the card as tenure grows", () => {
+    const body = (id: string) => bodyOf(STATES[id]!);
+    const redness = ([r, g]: Rgb) => r - g;
+    expect(redness(body("returning"))).toBeGreaterThan(redness(body("fresh")) + 8);
+    expect(body("regular")[1] - body("regular")[0]).toBeGreaterThan(body("fresh")[1] - body("fresh")[0] + 8);
+    expect(redness(body("strong"))).toBeGreaterThan(redness(body("reliable")) + 8);
+    const light = (id: string) => luminance(body(id));
+    expect(light("fresh")).toBeGreaterThan(light("reliable"));
+    expect(light("reliable")).toBeGreaterThan(light("veteran"));
+    expect(light("devicehood")).toBeGreaterThan(light("fresh"));
   });
 
-  it("edges the caution and suspended cards, and only those", () => {
-    const edges = (state: PocketFaceState) =>
-      [
-        ...JSON.stringify(faceOf(state)).matchAll(
-          /"tag":"Border","value":\{"width":(\d+),"color":"(\w+)","shape":\{"tag":"Rounded","value":24\}/g,
-        ),
-      ].map(([, w, c]) => `${w} ${c}`);
-
-    expect(edges({ kind: "caution", misses: 1, allowedMisses: 1 })).toEqual(["3 FgWarning"]);
-    expect(edges({ kind: "suspended" })).toEqual(["3 FgError"]);
-    expect(edges({ kind: "devicehood" })).toEqual([]);
-    expect(edges({ kind: "member", weeks: 3 })).toEqual([]);
+  it("draws the same card under Caution and Suspended as the member's, with only the overlay added", () => {
+    for (const rank of TENURE_RANKS) {
+      const member = layersWithoutStatus({ kind: "member", weeks: 1, tenureGames: rank.fromGames });
+      for (const state of [
+        { kind: "caution", misses: 1, allowedMisses: 2, tenureGames: rank.fromGames },
+        { kind: "suspended", tenureGames: rank.fromGames },
+      ] as PocketFaceState[]) {
+        const layers = layersWithoutStatus(state);
+        expect(layers.slice(0, member.length), `${rank.id}, ${state.kind}`).toEqual(member);
+        expect(layers.length).toBeGreaterThan(member.length);
+      }
+    }
   });
 
-  it("puts a candidate's stripe where the materials card does, and only a candidate's", () => {
-    // The one Row that is not the wordmark's slices.
-    const stripeLayer = (state: PocketFaceState) =>
-      layersOf(state).find(
-        (layer) => layer.value?.children?.[0]?.tag === "Row" && layer.value.children[0].value?.children?.[0]?.tag !== "Image",
-      );
-
-    expect(modifier(stripeLayer({ kind: "candidate", score: 4, threshold: 10 }), "Padding")).toEqual({
-      top: STRIPE_BOX.top,
-      end: STRIPE_BOX.right,
-      bottom: 0,
-      start: STRIPE_BOX.left,
-    });
-    expect(stripeLayer({ kind: "member", weeks: 3 })).toBeUndefined();
+  it("prints the name as readably as the materials card does, in the design's ink", () => {
+    for (const [name, state] of Object.entries(STATES)) {
+      const look = lookOf(state);
+      const flat = flatCardOf(look);
+      const body = colourOf(flat.body);
+      const drawn = mix(body, rgbOf(DARK_THEME[flat.name.token]), flat.name.alpha);
+      const design = designOf(look);
+      const materials = mix(body, rgbOf(design.ink), INK.name.amount);
+      expect(contrast(drawn, body), name).toBeGreaterThan(contrast(materials, body) * 0.9);
+      // Dark ink on a light design, light on a dark one.
+      expect(flat.name.token === "FgPrimary", name).toBe(luminance(rgbOf(design.ink)) > luminance(body));
+    }
   });
 
-  it("draws the same stripe for the same share of any threshold", () => {
-    const at = (score: number, threshold: number) =>
-      JSON.stringify(humanityFace({ name: "x", state: { kind: "candidate", score, threshold } }));
+  it("prints a candidate's wordmark darker as they near membership", () => {
+    const wordmark = (score: number) => flatCardOf(lookOf({ kind: "candidate", score, threshold: 10 })).wordmark ?? 0;
+    const strengths = [0, 2, 4, 6, 8, 10].map(wordmark);
+    for (let i = 1; i < strengths.length; i++) expect(strengths[i]).toBeGreaterThan(strengths[i - 1]!);
+    expect(strengths[0]).toBeGreaterThan(0);
+  });
 
+  it("draws a foil mark light on every metal and a printed one dark on the plastic", () => {
+    expect(flatCardOf(lookOf({ kind: "devicehood" })).mark.tone).toBe("dark");
+    for (const rank of TENURE_RANKS) {
+      expect(flatCardOf(lookOf({ kind: "member", weeks: 1, tenureGames: rank.fromGames })).mark.tone, rank.id).toBe("light");
+    }
+  });
+});
+
+describe("humanityFace's progress line", () => {
+  /** The bar's width in dp, or 0 when the line is empty. */
+  const barOf = (score: number) => {
+    const layer = layersOf({ kind: "candidate", score, threshold: 10 }).find(
+      (node) => (modifier(node, "Padding") as { top?: number } | undefined)?.top === STRIPE_BOX.top,
+    );
+    const widths = nodesOf(layer ?? { tag: "Nil" })
+      .map((node) => modifier(node, "Width") as number | undefined)
+      .filter((value) => value !== undefined);
+    return { layer, widths };
+  };
+
+  it("lies under the status line, where the materials card puts it, on a candidate's card only", () => {
+    expect(modifier(barOf(4).layer, "Padding")).toEqual({ top: STRIPE_BOX.top, end: 0, bottom: 0, start: STRIPE_BOX.left });
+    expect(layersOf({ kind: "member", weeks: 3 }).some((node) => (modifier(node, "Padding") as { top?: number } | undefined)?.top === STRIPE_BOX.top)).toBe(false);
+  });
+
+  it("is one continuous bar in its channel, as long as the share reached", () => {
+    expect(barOf(0).widths).toEqual([STRIPE_WIDTH]);
+    const room = STRIPE_WIDTH - 2;
+    expect(barOf(5).widths).toEqual([STRIPE_WIDTH, Math.round(room / 2)]);
+    expect(barOf(10).widths).toEqual([STRIPE_WIDTH, room]);
+    expect(barOf(12).widths).toEqual([STRIPE_WIDTH, room]);
+  });
+
+  it("draws the same line for the same share of any threshold", () => {
+    const at = (score: number, threshold: number) => JSON.stringify(humanityFace({ name: "x", state: { kind: "candidate", score, threshold } }));
     expect(at(3, 10)).toBe(at(9, 30));
     expect(at(3, 10)).not.toBe(at(4, 10));
   });
 
   it("draws the worker's fill in place of the standing's while it eases", () => {
     const state: PocketFaceState = { kind: "candidate", score: 8, threshold: 10 };
-    const standing = JSON.stringify(humanityFace({ name: "x", state }));
+    const standing = JSON.stringify(faceOf(state));
+    expect(JSON.stringify(faceOf(state, 0.8))).toBe(standing);
+    expect(JSON.stringify(faceOf(state, 0.2))).not.toBe(standing);
+  });
+});
 
-    expect(JSON.stringify(humanityFace({ name: "x", state, fill: 0.8 }))).toBe(standing);
-    expect(JSON.stringify(humanityFace({ name: "x", state, fill: 0.2 }))).not.toBe(standing);
+describe("humanityFace's overlays", () => {
+  const json = (state: PocketFaceState) => JSON.stringify(faceOf(state));
+
+  it("sticks Caution's amber tab on the right edge, at the materials' box", () => {
+    const caution = json({ kind: "caution", misses: 1, allowedMisses: 2, tenureGames: 30 });
+    expect(caution).toContain(`"tag":"Padding","value":{"top":${CAUTION_TAB.shape.y},"end":0`);
+    expect(caution).toContain(`"tag":"Width","value":${-CAUTION_TAB.shape.x}`);
+    expect(caution).toContain('"color":"FgWarning"');
+    expect(json({ kind: "member", weeks: 1, tenureGames: 30 })).not.toContain(`"top":${CAUTION_TAB.shape.y},"end":0`);
+  });
+
+  it("punches Suspended's hole and cuts its corner in the Pocket's ground", () => {
+    const suspended = faceOf({ kind: "suspended", tenureGames: 30 });
+    const { hole, cut } = SUSPENDED_PUNCH;
+    const holeLayer = (suspended.value?.children ?? []).find((layer) => {
+      const padding = modifier(layer, "Padding") as { top: number; end: number } | undefined;
+      return padding?.top === hole.y - hole.radius && JSON.stringify(layer).includes('"color":"BgSurfaceMain","shape":{"tag":"Circle"}');
+    });
+    expect(modifier(holeLayer, "Padding")).toEqual({ top: hole.y - hole.radius, end: -hole.x - hole.radius, bottom: 0, start: 0 });
+    // The cut: a column of 1dp rows, as many as the cut is tall, the widest at the bottom.
+    const stairs = nodesOf(suspended).filter((node) => node.tag === "Column");
+    expect(stairs).toHaveLength(2);
+    const ground = stairs.find((column) => modifier(column, "Opacity") === undefined)!;
+    const rows = ground.value?.children ?? [];
+    expect(rows).toHaveLength(cut);
+    expect(rows.map((row) => modifier(row, "Width"))).toEqual(Array.from({ length: cut }, (_, i) => i + 1));
+    expect(rows.every((row) => (modifier(row, "Background") as { color: string }).color === "BgSurfaceMain")).toBe(true);
   });
 });

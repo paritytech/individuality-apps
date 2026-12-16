@@ -37,13 +37,13 @@ export interface CardLook {
   readonly rank: TenureRank | null;
   /** Candidates only: the share of the personhood threshold reached, 0 to 1. */
   readonly progress: number | null;
-  /** The line under the name, or null for none. ASCII apart from the middle dot. */
+  /** The line under the name, or null for none. ASCII apart from the middle dot (`STATUS_DOT`). */
   readonly status: string | null;
   readonly overlay: CardOverlay;
 }
 
 /** The separator between a rank and a state on the status line. */
-export const STATUS_DOT = " · ";
+export const STATUS_DOT = " \u00B7 ";
 
 /** A candidate's progress: the share of the threshold reached, clamped to 0..1. */
 export function progressOf(score: number, threshold: number): number {

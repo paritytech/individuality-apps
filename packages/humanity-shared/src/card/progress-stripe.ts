@@ -2,16 +2,17 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 /**
- * The candidate's progress stripe, as both cards draw it.
+ * The candidate's progress stripe, as the app's card draws it.
  *
  * A fixed row of segments that fills by the share of the threshold covered,
  * rather than one segment per game: a threshold of 10 and one of 30 draw the
  * same stripe, and a point is always the same length of it. The segment the
  * share ends in is filled partway, so the stripe moves with every point.
  *
- * Shared by the app's card (`MemberCard.tsx`) and the Pocket face
- * (`pocket/humanity-face.ts`), so the two cannot disagree about how far along
- * a person is.
+ * The app's card (`MemberCard.tsx`) draws the segments; the Pocket card draws
+ * one continuous line by the same share (`card-looks/look.ts`'s `progressOf`,
+ * and `progressShare` where the worker eases its flat face), so the two
+ * cannot disagree about how far along a person is.
  */
 
 /** Ten segments: each is a tenth of the way to membership. */

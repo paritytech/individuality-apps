@@ -85,14 +85,66 @@ npm run humanity:card:gallery -- --explorer <path to the design explorer's html>
 
 Draws every look (device, candidates at five progress points, every rank, caution and suspended on a few
 ranks) with `webgl.ts`, the browser renderer that follows the host's Shaderlab semantics (uniforms, noise,
-tilt, the last layer's blending), in headless Chromium. It writes a contact sheet at rest, tilted and at
-the catch to `apps/humanity-app/.card-gallery/cards.png` and each shot to `.card-gallery/shots/`. With
-`--explorer` it shoots the design explorer's cards beside ours. Look at it after every change.
+tilt, the last layer's blending), in headless Chromium. Beside the card at rest it draws the look's flat
+face (`pocket/humanity-face.ts`), laid out as the DOM the way the Android host lays out a renderer tree
+(`apps/humanity-app/scripts/card-gallery/flat-face.ts`), in the dark theme, with the worker archive's PNGs.
+It writes a contact sheet (at rest, flat, tilted, at the catch) to `apps/humanity-app/.card-gallery/cards.png`
+and each shot to `.card-gallery/shots/` (`<look>-flat.png` for the flat one). With `--explorer` it shoots
+the design explorer's cards beside ours. Look at it after every change, the flat column included.
 
 ## The three surfaces
 
 - **The materials card** (this folder): the design. Change a look here first.
-- **The flat card** (`pocket/humanity-face.ts`), for hosts that draw no materials, follows the materials
-  card as far as the host's renderer nodes allow. It still reads the interim colours in
-  `pocket/flat-designs.ts` and is to be moved onto `designs.ts`.
+- **The flat card** (`pocket/humanity-face.ts`, coloured by `flat.ts`), for hosts that draw no materials
+  or report them failing: the same `lookOf` and the same `designOf`, drawn as the materials card at rest
+  as far as the host's renderer nodes allow. Never shrink a look to what the flat card can draw.
 - **The app's own card** is meant to read `lookOf` too; today only its tests do.
+
+## The flat card
+
+A host without materials draws a renderer tree: nine theme tokens, opacity, rounded boxes, text in five
+presets and images from the worker archive. `flat.ts` turns a look's `CardDesign` into that, and
+`pocket/humanity-face.ts` places it at `card-layout.ts`'s spots.
+
+- **Body.** The design's colour at rest at the top of the card (`tint`, lifted by `FLAT_LIGHT.tint` of the
+  sheen's colour), reached by laying `FgPrimary`, `FgSecondary`, `FgError`, `FgWarning` and `FgSuccess`
+  over the ground at the opacities `fitBody` finds closest in CIELAB. The gradient to `tint2` is
+  `shade.png` (the body material's `smoothstep(0.8 y + 0.2 x)` in the ground's near-black) and the
+  broad sheen is `sheen.png` (its band at rest, near-white), both stretched over the card at a strength
+  from the design. `FLAT_LIGHT`'s constants are fitted against the gallery.
+- **Ink.** Name, status line, mark, QR glyph, the progress bar and a candidate's wordmark are each drawn in
+  the ground's near-black or `FgPrimary`'s near-white, whichever the design's colour is on its body, at
+  the opacity that lands on the colour the materials lay (`INK`'s amounts). The mark and QR glyph come in
+  both (`mark.png`, `mark-light.png`, `qr.png`, `qr-light.png`).
+- **Mark.** A member's foil mark is drawn light, as it looks at rest. It does not take the rank's catch
+  colour: the flat card is the card at rest, and the catch is what the materials card shows only when the
+  phone turns the right way; at rest the rank is already in the body, and most catch colours have no token.
+- **Wordmark.** A candidate's print darkens with `progress` from the same ramp as the materials
+  (`candidatePrint`); a member's relief is a faint print a fixed step darker than the body. None on the
+  device card.
+- **Progress line.** One continuous bar in a faint channel at `STRIPE_BOX`, its length the share reached;
+  a bar shorter than it is tall fades in as a dot, as on the materials card.
+- **Caution.** The member's card unchanged, with the tab at `CAUTION_TAB`'s box: white vinyl, `FgWarning`
+  field, the "!" as a bar and a dot.
+- **Suspended.** The member's card unchanged, with the hole and the cut corner painted in `BgSurfaceMain`
+  (see the gaps), the hole's rims as crescents of its own circle, and the cut as a stair of 1dp rows with a
+  lit edge.
+
+What the renderer leaves out, so the flat card cannot match:
+
+- **Hue.** The tokens carry grey, red, amber and green, and no blue or violet. Familiar's lilac comes out a
+  cool grey and Enduring's plum a warm one; Returning and Regular keep most of their pink and teal.
+- **Transparency.** Nothing can take paint away (no clear or erase blending, no clip shape), so Suspended's
+  hole and cut corner show `BgSurfaceMain`, the Pocket's ground, rather than what is really behind the card.
+  It matches wherever the Pocket's ground is that token.
+- **Light.** No tilt, no coat, no grain or satin: the sheen sits where it rests, the foil never catches, the
+  relief is flat, and Reliable's stipple (barely visible at rest) is left out.
+- **Theme.** The arithmetic is the dark theme's. In a light theme `BgSurfaceMain` and `FgPrimary` swap, so the
+  card inverts (white plastic draws dark), while the images keep their colours.
+- **Text.** The name is `TitleMediumRegular` (16, regular) against the art's Inter Medium 21: no larger
+  preset below the bold 32 and no weight choice. Strong and Enduring print light ink on a light metal, as
+  the materials card does: their name reads at about 2:1, and only a change to their design can raise it.
+- **Width.** No fractional widths: the progress line is laid out for the narrowest card (`STRIPE_WIDTH`), so
+  on a wider card it ends short of where the materials line does.
+- **Shapes.** No triangles, rotations or per-corner radii: the cut corner is a stair of 1dp rows, and the
+  tab's right-hand corners are squared by a second box.
