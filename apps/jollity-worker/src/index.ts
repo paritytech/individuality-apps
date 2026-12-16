@@ -360,14 +360,16 @@ function previousPending(read: ChainRead | null, games: SeenGame[], gamePlayTime
   return registered && played
 }
 
+const lists = (read: ChainRead, gamePlayTime: number) =>
+  read.running?.gamePlayTime === gamePlayTime || read.upcoming.some((game) => game.gamePlayTime === gamePlayTime)
+
 /**
  * Whether two chain reads in a row list the game nowhere, which is when the chain took it off the schedule.
  *
  * One such read can be a gap in the read rather than the end of the game.
  */
 function offTheSchedule(gamePlayTime: number, read: ChainRead | null, readBefore: ChainRead | null): boolean {
-  const lists = (chain: ChainRead) => chain.running?.gamePlayTime === gamePlayTime || chain.upcoming.some((game) => game.gamePlayTime === gamePlayTime)
-  return read !== null && readBefore !== null && !lists(read) && !lists(readBefore)
+  return read !== null && readBefore !== null && !lists(read, gamePlayTime) && !lists(readBefore, gamePlayTime)
 }
 
 let latest: (ChainRead & { nameSet: boolean; nameReady: boolean; standing?: Standing | null; gamesToMembership?: number | null }) | null = null
@@ -503,6 +505,7 @@ function renderGameCardHandler(
     return
   }
   const data: GameCardData = { gamePlayTime: payload.gamePlayTime }
+  const docked = req.messageId === footerMessageId(ROOM_ID)
   let games: SeenGame[] = []
   let outcome: StoredOutcome | null = null
   let seen: Seen = UNSEEN
@@ -544,8 +547,14 @@ function renderGameCardHandler(
       lastSent = ""
       draw()
     })
+  // The iOS app draws a Nil card as a loading spinner.
+  const drawNothing = () => {
+    if (lastSent !== "nothing") send(toWire(spacer(1)))
+    lastSent = "nothing"
+  }
   const draw = () => {
     if (disposed) return
+    if (docked && liveCardInFeed) return drawNothing()
     if (!synced || (!firstPollDone && outcome === null)) {
       const reason = !synced ? "storage not read yet" : "first chain poll not done"
       if (reason !== held) console.log(TAG, `card ${req.messageId} held: ${reason}`)
@@ -574,6 +583,9 @@ function renderGameCardHandler(
     }
     const claim = index === undefined ? undefined : claims.state(index)
     const slot = claimedSlot(gameSlot(input), claim?.kind === "claimed")
+    // The chain can list a sooner game after the feed got this card, and a posted card cannot be taken back.
+    const next = latest && nextGame(latest)
+    if (!docked && slot.kind === "next" && next && next.gamePlayTime < data.gamePlayTime) return drawNothing()
     // A face that can draw the camera line would flash without it before its first read.
     if (CAMERA_LINE_SLOTS.has(slot.kind) && !cameraRead) {
       if (!cameraReading) void readCamera().then(draw)
@@ -588,7 +600,7 @@ function renderGameCardHandler(
     const shown = unopened === null ? ui : { ...ui, notice: { text: unopened, tone: "fg.error" as const } }
     const node = toWire(
       gameCardNode(slot, { ...shown, busy: shown.busy || cameraAsk !== undefined || registerReread !== undefined || signupAfterAsk, camera }, deviceNowSeconds(), {
-        docked: req.messageId === footerMessageId(ROOM_ID),
+        docked,
         slide: slideRegister,
         nameSet: latest?.nameSet ?? false,
         nameReady: latest?.nameReady ?? false,
@@ -940,22 +952,23 @@ function pollOutcome(failed: { stage: string; reason: string; error?: string } |
   }
 }
 
-let roomRegistered = false
 /** When the game whose card this run docked in the footer of the room starts. */
 let dockedGame: number | null = null
 /** Whether the footer is empty under the pill of the host though the docked game is still the one the chat is about. */
 let dockUnderPill = false
 let pillEdge: ReturnType<typeof setTimeout> | undefined
 let footerFailures = 0
-let footerCardUnsupported = false
+/** Whether the live game card goes in the feed for the rest of this run, since the footer of the room cannot hold it. */
+let liveCardInFeed = false
 
-// A host that keeps failing the footer gets the live card in the feed, so the
-// player still has a Register button. A host that does not answer gets it at
-// once, since every try waits out the call deadline.
+/** Failed docks in a row before the footer is asked to empty for the feed, and unconfirmed Empty calls before the feed takes the card anyway. */
 const FOOTER_FAILURES_BEFORE_FEED = 3
-
-/** Whether the live game card goes in the feed, since the footer of the room cannot hold it. */
-const liveCardInFeed = () => !roomRegistered || footerCardUnsupported
+/** Counts the docks sent, so a late answer to an earlier Empty call changes nothing. */
+let footerCalls = 0
+/** Empty calls sent for the move to the feed since the host last confirmed one or took a card. */
+let unconfirmedEmpties = 0
+/** Whether an Empty call for the move to the feed is waiting for its answer. */
+let emptyingFooter = false
 
 /**
  * Posts the card of a game that left the footer, unless the feed has it.
@@ -973,44 +986,81 @@ const logFooter = (host: WorkerHost, doing: string, outcome: string) =>
   void workerLog.append(host, outcome === "set" ? "success" : "info", `${doing} answered ${outcome}.`)
 
 /**
+ * What the last chain read says of the game the footer holds.
+ *
+ * A game missing from one read can be a gap in the read, unless the running
+ * game shows that the chain moved it to another time.
+ */
+function dockedGameState(gamePlayTime: number, read: ChainRead, readBefore: ChainRead | null): "to-come" | "missing-once" | "over" {
+  if (lists(read, gamePlayTime)) {
+    const runningOver = read.running?.gamePlayTime === gamePlayTime && nextGame(read)?.gamePlayTime !== gamePlayTime
+    return runningOver ? "over" : "to-come"
+  }
+  if (gamePlayTime <= deviceNowSeconds() || offTheSchedule(gamePlayTime, read, readBefore)) return "over"
+  const before = readBefore?.running
+  return before?.gamePlayTime === gamePlayTime && before.index === read.running?.index ? "to-come" : "missing-once"
+}
+
+/**
  * Keeps the live card of the game the chat is about in the footer of the room alone.
  *
- * The footer empties when no game is left. The game the footer held before is
- * over by then, so its card goes in the feed first, where it draws the
- * results. A card the feed already has stays the only one, out of the footer.
+ * The footer empties when no game is left. Once the game the footer held
+ * before is over or off the schedule, its card goes in the feed first. One
+ * still to come, when another game takes its place, only leaves the footer.
+ * A card the feed already has stays the only one, out of the footer.
  * A failed post or a refused footer call leaves the footer as it is for the
  * next poll to try again. Answers the announced record after any post.
  */
 async function dockGameCard(host: WorkerHost, game: GameCardData | null, announced: number | number[] | null): Promise<number | number[] | null> {
-  if (liveCardInFeed()) return announced
+  if (liveCardInFeed) return announced
   const stored = await readJSON<number>(host, DOCKED_KEY)
   if (stored === undefined) return announced
   const finished = stored ?? dockedGame
   const gamePlayTime = game && !announcedTimes(announced).includes(game.gamePlayTime) ? game.gamePlayTime : null
-  const calledOff = latest?.running?.gamePlayTime === finished && latest.running.phase === "cancelled"
-  if (gamePlayTime === null && finished !== null && finished > deviceNowSeconds() && !calledOff && !offTheSchedule(finished, latest, readBeforeLatest)) return announced
+  const state = finished !== null && latest !== null ? dockedGameState(finished, latest, readBeforeLatest) : null
+  if (state === "missing-once") return announced
   if (gamePlayTime === dockedGame && (finished === null || finished === gamePlayTime)) return announced
-  const posted = finished !== null && finished !== gamePlayTime ? await postFinishedCard(host, finished, announced) : announced
+  const posted = finished !== null && state === "over" ? await postFinishedCard(host, finished, announced) : announced
   if (posted === undefined) return announced
-  const outcome: string = await within(host.chat.setRoomFooter(ROOM_ID, gamePlayTime === null ? "Empty" : gameFooter(gamePlayTime))).catch(() => "no-answer")
+  if (liveCardInFeed) return posted
+  footerCalls++
+  const outcome = await within(host.chat.setRoomFooter(ROOM_ID, gamePlayTime === null ? "Empty" : gameFooter(gamePlayTime))).catch(() => "no-answer" as const)
   if (outcome === "set") {
     dockedGame = gamePlayTime
     dockUnderPill = false
     footerFailures = 0
+    unconfirmedEmpties = 0
     await tryWriteJSON(host, DOCKED_KEY, gamePlayTime)
-  } else if (gamePlayTime !== null && (outcome === "unsupported" || outcome === "no-answer" || ++footerFailures >= FOOTER_FAILURES_BEFORE_FEED)) {
-    footerCardUnsupported = true
-    // Nothing in this run reads or writes the record once the card is in the
-    // feed, so the post does not wait for this call.
-    if (outcome === "no-answer" || dockedGame !== null || finished !== null) {
-      void within(host.chat.setRoomFooter(ROOM_ID, "Empty"))
-        .then((emptied) => emptied === "set" && tryWriteJSON(host, DOCKED_KEY, null))
-        .catch(() => {})
-    }
+  } else if (
+    gamePlayTime !== null &&
+    (outcome === "unsupported" || outcome === "unknown-room" || outcome === "no-answer" || ++footerFailures >= FOOTER_FAILURES_BEFORE_FEED)
+  ) {
+    // A host that did not answer the card may not answer this call either, so
+    // the poll does not wait for it.
+    if (outcome === "no-answer") void emptyFooterForFeed(host)
+    else if (finished !== null) await emptyFooterForFeed(host)
+    if (finished === null || unconfirmedEmpties >= FOOTER_FAILURES_BEFORE_FEED) liveCardInFeed = true
   }
   chatCount("chat.footer.dock", { outcome }, { key: outcome })
   logFooter(host, gamePlayTime === null ? "Emptying the footer" : `Docking the game at ${gamePlayTime}`, outcome)
   return posted
+}
+
+/** Moves the live card to the feed once the host confirms that the footer holds no card, unless a later dock went out meanwhile. */
+async function emptyFooterForFeed(host: WorkerHost): Promise<void> {
+  if (emptyingFooter) return
+  emptyingFooter = true
+  unconfirmedEmpties++
+  const call = footerCalls
+  const outcome = await within(host.chat.setRoomFooter(ROOM_ID, "Empty")).catch(() => "no-answer" as const)
+  emptyingFooter = false
+  chatCount("chat.footer.dock", { outcome }, { key: `empty:${outcome}` })
+  const confirmed = outcome === "set" || outcome === "unsupported" || outcome === "unknown-room"
+  if (confirmed || unconfirmedEmpties === 1) logFooter(host, "Emptying the footer for the feed", outcome)
+  if (call !== footerCalls || !confirmed) return
+  unconfirmedEmpties = 0
+  liveCardInFeed = true
+  await tryWriteJSON(host, DOCKED_KEY, null)
 }
 
 const underHostPill = (gamePlayTime: number) => hostRemindedGame === gamePlayTime && hostPillUp(gamePlayTime, deviceNowSeconds())
@@ -1025,10 +1075,10 @@ const underHostPill = (gamePlayTime: number) => hostRemindedGame === gamePlayTim
  */
 async function fitDockToPill(host: WorkerHost): Promise<boolean> {
   const game = dockedGame
-  if (game === null || liveCardInFeed()) return false
+  if (game === null || liveCardInFeed) return false
   const hide = underHostPill(game)
   if (hide === dockUnderPill) return true
-  const outcome: string = await within(host.chat.setRoomFooter(ROOM_ID, hide ? "Empty" : gameFooter(game))).catch(() => "no-answer")
+  const outcome = await within(host.chat.setRoomFooter(ROOM_ID, hide ? "Empty" : gameFooter(game))).catch(() => "no-answer" as const)
   if (outcome === "set" && dockedGame === game) dockUnderPill = hide
   chatCount("chat.footer.pill", { outcome, hide: String(hide) }, { key: outcome })
   logFooter(host, hide ? `Emptying the footer under the pill of the game at ${game}` : `Docking the game at ${game} after its pill`, outcome)
@@ -1074,12 +1124,14 @@ async function heldPillUp(host: WorkerHost, gamePlayTime: number): Promise<boole
 /**
  * The footer a fresh run shows before its first poll, which is the card the last run docked while the feed lacks it.
  *
- * The footer is empty instead while the pill of the host counts down to the join of that game.
+ * The footer is empty instead while the pill of the host counts down to the
+ * join of that game, or while the feed holds the card of a sooner game still
+ * to come.
  */
 async function bootFooter(host: WorkerHost): Promise<string> {
   const stored = await readJSON<number>(host, DOCKED_KEY)
   const announced = typeof stored === "number" ? await readJSON<number | number[]>(host, ANNOUNCED_KEY) : undefined
-  if (typeof stored === "number" && announced !== undefined && !announcedTimes(announced).includes(stored)) {
+  if (typeof stored === "number" && announced !== undefined && !announcedTimes(announced).some((time) => time === stored || (time < stored && time > deviceNowSeconds()))) {
     const hide = await heldPillUp(host, stored)
     const outcome = await host.chat.setRoomFooter(ROOM_ID, hide ? "Empty" : gameFooter(stored))
     logFooter(host, hide ? `Emptying the footer under the pill of the game at ${stored}` : `Docking the game at ${stored}`, outcome)
@@ -1178,11 +1230,12 @@ export async function tick(host: WorkerHost, autoClaim?: AutoClaim): Promise<voi
     latestObservation = ++readObservation
     firstPollDone = true
 
+    if (liveCardInFeed && unconfirmedEmpties > 0) void emptyFooterForFeed(host)
     const next = nextGame(read)
-    const stored = next || !liveCardInFeed() ? await readJSON<number | number[]>(host, ANNOUNCED_KEY) : undefined
+    const stored = next || !liveCardInFeed ? await readJSON<number | number[]>(host, ANNOUNCED_KEY) : undefined
     if (stored !== undefined) {
       const announced = await dockGameCard(host, next, stored)
-      if (next && liveCardInFeed() && !announcedTimes(announced).includes(next.gamePlayTime)) await announce(host, next, announced)
+      if (next && liveCardInFeed && !announcedTimes(announced).includes(next.gamePlayTime)) await announce(host, next, announced)
     }
 
     // The host can hold the reminder call while it asks the player for the
@@ -3104,7 +3157,6 @@ export async function main(host: WorkerHost): Promise<void> {
     .then(async (status) => {
       void workerLog.clear(host)
       void workerLog.append(host, "info", `The worker is online, and registerRoom answered ${status}.`)
-      roomRegistered = true
       // After the log is cleared, so their lines stay, and before the poll, the
       // one reader of what a migration rewrites.
       const migrated = runMigrations(host)
