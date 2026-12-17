@@ -10,8 +10,15 @@ name: Deploy
 #   pull_request       <JOLLITY_DOTNS_DOMAIN>-pr<N>-sandbox00 on previewnet, only when
 #                      deployed sources changed (scripts/ci/changes.mjs) or the
 #                      PR has the deploy-preview label. Paseo only with the
-#                      deploy-paseo label.
+#                      deploy-paseo label. With the testnet label the
+#                      previewnet leg publishes <JOLLITY_DOTNS_DOMAIN>.testnet
+#                      instead of the sandbox.
 #   workflow_dispatch  the same as push main
+#
+# One pull request holds the testnet label at a time: adding it takes it off
+# every other one (scripts/ci/testnet-label.sh). A push to main that changes
+# Jollity still publishes over it, and the next push to the pull request
+# publishes it again. Humanity never follows the label.
 #
 # The humanity job publishes Humanity under the names that
 # scripts/ci/humanity-legs.mjs picks, built from the HUMANITY_DOTNS_DOMAIN
@@ -64,7 +71,7 @@ concurrency:
   # GitHub keeps one pending run per group. Every productive PR event carries
   # the complete current plan, so replacing a pending run loses no leg. An
   # unrelated label gets a group of its own so it cannot evict productive work.
-  group: deploy-${{ github.event.pull_request.number || 'production' }}${{ github.event.action == 'labeled' && github.event.label.name != 'deploy-preview' && github.event.label.name != 'deploy-paseo' && format('-noop-{0}', github.run_id) || '' }}
+  group: deploy-${{ github.event.pull_request.number || 'production' }}${{ github.event.action == 'labeled' && github.event.label.name != 'deploy-preview' && github.event.label.name != 'testnet' && github.event.label.name != 'deploy-paseo' && format('-noop-{0}', github.run_id) || '' }}
   # A publish is a sequence of on-chain writes, and killing it midway leaves
   # the name half-published.
   cancel-in-progress: false
@@ -80,8 +87,14 @@ jobs:
       github.event.pull_request.head.repo.full_name == github.repository) &&
       (github.event.action != 'labeled' ||
       github.event.label.name == 'deploy-preview' ||
+      github.event.label.name == 'testnet' ||
       github.event.label.name == 'deploy-paseo')
     runs-on: ubuntu-latest
+    # Runs that write the release name on previewnet take turns. GitHub keeps
+    # one waiting job per group, so the newest one publishes last.
+    concurrency:
+      group: ${{ matrix.env == 'preview' && (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'testnet')) && 'deploy-previewnet-release-name' || format('deploy-{0}-{1}', github.run_id, matrix.env) }}
+      cancel-in-progress: false
     env:
       # Where running apps read which build is current (apps/jollity-app/lib/release).
       # Empty on a PR sandbox or without the variables, which switches the
@@ -97,9 +110,9 @@ jobs:
         # is the same table, and its test evaluates this expression against it.
         include: >-
           ${{ fromJSON(format('[{0}{1}{2}]',
-          (inputs.network != 'paseo-next-v2' && (github.event.action != 'labeled' || github.event.label.name == 'deploy-preview' || github.event.label.name == 'deploy-paseo')) && '{"env":"preview","display-name":"Previewnet","network-name":"previewnet","suffix":".testnet","shell":"testnet.li","staging-suffix":"","deployer-product-id":""}' || '',
-          ((inputs.network != 'paseo-next-v2' && (github.event.action != 'labeled' || github.event.label.name == 'deploy-preview' || github.event.label.name == 'deploy-paseo')) && (inputs.network != 'preview' && (github.event_name != 'pull_request' || ((github.event.action != 'labeled' || github.event.label.name == 'deploy-preview' || github.event.label.name == 'deploy-paseo') && contains(github.event.pull_request.labels.*.name, 'deploy-paseo'))))) && ',' || '',
-          (inputs.network != 'preview' && (github.event_name != 'pull_request' || ((github.event.action != 'labeled' || github.event.label.name == 'deploy-preview' || github.event.label.name == 'deploy-paseo') && contains(github.event.pull_request.labels.*.name, 'deploy-paseo')))) && '{"env":"paseo-next-v2","display-name":"Paseo","network-name":"paseo","suffix":".paseo","shell":"paseo.li","staging-suffix":"next","deployer-product-id":"uid.paseo"}' || '')) }}
+          (inputs.network != 'paseo-next-v2' && (github.event.action != 'labeled' || github.event.label.name == 'deploy-preview' || github.event.label.name == 'testnet' || github.event.label.name == 'deploy-paseo')) && '{"env":"preview","display-name":"Previewnet","network-name":"previewnet","suffix":".testnet","shell":"testnet.li","staging-suffix":"","deployer-product-id":""}' || '',
+          ((inputs.network != 'paseo-next-v2' && (github.event.action != 'labeled' || github.event.label.name == 'deploy-preview' || github.event.label.name == 'testnet' || github.event.label.name == 'deploy-paseo')) && (inputs.network != 'preview' && (github.event_name != 'pull_request' || ((github.event.action != 'labeled' || github.event.label.name == 'deploy-preview' || github.event.label.name == 'testnet' || github.event.label.name == 'deploy-paseo') && contains(github.event.pull_request.labels.*.name, 'deploy-paseo'))))) && ',' || '',
+          (inputs.network != 'preview' && (github.event_name != 'pull_request' || ((github.event.action != 'labeled' || github.event.label.name == 'deploy-preview' || github.event.label.name == 'testnet' || github.event.label.name == 'deploy-paseo') && contains(github.event.pull_request.labels.*.name, 'deploy-paseo')))) && '{"env":"paseo-next-v2","display-name":"Paseo","network-name":"paseo","suffix":".paseo","shell":"paseo.li","staging-suffix":"next","deployer-product-id":"uid.paseo"}' || '')) }}
     steps:
       # A PR checks out its merge commit, whose first parent is the base tip, so
       # depth 2 lets the gate diff the whole PR, never just the last push.
@@ -109,13 +122,13 @@ jobs:
 
       # On a PR push, or a deploy-paseo label event that may replace one,
       # previewnet deploys only when deployed sources changed or the PR carries
-      # deploy-preview. An absent output means deploy.
+      # deploy-preview or testnet. An absent output means deploy.
       - name: Decide whether this PR needs a preview
         id: gate
         if: matrix.env == 'preview' && github.event_name == 'pull_request' && (github.event.action != 'labeled' || github.event.label.name == 'deploy-paseo')
         shell: bash
         env:
-          FORCED: ${{ contains(github.event.pull_request.labels.*.name, 'deploy-preview') }}
+          FORCED: ${{ contains(github.event.pull_request.labels.*.name, 'deploy-preview') || contains(github.event.pull_request.labels.*.name, 'testnet') }}
         run: |
           set -o pipefail
           node scripts/ci/changes.mjs HEAD^1 HEAD | tee -a "$GITHUB_OUTPUT"
@@ -154,6 +167,25 @@ jobs:
           check-latest: true
           cache: npm
 
+      # The release name carries the update check, so the version settings a PR
+      # sandbox goes without are set here.
+      - name: Check the testnet label
+        if: matrix.env == 'preview' && contains(github.event.pull_request.labels.*.name, 'testnet') && steps.gate.outputs.gate != 'skip'
+        id: testnet
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          RELEASE_VERSION_URL: ${{ vars.JOLLITY_VERSION_GIST_ID && vars.JOLLITY_VERSION_GIST_OWNER && format('https://gist.githubusercontent.com/{0}/{1}/raw/{2}-version.json', vars.JOLLITY_VERSION_GIST_OWNER, vars.JOLLITY_VERSION_GIST_ID, vars.JOLLITY_DOTNS_DOMAIN) || '' }}
+          RELEASE_CAN_WRITE: ${{ secrets.GIST_TOKEN != '' && vars.JOLLITY_VERSION_GIST_ID != '' }}
+        run: |
+          set -o pipefail
+          bash scripts/ci/testnet-label.sh check | tee -a "$GITHUB_OUTPUT"
+          if grep -qx 'held=1' "$GITHUB_OUTPUT"; then
+            echo "VERSION_URL=$RELEASE_VERSION_URL" >> "$GITHUB_ENV"
+            echo "CAN_WRITE_VERSION=$RELEASE_CAN_WRITE" >> "$GITHUB_ENV"
+          fi
+
       - name: Determine domain
         if: steps.gate.outputs.gate != 'skip'
         id: domain
@@ -165,6 +197,7 @@ jobs:
           STAGING_SUFFIX: ${{ matrix.staging-suffix }}
           DEPLOY_ENV: ${{ matrix.env }}
           TARGET: ${{ matrix.env == 'paseo-next-v2' && inputs.target || '' }}
+          TESTNET: ${{ steps.testnet.outputs.held }}
         run: |
           set -o pipefail
           bash scripts/ci/determine-domain.sh | tee -a "$GITHUB_OUTPUT"
@@ -203,9 +236,11 @@ jobs:
           echo "hash=$HASH" >> "$GITHUB_OUTPUT"
           echo "source hash: $HASH"
 
+      # A hit skips the publish, and another build may hold the release name by
+      # the time a PR takes it again, so the testnet label never uses the cache.
       - name: Check the deployment cache
         id: cache
-        if: (inputs.skip-cache != true) && steps.gate.outputs.gate != 'skip'
+        if: (inputs.skip-cache != true) && steps.testnet.outputs.held != '1' && steps.gate.outputs.gate != 'skip'
         uses: actions/cache@v4
         with:
           path: .deploy-cache
@@ -476,6 +511,31 @@ jobs:
             echo "Open \`${DOMAIN}\` in the Polkadot app. The gateway link is for a browser."
           } >> "$GITHUB_STEP_SUMMARY"
 
+  testnet-label:
+    name: Testnet label
+    if: >-
+      github.event_name == 'pull_request' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      contains(github.event.pull_request.labels.*.name, 'testnet') &&
+      ((github.event.action == 'labeled' && github.event.label.name == 'testnet') ||
+      github.event.action == 'opened')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: scripts/ci
+
+      - name: Take the label off every other pull request
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: bash scripts/ci/testnet-label.sh take
+
   humanity-sources:
     name: Humanity sources
     runs-on: ubuntu-latest
@@ -655,6 +715,7 @@ jobs:
       github.event.pull_request.head.repo.full_name == github.repository &&
       (github.event.action != 'labeled' ||
       github.event.label.name == 'deploy-preview' ||
+      github.event.label.name == 'testnet' ||
       github.event.label.name == 'deploy-paseo')
     needs: deploy
     runs-on: ubuntu-latest

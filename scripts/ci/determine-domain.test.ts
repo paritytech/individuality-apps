@@ -30,6 +30,12 @@ describe("determine-domain", () => {
     })
   })
 
+  it("the PR with the testnet label: the release name on previewnet, its sandbox on paseo", () => {
+    const pr = { EVENT: "pull_request", PR_NUMBER: "433", TESTNET: "1" }
+    expect(run({ ...PREVIEW, ...pr })).toEqual({ label: "my-game", dotns: "my-game.testnet", product: "my-game.testnet", staging: "" })
+    expect(run({ ...PASEO, ...pr }).dotns).toBe("my-game-pr433-sandbox00.paseo")
+  })
+
   it("paseo PR: a sandbox name, compiled as itself", () => {
     expect(run({ ...PASEO, EVENT: "pull_request", PR_NUMBER: "433" })).toEqual({
       label: "my-game-pr433-sandbox00",

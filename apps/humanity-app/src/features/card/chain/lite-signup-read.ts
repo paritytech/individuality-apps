@@ -6,6 +6,7 @@ import {
   fromPapi,
   readLiteSignUpRequirement,
   type FinalizedBlockSource,
+  type UnsafeApiClient,
 } from "@humanity/shared/chain/individuality.ts";
 import type { NetworkConfig } from "@humanity/shared/chain/networks.ts";
 import { loggerFor } from "@humanity/shared/logging/logger.ts";
@@ -17,7 +18,7 @@ export interface ReadLiteSignUpVerdictArgs {
   api: PeopleApi;
   /** Pin the same block the caller's other reads use, so one refresh cannot
    *  answer the schedule from one block and the seat verdict from another. */
-  client: FinalizedBlockSource;
+  client: FinalizedBlockSource & UnsafeApiClient;
   network: NetworkConfig;
   /** The DIM2 candidate product account whose seat the game will use. */
   seatAccount: string;

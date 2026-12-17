@@ -18,6 +18,8 @@ vi.mock("@parity/product-sdk-individuality", () => ({
   readCurrentGame: vi.fn(),
   readPersonhoodState: vi.fn(),
   readPrizeStatus: vi.fn(),
+  toPlayerRegistrationState: (row: { registered: boolean } | { registration: { type: string } }) =>
+    "registered" in row ? (row.registered ? "Registered" : "NotRegistered") : row.registration.type,
 }))
 
 vi.mock("@parity/product-sdk-nfts", () => ({

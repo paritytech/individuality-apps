@@ -14,9 +14,12 @@ const KEPT_CHAINS = {
 }
 
 // The package exports hide its package.json from require.resolve, so it is read by path.
+// "stacks" is no chain: the individuality SDK calls into it to name the network of an error.
 export function descriptorChains() {
   const manifest = new URL(`../../../../node_modules/${DESCRIPTORS}/package.json`, import.meta.url)
-  return Object.keys(JSON.parse(readFileSync(manifest, "utf8")).exports).map((key) => key.replace(/^\.\//, ""))
+  return Object.keys(JSON.parse(readFileSync(manifest, "utf8")).exports)
+    .map((key) => key.replace(/^\.\//, ""))
+    .filter((key) => !key.startsWith("stacks"))
 }
 
 export function descriptorAliases(networkName) {
