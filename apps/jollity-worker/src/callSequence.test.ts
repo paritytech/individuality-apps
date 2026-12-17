@@ -10362,25 +10362,49 @@ describe("the weekly sign-up signs the player up from the poll", () => {
     expect(engine.register).not.toHaveBeenCalled()
   })
 
-  it("stops reading the choice on a host that gives the worker no storage for it", async () => {
+  it("backs off reading the choice on a host that gives the worker no storage for it, and reads it again later in the run", async () => {
     // Given
     const game = running()
-    await withChain(...Array.from({ length: 6 }, () => chainRead({ running: game })))
+    const chain = await withChain()
+    vi.mocked(chain.readGame).mockResolvedValue(chainRead({ running: game }))
     const engine = await signupEngineWith(async () => ({ ok: true }))
     const host = signingHost()
+    host.store.set(AUTO_KEY, ON)
     const read = host.storage.readJSON
+    let answers = false
     host.storage.readJSON = vi.fn(async (key: string) => {
-      if (key === AUTO_KEY) throw new Error("no storage")
+      if (key === AUTO_KEY && !answers) throw new Error("no storage")
       return read(key)
     }) as WorkerHost["storage"]["readJSON"]
-    const tick = await started(host)
+    vi.useFakeTimers({ toFake: ["Date"] })
+    try {
+      const tick = await started(host)
 
-    // When
-    for (let i = 0; i < 5; i++) await poll(tick, host)
+      // When
+      for (let i = 0; i < 5; i++) await poll(tick, host)
 
-    // Then
-    expect(autoReads(host)).toBe(3)
-    expect(engine.register).not.toHaveBeenCalled()
+      // Then: three reads on the polls, then none until the wait is over
+      expect(autoReads(host)).toBe(3)
+
+      // When: a minute later, then again at once
+      vi.setSystemTime(Date.now() + 61_000)
+      await poll(tick, host)
+      await poll(tick, host)
+
+      // Then: one more read
+      expect(autoReads(host)).toBe(4)
+      expect(engine.register).not.toHaveBeenCalled()
+
+      // When: storage answers once the doubled wait is over
+      answers = true
+      vi.setSystemTime(Date.now() + 121_000)
+      await poll(tick, host)
+
+      // Then: the standing is known again, and the worker signs up
+      await vi.waitFor(() => expect(engine.register).toHaveBeenCalledTimes(1))
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it("counts its tries and how they end in counters of their own (the journey's signup.source is signup.test.ts's)", async () => {
@@ -11865,6 +11889,44 @@ describe("where the player stands with the weekly games decides every reminder o
     expect(pushes(host)).toBe(3)
     expect(host.notifications.cancel).not.toHaveBeenCalled()
     expect(host.game.cancelNextGame).not.toHaveBeenCalled()
+  })
+
+  it.each<[string, (host: ReturnType<typeof fakeHost>) => void]>([
+    [
+      "Jollity's record cannot be read",
+      (host) => {
+        const read = host.storage.readJSON
+        host.storage.readJSON = vi.fn(async (key: string) => {
+          if (key === AUTO_KEY) throw new Error("no storage")
+          return read(key)
+        }) as WorkerHost["storage"]["readJSON"]
+      },
+    ],
+    [
+      "Humanity's record gives no answer for a player who takes part",
+      (host) => {
+        host.store.set(AUTO_KEY, ON)
+        vi.mocked(host.storage.readProductJSON).mockRejectedValue(new Error("no answer"))
+      },
+    ],
+  ])("cancels the host's alarm of a game called off while the standing is unknown, as %s", async (_case, arrange) => {
+    // Given: the host holds the alarm of a game the chain called off
+    const game = running({ registered: true, phase: "cancelled" })
+    await withChain(...Array.from({ length: 4 }, () => chainRead({ running: game })))
+    const { tick } = await import("./index")
+    const host = fakeHost()
+    holdReminder(host, game.gamePlayTime)
+    vi.mocked(host.game.cancelNextGame).mockResolvedValue("dropped")
+    arrange(host)
+
+    // When
+    await tick(host)
+    await flush()
+
+    // Then
+    expect(host.game.cancelNextGame).toHaveBeenCalledTimes(1)
+    expect(host.store.get(REMINDER_KEY)).toMatchObject({ outcome: "dropped" })
+    expect(host.game.remindNextGame).not.toHaveBeenCalled()
   })
 
   it("books a player who takes part on a host that refuses the read of Humanity's storage, which is no record", async () => {

@@ -440,9 +440,10 @@ let autoChoiceWrites: Promise<void> = Promise.resolve()
 // holds it. `autoChoicePending` counts the writes on their way.
 let autoChoiceDirty = false
 let autoChoicePending = 0
-// Failed reads of the choice in this run, of at most AUTO_CHOICE_READS, and
-// writes failed in a row, of at most AUTO_CHOICE_WRITES.
+// Failed reads of the choice in a row, and when the next may go
+// (`autoChoiceRetryMs`); writes failed in a row, of at most AUTO_CHOICE_WRITES.
 let autoChoiceReadFailures = 0
+let autoChoiceReadAt = 0
 let autoChoiceWriteFailures = 0
 // This run saw evidence that the host held a reminder of this player's (a
 // held record the poll dropped, a booking made while the host held one), kept
@@ -451,7 +452,10 @@ let hostHeldSeen = false
 // An automatic try of this run is on its way, from its count to its end. A
 // try left open that no run is running was cut short (`cutShort`).
 let autoTryRunning = false
+/** Failed reads of the choice that go again on the next poll, before the wait doubles from AUTO_CHOICE_RETRY_MS up to AUTO_CHOICE_RETRY_MAX_MS. */
 const AUTO_CHOICE_READS = 3
+const AUTO_CHOICE_RETRY_MS = 60_000
+const AUTO_CHOICE_RETRY_MAX_MS = 15 * 60_000
 const AUTO_CHOICE_WRITES = 3
 // Humanity's participation record, where the player opts out of the weekly
 // games and back in: the last one read, kept over a read that got no answer.
@@ -1349,8 +1353,9 @@ export async function tick(host: WorkerHost, autoClaim?: AutoClaim): Promise<voi
       const { view, sentPastItsLifetime } = signUp
       records = signUp.records
       const reminders = remindersOf(current, byHand)
-      // A standing that is not known books nothing and cancels nothing.
-      if (reminders === "hold") return
+      // A standing that is not known books nothing and cancels nothing that
+      // depends on it: only the alarm of a game called off or over still goes.
+      if (reminders === "hold") return void (await keepReminder(host, view, false, latestObservation, current, undefined, false, true))
       const optedOut = reminders === "none"
       hostReminds = await keepReminder(host, view, false, latestObservation, current, undefined, optedOut)
       hostRemindedGame = hostReminds ? (view.running?.gamePlayTime ?? null) : null
@@ -2607,6 +2612,8 @@ async function keepReminder(
   source?: "tap" | "auto",
   /** the player opted out of the weekly games: the host holds no reminder for them, whatever the chain says */
   optedOut = false,
+  /** the standing is unknown: nothing is asked for, and only the reminder of a game called off or over is cancelled */
+  hold = false,
 ): Promise<boolean> {
   const stored = await readJSON<ObservedHostReminder>(host, HOST_REMINDER_KEY)
   // Without the record the worker would ask the host again on every poll.
@@ -2647,7 +2654,12 @@ async function keepReminder(
     return holds(running.gamePlayTime)
   }
   const due = registeredStart(read)
-  if (!due) return cancelHostReminder(host, stored, running)
+  if (!due) {
+    // whether a player off the list keeps no reminder is the standing's to say
+    if (hold && reminderCancelWhy(stored?.gamePlayTime, running) === "unregistered") return false
+    return cancelHostReminder(host, stored, running)
+  }
+  if (hold) return stored?.outcome === "held" && stored.gamePlayTime === due.gamePlayTime
   if (stored?.gamePlayTime === due.gamePlayTime) {
     if (stored.outcome === "held") {
       if (stored.outSeen) {
@@ -2760,10 +2772,11 @@ async function recordLateHold(host: WorkerHost, beforeJoining: ChainRead, gamePl
 
 /**
  * Reads Jollity's participation record once per run of the worker. A failed
- * read is tried again on the next poll, a few times: a host that gives the
- * worker no storage (the iOS release runtime) could keep no tries and no
- * booking either, so the standing stays unknown there rather than cost every
- * poll a read.
+ * read is tried again on the next poll, a few times, then after a wait that
+ * doubles from a minute up to fifteen: a host that gives the worker no
+ * storage (the iOS release runtime) keeps the standing unknown without
+ * costing every poll a read, and a read that failed for a while still gets
+ * the standing back in the same run.
  *
  * Absent (null) is a player Jollity saw no act of. A value this build cannot
  * parse, as one a newer build wrote, is unreadable: the standing is unknown
@@ -2773,11 +2786,12 @@ async function recordLateHold(host: WorkerHost, beforeJoining: ChainRead, gamePl
  * lands over a newer word: every writer loads first.
  */
 function loadAutoChoice(host: WorkerHost): Promise<void> {
-  if (autoChoice !== undefined || autoChoiceUnreadable || autoChoiceReadFailures >= AUTO_CHOICE_READS) return Promise.resolve()
+  if (autoChoice !== undefined || autoChoiceUnreadable || Date.now() < autoChoiceReadAt) return Promise.resolve()
   autoChoiceLoading ??= (async () => {
     const stored = await readJSON<unknown>(host, JOLLITY_PARTICIPATION_KEY)
     if (stored === undefined) {
       autoChoiceReadFailures++
+      autoChoiceReadAt = Date.now() + autoChoiceRetryMs(autoChoiceReadFailures)
       return
     }
     const parsed = stored === null ? null : parseAutoSignup(stored)
@@ -2790,6 +2804,11 @@ function loadAutoChoice(host: WorkerHost): Promise<void> {
     for (const listener of autoChoiceListeners) listener()
   })().finally(() => (autoChoiceLoading = undefined))
   return autoChoiceLoading
+}
+
+/** The wait before the next read of the choice after `failures` failed reads in a row. */
+function autoChoiceRetryMs(failures: number): number {
+  return failures < AUTO_CHOICE_READS ? 0 : Math.min(AUTO_CHOICE_RETRY_MS * 2 ** (failures - AUTO_CHOICE_READS), AUTO_CHOICE_RETRY_MAX_MS)
 }
 
 /**
