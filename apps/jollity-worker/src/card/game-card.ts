@@ -268,16 +268,16 @@ export function gameCardNode(slot: GameSlot, ui: CardUi, nowSeconds: number, opt
     case "register": {
       const blocked = ui.notice?.blocked === true
       const off = Boolean(ui.notice?.registerOff)
-      // A game the worker gave up on says so, so the player knows it is
-      // theirs to sign up for; the line says more than the try's own failure,
-      // and stands for it.
+      // A game the worker gave up on shows the card of any game ahead: I'll be
+      // there says what to do, so the failure of the worker's last try is not
+      // shown.
       const standing = ui.participation
-      const stopped = standing?.state === "taking-part" && standing.game === "gave-up" ? smallLine(copy.AUTO_SIGNUP_STOPPED) : undefined
-      const shownNotice = ui.notice && !(stopped && ui.notice.text === copy.AUTO_SIGN_UP_FAILED) ? ui.notice : null
+      const gaveUp = standing?.state === "taking-part" && standing.game === "gave-up"
+      const shownNotice = ui.notice && !(gaveUp && ui.notice.text === copy.AUTO_SIGN_UP_FAILED) ? ui.notice : null
       const notice = shownNotice ? registerFoot(shownNotice, ui.busy) : undefined
-      // The weekly sign-up under the notice; a blocked notice keeps the foot to
-      // itself but for the line of a stop.
-      const auto = blocked ? (stopped ? [stopped] : undefined) : participationFoot(ui, stopped)
+      // The weekly games' line under the notice; a blocked notice keeps the
+      // foot to itself.
+      const auto = blocked ? undefined : participationFoot(ui)
       const foot = notice && auto ? [notice, ...auto] : (notice ?? auto)
       const date = options.registerCountdown ? formatCountdown(slot.startAt, nowSeconds) : formatGameTime(slot.startAt)
       // The slide stands in for the label, the time and the button: it says the
@@ -312,7 +312,7 @@ export function gameCardNode(slot: GameSlot, ui: CardUi, nowSeconds: number, opt
         {
           gamesLeft: slot.gamesToMembership,
           counting: slot.counting,
-          foot: notice && blocked && ui.camera === "off" ? [notice, ...(stopped ? [stopped] : []), cameraFoot(ui.busy)] : foot,
+          foot: notice && blocked && ui.camera === "off" ? [notice, cameraFoot(ui.busy)] : foot,
           footPadding: blocked ? BLOCKED_FOOT_PADDING : undefined,
         },
       )
@@ -846,28 +846,42 @@ function cameraFoot(busy: boolean): RenderNode {
 }
 const smallLine = (line: string) => text(line, { style: "body.small.regular", color: "fg.secondary" })
 /**
- * The weekly sign-up on the faces of a game ahead: before the window opens,
- * under I'll be there, and once the player is in. A player who takes part
- * reads that they are signed up for every game, beside Opt out, which opens
- * the Humanity card where they opt out; a game the worker signed them up for
- * says so on a line of its own, so it never surprises. A player who opted out
- * reads that it is off, with I'll be there as the way back in. One who skips
- * the game reads that, beside Take part again. A new player reads nothing.
+ * The weekly games' line on the faces of a game ahead: before the window
+ * opens, under I'll be there, and once the player is in. A player who takes
+ * part reads Opt out of Polkadot membership, quiet as the unsubscribe line of
+ * an email, the whole line a link to the Humanity card where they opt out. A
+ * player who opted out reads that they did, with I'll be there as the way back
+ * in. One who skips the game reads that, beside Play after all. A new player
+ * reads nothing.
  */
-function participationFoot(ui: CardUi, stopped?: RenderNode): RenderNode[] | undefined {
+function participationFoot(ui: CardUi): RenderNode[] | undefined {
   const standing = ui.participation
-  if (standing?.state === "opted-out") return [smallLine(copy.AUTO_SIGNUP_OFF)]
-  if (standing?.state === "skipping") return [footRow(null, copy.SKIPPING, { label: copy.TAKE_PART_AGAIN, action: ACTION_TAKE_PART, busy: ui.busy })]
+  if (standing?.state === "opted-out") return [smallLine(copy.OPTED_OUT)]
+  if (standing?.state === "skipping") return [footRow(null, copy.SKIPPING, { label: copy.PLAY_AFTER_ALL, action: ACTION_TAKE_PART, busy: ui.busy })]
   if (standing?.state !== "taking-part") return undefined
-  const optOut = footRow(null, copy.AUTO_SIGNUP_ON, { label: copy.OPT_OUT, action: ACTION_OPT_OUT, busy: ui.busy })
-  if (standing.game === "signed-up-automatically") return [smallLine(copy.SIGNED_UP_AUTOMATICALLY), optOut]
-  return stopped ? [stopped, optOut] : [optOut]
+  return [quietLink(copy.OPT_OUT, ACTION_OPT_OUT, ui.busy)]
+}
+/**
+ * A line in the quietest ink that takes a tap across the whole row: a clear
+ * button over the line, whose label of spaces reaches past its end, as iOS
+ * takes a tap only where a clear button draws its label.
+ */
+function quietLink(line: string, action: string, busy: boolean): RenderNode {
+  return box(
+    [
+      column([text(line, { style: "body.small.regular", color: "fg.tertiary" })], [fill], { horizontalAlignment: "start" }),
+      button(ACTION_TAP_AREA, action, "text", { enabled: !busy }),
+    ],
+    [fill],
+    "centerStart",
+  )
 }
 /**
  * The face of a player who opted out or skips this game while the chain
  * holds them for it, in place of See you soon and the countdown: they are
  * treated as not coming, and the card says only that they opted out, or skip
- * it. No time and no way in, only Take part again, which signs nothing.
+ * it. No time and no way in, only Opt back in or Play after all, which sign
+ * nothing.
  */
 function sittingOutFace(slot: { gamesToMembership?: number | null; counting?: true }, ui: CardUi, standing: Participation): RenderNode {
   return withNotice(
@@ -875,7 +889,7 @@ function sittingOutFace(slot: { gamesToMembership?: number | null; counting?: tr
       [
         ...heading(copy.NEXT_GAME, standing.state === "skipping-held" ? copy.SKIPPING : copy.OPTED_OUT),
         spacer(12),
-        actionPill(copy.TAKE_PART_AGAIN, "fg.warning", "bg.surface.main", ACTION_TAKE_PART),
+        actionPill(standing.state === "skipping-held" ? copy.PLAY_AFTER_ALL : copy.OPT_BACK_IN, "fg.warning", "bg.surface.main", ACTION_TAKE_PART),
       ],
       { gamesLeft: slot.gamesToMembership, counting: slot.counting },
     ),

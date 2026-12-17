@@ -2983,7 +2983,7 @@ async function recordTookPart(host: WorkerHost, by: "sign-up-seen" | "tap-sign-u
 }
 
 /**
- * Take part again, on the card of a player who opted out and is still on the
+ * Opt back in or Play after all, on the card of a player who opted out and is still on the
  * list or who skips the game, or a sign-up from the chat's own tap that
  * landed while they were out of the weekly games, skipping, or new to them. It records the act and signs nothing.
  * It does nothing while a record is unread or unreadable, or once the player

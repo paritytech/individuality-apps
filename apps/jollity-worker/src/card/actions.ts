@@ -18,7 +18,7 @@ export const ACTION_TURN_ON_CAMERA = "jollity.turn-on-camera"
 export const ACTION_NOTIFICATION_SETTINGS = "jollity.notification-settings"
 /** Opens the weekly games on the Humanity card, where the player opts out of being signed up for every game. */
 export const ACTION_OPT_OUT = "jollity.participation.opt-out"
-/** Takes part again, for a player who opted out and is still on the list, or who skips the game: it records the act and signs nothing, so a second tap changes nothing. */
+/** Opt back in, for a player who opted out and is still on the list, or Play after all, for one who skips the game: it records the act and signs nothing, so a second tap changes nothing. */
 export const ACTION_TAKE_PART = "jollity.participation.take-part"
 
 export const MESSAGE_WELCOME = "jollity.welcome"

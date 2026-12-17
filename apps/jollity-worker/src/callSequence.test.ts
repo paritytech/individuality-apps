@@ -9640,7 +9640,6 @@ describe("the weekly sign-up signs the player up from the poll", () => {
     await poll(tick, host)
     expect(engine.register).toHaveBeenCalledTimes(1)
     const { card } = await gameCard(host, next.gamePlayTime)
-    expect(card()).toContain(cardCopy.SIGNED_UP_AUTOMATICALLY)
     expect(card()).toContain(cardCopy.OPT_OUT)
   })
 
@@ -9716,7 +9715,7 @@ describe("the weekly sign-up signs the player up from the poll", () => {
     await poll(tick, host)
     await poll(tick, host)
 
-    // Then: nothing is signed, and the card says the player skips it, with Take part again
+    // Then: nothing is signed, and the card says the player skips it, with Play after all
     expect(engine.register).not.toHaveBeenCalled()
     expect(host.store.get(AUTO_KEY)).toEqual(ON)
     const { card } = await gameCard(host, skipped.gamePlayTime)
@@ -9769,7 +9768,7 @@ describe("the weekly sign-up signs the player up from the poll", () => {
     vi.mocked(host.game.remindNextGame).mockResolvedValue("held")
     const tick = await started(host)
     const { press, card } = await gameCard(host, game.gamePlayTime)
-    expect(card()).toContain(cardCopy.AUTO_SIGNUP_OFF)
+    expect(card()).toContain(cardCopy.OPTED_OUT)
     expect(host.game.remindNextGame).not.toHaveBeenCalled()
 
     // When
@@ -9783,7 +9782,7 @@ describe("the weekly sign-up signs the player up from the poll", () => {
     expect(engine.register).toHaveBeenCalledTimes(1)
     expect(host.game.remindNextGame).toHaveBeenCalledTimes(1)
     expect(host.game.cancelNextGame).not.toHaveBeenCalled()
-    await vi.waitFor(() => expect(card()).toContain(cardCopy.AUTO_SIGNUP_ON))
+    await vi.waitFor(() => expect(card()).toContain(cardCopy.OPT_OUT))
   })
 
   it("keeps the alarm the gate of a tap asked for while that sign-up is on its way, for a player who opted out", async () => {
@@ -10288,7 +10287,7 @@ describe("the weekly sign-up signs the player up from the poll", () => {
       vi.setSystemTime(Date.now() + 61_000)
       await poll(tick, host)
       const { card } = await gameCard(host, game.gamePlayTime)
-      await vi.waitFor(() => expect(card()).toContain(cardCopy.AUTO_SIGNUP_ON))
+      await vi.waitFor(() => expect(card()).toContain(cardCopy.OPT_OUT))
       await poll(tick, host)
 
       // Then: the card is theirs to try again from
@@ -10308,8 +10307,7 @@ describe("the weekly sign-up signs the player up from the poll", () => {
     try {
       await started(host)
       const shown = await gameCard(host, game.gamePlayTime)
-      await vi.waitFor(() => expect(shown.card()).toContain(cardCopy.AUTO_SIGNUP_ON))
-      expect(shown.card()).toContain(cardCopy.OPT_OUT)
+      await vi.waitFor(() => expect(shown.card()).toContain(cardCopy.OPT_OUT))
       expect(shown.card()).not.toContain("auto-signup")
       const taking = host.store.get(AUTO_KEY)
 
@@ -10330,11 +10328,11 @@ describe("the weekly sign-up signs the player up from the poll", () => {
       await vi.waitFor(() => expect(back.card()).toContain(cardCopy.OPTED_OUT))
       expect(back.card()).not.toContain(cardCopy.SEE_YOU_SOON)
 
-      // When: Take part again
+      // When: Opt back in
       back.press("jollity.participation.take-part")
 
       // Then: the player takes part again from after the opt-out, and nothing is signed
-      await vi.waitFor(() => expect(back.card()).toContain(cardCopy.AUTO_SIGNUP_ON))
+      await vi.waitFor(() => expect(back.card()).toContain(cardCopy.OPT_OUT))
       expect((host.store.get(AUTO_KEY) as { tookPartAt: number }).tookPartAt).toBeGreaterThan(outAt)
       expect(host.accounts.signer).not.toHaveBeenCalled()
     } finally {
@@ -10353,8 +10351,8 @@ describe("the weekly sign-up signs the player up from the poll", () => {
     const { card } = await gameCard(host, game.gamePlayTime)
 
     // Then
-    expect(card()).not.toContain(cardCopy.AUTO_SIGNUP_ON)
-    expect(card()).not.toContain(cardCopy.AUTO_SIGNUP_OFF)
+    expect(card()).not.toContain(cardCopy.OPT_OUT)
+    expect(card()).not.toContain(cardCopy.OPTED_OUT)
   })
 
   it("starts one sign-up however many polls run while its try is being counted", async () => {
@@ -10619,7 +10617,7 @@ describe("the weekly sign-up keeps to the owner's rules on a phone that suspends
     }
   }, 20_000)
 
-  it("does not say it signed the player up when the chain held them before its try sent anything (finding 7)", async () => {
+  it("does not record that it signed the player up when the chain held them before its try sent anything (finding 7)", async () => {
     // Given: the seat reads the player registered, as after a sign-up of the app the poll has not seen yet
     const game = running()
     await withChain(...Array.from({ length: 3 }, () => chainRead({ running: game })), ...Array.from({ length: 3 }, () => chainRead({ running: { ...game, registered: true } })))
@@ -10639,7 +10637,6 @@ describe("the weekly sign-up keeps to the owner's rules on a phone that suspends
     // Then
     expect(engine.register).not.toHaveBeenCalled()
     expect(host.store.get(AUTO_KEY)).not.toMatchObject({ game: { signedUp: true } })
-    expect(card()).not.toContain(cardCopy.SIGNED_UP_AUTOMATICALLY)
   })
 
   it("spends no try when the player's tap is on its way as the try starts (finding 11)", async () => {
@@ -11013,8 +11010,8 @@ describe("the weekly sign-up keeps to the owner's rules on a phone that suspends
     })
   })
 
-  describe("the card tells the player when this game's automatic sign-up stopped (verification 2)", () => {
-    it("says so once the try stopped, here where the gate would have asked", async () => {
+  describe("the card offers I'll be there once this game's sign-up by the worker stopped (verification 2)", () => {
+    it("offers it once the try stopped, here where the gate would have asked", async () => {
       // Given: nothing says the host's reminder ask prompts nothing
       const game = running()
       await withChain(...Array.from({ length: 4 }, () => chainRead({ running: game })))
@@ -11029,11 +11026,12 @@ describe("the weekly sign-up keeps to the owner's rules on a phone that suspends
 
       // Then
       expect(engine.register).not.toHaveBeenCalled()
-      expect(card()).toContain(cardCopy.AUTO_SIGNUP_STOPPED)
-      expect(card()).toContain(cardCopy.AUTO_SIGNUP_ON)
+      expect(card()).toContain(cardCopy.ILL_BE_THERE)
+      expect(card()).toContain(cardCopy.OPT_OUT)
+      expect(card()).not.toContain(cardCopy.AUTO_SIGN_UP_FAILED)
     })
 
-    it.each(["tries-spent", "unconfirmed", "declined"] as const)("says so after a restart, from the stored %s stop alone", async (stopped) => {
+    it.each(["tries-spent", "unconfirmed", "declined"] as const)("offers it after a restart, from the stored %s stop alone", async (stopped) => {
       // Given: the last run gave up on the game
       const game = running()
       await withChain(...Array.from({ length: 4 }, () => chainRead({ running: game })))
@@ -11047,10 +11045,12 @@ describe("the weekly sign-up keeps to the owner's rules on a phone that suspends
       const { card } = await gameCard(host, game.gamePlayTime)
 
       // Then
-      await vi.waitFor(() => expect(card()).toContain(cardCopy.AUTO_SIGNUP_STOPPED))
+      await vi.waitFor(() => expect(card()).toContain(cardCopy.ILL_BE_THERE))
+      expect(card()).toContain(cardCopy.OPT_OUT)
+      expect(card()).not.toContain(cardCopy.AUTO_SIGN_UP_FAILED)
     })
 
-    it("says nothing of an earlier game's stop", async () => {
+    it("offers it the same for an earlier game's stop", async () => {
       // Given: the window closes too soon for a try, so the card offers I'll be there with nothing running
       const game = running({ registrationEnds: nowSeconds() + 30 })
       await withChain(...Array.from({ length: 4 }, () => chainRead({ running: game })))
@@ -11066,8 +11066,7 @@ describe("the weekly sign-up keeps to the owner's rules on a phone that suspends
       // Then
       expect(engine.register).not.toHaveBeenCalled()
       expect(card()).toContain(cardCopy.ILL_BE_THERE)
-      expect(card()).toContain(cardCopy.AUTO_SIGNUP_ON)
-      expect(card()).not.toContain(cardCopy.AUTO_SIGNUP_STOPPED)
+      expect(card()).toContain(cardCopy.OPT_OUT)
     })
   })
 
@@ -11272,7 +11271,7 @@ describe("the weekly sign-up keeps to the owner's rules on a phone that suspends
       return control
     }
 
-    it("writes Take part again on the next poll when its write failed, then no more, and signs nothing meanwhile (finding 5)", async () => {
+    it("writes Opt back in on the next poll when its write failed, then no more, and signs nothing meanwhile (finding 5)", async () => {
       // Given: the player opted out while on the list for the game
       const game = running({ registered: true })
       await withChain(...Array.from({ length: 8 }, () => chainRead({ running: game })))
@@ -11380,10 +11379,10 @@ describe("the weekly sign-up keeps to the owner's rules on a phone that suspends
       await started(host)
       const { press, card } = await gameCard(host, game.gamePlayTime)
 
-      // When: a double tap of Take part again
+      // When: a double tap of Opt back in
       press("jollity.participation.take-part")
       press("jollity.participation.take-part")
-      await vi.waitFor(() => expect(card()).toContain(cardCopy.AUTO_SIGNUP_ON))
+      await vi.waitFor(() => expect(card()).toContain(cardCopy.OPT_OUT))
       await flush()
 
       // Then: taking part, written once
@@ -11415,7 +11414,7 @@ describe("the weekly sign-up keeps to the owner's rules on a phone that suspends
         // Then
         expect(host.store.get(AUTO_KEY)).toMatchObject({ game: { stopped: "unconfirmed" } })
         expect(engine.register).not.toHaveBeenCalled()
-        await vi.waitFor(() => expect(card()).toContain(cardCopy.AUTO_SIGNUP_ON))
+        await vi.waitFor(() => expect(card()).toContain(cardCopy.OPT_OUT))
       } finally {
         vi.useRealTimers()
       }
@@ -11443,8 +11442,8 @@ describe("the weekly sign-up keeps to the owner's rules on a phone that suspends
       expect(autoWrites(host)).toEqual([])
       expect(host.store.get(AUTO_KEY)).toEqual(stored)
       expect(engine.register).not.toHaveBeenCalled()
-      expect(card()).not.toContain(cardCopy.AUTO_SIGNUP_ON)
-      expect(card()).not.toContain(cardCopy.AUTO_SIGNUP_OFF)
+      expect(card()).not.toContain(cardCopy.OPT_OUT)
+      expect(card()).not.toContain(cardCopy.OPTED_OUT)
     })
 
     it("records a new player as taking part once the chain holds their sign-up (finding 9)", async () => {
@@ -11897,7 +11896,7 @@ describe("where the player stands with the weekly games decides every reminder o
     expect(host.game.cancelNextGame).toHaveBeenCalledTimes(1)
     expect(host.notifications.push).not.toHaveBeenCalled()
 
-    // When: Take part again, on the chat card
+    // When: Opt back in, on the chat card
     const { takePartAgain } = await import("./index")
     await takePartAgain(host)
     await later(tick, host)
@@ -11945,7 +11944,7 @@ describe("where the player stands with the weekly games decides every reminder o
     expect(host.game.remindNextGame).not.toHaveBeenCalled()
     expect(host.notifications.push).not.toHaveBeenCalled()
 
-    // When: Take part again, on the chat card
+    // When: Play after all, on the chat card
     const skippedAt = (humanity.get(HUMANITY_KEY) as { at: number }).at
     const { takePartAgain } = await import("./index")
     await takePartAgain(host)

@@ -65,11 +65,11 @@ a later game it is over and the player takes part, with no write. Every act is s
 | Standing | From | Chat card | Auto sign-up | Reminders |
 | :-- | :-- | :-- | :-- | :-- |
 | New | no act in either record | as before, no line | no | as the chain says |
-| Taking part | the newest act is a take-part | "You're signed up for every game automatically." with Opt out | yes | as the chain says |
-| Opted out | the newest act is Humanity's opt-out, not on the list | I'll be there, with "Automatic sign-up is off." | no | none |
-| Opted out, still on the list | as above, the chain holds them | "You opted out" where the date was, Take part again | no | none |
-| Skipping | the newest act is Humanity's skip of this game or a later one, not on the list | "You're skipping this game." with Take part again | no | none |
-| Skipping, still on the list | as above, the chain holds them | "You're skipping this game." where the date was, Take part again | no | none |
+| Taking part | the newest act is a take-part | "Opt out of Polkadot membership", one quiet line that is all link | yes | as the chain says |
+| Opted out | the newest act is Humanity's opt-out, not on the list | I'll be there, with "You've opted out." | no | none |
+| Opted out, still on the list | as above, the chain holds them | "You've opted out." where the date was, Opt back in | no | none |
+| Skipping | the newest act is Humanity's skip of this game or a later one, not on the list | "You're skipping this game." with Play after all | no | none |
+| Skipping, still on the list | as above, the chain holds them | "You're skipping this game." where the date was, Play after all | no | none |
 | Unknown | Jollity's record unread or unreadable, or Humanity's when Jollity saw them take part | as New | no | held as they are: nothing booked, and nothing cancelled but the alarm of a game called off or over |
 
 What changes the standing:
@@ -82,7 +82,7 @@ What changes the standing:
   Humanity before opting out there, and recording it would stamp a take-part
   newer than that opt-out. A read the host refused is no record, not unread,
   so on such a host the player still turns the weekly sign-up on.
-- **Taking part to opted out or skipping**: Opt out on the card opens the
+- **Taking part to opted out or skipping**: the opt-out line on the card opens the
   Humanity card at its weekly games
   (`polkadotapp://pocket/open?product=…&card=humanity&open=games`) and writes
   nothing; Humanity asks, and records the opt-out or the skip.
@@ -90,7 +90,7 @@ What changes the standing:
   skipped one. The worker signs that game up as for any player who takes part.
 - **Opted out or skipping to taking part**: Humanity's opt back in or its own
   Register (it records `in`); the chat's Register, once its sign-up goes out;
-  Take part again on the card, which signs nothing; or a
+  Opt back in or Play after all on the card, which sign nothing; or a
   sign-up from the app for a game the poll saw them off the list of; or a
   sign-up of the app's or Humanity's for the game the chain runs, newer than
   the opt-out, whose shared registration record is still live (on its way,
@@ -146,20 +146,19 @@ cancelled, as for every player.
 - **Writing it**: a write that fails leaves the record dirty: the next poll
   writes it again, at most three times per run, and nothing is tried while it
   is dirty or a write is on its way. A try whose own claim could not be
-  written does not run. Take part again does nothing once the player takes
-  part, so a double tap writes once.
-- **The card** says "Signed up automatically." on a line of its own for a game
-  the worker signed them up for, above the line of the weekly games. That foot
-  is on the faces with nothing left to tap (Opening soon, and See you soon once
-  the player is in) and under the Register button, below a notice unless the
-  notice is one that blocks the sign-up. "Signed up automatically." is shown
-  only when the chain confirmed the worker's own transaction (its watch
-  settled with success), never for a sign-up a re-read found after a refusal
-  or a lost watch, which may be another surface's. Once the worker gave up on
-  the game (any stop below), the Register face says "You weren't signed up
-  automatically for this game. Sign up to join." in place of the try's own
-  failure notice, from the stop host storage keeps, so it holds after a
-  restart.
+  written does not run. Opt back in and Play after all do nothing once the
+  player takes part, so a double tap writes once.
+- **The card** never says how the player got on a game: one the worker
+  signed them up for looks the same as one they signed up for by hand. The
+  player's words are the game, Membership, opting out and skipping, never the
+  sign-up the worker runs. The opt-out line is on the faces with nothing left
+  to tap (Opening soon, and See you soon once the player is in) and under the
+  Register button, below a notice unless the notice is one that blocks the
+  sign-up. A try of the worker's that failed says "Couldn't sign you up for
+  this game.", apart from the player's own "Couldn't sign you up.". Once the
+  worker gave up on the game (any stop below), the Register face is the one
+  any player sees, with no notice of the try's failure, from the stop host
+  storage keeps, so it holds after a restart.
 - **When it acts**: the player takes part, the chain runs a game in registration
   whose window closes more than a minute ahead on the chain clock and whose
   draws take entries, the read says the player is out (`false`, never an

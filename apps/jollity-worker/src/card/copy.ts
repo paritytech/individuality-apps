@@ -24,22 +24,16 @@ export const SLIDE_TO_REGISTER = "Slide to register"
 export const CAMERA_OFF = "Camera is off. Turn it on to play."
 /** The button beside the camera line. */
 export const TURN_ON = "Turn on"
-/** The foot of the card while the worker signs the player up for every game, beside Opt out. */
-export const AUTO_SIGNUP_ON = "You're signed up for every game automatically."
-/** Beside the line above: opens the weekly games on the Humanity card, where the player opts out. */
-export const OPT_OUT = "Opt out"
-/** The foot of the card of a player who opted out, whose way back in is I'll be there. */
-export const AUTO_SIGNUP_OFF = "Automatic sign-up is off."
-/** Under I'll be there, above the line of the weekly sign-up, once the worker gave up signing the player up for this game by itself. */
-export const AUTO_SIGNUP_STOPPED = "You weren't signed up automatically for this game. Sign up to join."
-/** A line of its own on the card of a game the worker signed the player up for without a tap, above the line of the weekly sign-up. */
-export const SIGNED_UP_AUTOMATICALLY = "Signed up automatically."
-/** Where the date was, for a player who opted out while the chain holds them for this game. */
-export const OPTED_OUT = "You opted out"
+/** The foot of the card of a player who takes part: one quiet line, the whole of it a link to the weekly games on the Humanity card, where the player opts out. */
+export const OPT_OUT = "Opt out of Polkadot membership"
+/** The foot of the card of a player who opted out, whose way back in is I'll be there, and where the date was while the chain holds them for this game. */
+export const OPTED_OUT = "You've opted out."
 /** The line of a player who skips this game, in the foot, or where the date was while the chain holds them for it. */
 export const SKIPPING = "You're skipping this game."
-/** The way back in for them, which signs nothing. */
-export const TAKE_PART_AGAIN = "Take part again"
+/** The way back in for a player who opted out while the chain holds them for this game, which signs nothing. */
+export const OPT_BACK_IN = "Opt back in"
+/** The way back in for a player who skips this game, which signs nothing. */
+export const PLAY_AFTER_ALL = "Play after all"
 export const REGISTERED = "Registered"
 export const HOW_TO_PLAY = "How to play"
 /** The disabled button before sign-up opens. It names no time, because the
@@ -67,8 +61,8 @@ export const GAMES_LEFT = (count: number) => `${count} ${count === 1 ? "game" : 
 export const REGISTRATION_CLOSED_NOTICE = "You just missed this one. Stay tuned for the next game."
 /** The notice under I'll be there when a sign-up from the chat did not go through. */
 export const SIGN_UP_FAILED = "Couldn't sign you up."
-/** The same, under I'll be there, for a sign-up the worker started without a tap. */
-export const AUTO_SIGN_UP_FAILED = "Couldn't sign you up automatically."
+/** The same, under I'll be there, for a sign-up the worker started without a tap, worded apart so the player does not read it as their own tap's. */
+export const AUTO_SIGN_UP_FAILED = "Couldn't sign you up for this game."
 /** The notice under I'll be there, here and in the app, while the People chain says nobody owns the username of the player. */
 export const NAME_UNOWNED = "Your username isn't registered. Open your membership card to set it up."
 /** The notice under I'll be there while the host or the phone refuses the reminders of the game. */
