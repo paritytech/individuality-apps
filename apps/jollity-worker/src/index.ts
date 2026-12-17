@@ -2950,11 +2950,19 @@ function refreshHumanityChoice(host: WorkerHost, maxAgeMs: number): Promise<{ an
     humanityChoiceReadAt = Date.now()
     const changed = JSON.stringify(next) !== JSON.stringify(humanityChoice)
     if (changed && next === undefined) void workerLog.append(host, "error", "Humanity's weekly-game record cannot be read by this build: nothing is signed.")
+    // the log otherwise shows only what a choice made there led to (an alarm cancelled, say), not the choice
+    if (changed && next) void workerLog.append(host, "info", humanityChoiceLine(next))
     humanityChoice = next
     if (changed) for (const listener of autoChoiceListeners) listener()
     return { answered: true, changed }
   })().finally(() => (humanityChoiceReading = undefined))
   return humanityChoiceReading
+}
+
+/** What the player last chose in Humanity, for the worker's log. */
+function humanityChoiceLine(choice: HumanityParticipation): string {
+  if (choice.choice === "skip") return `Humanity's record says the player skips game ${choice.game}.`
+  return choice.choice === "out" ? "Humanity's record says the player opted out." : "Humanity's record says the player takes part."
 }
 
 /**
