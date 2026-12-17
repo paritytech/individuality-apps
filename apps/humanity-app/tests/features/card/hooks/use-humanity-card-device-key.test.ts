@@ -116,33 +116,35 @@ function renderCard(): CardQuery {
 function chainApi(litePerson: { ring_vrf_key: string; method: { type: string } } | null) {
   const litePeople = { getValue: vi.fn().mockResolvedValue(litePerson) };
   const members = { getValue: vi.fn().mockResolvedValue(undefined) };
+  const api = {
+    constants: {
+      Score: { score_context: vi.fn().mockResolvedValue(`0x${"00".repeat(32)}`) },
+    },
+    query: {
+      Resources: {
+        UsernameOwnerOf: { getValue: vi.fn().mockResolvedValue(OWNER) },
+        Consumers: { getValue: vi.fn().mockResolvedValue(undefined) },
+      },
+      Score: {
+        Participants: { getValue: vi.fn().mockResolvedValue(null) },
+        PersonhoodThreshold: { getValue: vi.fn().mockResolvedValue(7) },
+        AbsenceGraceRatio: { getValue: vi.fn().mockResolvedValue("0x0506") },
+      },
+      People: {
+        AccountToAlias: { getValue: vi.fn().mockResolvedValue(undefined) },
+        AccountToPersonalId: { getValue: vi.fn().mockResolvedValue(undefined) },
+        People: { getValue: vi.fn().mockResolvedValue(undefined) },
+      },
+      Members: { Members: members },
+      PeopleLite: { LitePeople: litePeople },
+    },
+  };
   return {
     client: {
       getFinalizedBlock: vi.fn().mockResolvedValue({ hash: "0xblock89396" }),
+      getUnsafeApi: () => api,
     },
-    api: {
-      constants: {
-        Score: { score_context: vi.fn().mockResolvedValue(`0x${"00".repeat(32)}`) },
-      },
-      query: {
-        Resources: {
-          UsernameOwnerOf: { getValue: vi.fn().mockResolvedValue(OWNER) },
-          Consumers: { getValue: vi.fn().mockResolvedValue(undefined) },
-        },
-        Score: {
-          Participants: { getValue: vi.fn().mockResolvedValue(null) },
-          PersonhoodThreshold: { getValue: vi.fn().mockResolvedValue(7) },
-          AbsenceGraceRatio: { getValue: vi.fn().mockResolvedValue("0x0506") },
-        },
-        People: {
-          AccountToAlias: { getValue: vi.fn().mockResolvedValue(undefined) },
-          AccountToPersonalId: { getValue: vi.fn().mockResolvedValue(undefined) },
-          People: { getValue: vi.fn().mockResolvedValue(undefined) },
-        },
-        Members: { Members: members },
-        PeopleLite: { LitePeople: litePeople },
-      },
-    },
+    api,
     litePeople,
     members,
   };

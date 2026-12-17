@@ -350,7 +350,7 @@ describe("useCurrentGame on the assembled card's game account", () => {
     const players = vi.fn(async () => ({ registered: true }));
     mocks.getPeopleClient.mockResolvedValue({
       ...PEOPLE,
-      api: { query: { Game: { Players: { getValue: players } } } },
+      client: { ...PEOPLE.client, getUnsafeApi: () => ({ query: { Game: { Players: { getValue: players } } } }) },
     });
     const now = Math.floor(Date.now() / 1000);
     mocks.readCurrentGame.mockResolvedValue(registeredOnGameAccountOnly(now)({ players: [] }));
@@ -368,7 +368,7 @@ describe("useCurrentGame on the assembled card's game account", () => {
   it("keeps the finalized answer when the best-block read fails", async () => {
     mocks.getPeopleClient.mockResolvedValue({
       ...PEOPLE,
-      api: { query: { Game: { Players: { getValue: vi.fn(async () => { throw new Error("gone"); }) } } } },
+      client: { ...PEOPLE.client, getUnsafeApi: () => ({ query: { Game: { Players: { getValue: vi.fn(async () => { throw new Error("gone"); }) } } } }) },
     });
     const running = { tag: "Running" as const, at: { blockHash: "0xblock", blockNumber: 42 }, registration: { tag: "NotRegistered" as const } };
     mocks.readCurrentGame.mockResolvedValue({ ok: true, value: running });

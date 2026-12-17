@@ -22,7 +22,8 @@
     "test": "vitest run",
     "lint": "eslint .",
     "format": "eslint . --fix",
-    "papi:update": "papi update && papi update --config .papi/paseo.json"
+    "papi:update": "papi update && papi update --config .papi/paseo.json",
+    "chain:compat": "tsx scripts/chain-compat.mts"
   },
   "dependencies": {
     "@individuality/daily-dollar": "*",
