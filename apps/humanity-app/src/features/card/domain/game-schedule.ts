@@ -11,6 +11,9 @@ const HOUR = 3600;
 const DAY = 86_400;
 const DAY_MS = DAY * 1000;
 
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const WEEKDAY_NAMES = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 const twoDigits = (n: number) => String(n).padStart(2, "0");
 
@@ -123,4 +126,62 @@ export function formatRegisteredCountdown(gameDateSeconds: number, nowSeconds: n
   return hostPillUp(gameDateSeconds, nowSeconds)
     ? STARTING_SOON
     : formatCountdown(gameDateSeconds, nowSeconds);
+}
+
+// The game block writes its dates and countdowns as the Jollity chat's card
+// does (apps/jollity-worker/src/card/format.ts), so the two read the same for
+// the same game: these are that file's functions, ported, and
+// `tests/features/card/domain/game-schedule.test.ts` holds them to it.
+
+/** Whether the viewer's clock runs on twelve hours, as the chat card reads it. */
+function twelveHourClock(): boolean {
+  return new Intl.DateTimeFormat(undefined, { hour: "numeric" }).resolvedOptions().hour12 === true;
+}
+
+/** The wall clock in the hour cycle of the phone: "16:00", or "4:00 PM". */
+export function formatCardClock(unixSeconds: number): string {
+  const date = new Date(unixSeconds * 1000);
+  const minutes = twoDigits(date.getMinutes());
+  const hours = date.getHours();
+  if (twelveHourClock()) return `${hours % 12 || 12}:${minutes} ${hours < 12 ? "AM" : "PM"}`;
+  return `${twoDigits(hours)}:${minutes}`;
+}
+
+/** The date of a game ahead: "Dec 24 at 20:00". */
+export function formatCardDate(unixSeconds: number): string {
+  const date = new Date(unixSeconds * 1000);
+  return `${MONTHS[date.getMonth()]} ${date.getDate()} at ${formatCardClock(unixSeconds)}`;
+}
+
+function ordinal(day: number): string {
+  const rest = day % 100;
+  if (rest >= 11 && rest <= 13) return `${day}th`;
+  const last = day % 10;
+  return `${day}${last === 1 ? "st" : last === 2 ? "nd" : last === 3 ? "rd" : "th"}`;
+}
+
+/** The date of a game that is over or called off: "Dec 24th, 20:00". */
+export function formatCardEndedDate(unixSeconds: number): string {
+  const date = new Date(unixSeconds * 1000);
+  return `${MONTHS[date.getMonth()]} ${ordinal(date.getDate())}, ${formatCardClock(unixSeconds)}`;
+}
+
+/** The start of a game as a person says it: "20:00 today", "4 PM tomorrow",
+ *  "20:00 on Thursday". */
+export function formatSpokenTime(unixSeconds: number, nowSeconds: number): string {
+  const clock = formatCardClock(unixSeconds).replace(":00 ", " ");
+  const days = calendarDaysBetween(nowSeconds, unixSeconds);
+  if (days === 0) return `${clock} today`;
+  if (days === 1) return `${clock} tomorrow`;
+  return `${clock} on ${WEEKDAY_NAMES[new Date(unixSeconds * 1000).getDay()]}`;
+}
+
+/** The countdown to the join, a minute ahead of the start, where the pill of
+ *  the host counts to: "2:34", or "1:02:34" from an hour out. */
+export function formatJoinCountdown(gameDateSeconds: number, nowSeconds: number): string {
+  const total = Math.max(0, gameDateSeconds - JOIN_LEAD_S - nowSeconds);
+  const hours = Math.floor(total / HOUR);
+  const minutes = Math.floor((total % HOUR) / MINUTE);
+  const seconds = total % MINUTE;
+  return hours > 0 ? `${hours}:${twoDigits(minutes)}:${twoDigits(seconds)}` : `${minutes}:${twoDigits(seconds)}`;
 }
