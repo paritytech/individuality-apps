@@ -292,6 +292,11 @@ describe("the stored record", () => {
     expect(parseAutoSignup({ game: { index: 7, tries: 1, retryAt: 9 } })).toEqual({ game: { index: 7, tries: 1, retryAt: 9 } })
   })
 
+  it("keeps the fields a newer build wrote, so its next write leaves them in place", () => {
+    const stored = { tookPartAt: 5, later: { a: 1 }, game: { index: 7, tries: 1, retryAt: 9, laterToo: "x" } }
+    expect(parseAutoSignup(JSON.parse(JSON.stringify(stored)))).toEqual(stored)
+  })
+
   it("holds no act for a record that says nothing of one", () => {
     expect(parseAutoSignup({})).toEqual({})
   })

@@ -125,17 +125,22 @@ export interface AutoSignupRecord {
   hostHeld?: true
 }
 
-/** The record if it is well formed, else null, so a value an older or newer build left never acts. */
+/**
+ * The record if it is well formed, else null, so a value an older or newer
+ * build left never acts. Fields this build does not know are kept as they
+ * are, so its next write leaves a newer build's word in place.
+ */
 export function parseAutoSignup(stored: unknown): AutoSignupRecord | null {
   if (typeof stored !== "object" || stored === null) return null
-  const { tookPartAt, game, hostHeld } = stored as Record<string, unknown>
+  const { tookPartAt, game, hostHeld, ...unknownFields } = stored as Record<string, unknown>
   if (tookPartAt !== undefined && (typeof tookPartAt !== "number" || !Number.isFinite(tookPartAt))) return null
-  const record: AutoSignupRecord = { ...(tookPartAt === undefined ? {} : { tookPartAt }), ...(hostHeld === true ? { hostHeld: true } : {}) }
+  const record: AutoSignupRecord = { ...unknownFields, ...(tookPartAt === undefined ? {} : { tookPartAt }), ...(hostHeld === true ? { hostHeld: true } : {}) }
   if (game !== undefined) {
     if (typeof game !== "object" || game === null) return null
-    const { index, tries, retryAt, stopped, signedUp, open, sending, givenBack } = game as Record<string, unknown>
+    const { index, tries, retryAt, stopped, signedUp, open, sending, givenBack, ...unknownGameFields } = game as Record<string, unknown>
     if (typeof index !== "number" || !Number.isInteger(index) || typeof tries !== "number" || typeof retryAt !== "number") return null
     record.game = {
+      ...unknownGameFields,
       index,
       tries,
       retryAt,
