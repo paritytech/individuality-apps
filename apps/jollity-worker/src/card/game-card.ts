@@ -263,7 +263,7 @@ export function gameCardNode(slot: GameSlot, ui: CardUi, nowSeconds: number, opt
       return nil()
 
     case "next":
-      return openingSoon(slot.startAt, { gamesLeft: slot.gamesToMembership, counting: slot.counting, foot: participationFoot(ui) })
+      return withOptOut(openingSoon(slot.startAt, { gamesLeft: slot.gamesToMembership, counting: slot.counting, foot: participationFoot(ui) }), ui)
 
     case "register": {
       const blocked = ui.notice?.blocked === true
@@ -276,7 +276,7 @@ export function gameCardNode(slot: GameSlot, ui: CardUi, nowSeconds: number, opt
       const shownNotice = ui.notice && !(gaveUp && ui.notice.text === copy.AUTO_SIGN_UP_FAILED) ? ui.notice : null
       const notice = shownNotice ? registerFoot(shownNotice, ui.busy) : undefined
       // The weekly games' line under the notice; a blocked notice keeps the
-      // foot to itself.
+      // foot to itself. Opt out of Polkadot membership is under the card.
       const auto = blocked ? undefined : participationFoot(ui)
       const foot = notice && auto ? [notice, ...auto] : (notice ?? auto)
       const date = options.registerCountdown ? formatCountdown(slot.startAt, nowSeconds) : formatGameTime(slot.startAt)
@@ -285,7 +285,7 @@ export function gameCardNode(slot: GameSlot, ui: CardUi, nowSeconds: number, opt
       // button, whose look carries why, and the slide shows no fill of progress,
       // only the loading state of the host.
       if (options.slide === true && !blocked && !off)
-        return partyClock(
+        return withOptOut(partyClock(
           [
             slideToConfirm(copy.SLIDE_TO_REGISTER, ACTION_REGISTER, {
               secondaryText: date,
@@ -295,13 +295,13 @@ export function gameCardNode(slot: GameSlot, ui: CardUi, nowSeconds: number, opt
             }),
           ],
           { gamesLeft: slot.gamesToMembership, counting: slot.counting, foot },
-        )
+        ), ui)
       if (ui.busy && !blocked && !off) {
         const progress = { gamesLeft: slot.gamesToMembership, counting: slot.counting }
         const face = slot.startAt - nowSeconds > JOIN_WINDOW_S ? seeYouSoon(slot.startAt, nowSeconds, progress) : leftToJoin(slot.startAt, nowSeconds, progress)
-        return withNotice(face, ui)
+        return withOptOut(withNotice(face, ui), ui)
       }
-      return partyClock(
+      return withOptOut(partyClock(
         [
           ...heading(copy.NEXT_GAME, date),
           spacer(12),
@@ -315,7 +315,7 @@ export function gameCardNode(slot: GameSlot, ui: CardUi, nowSeconds: number, opt
           foot: notice && blocked && ui.camera === "off" ? [notice, cameraFoot(ui.busy)] : foot,
           footPadding: blocked ? BLOCKED_FOOT_PADDING : undefined,
         },
-      )
+      ), ui)
     }
 
     // Before the join, a minute ahead of the start, the card counts down with
@@ -339,14 +339,17 @@ export function gameCardNode(slot: GameSlot, ui: CardUi, nowSeconds: number, opt
     }
 
     case "registered": {
-      if (ui.participation && sittingOut(ui.participation) === "held") return sittingOutFace(slot, ui, ui.participation)
+      if (ui.participation && sittingOut(ui.participation) === "held") return withOptOut(sittingOutFace(slot, ui, ui.participation), ui)
       const foot = [...(ui.camera === "off" ? [cameraFoot(ui.busy)] : []), ...(participationFoot(ui) ?? [])]
-      return withNotice(
-        seeYouSoon(slot.startAt, nowSeconds, {
-          gamesLeft: slot.gamesToMembership,
-          counting: slot.counting,
-          foot: foot.length > 0 ? foot : undefined,
-        }),
+      return withOptOut(
+        withNotice(
+          seeYouSoon(slot.startAt, nowSeconds, {
+            gamesLeft: slot.gamesToMembership,
+            counting: slot.counting,
+            foot: foot.length > 0 ? foot : undefined,
+          }),
+          ui,
+        ),
         ui,
       )
     }
@@ -354,7 +357,7 @@ export function gameCardNode(slot: GameSlot, ui: CardUi, nowSeconds: number, opt
     // The game after, where the chain lists one, since nothing is left to tap
     // for this one. Without it, Registration closed where the date was.
     case "closed":
-      if (slot.nextStartAt !== undefined) return withNotice(openingSoon(slot.nextStartAt, { gamesLeft: slot.gamesToMembership, counting: slot.counting }), ui)
+      if (slot.nextStartAt !== undefined) return withOptOut(withNotice(openingSoon(slot.nextStartAt, { gamesLeft: slot.gamesToMembership, counting: slot.counting }), ui), ui)
       return withNotice(partyClock(heading(copy.NEXT_GAME, copy.REGISTRATION_CLOSED), { gamesLeft: slot.gamesToMembership, counting: slot.counting, off: true }), ui)
 
     case "pending": {
@@ -846,34 +849,43 @@ function cameraFoot(busy: boolean): RenderNode {
 }
 const smallLine = (line: string) => text(line, { style: "body.small.regular", color: "fg.secondary" })
 /**
- * The weekly games' line on the faces of a game ahead: before the window
- * opens, under I'll be there, and once the player is in. A player who takes
- * part reads Opt out of Polkadot membership, quiet as the unsubscribe line of
- * an email, the whole line a link to the Humanity card where they opt out. A
- * player who opted out reads that they did, with I'll be there as the way back
- * in. One who skips the game reads that, beside Play after all. A new player
- * reads nothing.
+ * The weekly games' line in the foot of the faces of a game ahead: before the
+ * window opens, under I'll be there, and once the player is in. A player who
+ * opted out reads that they did, with I'll be there as the way back in. One
+ * who skips the game reads that, beside Play after all. A player who takes
+ * part, or a new player, reads nothing here.
  */
 function participationFoot(ui: CardUi): RenderNode[] | undefined {
   const standing = ui.participation
   if (standing?.state === "opted-out") return [smallLine(copy.OPTED_OUT)]
   if (standing?.state === "skipping") return [footRow(null, copy.SKIPPING, { label: copy.PLAY_AFTER_ALL, action: ACTION_TAKE_PART, busy: ui.busy })]
-  if (standing?.state !== "taking-part") return undefined
-  return [quietLink(copy.OPT_OUT, ACTION_OPT_OUT, ui.busy)]
+  return undefined
 }
 /**
- * A line in the quietest ink that takes a tap across the whole row: a clear
- * button over the line, whose label of spaces reaches past its end, as iOS
- * takes a tap only where a clear button draws its label.
+ * The card of a game ahead with Opt out of Polkadot membership under it,
+ * outside the card, for a player who takes part or skips a game, so a full
+ * opt-out stays in reach: quiet as the unsubscribe line of an email, centred,
+ * the whole line a link to the Humanity card where they opt out. It is not
+ * part of signing up for the game, only always there beneath it.
+ */
+function withOptOut(node: RenderNode, ui: CardUi): RenderNode {
+  const standing = ui.participation?.state
+  if (standing !== "taking-part" && standing !== "skipping" && standing !== "skipping-held") return node
+  return column([node, spacer(8), quietLink(copy.OPT_OUT, ACTION_OPT_OUT, ui.busy)], [fill], { horizontalAlignment: "center" })
+}
+/**
+ * A centred line in the quietest ink that takes a tap across the whole row: a
+ * clear button over the line, whose label of spaces reaches past its ends, as
+ * iOS takes a tap only where a clear button draws its label.
  */
 function quietLink(line: string, action: string, busy: boolean): RenderNode {
   return box(
     [
-      column([text(line, { style: "body.small.regular", color: "fg.tertiary" })], [fill], { horizontalAlignment: "start" }),
+      column([text(line, { style: "body.small.regular", color: "fg.tertiary" })], [fill], { horizontalAlignment: "center" }),
       button(ACTION_TAP_AREA, action, "text", { enabled: !busy }),
     ],
     [fill],
-    "centerStart",
+    "center",
   )
 }
 /**

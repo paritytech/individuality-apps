@@ -65,11 +65,11 @@ a later game it is over and the player takes part, with no write. Every act is s
 | Standing | From | Chat card | Auto sign-up | Reminders |
 | :-- | :-- | :-- | :-- | :-- |
 | New | no act in either record | as before, no line | no | as the chain says |
-| Taking part | the newest act is a take-part | "Opt out of Polkadot membership", one quiet line that is all link | yes | as the chain says |
+| Taking part | the newest act is a take-part | "Opt out of Polkadot membership" under the card, one quiet centred line that is all link | yes | as the chain says |
 | Opted out | the newest act is Humanity's opt-out, not on the list | I'll be there, with "You've opted out." | no | none |
 | Opted out, still on the list | as above, the chain holds them | "You've opted out." where the date was, Opt back in | no | none |
-| Skipping | the newest act is Humanity's skip of this game or a later one, not on the list | "You're skipping this game." with Play after all | no | none |
-| Skipping, still on the list | as above, the chain holds them | "You're skipping this game." where the date was, Play after all | no | none |
+| Skipping | the newest act is Humanity's skip of this game or a later one, not on the list | "You're skipping this game." with Play after all, and the opt-out line under the card | no | none |
+| Skipping, still on the list | as above, the chain holds them | "You're skipping this game." where the date was, Play after all, and the opt-out line under the card | no | none |
 | Unknown | Jollity's record unread or unreadable, or Humanity's when Jollity saw them take part | as New | no | held as they are: nothing booked, and nothing cancelled but the alarm of a game called off or over |
 
 What changes the standing:
@@ -82,7 +82,7 @@ What changes the standing:
   Humanity before opting out there, and recording it would stamp a take-part
   newer than that opt-out. A read the host refused is no record, not unread,
   so on such a host the player still turns the weekly sign-up on.
-- **Taking part to opted out or skipping**: the opt-out line on the card opens the
+- **Taking part to opted out or skipping**: the opt-out line under the card opens the
   Humanity card at its weekly games
   (`polkadotapp://pocket/open?product=…&card=humanity&open=games`) and writes
   nothing; Humanity asks, and records the opt-out or the skip.

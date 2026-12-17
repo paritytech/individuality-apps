@@ -24,7 +24,7 @@ export const SLIDE_TO_REGISTER = "Slide to register"
 export const CAMERA_OFF = "Camera is off. Turn it on to play."
 /** The button beside the camera line. */
 export const TURN_ON = "Turn on"
-/** The foot of the card of a player who takes part: one quiet line, the whole of it a link to the weekly games on the Humanity card, where the player opts out. */
+/** Under the card of a game ahead, for a player who takes part or skips a game: one quiet centred line, the whole of it a link to the weekly games on the Humanity card, where the player opts out. */
 export const OPT_OUT = "Opt out of Polkadot membership"
 /** The foot of the card of a player who opted out, whose way back in is I'll be there, and where the date was while the chain holds them for this game. */
 export const OPTED_OUT = "You've opted out."
