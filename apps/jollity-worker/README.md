@@ -66,10 +66,10 @@ a later game it is over and the player takes part, with no write. Every act is s
 | :-- | :-- | :-- | :-- | :-- |
 | New | no act in either record | as before, no line | no | as the chain says |
 | Taking part | the newest act is a take-part | "Opt out of Polkadot membership" under the card, one quiet centred line that is all link | yes | as the chain says |
-| Opted out | the newest act is Humanity's opt-out, not on the list | I'll be there, with "You've opted out." | no | none |
-| Opted out, still on the list | as above, the chain holds them | "You've opted out." where the date was, Opt back in | no | none |
-| Skipping | the newest act is Humanity's skip of this game or a later one, not on the list | "You're skipping this game." with Play after all, and the opt-out line under the card | no | none |
-| Skipping, still on the list | as above, the chain holds them | "You're skipping this game." where the date was, Play after all, and the opt-out line under the card | no | none |
+| Opted out | the newest act is Humanity's opt-out, not on the list | the card of a player who never signed up, its button I'll join again | no | none |
+| Opted out, still on the list | as above, the chain holds them | as Opted out; I'll join again signs nothing | no | none |
+| Skipping | the newest act is Humanity's skip of this game or a later one, not on the list | "Skipping this game" with its dash at the foot, Play after all, and the opt-out line under the card | no | none |
+| Skipping, still on the list | as above, the chain holds them | as Skipping | no | none |
 | Unknown | Jollity's record unread or unreadable, or Humanity's when Jollity saw them take part | as New | no | held as they are: nothing booked, and nothing cancelled but the alarm of a game called off or over |
 
 What changes the standing:
@@ -88,9 +88,10 @@ What changes the standing:
   nothing; Humanity asks, and records the opt-out or the skip.
 - **Skipping to taking part, by itself**: the chain runs a game after the
   skipped one. The worker signs that game up as for any player who takes part.
-- **Opted out or skipping to taking part**: Humanity's opt back in or its own
-  Register (it records `in`); the chat's Register, once its sign-up goes out;
-  Opt back in or Play after all on the card, which sign nothing; or a
+- **Opted out or skipping to taking part**: Humanity's I'll join again or its own
+  Register (it records `in`); the chat's I'll be there, once its sign-up goes out;
+  I'll join again (to a player the chain still holds) or Play after all on the
+  card, which sign nothing; or a
   sign-up from the app for a game the poll saw them off the list of; or a
   sign-up of the app's or Humanity's for the game the chain runs, newer than
   the opt-out, whose shared registration record is still live (on its way,
@@ -148,19 +149,19 @@ cancelled, as for every player.
 - **Writing it**: a write that fails leaves the record dirty: the next poll
   writes it again, at most three times per run, and nothing is tried while it
   is dirty or a write is on its way. A try whose own claim could not be
-  written does not run. Opt back in and Play after all do nothing once the
+  written does not run. I'll join again and Play after all do nothing once the
   player takes part, so a double tap writes once.
 - **The card** never says how the player got on a game: one the worker
   signed them up for looks the same as one they signed up for by hand. The
   player's words are the game, Membership, opting out and skipping, never the
-  sign-up the worker runs. The opt-out line is on the faces with nothing left
-  to tap (Next game before sign-up opens, and See you soon once the player is in) and under the
-  Register button, below a notice unless the notice is one that blocks the
-  sign-up. A try of the worker's that failed says "Couldn't sign you up for
-  this game.", apart from the player's own "Couldn't sign you up.". Once the
-  worker gave up on the game (any stop below), the Register face is the one
-  any player sees, with no notice of the try's failure, from the stop host
-  storage keeps, so it holds after a restart.
+  sign-up the worker runs. A player who takes part reads "You're going" from
+  the moment the game opens, before the worker's sign-up has landed, and a
+  failure of a try the worker will make again is not shown. In the last
+  minute of the window (`AUTO_SIGNUP_CLOSE_MARGIN_MS`) the worker starts no
+  try, so a player it has not signed up by then gets I'll be there, as one
+  does once the worker gave up on the game (any stop below), from the stop
+  host storage keeps, so it holds after a restart. The opt-out line sits
+  under every card of a game ahead of a player who takes part or skips.
 - **When it acts**: the player takes part, the chain runs a game in registration
   whose window closes more than a minute ahead on the chain clock and whose
   draws take entries, the read says the player is out (`false`, never an
@@ -253,6 +254,42 @@ cancelled, as for every player.
   `stopped`), and for the standing `chat.participation.took_part` (`by`:
   `sign-up-seen`, `tap-sign-up`, `take-part-again`),
   `chat.participation.opt_out_tap` and `chat.participation.read_failed`.
+
+## The card of a game ahead
+
+From the moment the chain lists the next game until it is on, its card is
+one face (`aheadCard` in `src/card/game-card.ts`):
+
+- **On top**, NEXT GAME and the game's number: the index of the game the
+  chain runs, or that index plus one for the game after it
+  (`gameNumber` in `src/index.ts`). With no index read the number is left
+  out and its place kept.
+- **The calendar leaf**: a band in the primary text colour with the month and
+  the year, over two halves on one baseline, the weekday over the day and
+  Starts at over the time (`formatGameLeaf`). On the game's day the left half
+  reads Today, under the weekday and the day.
+- **The foot**, at the left where the player stands: "You're going",
+  "Live now" or "Skipping this game", nothing for one who never signed up or
+  opted out; at the right how many are in, "558 going", or "558 playing" once
+  the game is on (from the join, a minute ahead of the start).
+- **The button**, where the standing has one: I'll be there, I'll join again,
+  Play after all or Start playing. No countdown: the pill of the host is it.
+
+The chat card draws no fonts, weights, icons or animation, and its text is
+Latin-1: the check before "You're going" is a small dot in the primary text
+colour, the dot of "Live now" is red and does not pulse, and the dash of a
+skip is a short bar. Humanity draws the same face with the check, the pulse
+and a rolling count.
+
+**The count** is read from the game record the poll already reads, never from
+`Game.GameParticipantCount`: `playerCountOf` in `src/game-record.ts` takes
+`Registration.next_player_index`, `Reporting.player_count` and
+`PlayerProcess.step.value.player_count`; the shuffle and any shape it does not
+know give none. A read with no count keeps the last count of the same game
+(`keepCount`), so the foot never blinks out mid-shuffle, and the card never
+waits for one. The count changes only with a poll, and the card is drawn
+again only when its tree changed, so a new count redraws it once and nothing
+redraws more often than before.
 
 ## Entry points
 
