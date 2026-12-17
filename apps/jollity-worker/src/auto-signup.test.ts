@@ -209,12 +209,9 @@ describe("one try leaves", () => {
   })
 
   it.each<[string, Parameters<typeof afterTry>[2]]>([
-    ["a sign-up the chain held before this try sent anything (finding 7)", { outcome: "sent", landedBy: "already-registered" }],
-    ["one the chain refused as already registered after the broadcast (finding 7)", { outcome: "sent", broadcast: true, landedBy: "already-registered" }],
+    ["a sign-up the chain held before this try sent anything (finding 7)", { outcome: "sent" }],
     // verification 6: the chain holds the player, but maybe by another surface's sign-up
-    ["one the re-read after the watch found on the chain", { outcome: "sent", broadcast: true, landedBy: "watch-timeout" }],
-    ["one a re-read found after a Stale refusal", { outcome: "sent", broadcast: true, landedBy: "reread" }],
-    ["one a re-read found after a failure that followed the broadcast", { outcome: "sent", broadcast: true, landedBy: "reread" }],
+    ["one a re-read found after the broadcast: a lost watch, a refusal, a failure", { outcome: "sent", broadcast: true }],
   ])("no mark that it signed up for %s", (_case, end) => {
     expect(afterTry(undefined, claimed, end)).toEqual(ended)
   })

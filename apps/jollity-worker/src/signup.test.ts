@@ -1308,7 +1308,7 @@ describe("a sign-up that fails after the broadcast reads the chain before it is 
     const { signup, end } = await run(register, after, undefined, { source: "auto" })
     await flush()
     expect(signup.state()).toEqual({ kind: "sent", gameIndex: 7 })
-    expect(end).toEqual({ outcome: "sent", broadcast: true, landedBy: "reread" })
+    expect(end).toEqual({ outcome: "sent", broadcast: true })
   })
 
   it("says its own transaction landed only when the chain confirmed it (verification 6)", async () => {

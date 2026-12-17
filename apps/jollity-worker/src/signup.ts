@@ -150,8 +150,6 @@ export interface SignupEnd {
   reason?: string
   /** The transaction of this sign-up went out, so it may land whatever the outcome says. */
   broadcast?: true
-  /** How a `sent` sign-up was found on the chain (`signup.landed_by`): `already-registered` is one this sign-up did not put there. */
-  landedBy?: string
   /**
    * The chain confirmed this sign-up's own transaction: its watch settled
    * with success. A re-read that finds the player in after a refusal or a
@@ -437,12 +435,10 @@ export function createSignup(dependencies: SignupDependencies): Signup {
 
   const endJourney = <T extends SignupState>(trace: Trace, outcome: string, next: T, attrs?: Record<string, string>, waitMs?: number, keepSentRecord = false): Promise<T> => {
     const reason = trace.endReason ?? attrs?.["signup.stage"]
-    const landedBy = attrs?.["signup.landed_by"]
     trace.end = {
       outcome,
       ...(reason ? { reason } : {}),
       ...(trace.wired ? { broadcast: true } : {}),
-      ...(landedBy ? { landedBy } : {}),
       ...(trace.confirmed && next.kind === "sent" ? { confirmed: true } : {}),
     }
     if (trace.auto && next.kind === "failed") next = { ...next, auto: true } as T

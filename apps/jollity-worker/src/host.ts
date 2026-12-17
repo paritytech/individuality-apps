@@ -311,7 +311,6 @@ async function orThrow<T>(value: Promise<T | null>, what: string): Promise<T> {
   return resolved
 }
 
-/** Preserve the original error and stack, but name the worker-owned host call. */
 /**
  * The host answered a read of another product's storage with an error, which is
  * how a host that grants no such read answers every time. A read that got no
@@ -324,6 +323,7 @@ export class ProductStorageRefused extends Error {
 /** By name, since a worker module loaded twice holds two classes. */
 export const isProductStorageRefused = (error: unknown): boolean => error instanceof Error && error.name === "ProductStorageRefused"
 
+/** Preserve the original error and stack, but name the worker-owned host call. */
 async function callHost<T>(name: string, call: () => PromiseLike<T> | T): Promise<T> {
   try {
     return await call()
