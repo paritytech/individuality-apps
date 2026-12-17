@@ -154,7 +154,7 @@ cancelled, as for every player.
   signed them up for looks the same as one they signed up for by hand. The
   player's words are the game, Membership, opting out and skipping, never the
   sign-up the worker runs. The opt-out line is on the faces with nothing left
-  to tap (Opening soon, and See you soon once the player is in) and under the
+  to tap (Next game before sign-up opens, and See you soon once the player is in) and under the
   Register button, below a notice unless the notice is one that blocks the
   sign-up. A try of the worker's that failed says "Couldn't sign you up for
   this game.", apart from the player's own "Couldn't sign you up.". Once the

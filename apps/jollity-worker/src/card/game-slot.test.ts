@@ -925,7 +925,7 @@ describe("game card before the game works", () => {
     expect(pendingJson).not.toContain("to Membership")
   })
 
-  it("says Opening soon where I'll be there will be, with nothing to tap, until registration opens", () => {
+  it("shows only Next game and the date, with no button and nothing to tap, until registration opens", () => {
     // Given
     const next = { kind: "next" as const, startAt: START, opensAt: START - 3600 }
 
@@ -933,7 +933,8 @@ describe("game card before the game works", () => {
     const nextCard = card(next)
 
     // Then
-    expect(strings(nextCard)).toContain("Opening soon")
+    expect(strings(nextCard)).toEqual(["Next game", formatGameTime(START)])
+    expect(propsOf(nextCard, formatGameTime(START))).toEqual({ style: "title.medium.regular", color: "fg.primary" })
     expect(actions(nextCard)).toEqual([])
   })
 
@@ -970,7 +971,7 @@ describe("game card before the game works", () => {
     const pill = { fills: true, declaresWidth: false }
     const tap = { fills: true, declaresWidth: false, blank: true }
     expect(drawn).toEqual([
-      { pills: [pill], taps: [] },
+      { pills: [], taps: [] },
       { pills: [pill], taps: [tap] },
       { pills: [], taps: [] },
       { pills: [pill], taps: [tap] },
@@ -1238,7 +1239,7 @@ describe("game card before the game works", () => {
     expect(strings(card)).toEqual(["Next game", "Registration closed", line])
   })
 
-  it("shows the game after, as Opening soon, where sign-up has closed", () => {
+  it("shows the game after, with nothing to tap, where sign-up has closed", () => {
     // Given
     const nextStartAt = START + 86_400
     const closed = { kind: "closed" as const, startAt: START, nextStartAt, gamesToMembership: 3 }
@@ -1247,9 +1248,8 @@ describe("game card before the game works", () => {
     const card = gameCardNode(closed, IDLE_UI, START - 60)
 
     // Then
-    expect(strings(card)).toEqual(["3 games to Membership", "Next game", formatGameTime(nextStartAt), "Opening soon"])
+    expect(strings(card)).toEqual(["3 games to Membership", "Next game", formatGameTime(nextStartAt)])
     expect(propsOf(card, "3 games to Membership")).toEqual({ style: "body.small.regular", color: "fg.secondary" })
-    expect(propsOf(card, "Opening soon")).toEqual({ style: "title.medium.regular", color: "fg.tertiary" })
     expect(actions(card)).toEqual([])
   })
 

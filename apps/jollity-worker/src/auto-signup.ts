@@ -264,7 +264,7 @@ export function autoSignupDecision(input: AutoSignupInput): AutoSignupDecision {
   if (running.registered === true) return wait("registered")
   // An unread registration is not evidence the player is out.
   if (running.registered !== false) return wait("unknown")
-  // As the card holds I'll be there at Opening soon: the ticket of every draw goes in only with the sign-up.
+  // As the card holds back I'll be there while the draw is shut: the ticket of every draw goes in only with the sign-up.
   if (running.drawOpen === false) return wait("draw-not-open")
   if (signup.kind === "busy") return wait("busy")
   if (signup.kind === "sent" && signup.gameIndex === running.index) return wait("busy")

@@ -187,7 +187,7 @@ describe("slotInputFor before the game works", () => {
     ])
   })
 
-  it("holds Register at Opening soon while the prize draw takes no entries", () => {
+  it("holds the card before sign-up, with no Register, while the prize draw takes no entries", () => {
     // Given
     const closedDraw = read({ running: running({ drawOpen: false }) })
     const unknownDraw = read({ running: running({ drawOpen: null }) })

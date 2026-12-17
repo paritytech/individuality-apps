@@ -187,7 +187,7 @@ describe("game reading works", () => {
     ])
   })
 
-  it("keeps the draw closed while one does not take entries yet, as Opening soon", async () => {
+  it("keeps the draw closed while one does not take entries yet, before sign-up opens", async () => {
     // Given
     const sdk = await withDraws("Registering", "Upcoming")
     vi.mocked(sdk.readCurrentGame).mockResolvedValue({

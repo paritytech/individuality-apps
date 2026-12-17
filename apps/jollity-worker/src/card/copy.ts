@@ -36,10 +36,6 @@ export const OPT_BACK_IN = "Opt back in"
 export const PLAY_AFTER_ALL = "Play after all"
 export const REGISTERED = "Registered"
 export const HOW_TO_PLAY = "How to play"
-/** The disabled button before sign-up opens. It names no time, because the
- *  chain opens sign-up when it creates the game, which is only projected
- *  until then. The native Polkadot Prizes card says the same. */
-export const OPENING_SOON = "Opening soon"
 /** Heads the countdown of the last five minutes, on the pill of a host or on the card. */
 export const GAME_STARTING_IN = "Game starting in"
 /** Heads the countdown to the join on the card of a registered player, in the join window. */

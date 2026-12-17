@@ -28,7 +28,7 @@ describe("game times across a daylight saving switch", () => {
     const date = formatGameDate(afterSwitch, "en-US-u-hc-h23")
 
     // Then
-    expect(times).toEqual(["Oct 24 at 3:00 PM", "Oct 26 at 3:00 PM"])
+    expect(times).toEqual(["Sat, Oct 24 at 3:00 PM", "Mon, Oct 26 at 3:00 PM"])
     expect(clocks).toEqual(["15:00", "15:00"])
     expect(date).toBe("Oct 26th, 15:00")
   })
@@ -44,7 +44,7 @@ describe("game times across a daylight saving switch", () => {
     const clocks = [formatClock(beforeSwitch, "en-US-u-hc-h23"), formatClock(afterSwitch, "en-US-u-hc-h23")]
 
     // Then
-    expect(times).toEqual(["Oct 31 at 3:00 PM", "Nov 2 at 3:00 PM"])
+    expect(times).toEqual(["Sat, Oct 31 at 3:00 PM", "Mon, Nov 2 at 3:00 PM"])
     expect(clocks).toEqual(["15:00", "15:00"])
   })
 
@@ -58,7 +58,7 @@ describe("game times across a daylight saving switch", () => {
     const date = formatGameDate(pastMidnight, "en-US-u-hc-h23")
 
     // Then
-    expect(time).toBe("Oct 26 at 12:30 AM")
+    expect(time).toBe("Mon, Oct 26 at 12:30 AM")
     expect(date).toBe("Oct 26th, 00:30")
   })
 })
@@ -101,8 +101,8 @@ describe("the clock of the game card works", () => {
     const twentyFour = [formatGameTime(afternoon, "en-US-u-hc-h23"), formatGameTime(noon, "en-US-u-hc-h23"), formatGameDate(pastMidnight, "en-US-u-hc-h23")]
 
     // Then
-    expect(twelve).toEqual(["Nov 3 at 3:00 PM", "Nov 3 at 12:30 PM", "Oct 26th, 12:30 AM"])
-    expect(twentyFour).toEqual(["Nov 3 at 15:00", "Nov 3 at 12:30", "Oct 26th, 00:30"])
+    expect(twelve).toEqual(["Tue, Nov 3 at 3:00 PM", "Tue, Nov 3 at 12:30 PM", "Oct 26th, 12:30 AM"])
+    expect(twentyFour).toEqual(["Tue, Nov 3 at 15:00", "Tue, Nov 3 at 12:30", "Oct 26th, 00:30"])
   })
 
   it("pads the hour of a 24 hour clock as the phone does", () => {
@@ -116,8 +116,8 @@ describe("the clock of the game card works", () => {
     const british = [formatGameTime(morning, "en-GB"), formatGameDate(pastMidnight, "en-GB")]
 
     // Then
-    expect(german).toEqual(["Nov 3 at 09:05", "Oct 26th, 00:30"])
-    expect(british).toEqual(["Nov 3 at 09:05", "Oct 26th, 00:30"])
+    expect(german).toEqual(["Tue, Nov 3 at 09:05", "Oct 26th, 00:30"])
+    expect(british).toEqual(["Tue, Nov 3 at 09:05", "Oct 26th, 00:30"])
   })
 
   it("writes the clock in Latin digits with AM or PM whatever the language of the phone", () => {
@@ -129,7 +129,7 @@ describe("the clock of the game card works", () => {
     const clocks = [formatGameTime(afternoon, "ar-EG"), formatGameTime(afternoon, "ko-KR"), formatGameTime(afternoon, "en-AU")]
 
     // Then
-    expect(clocks).toEqual(["Nov 3 at 3:00 PM", "Nov 3 at 3:00 PM", "Nov 3 at 3:00 PM"])
+    expect(clocks).toEqual(["Tue, Nov 3 at 3:00 PM", "Tue, Nov 3 at 3:00 PM", "Tue, Nov 3 at 3:00 PM"])
   })
 
   it("leaves the clock to the phone when the caller names no locale", () => {
@@ -143,7 +143,7 @@ describe("the clock of the game card works", () => {
     const ahead = formatGameTime(at)
 
     // Then
-    expect([ended, ahead]).toEqual(["Nov 3rd, 15:00", "Nov 3 at 15:00"])
+    expect([ended, ahead]).toEqual(["Nov 3rd, 15:00", "Tue, Nov 3 at 15:00"])
     expect(phone.mock.calls.map(([locale]) => locale)).toEqual([undefined, undefined])
   })
 })

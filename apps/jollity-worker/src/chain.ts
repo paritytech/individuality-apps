@@ -86,7 +86,7 @@ export interface RunningGame {
   registered: boolean | null
   /**
    * False while a prize draw of the game does not take entries yet, which is
-   * when the native chat shows Opening soon. Null when the game has no draw or
+   * when the chat card shows the game with nothing to tap. Null when the game has no draw or
    * the draws could not be read.
    */
   drawOpen: boolean | null

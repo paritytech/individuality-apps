@@ -318,7 +318,7 @@ export function slotInputFor(
     // card already drew from an earlier read.
     const registered = running.registered === true || known?.registered === true || registeredBefore
     // The chain does not say when a draw starts taking entries, so a closed one
-    // holds the sign-up at Opening soon with no time to open at, as native does.
+    // holds the card before sign-up, Next game and the date with nothing to tap.
     // A player already signed up is past that gate.
     const drawClosed = running.drawOpen === false && !registered
     const window = { opensAt: drawClosed ? Infinity : 0, closesAt: running.registrationEnds }

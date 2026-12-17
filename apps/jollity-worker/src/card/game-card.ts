@@ -263,7 +263,7 @@ export function gameCardNode(slot: GameSlot, ui: CardUi, nowSeconds: number, opt
       return nil()
 
     case "next":
-      return withOptOut(openingSoon(slot.startAt, { gamesLeft: slot.gamesToMembership, counting: slot.counting, foot: participationFoot(ui) }), ui)
+      return withOptOut(nextGameAhead(slot.startAt, { gamesLeft: slot.gamesToMembership, counting: slot.counting, foot: participationFoot(ui) }), ui)
 
     case "register": {
       const blocked = ui.notice?.blocked === true
@@ -357,7 +357,7 @@ export function gameCardNode(slot: GameSlot, ui: CardUi, nowSeconds: number, opt
     // The game after, where the chain lists one, since nothing is left to tap
     // for this one. Without it, Registration closed where the date was.
     case "closed":
-      if (slot.nextStartAt !== undefined) return withOptOut(withNotice(openingSoon(slot.nextStartAt, { gamesLeft: slot.gamesToMembership, counting: slot.counting }), ui), ui)
+      if (slot.nextStartAt !== undefined) return withOptOut(withNotice(nextGameAhead(slot.nextStartAt, { gamesLeft: slot.gamesToMembership, counting: slot.counting }), ui), ui)
       return withNotice(partyClock(heading(copy.NEXT_GAME, copy.REGISTRATION_CLOSED), { gamesLeft: slot.gamesToMembership, counting: slot.counting, off: true }), ui)
 
     case "pending": {
@@ -748,8 +748,13 @@ function heading(label: string | RenderNode, line: string | RenderNode): RenderN
   ]
 }
 
-function openingSoon(startAt: number, options: Parameters<typeof partyClock>[1]): RenderNode {
-  return partyClock([...heading(copy.NEXT_GAME, dateLine(startAt)), spacer(12), actionPill(copy.OPENING_SOON, "bg.surface.container", "fg.tertiary")], options)
+/**
+ * Before sign-up opens: Next game over the date, and nothing to tap. It names
+ * no time sign-up opens at, since the chain opens it when it creates the game,
+ * which is only projected until then.
+ */
+function nextGameAhead(startAt: number, options: Parameters<typeof partyClock>[1]): RenderNode {
+  return partyClock(heading(copy.NEXT_GAME, dateLine(startAt)), options)
 }
 
 function leftToJoin(startAt: number, nowSeconds: number, options: Parameters<typeof partyClock>[1]): RenderNode {

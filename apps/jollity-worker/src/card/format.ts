@@ -44,10 +44,15 @@ export function formatGameDate(unixSeconds: number, locale?: string): string {
   return `${MONTHS[date.getMonth()]} ${ordinal(date.getDate())}, ${formatClock(unixSeconds, locale)}`
 }
 
-/** The date of a game ahead on the registration card, such as "Oct 7 at 4:00 PM". */
+/**
+ * The date of a game ahead on the registration card, with its weekday, such
+ * as "Wed, Oct 7 at 4:00 PM". The weekday is the short one: the full name
+ * makes the line too long for the second line of the slide to register, and
+ * for the card on a narrow phone, where the host would wrap it.
+ */
 export function formatGameTime(unixSeconds: number, locale?: string): string {
   const date = new Date(unixSeconds * 1000)
-  return `${MONTHS[date.getMonth()]} ${date.getDate()} at ${formatClock(unixSeconds, locale)}`
+  return `${WEEKDAYS[date.getDay()]}, ${MONTHS[date.getMonth()]} ${date.getDate()} at ${formatClock(unixSeconds, locale)}`
 }
 
 /** The start of a game as a person says it, such as "4 PM today", "4:30 PM tomorrow" or "4 PM on Wednesday". */

@@ -24,6 +24,12 @@ import { decPayload, encPayload, type GameCardData, type IntroData } from "./ren
 import { BOT_ICON, ROOM_ICON, UNSEEN, WORKER_HEARTBEAT_KEY, type Scheduled, type SeenGame, type StoredOutcome } from "./state"
 import { decodeTelemetryEnvelope, telemetryRecords, type TelemetryRecord } from "./testing/telemetry-envelope"
 
+/** Whether a frame is the card before sign-up opens: Next game over the date, with no button to sign up. */
+function isNextGameAhead(frame: unknown): boolean {
+  const json = JSON.stringify(frame)
+  return json.includes(`"text":"${cardCopy.NEXT_GAME}"`) && ![cardCopy.ILL_BE_THERE, cardCopy.SLIDE_TO_REGISTER, cardCopy.SEE_YOU_SOON].some((line) => json.includes(line))
+}
+
 vi.mock("./signup", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./signup")>()),
   signupEngine: vi.fn(),
@@ -1508,7 +1514,7 @@ describe("the boot sequence fails", () => {
       const laterFrames = await framesOf(host, "m2", later)
 
       // Then
-      expect(JSON.stringify(soonerFrames.at(-1))).toContain("Opening soon")
+      expect(isNextGameAhead(soonerFrames.at(-1))).toBe(true)
       expect(laterFrames.at(-1)).toEqual(blank)
     })
 
@@ -5941,7 +5947,7 @@ describe("the card works", () => {
         await flush()
 
         // Then
-        expect(JSON.stringify(send.mock.calls[0]![0])).toContain("Opening soon")
+        expect(isNextGameAhead(send.mock.calls[0]![0])).toBe(true)
         expect(host.storage.readJSON).toHaveBeenCalledWith(cameraKey())
         const frames = send.mock.calls.slice(framesBefore).map(([frame]) => JSON.stringify(frame))
         expect(frames.length).toBeGreaterThan(0)
@@ -5965,7 +5971,7 @@ describe("the card works", () => {
       await flush()
 
       // Then
-      expect(JSON.stringify(send.mock.calls.at(-1)![0])).toContain("Opening soon")
+      expect(isNextGameAhead(send.mock.calls.at(-1)![0])).toBe(true)
       expect(host.storage.readJSON).not.toHaveBeenCalledWith(cameraKey())
     })
 
