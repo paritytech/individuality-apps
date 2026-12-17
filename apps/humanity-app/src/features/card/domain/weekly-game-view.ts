@@ -11,18 +11,15 @@
  *  that, the wall clock and where the player stands with the weekly games
  *  into what the block draws, laid out and worded as the Jollity chat's
  *  next-game card (apps/jollity-worker/src/card/game-slot.ts and
- *  game-card.ts): a small label, the main line under it, and at most one
- *  button. */
+ *  game-card.ts): for a game ahead, Next game and its number, the calendar
+ *  leaf, where the player stands and how many are in, and at most one
+ *  button; for a game that is over, called off or shut, a small label over
+ *  a line. */
 import type { Participation } from "@individuality/shared-records";
 import { JOIN_LEAD_S } from "@individuality/sign-up/reminder";
 import type { GamePhaseLabel } from "@humanity/shared/chain/game-phase.ts";
 import type { CurrentGameResult, NextGame } from "./current-game.ts";
-import {
-  formatCardDate,
-  formatCardEndedDate,
-  formatJoinCountdown,
-  formatSpokenTime,
-} from "./game-schedule.ts";
+import { calendarDaysBetween, formatCardEndedDate, formatCardLeaf, type CardLeaf } from "./game-schedule.ts";
 import * as words from "./weekly-game-words.ts";
 
 /** Where the game stands for this account. `startAt` is the game's start, in
@@ -138,13 +135,15 @@ function playedOut(label: GamePhaseLabel, nowSeconds: number, playEndsSeconds: n
   return label === "processing" || (label === "reporting" && nowSeconds >= playEndsSeconds);
 }
 
-/** The chat card's sign-up window: the last this many seconds before the start
- *  a player who is in counts down to the join rather than reading the time
- *  (`JOIN_WINDOW_S` in apps/jollity-worker/src/card/game-slot.ts). */
-export const JOIN_WINDOW_S = 300;
+/**
+ * No automatic sign-up starts this close to the end of a game's sign-up, so
+ * from here a player the chat has not signed up gets I'll be there, as after
+ * it gave up (`AUTO_SIGNUP_CLOSE_MARGIN_MS` in
+ * apps/jollity-worker/src/auto-signup.ts, which the tests hold this to).
+ */
+export const AUTO_SIGN_UP_CLOSE_MARGIN_S = 60;
 
-/** The one button of the block, and what a tap on it does. Before sign-up
- *  opens there is none, as on the chat card. */
+/** The one button of the block, and what a tap on it does. */
 export type GameFaceAction =
   /** Signs up for the game here (`useRegisterForGame`). */
   | { kind: "register"; label: string }
@@ -153,116 +152,165 @@ export type GameFaceAction =
   /** Records the player taking part again (`take-part`), and signs nothing. */
   | { kind: "take-part"; label: string };
 
-/** What the block draws. */
-export interface GameFace {
-  /** The small line on top; none for a sentence that stands alone. */
+/** Where the player stands, at the left of the foot of a game ahead. */
+export type AheadStatus = "going" | "live" | "skipping";
+
+/** The face of a game ahead, or on: the chat card's leaf. */
+export interface AheadFace {
+  kind: "ahead";
+  /** The game's index on the chain; null where it is not known, its place kept. */
+  number: number | null;
+  leaf: CardLeaf;
+  /** The day of the game: the leaf says Today, the weekday and the day its label. */
+  today: boolean;
+  /** None for a player who never signed up, or opted out. */
+  status: AheadStatus | null;
+  /** How many are in; null keeps the place empty. */
+  players: number | null;
+  /** The game is on: the count reads playing, not going. */
+  playing: boolean;
+  action: GameFaceAction | null;
+}
+
+/** The face of a game that is over, called off or shut, or of none at all: a small label over a line. */
+export interface LineFace {
+  kind: "line";
+  /** None for a sentence that stands alone. */
   label: string | null;
-  /** `success` for a player who is in, `live` for the red dot of a game that is on. */
-  labelTone?: "success" | "live";
-  /** The date, the time, a countdown or a sentence. */
   main: string;
-  /** `game` for the date of a game that is on, in the game's amber. */
-  mainTone?: "game";
   action: GameFaceAction | null;
   /** The chat's line under a game the player is out of. */
   notice?: string;
 }
 
+/** What the block draws. */
+export type GameFace = AheadFace | LineFace;
+
 /** What the face needs to know besides the game. */
 export interface GameFaceContext {
   /** Where the player stands with the weekly games; none reads as a new player. */
-  standing?: Participation["state"];
+  participation?: Participation;
   /** A sign-up from here is on its way. */
   registering?: boolean;
+  /** The number and the count of the game the view shows (`gameAhead`). */
+  number?: number | null;
+  players?: number | null;
+  /** When the sign-up of the game shuts, in Unix seconds. */
+  closesAt?: number;
+}
+
+/**
+ * The number and the count of players of the game `view` shows: the running
+ * game's own, or, for the game after it, its index (indices count up by one)
+ * and no count, as the chain has not created it yet.
+ */
+export function gameAhead(
+  game: CurrentGameResult | null | undefined,
+  view: WeeklyGameView,
+): { number: number | null; players: number | null; closesAt?: number } {
+  if (game == null || game.kind === "account-unavailable") return { number: null, players: null };
+  if (game.kind === "no-game" || view.mode === "upcoming") return { number: game.gameIndex + 1, players: null };
+  return { number: game.gameIndex, players: game.players ?? null, closesAt: game.registrationEndsSeconds };
 }
 
 const REGISTER: GameFaceAction = { kind: "register", label: words.ILL_BE_THERE };
 
-/** "Next game" over the date. */
-const nextGame = (startAt: number, action: GameFaceAction | null): GameFace => ({
-  label: words.NEXT_GAME,
-  main: formatCardDate(startAt),
-  action,
-});
-
-/** A player who opted out or skips: the line says so where the date was, and the one button takes them back in. */
-function sittingOut(standing: Participation["state"] | undefined): GameFace | null {
-  const skipping = standing === "skipping" || standing === "skipping-held";
-  const optedOut = standing === "opted-out" || standing === "opted-out-held";
-  if (!skipping && !optedOut) return null;
+/** The face of a game ahead, from its start and what the context says of it. */
+function ahead(
+  startAt: number,
+  nowSeconds: number,
+  context: GameFaceContext,
+  status: AheadStatus | null,
+  action: GameFaceAction | null,
+): AheadFace {
   return {
-    label: words.NEXT_GAME,
-    main: skipping ? words.SKIPPING : words.OPTED_OUT,
-    action: { kind: "take-part", label: skipping ? words.PLAY_AFTER_ALL : words.OPT_BACK_IN },
+    kind: "ahead",
+    number: context.number ?? null,
+    leaf: formatCardLeaf(startAt),
+    today: calendarDaysBetween(nowSeconds, startAt) === 0,
+    status,
+    players: context.players ?? null,
+    playing: nowSeconds >= startAt - JOIN_LEAD_S,
+    action,
   };
 }
 
 /**
- * A player who is in, as the chat card's registered and starting faces have
- * it, by the clock alone: the time until the last five minutes, then the
- * countdown to the join, a minute ahead of the start, then the way in.
+ * A player who skips or opted out: one who skips reads so, with Play after
+ * all; one who opted out sees the face of a player who never signed up,
+ * whose button reads I'll join again. Both buttons take part again, and sign
+ * nothing. Null for any other standing.
  */
-function inForGame(startAt: number, nowSeconds: number): GameFace {
-  if (startAt - nowSeconds > JOIN_WINDOW_S) {
-    return { label: words.SEE_YOU_SOON, labelTone: "success", main: formatSpokenTime(startAt, nowSeconds), action: null };
+function sittingOut(standing: Participation["state"] | undefined): { status: AheadStatus | null; action: GameFaceAction } | null {
+  if (standing === "skipping" || standing === "skipping-held") {
+    return { status: "skipping", action: { kind: "take-part", label: words.PLAY_AFTER_ALL } };
   }
-  if (nowSeconds < startAt - JOIN_LEAD_S) {
-    return { label: words.LEFT_TO_JOIN, main: formatJoinCountdown(startAt, nowSeconds), action: null };
+  if (standing === "opted-out" || standing === "opted-out-held") {
+    return { status: null, action: { kind: "take-part", label: words.ILL_JOIN_AGAIN } };
   }
-  return {
-    label: words.LIVE_NOW,
-    labelTone: "live",
-    main: formatCardDate(startAt),
-    mainTone: "game",
-    action: { kind: "start-playing", label: words.START_PLAYING },
-  };
+  return null;
+}
+
+/** A game ahead before its sign-up opens: no way in yet, only where the player stands. */
+function beforeSignUp(startAt: number, nowSeconds: number, context: GameFaceContext): AheadFace {
+  const out = sittingOut(context.participation?.state);
+  if (out) return ahead(startAt, nowSeconds, context, out.status, out.action);
+  return ahead(startAt, nowSeconds, context, context.participation?.state === "taking-part" ? "going" : null, null);
 }
 
 /**
  * The face of the block, state for state as the chat card draws it
- * (apps/jollity-worker/src/card/game-card.ts):
- *  - before sign-up opens: Next game and the date, with no button;
- *  - sign-up open and the player not in: Next game, the date, and I'll be
- *    there, whatever their standing, a player the chat signs up by itself
- *    included, as a way in should it not have yet;
- *  - while a sign-up from here is on its way, the face of a player who is in,
- *    as the chat card shows its own busy sign-up;
- *  - in for the game: See you soon over the time, Left to join over the
- *    countdown in the last minutes, then Live now and Start playing;
- *  - a player who skips or opted out reads only that where the date was, with
- *    Play after all or Opt back in, before and during sign-up, and while the
- *    chain still holds them for the game;
- *  - a game the player is out of says so in the chat's own lines.
+ * (apps/jollity-worker/src/card/game-card.ts). For a game ahead:
+ *  - a player who takes part reads You're going from the start, before the
+ *    chat's sign-up for them has landed, and so does one whose sign-up from
+ *    here is on its way;
+ *  - I'll be there is for a player who never signed up, and for one whose
+ *    sign-up the chat gave up on, or will not start in the last minute;
+ *  - a player who opted out sees the face of one who never signed up, with
+ *    I'll join again; one who skips reads so, with Play after all;
+ *  - no countdown: the last minutes read as the day did, then Live now and
+ *    Start playing from the join, a minute ahead of the start;
+ *  - before sign-up opens there is no way in.
+ * A game that is over, called off or shut says so in the chat's own lines.
  * Null draws nothing, while the game is unread.
  */
 export function weeklyGameFace(view: WeeklyGameView, nowSeconds: number, context: GameFaceContext = {}): GameFace | null {
-  const { standing, registering = false } = context;
+  const { participation, registering = false } = context;
+  const standing = participation?.state;
   switch (view.mode) {
     case "loading":
     case "unavailable":
       return null;
     case "no-game":
-      return sittingOut(standing) ?? { label: words.NEXT_GAME, main: words.NOT_SCHEDULED, action: null };
+      return { kind: "line", label: words.NEXT_GAME, main: words.NOT_SCHEDULED, action: sittingOut(standing)?.action ?? null };
     case "upcoming":
-      return sittingOut(standing) ?? nextGame(view.startAt, null);
-    case "registration-open":
-      if (registering) return inForGame(view.startAt, nowSeconds);
-      return sittingOut(standing) ?? nextGame(view.startAt, REGISTER);
+    case "unknown":
+      return beforeSignUp(view.startAt, nowSeconds, context);
+    case "registration-open": {
+      const out = sittingOut(standing);
+      if (out) return ahead(view.startAt, nowSeconds, context, out.status, out.action);
+      const gaveUp = participation?.state === "taking-part" && participation.game === "gave-up";
+      const chatTries = context.closesAt === undefined || nowSeconds < context.closesAt - AUTO_SIGN_UP_CLOSE_MARGIN_S;
+      const automatic = standing === "taking-part" && !gaveUp && chatTries;
+      if (registering || automatic) return ahead(view.startAt, nowSeconds, context, "going", null);
+      return ahead(view.startAt, nowSeconds, context, null, REGISTER);
+    }
     case "confirmed":
-    case "play-now":
+    case "play-now": {
       // only the chain still holds a player who skips or opted out for this game
-      if (standing === "skipping-held" || standing === "opted-out-held") return sittingOut(standing);
-      return inForGame(view.startAt, nowSeconds);
+      const out = sittingOut(standing);
+      if (out) return ahead(view.startAt, nowSeconds, context, out.status, out.action);
+      if (nowSeconds < view.startAt - JOIN_LEAD_S) return ahead(view.startAt, nowSeconds, context, "going", null);
+      return ahead(view.startAt, nowSeconds, context, "live", { kind: "start-playing", label: words.START_PLAYING });
+    }
     case "results-pending":
-      return { label: null, main: words.VOTES_COMING, action: null };
+      return { kind: "line", label: null, main: words.VOTES_COMING, action: null };
     case "closed":
       return view.over
-        ? { label: words.GAME_ENDED, main: formatCardEndedDate(view.startAt), action: null, notice: words.MISSED }
-        : { label: words.NEXT_GAME, main: words.REGISTRATION_CLOSED, action: null, notice: words.REGISTRATION_CLOSED_NOTICE };
+        ? { kind: "line", label: words.GAME_ENDED, main: formatCardEndedDate(view.startAt), action: null, notice: words.MISSED }
+        : { kind: "line", label: words.NEXT_GAME, main: words.REGISTRATION_CLOSED, action: null, notice: words.REGISTRATION_CLOSED_NOTICE };
     case "cancelled":
-      return { label: words.GAME_CANCELLED, main: formatCardEndedDate(view.startAt), action: null };
-    case "unknown":
-      return nextGame(view.startAt, null);
+      return { kind: "line", label: words.GAME_CANCELLED, main: formatCardEndedDate(view.startAt), action: null };
   }
 }
 

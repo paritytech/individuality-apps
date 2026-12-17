@@ -1,9 +1,11 @@
 // Copyright 2026 Parity Technologies (UK) Ltd.
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-/** The block is the chat's next-game card: a label, the main line, and one
- * button. I'll be there signs up here (`onRegister`), Start playing hands off
- * to DIM2, which owns the game, and the faces with nothing to do take no tap. */
+/** The block is the chat's next-game card: for a game ahead, Next game and
+ * its number, the calendar leaf, where the player stands and how many are in,
+ * and one button; for a game that is over or shut, a label over a line.
+ * I'll be there signs up here (`onRegister`), Start playing hands off to
+ * DIM2, which owns the game, and the faces with nothing to do take no tap. */
 import { describe, expect, it, vi, beforeEach } from "vitest";
 
 import { createElement, isValidElement, type ReactNode } from "react";
@@ -14,7 +16,7 @@ import { navigateTo } from "@humanity/shared/chain/host-api.ts";
 import type { CurrentGameResult } from "@features/card/domain/current-game.ts";
 import { envConfig } from "@humanity/shared/config/env.ts";
 import { dim2Url, resolveNetwork } from "@humanity/shared/chain/networks.ts";
-import { formatCardDate, formatSpokenTime } from "@features/card/domain/game-schedule.ts";
+import { formatCardLeaf } from "@features/card/domain/game-schedule.ts";
 import * as words from "@features/card/domain/weekly-game-words.ts";
 
 vi.mock("@humanity/shared/chain/host-api.ts", () => ({
@@ -110,9 +112,6 @@ function clickFirstButton(
   button?.onClick?.();
 }
 
-/** The text of an element with a class, `null` when there is none. */
-const textOf = (html: string, className: string) =>
-  new RegExp(`class="${className}"[^>]*>(?:<span[^>]*></span>)?([^<]*)<`).exec(html)?.[1] ?? null;
 /** A line as React writes it into markup, which escapes a straight apostrophe. */
 const apos = (line: string) => line.replace(/'/g, "&#x27;");
 
@@ -125,39 +124,67 @@ describe("WeeklyGameBlock faces", () => {
   const join = now + 4 * MINUTE;
   const soon = (registered: boolean) =>
     game({ registered, gameDateSeconds: join + MINUTE, registrationEndsSeconds: now - 1, playEndsSeconds: join + 30 * MINUTE });
+  /** The text of every element with a class, in order. */
+  const textsOf = (html: string, className: string) =>
+    [...html.matchAll(new RegExp(`class="${className}"[^>]*>([^<]*)<`, "g"))].map((match) => match[1]);
+  const buttonsOf = (html: string) => (html.match(/<button[^>]*>[^<]*<\/button>/g) ?? []).map((b) => b.replace(/<[^>]+>/g, ""));
 
-  it.each<[string, CurrentGameResult, number, string | null, string, string | null]>([
-    ["sign-up open", game(), now, words.NEXT_GAME, formatCardDate(now + 7 * DAY), words.ILL_BE_THERE],
-    ["in for the game", game({ registered: true }), now, words.SEE_YOU_SOON, formatSpokenTime(now + 7 * DAY, now), null],
-    ["the last minutes", soon(true), now, words.LEFT_TO_JOIN, "4:00", null],
-    ["the game is on", soon(true), join, words.LIVE_NOW, formatCardDate(join + MINUTE), words.START_PLAYING],
-    ["before sign-up opens", { kind: "no-game", gameIndex: 6, nextGame: { gameDateSeconds: now + DAY, registrationStartsSeconds: now + HOUR } } as CurrentGameResult, now, words.NEXT_GAME, formatCardDate(now + DAY), null],
-    ["sign-up shut", soon(false), now, words.NEXT_GAME, words.REGISTRATION_CLOSED, null],
-  ])("draws %s as the chat card: label, main line, one button", (_case, result, at, label, main, button) => {
-    const html = render(result, false, null, at);
-    expect(textOf(html, "card-label[^\"]*")).toBe(label == null ? null : apos(label));
-    expect(textOf(html, "card-value[^\"]*")).toBe(apos(main));
-    const buttons = html.match(/<button[^>]*>[^<]*<\/button>/g) ?? [];
-    expect(buttons.map((b) => b.replace(/<[^>]+>/g, ""))).toEqual(button == null ? [] : [apos(button)]);
-    // no countdown chip, and none of the old words
-    expect(html).not.toContain('class="chip');
-    expect(html).not.toMatch(/Register|Your first game|Play now/);
+  it("draws a game ahead as the chat card: Next game and its number, the leaf, the foot and one button", () => {
+    const html = render(game({ players: 558 } as Partial<CurrentGameResult>));
+    const leaf = formatCardLeaf(now + 7 * DAY);
+    expect(textsOf(html, "game-kick")).toEqual([words.NEXT_GAME]);
+    expect(textsOf(html, "game-number")).toEqual(["#7"]);
+    expect(html).toContain(`<span>${leaf.month}</span><span>${leaf.year}</span>`);
+    expect(textsOf(html, "game-leaf-cap")).toEqual([leaf.weekday, words.STARTS_AT]);
+    expect(textsOf(html, "game-leaf-big")).toEqual([leaf.day, leaf.time]);
+    expect(html).toContain('<span class="sr-only">558</span>');
+    expect(html).toContain(`<span>${words.PLAYERS_GOING}</span>`);
+    expect(buttonsOf(html)).toEqual([apos(words.ILL_BE_THERE)]);
+    // no countdown, and none of the old words
+    expect(html).not.toMatch(/Register|Your first game|Play now|Left to join|See you soon/);
   });
 
-  it("colours the game's actions amber, and draws no button before sign-up opens", () => {
-    expect(render(game())).toMatch(/<button[^>]*class="cta-pill is-game"/);
-    expect(render(soon(true), false, null, join)).toMatch(/<button[^>]*class="cta-pill is-game"/);
+  it("says where a player who is in stands, with its bare mark, and nothing to tap", () => {
+    const html = render(game({ registered: true }));
+    expect(html).toMatch(/<span class="game-status"><svg class="game-mark is-check"[^>]*aria-hidden="true">/);
+    expect(html).toContain(`<span>${apos(words.GOING)}</span>`);
+    expect(buttonsOf(html)).toEqual([]);
+  });
+
+  it("has no countdown: the last minutes read as before them, then Live now with its dot and Start playing", () => {
+    expect(render(soon(true), false, null, now)).toContain(apos(words.GOING));
+    expect(render(soon(true), false, null, now)).not.toContain("Left to join");
+    expect(render(soon(true), false, null, now)).not.toContain("<button");
+    const live = render({ ...soon(true), players: 599 } as CurrentGameResult, false, null, join);
+    expect(live).toMatch(/<span class="game-mark live-dot" aria-hidden="true"><\/span><span>Live now<\/span>/);
+    expect(live).toContain(`<span>${words.PLAYERS_PLAYING}</span>`);
+    expect(buttonsOf(live)).toEqual([words.START_PLAYING]);
+  });
+
+  it("keeps the place of a count it does not know, the foot one height", () => {
+    const html = render(game());
+    expect(html).toContain('<span class="game-players" data-empty=""></span>');
+    expect(html).not.toContain("sr-only");
+  });
+
+  it("draws before sign-up opens the game after the last, numbered on from it, with no button", () => {
     const upcoming = render({ kind: "no-game", gameIndex: 6, nextGame: { gameDateSeconds: now + DAY, registrationStartsSeconds: now + HOUR } } as CurrentGameResult);
+    expect(textsOf(upcoming, "game-number")).toEqual(["#7"]);
     expect(upcoming).not.toContain("<button");
     expect(upcoming).not.toContain("Opening soon");
   });
 
-  it("says See you soon in the success colour, and the live date in amber", () => {
-    expect(render(game({ registered: true }))).toContain('class="card-label is-success"');
-    const live = render(soon(true), false, null, join);
-    expect(live).toContain('class="card-label is-live"');
-    expect(live).toContain('class="live-dot"');
-    expect(live).toContain('class="card-value is-game"');
+  it("draws a sign-up that shut in the chat's own lines", () => {
+    const html = render(soon(false));
+    expect(textsOf(html, "card-label")).toEqual([words.NEXT_GAME]);
+    expect(textsOf(html, "card-value")).toEqual([words.REGISTRATION_CLOSED]);
+    expect(html).not.toContain("game-leaf");
+  });
+
+  it("colours only the game's actions amber, never the leaf", () => {
+    expect(render(game())).toMatch(/<button[^>]*class="cta-pill is-game"/);
+    expect(render(soon(true), false, null, join)).toMatch(/<button[^>]*class="cta-pill is-game"/);
+    expect(render(game())).not.toMatch(/game-leaf[^"]*is-game|is-warning/);
   });
 });
 
@@ -188,7 +215,7 @@ describe("WeeklyGameBlock registration-open", () => {
 
   it("shows the chat card's busy face while the sign-up is in flight, with nothing to tap twice", () => {
     const html = render(game(), true);
-    expect(html).toContain(words.SEE_YOU_SOON);
+    expect(html).toContain(apos(words.GOING));
     expect(html).not.toContain("<button");
     expect(html).not.toContain("Registering…");
     const register = vi.fn();
@@ -239,7 +266,7 @@ describe("WeeklyGameBlock unavailable and unknown states", () => {
     const html = render(game({ registered: null, registrationEndsSeconds: now - 1, phase: { label: "shuffle", nextDeadlineSeconds: null, secondsRemaining: null } }));
 
     expect(html).toContain("Next game");
-    expect(textOf(html, "card-value")).toBe(formatCardDate(now + 7 * DAY));
+    expect(html).toContain(formatCardLeaf(now + 7 * DAY).time);
     expect(html).not.toContain("block-note");
     expect(html).not.toContain("<button");
     expect(html).not.toContain("couldn");

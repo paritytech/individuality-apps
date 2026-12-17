@@ -5,12 +5,17 @@ import { describe, expect, it } from "vitest";
 
 import type { Participation } from "@individuality/shared-records";
 
-import { formatCardDate, formatCardEndedDate, formatJoinCountdown, formatSpokenTime } from "@features/card/domain/game-schedule.ts";
+import { JOIN_LEAD_S } from "@individuality/sign-up/reminder";
+
+import { formatCardEndedDate, formatCardLeaf } from "@features/card/domain/game-schedule.ts";
 import {
+  AUTO_SIGN_UP_CLOSE_MARGIN_S,
+  gameAhead,
   participationIndex,
   resolveWeeklyGameView,
   skipGameIndex,
   weeklyGameFace,
+  type AheadFace,
   type GameFace,
   type GameFaceAction,
   type WeeklyGameView,
@@ -18,6 +23,7 @@ import {
 import * as words from "@features/card/domain/weekly-game-words.ts";
 import type { GamePhaseView } from "@humanity/shared/chain/game-phase.ts";
 import { offersRegister, type CurrentGameResult, type NextGame } from "@features/card/domain/current-game.ts";
+import { readFileSync } from "node:fs";
 
 const now = 1_800_000_000;
 const DAY = 86_400;
@@ -315,65 +321,108 @@ describe("weeklyGameFace, state for state as the chat card", () => {
   const startAt = now + 7 * DAY;
   const view = (mode: WeeklyGameView["mode"], extra: Record<string, unknown> = {}) =>
     ({ mode, startAt, ...extra }) as WeeklyGameView;
-  const date = formatCardDate(startAt);
   const iWillBeThere: GameFaceAction = { kind: "register", label: words.ILL_BE_THERE };
+  const iWillJoinAgain: GameFaceAction = { kind: "take-part", label: words.ILL_JOIN_AGAIN };
   const playAfterAll: GameFaceAction = { kind: "take-part", label: words.PLAY_AFTER_ALL };
-  const optBackIn: GameFaceAction = { kind: "take-part", label: words.OPT_BACK_IN };
+  const startPlaying: GameFaceAction = { kind: "start-playing", label: words.START_PLAYING };
+  const standing = (state: Participation["state"]): Participation =>
+    (state === "taking-part" ? { state, game: "none" } : { state }) as Participation;
+  /** The face of the game ahead a week out, numbered 7 with 558 in. */
+  const ahead = (status: AheadFace["status"], action: GameFaceAction | null): AheadFace => ({
+    kind: "ahead",
+    number: 7,
+    leaf: formatCardLeaf(startAt),
+    today: false,
+    status,
+    players: 558,
+    playing: false,
+    action,
+  });
+  const counted = { number: 7, players: 558 };
 
-  it.each<[string, WeeklyGameView, Participation["state"] | undefined, GameFace | null]>([
+  it.each<[string, WeeklyGameView, Participation | undefined, GameFace | null]>([
     ["nothing while the game is unread", { mode: "loading" }, undefined, null],
-    ["nothing when the read failed", { mode: "unavailable" }, "taking-part", null],
-    ["no game listed", { mode: "no-game" }, "taking-part", { label: words.NEXT_GAME, main: words.NOT_SCHEDULED, action: null }],
-    ["before sign-up opens", view("upcoming"), "taking-part", { label: words.NEXT_GAME, main: date, action: null }],
-    ["before sign-up opens, for a new player", view("upcoming"), "new", { label: words.NEXT_GAME, main: date, action: null }],
-    ["sign-up open, for a new player", view("registration-open"), "new", { label: words.NEXT_GAME, main: date, action: iWillBeThere }],
-    ["sign-up open, with no standing", view("registration-open"), undefined, { label: words.NEXT_GAME, main: date, action: iWillBeThere }],
-    ["sign-up open, for an unread standing", view("registration-open"), "unknown", { label: words.NEXT_GAME, main: date, action: iWillBeThere }],
-    ["sign-up open, for a player the chat signs up", view("registration-open"), "taking-part", { label: words.NEXT_GAME, main: date, action: iWillBeThere }],
-    ["sign-up open, for a player who skips", view("registration-open"), "skipping", { label: words.NEXT_GAME, main: words.SKIPPING, action: playAfterAll }],
-    ["sign-up open, for a player who opted out", view("registration-open"), "opted-out", { label: words.NEXT_GAME, main: words.OPTED_OUT, action: optBackIn }],
-    ["before sign-up opens, for a player who skips", view("upcoming"), "skipping", { label: words.NEXT_GAME, main: words.SKIPPING, action: playAfterAll }],
-    ["before sign-up opens, for a player who opted out", view("upcoming"), "opted-out", { label: words.NEXT_GAME, main: words.OPTED_OUT, action: optBackIn }],
-    ["no game listed, for a player who opted out", { mode: "no-game" }, "opted-out", { label: words.NEXT_GAME, main: words.OPTED_OUT, action: optBackIn }],
-    ["in for the game", view("confirmed"), "taking-part", { label: words.SEE_YOU_SOON, labelTone: "success", main: formatSpokenTime(startAt, now), action: null }],
-    ["in for the game, after sign-up closed", view("play-now"), undefined, { label: words.SEE_YOU_SOON, labelTone: "success", main: formatSpokenTime(startAt, now), action: null }],
-    ["skipping while the chain holds them", view("confirmed"), "skipping-held", { label: words.NEXT_GAME, main: words.SKIPPING, action: playAfterAll }],
-    ["opted out while the chain holds them", view("play-now"), "opted-out-held", { label: words.NEXT_GAME, main: words.OPTED_OUT, action: optBackIn }],
-    ["results pending", view("results-pending"), "taking-part", { label: null, main: words.VOTES_COMING, action: null }],
-    ["sign-up shut before the game", view("closed", { over: false }), "taking-part", { label: words.NEXT_GAME, main: words.REGISTRATION_CLOSED, action: null, notice: words.REGISTRATION_CLOSED_NOTICE }],
-    ["a game played without them", view("closed", { over: true }), "new", { label: words.GAME_ENDED, main: formatCardEndedDate(startAt), action: null, notice: words.MISSED }],
-    ["a cancelled game", view("cancelled"), "taking-part", { label: words.GAME_CANCELLED, main: formatCardEndedDate(startAt), action: null }],
-    ["an unknown seat", view("unknown"), "taking-part", { label: words.NEXT_GAME, main: date, action: null }],
-  ])("draws %s", (_case, gameView, standing, face) => {
-    expect(weeklyGameFace(gameView, now, { standing })).toEqual(face);
+    ["nothing when the read failed", { mode: "unavailable" }, standing("taking-part"), null],
+    ["no game listed", { mode: "no-game" }, standing("taking-part"), { kind: "line", label: words.NEXT_GAME, main: words.NOT_SCHEDULED, action: null }],
+    ["no game listed, for a player who opted out", { mode: "no-game" }, standing("opted-out"), { kind: "line", label: words.NEXT_GAME, main: words.NOT_SCHEDULED, action: iWillJoinAgain }],
+    ["before sign-up opens, for a player who takes part", view("upcoming"), standing("taking-part"), ahead("going", null)],
+    ["before sign-up opens, for a new player", view("upcoming"), standing("new"), ahead(null, null)],
+    ["before sign-up opens, for a player who skips", view("upcoming"), standing("skipping"), ahead("skipping", playAfterAll)],
+    ["before sign-up opens, for a player who opted out", view("upcoming"), standing("opted-out"), ahead(null, iWillJoinAgain)],
+    ["sign-up open, for a new player", view("registration-open"), standing("new"), ahead(null, iWillBeThere)],
+    ["sign-up open, with no standing", view("registration-open"), undefined, ahead(null, iWillBeThere)],
+    ["sign-up open, for an unread standing", view("registration-open"), standing("unknown"), ahead(null, iWillBeThere)],
+    ["sign-up open, for a player the chat signs up, before its sign-up lands", view("registration-open"), standing("taking-part"), ahead("going", null)],
+    ["sign-up open, for a player the chat is signing up", view("registration-open"), { state: "taking-part", game: "signing" }, ahead("going", null)],
+    ["sign-up open, for a player whose sign-up the chat gave up on", view("registration-open"), { state: "taking-part", game: "gave-up" }, ahead(null, iWillBeThere)],
+    ["sign-up open, for a player who skips", view("registration-open"), standing("skipping"), ahead("skipping", playAfterAll)],
+    ["sign-up open, for a player who opted out", view("registration-open"), standing("opted-out"), ahead(null, iWillJoinAgain)],
+    ["in for the game", view("confirmed"), { state: "taking-part", game: "registered" }, ahead("going", null)],
+    ["in for the game, signed up by the chat", view("confirmed"), { state: "taking-part", game: "signed-up-automatically" }, ahead("going", null)],
+    ["in for the game, after sign-up closed", view("play-now"), undefined, ahead("going", null)],
+    ["skipping while the chain holds them", view("confirmed"), standing("skipping-held"), ahead("skipping", playAfterAll)],
+    ["opted out while the chain holds them", view("play-now"), standing("opted-out-held"), ahead(null, iWillJoinAgain)],
+    ["an unknown seat", view("unknown"), standing("taking-part"), ahead("going", null)],
+    ["results pending", view("results-pending"), standing("taking-part"), { kind: "line", label: null, main: words.VOTES_COMING, action: null }],
+    ["sign-up shut before the game", view("closed", { over: false }), standing("taking-part"), { kind: "line", label: words.NEXT_GAME, main: words.REGISTRATION_CLOSED, action: null, notice: words.REGISTRATION_CLOSED_NOTICE }],
+    ["a game played without them", view("closed", { over: true }), standing("new"), { kind: "line", label: words.GAME_ENDED, main: formatCardEndedDate(startAt), action: null, notice: words.MISSED }],
+    ["a cancelled game", view("cancelled"), standing("taking-part"), { kind: "line", label: words.GAME_CANCELLED, main: formatCardEndedDate(startAt), action: null }],
+  ])("draws %s", (_case, gameView, participation, face) => {
+    expect(weeklyGameFace(gameView, now, { ...counted, participation })).toEqual(face);
   });
 
-  it("counts down to the join in the last five minutes, then offers the way in", () => {
-    const soon = now + 4 * MINUTE;
+  it("has no countdown: the last minutes read as the day did, then Live now and Start playing from the join", () => {
+    // 20:00 local, so the half hour before it is the same day in any zone
+    const soon = new Date(2026, 11, 24, 20).getTime() / 1000;
     for (const mode of ["confirmed", "play-now"] as const) {
       const gameView = { mode, startAt: soon } as WeeklyGameView;
-      expect(weeklyGameFace(gameView, soon - 5 * MINUTE - 1)).toMatchObject({ label: words.SEE_YOU_SOON });
-      expect(weeklyGameFace(gameView, soon - 5 * MINUTE)).toEqual({ label: words.LEFT_TO_JOIN, main: "4:00", action: null });
-      expect(weeklyGameFace(gameView, soon - MINUTE - 154)).toEqual({ label: words.LEFT_TO_JOIN, main: formatJoinCountdown(soon, soon - MINUTE - 154), action: null });
-      expect(weeklyGameFace(gameView, soon - MINUTE - 154)?.main).toBe("2:34");
-      const live = { label: words.LIVE_NOW, labelTone: "live", main: formatCardDate(soon), mainTone: "game", action: { kind: "start-playing", label: words.START_PLAYING } };
-      expect(weeklyGameFace(gameView, soon - MINUTE)).toEqual(live);
-      expect(weeklyGameFace(gameView, soon + 10 * MINUTE)).toEqual(live);
+      const at = (seconds: number) => weeklyGameFace(gameView, seconds, counted) as AheadFace;
+      expect(at(soon - 5 * MINUTE)).toMatchObject({ status: "going", action: null, playing: false, today: true });
+      expect(at(soon - 2 * MINUTE)).toMatchObject({ status: "going", action: null, playing: false });
+      expect(at(soon - JOIN_LEAD_S)).toMatchObject({ status: "live", action: startPlaying, playing: true });
+      expect(at(soon + 10 * MINUTE)).toMatchObject({ status: "live", action: startPlaying, playing: true });
+      // the same face as half an hour before: nothing counts down
+      expect(at(soon - 2 * MINUTE)).toEqual(at(soon - 30 * MINUTE));
     }
   });
 
-  it("shows the face of a player who is in while a sign-up from here is on its way, as the chat card's busy one", () => {
-    expect(weeklyGameFace(view("registration-open"), now, { standing: "new", registering: true })).toEqual({
-      label: words.SEE_YOU_SOON,
-      labelTone: "success",
-      main: formatSpokenTime(startAt, now),
-      action: null,
-    });
-    const soon = { mode: "registration-open", startAt: now + 3 * MINUTE } as WeeklyGameView;
-    expect(weeklyGameFace(soon, now, { registering: true })).toMatchObject({ label: words.LEFT_TO_JOIN, action: null });
+  it("says Today on the leaf on the day of the game, with the weekday and the day its label", () => {
+    const tonight = new Date(2026, 11, 24, 20).getTime() / 1000;
+    const morning = new Date(2026, 11, 24, 9).getTime() / 1000;
+    const dayBefore = new Date(2026, 11, 23, 20).getTime() / 1000;
+    const gameView = { mode: "confirmed", startAt: tonight } as WeeklyGameView;
+    expect(weeklyGameFace(gameView, morning)).toMatchObject({ today: true, leaf: { weekday: "Thursday", day: "24" } });
+    expect(weeklyGameFace(gameView, dayBefore)).toMatchObject({ today: false });
   });
 
-  it("never says Register, Registered or a first game", () => {
+  it("counts the players as playing while the game is on, for a player who sits it out too", () => {
+    const soon = now + 4 * MINUTE;
+    const gameView = { mode: "confirmed", startAt: soon } as WeeklyGameView;
+    const held = { ...counted, participation: standing("skipping-held") };
+    expect(weeklyGameFace(gameView, soon - 2 * MINUTE, held)).toMatchObject({ players: 558, playing: false });
+    expect(weeklyGameFace(gameView, soon, held)).toMatchObject({ players: 558, playing: true, status: "skipping" });
+  });
+
+  it("shows the face of a player who is in while a sign-up from here is on its way", () => {
+    expect(weeklyGameFace(view("registration-open"), now, { ...counted, participation: standing("new"), registering: true })).toEqual(ahead("going", null));
+  });
+
+  it("offers I'll be there to a player the chat has not signed up once the chat starts no sign-up, in the last minute", () => {
+    const closesAt = now + 3 * HOUR;
+    const gameView = view("registration-open");
+    const context = { ...counted, participation: standing("taking-part"), closesAt };
+    expect(weeklyGameFace(gameView, closesAt - AUTO_SIGN_UP_CLOSE_MARGIN_S - 1, context)).toMatchObject({ status: "going", action: null });
+    expect(weeklyGameFace(gameView, closesAt - AUTO_SIGN_UP_CLOSE_MARGIN_S, context)).toMatchObject({ status: null, action: iWillBeThere });
+    // the chat's margin, read from its source: importing it would pull in the worker's build-time globals
+    const chat = /export const AUTO_SIGNUP_CLOSE_MARGIN_MS = ([\d_]+)/.exec(readFileSync("../jollity-worker/src/auto-signup.ts", "utf8"))?.[1];
+    expect(AUTO_SIGN_UP_CLOSE_MARGIN_S * 1000).toBe(Number(chat?.replace(/_/g, "")));
+  });
+
+  it("keeps the place of a number and a count it does not know", () => {
+    expect(weeklyGameFace(view("registration-open"), now)).toMatchObject({ number: null, players: null });
+  });
+
+  it("never says Register, Registered, a first game, or anything of an opt-out", () => {
     const modes: WeeklyGameView[] = [
       { mode: "no-game" },
       view("upcoming"),
@@ -387,10 +436,32 @@ describe("weeklyGameFace, state for state as the chat card", () => {
       view("unknown"),
     ];
     for (const gameView of modes) {
-      for (const at of [now, startAt - 3 * MINUTE, startAt]) {
-        const drawn = JSON.stringify(weeklyGameFace(gameView, at, { standing: "new" }));
-        expect(drawn).not.toMatch(/Register|first game|Play now/);
+      for (const state of ["new", "taking-part", "opted-out", "opted-out-held", "skipping"] as const) {
+        for (const at of [now, startAt - 3 * MINUTE, startAt]) {
+          const drawn = JSON.stringify(weeklyGameFace(gameView, at, { participation: standing(state) }));
+          expect(drawn).not.toMatch(/Register|first game|Play now|opted out|Opt back in|Left to join|See you soon/);
+        }
       }
     }
+  });
+});
+
+describe("gameAhead: the number and the count of the game the block shows", () => {
+  it("numbers the running game by its index, with its count", () => {
+    const running = { ...game(), players: 558 } as CurrentGameResult;
+    expect(gameAhead(running, resolveWeeklyGameView(running, false, false, now))).toEqual({ number: 7, players: 558, closesAt: now + 3 * HOUR });
+  });
+
+  it("numbers the game after the one the chain runs or last ran by the next index, with no count yet", () => {
+    const next: NextGame = { gameDateSeconds: now + 7 * DAY, registrationStartsSeconds: now + 6 * DAY };
+    const played = { ...game({ gameDateSeconds: now - HOUR, registered: true, phase: phase("processing"), nextGame: next }), players: 599 } as CurrentGameResult;
+    expect(gameAhead(played, resolveWeeklyGameView(played, false, false, now))).toEqual({ number: 8, players: null });
+    const between: CurrentGameResult = { kind: "no-game", gameIndex: 7, nextGame: next };
+    expect(gameAhead(between, resolveWeeklyGameView(between, false, false, now))).toEqual({ number: 8, players: null });
+  });
+
+  it("has no number while the game is unread", () => {
+    expect(gameAhead(null, { mode: "loading" })).toEqual({ number: null, players: null });
+    expect(gameAhead({ kind: "account-unavailable" }, { mode: "unavailable" })).toEqual({ number: null, players: null });
   });
 });

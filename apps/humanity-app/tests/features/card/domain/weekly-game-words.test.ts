@@ -18,14 +18,16 @@ describe("the weekly game block's words", () => {
   it.each<[string, string, string]>([
     ["NEXT_GAME", words.NEXT_GAME, chat.NEXT_GAME],
     ["ILL_BE_THERE", words.ILL_BE_THERE, chat.ILL_BE_THERE],
-    ["SEE_YOU_SOON", words.SEE_YOU_SOON, chat.SEE_YOU_SOON],
-    ["LEFT_TO_JOIN", words.LEFT_TO_JOIN, chat.LEFT_TO_JOIN],
+    ["ILL_JOIN_AGAIN", words.ILL_JOIN_AGAIN, chat.ILL_JOIN_AGAIN],
+    ["STARTS_AT", words.STARTS_AT, chat.STARTS_AT],
+    ["TODAY", words.TODAY, chat.TODAY],
+    ["GOING", words.GOING, chat.GOING],
     ["LIVE_NOW", words.LIVE_NOW, chat.LIVE_NOW],
     ["START_PLAYING", words.START_PLAYING, chat.START_PLAYING],
     ["SKIPPING", words.SKIPPING, chat.SKIPPING],
-    ["OPTED_OUT", words.OPTED_OUT, chat.OPTED_OUT],
     ["PLAY_AFTER_ALL", words.PLAY_AFTER_ALL, chat.PLAY_AFTER_ALL],
-    ["OPT_BACK_IN", words.OPT_BACK_IN, chat.OPT_BACK_IN],
+    ["PLAYERS_GOING", words.PLAYERS_GOING, chat.PLAYERS_GOING],
+    ["PLAYERS_PLAYING", words.PLAYERS_PLAYING, chat.PLAYERS_PLAYING],
     ["REGISTRATION_CLOSED", words.REGISTRATION_CLOSED, chat.REGISTRATION_CLOSED],
     ["REGISTRATION_CLOSED_NOTICE", words.REGISTRATION_CLOSED_NOTICE, chat.REGISTRATION_CLOSED_NOTICE],
     ["GAME_CANCELLED", words.GAME_CANCELLED, chat.GAME_CANCELLED],
@@ -40,10 +42,19 @@ describe("the weekly game block's words", () => {
 
   it("keeps the literal words, should the chat's file move", () => {
     expect(ascii(words.ILL_BE_THERE)).toBe("I'll be there");
-    expect(words.SEE_YOU_SOON).toBe("See you soon - the next game is at");
-    expect(ascii(words.SKIPPING)).toBe("You're skipping this game.");
-    expect(ascii(words.OPTED_OUT)).toBe("You've opted out.");
+    expect(ascii(words.ILL_JOIN_AGAIN)).toBe("I'll join again");
+    expect(ascii(words.GOING)).toBe("You're going");
+    expect(words.SKIPPING).toBe("Skipping this game");
+    expect(words.STARTS_AT).toBe("Starts at");
     expect(words.START_PLAYING).toBe("Start playing");
+  });
+
+  it("says nothing of a countdown or of an opt-out on the block", () => {
+    const said = Object.keys(words);
+    for (const gone of ["SEE_YOU_SOON", "LEFT_TO_JOIN", "OPTED_OUT", "OPT_BACK_IN"]) {
+      expect(said).not.toContain(gone);
+      expect(Object.keys(chat)).not.toContain(gone);
+    }
   });
 
   it("curls only apostrophes", () => {

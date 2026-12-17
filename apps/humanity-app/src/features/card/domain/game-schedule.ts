@@ -4,14 +4,13 @@
 /** Presentation helpers for the live weekly game block.
  *  Every value here is derived from chain-provided Unix seconds — the module
  *  invents no dates, no durations, and no schedule. */
-import { JOIN_LEAD_S } from "@individuality/sign-up/reminder";
-
 const MINUTE = 60;
 const HOUR = 3600;
 const DAY = 86_400;
 const DAY_MS = DAY * 1000;
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const MONTH_NAMES = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
 const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 const WEEKDAY_NAMES = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 
@@ -73,8 +72,8 @@ export function formatRemaining(secondsRemaining: number): string | null {
   return plural(Math.max(1, minutes), "min", "min");
 }
 
-// The game block writes its dates and countdowns as the Jollity chat's card
-// does (apps/jollity-worker/src/card/format.ts), so the two read the same for
+// The game block writes its dates, the leaf of a game ahead and its count of
+// players as the Jollity chat's card does (apps/jollity-worker/src/card/format.ts), so the two read the same for
 // the same game: these are that file's functions, ported, and
 // `tests/features/card/domain/game-schedule.test.ts` holds them to it.
 
@@ -111,22 +110,33 @@ export function formatCardEndedDate(unixSeconds: number): string {
   return `${MONTHS[date.getMonth()]} ${ordinal(date.getDate())}, ${formatCardClock(unixSeconds)}`;
 }
 
-/** The start of a game as a person says it: "20:00 today", "4 PM tomorrow",
- *  "20:00 on Thursday". */
-export function formatSpokenTime(unixSeconds: number, nowSeconds: number): string {
-  const clock = formatCardClock(unixSeconds).replace(":00 ", " ");
-  const days = calendarDaysBetween(nowSeconds, unixSeconds);
-  if (days === 0) return `${clock} today`;
-  if (days === 1) return `${clock} tomorrow`;
-  return `${clock} on ${WEEKDAY_NAMES[new Date(unixSeconds * 1000).getDay()]}`;
+/** What the calendar leaf of a game ahead says: the month and the year on
+ *  its band, the weekday over the day, and the time. */
+export interface CardLeaf {
+  /** Spelled out: "December". */
+  month: string;
+  year: string;
+  /** Spelled out: "Thursday". */
+  weekday: string;
+  day: string;
+  /** In the phone's hour cycle, as `formatCardClock`. */
+  time: string;
 }
 
-/** The countdown to the join, a minute ahead of the start, where the pill of
- *  the host counts to: "2:34", or "1:02:34" from an hour out. */
-export function formatJoinCountdown(gameDateSeconds: number, nowSeconds: number): string {
-  const total = Math.max(0, gameDateSeconds - JOIN_LEAD_S - nowSeconds);
-  const hours = Math.floor(total / HOUR);
-  const minutes = Math.floor((total % HOUR) / MINUTE);
-  const seconds = total % MINUTE;
-  return hours > 0 ? `${hours}:${twoDigits(minutes)}:${twoDigits(seconds)}` : `${minutes}:${twoDigits(seconds)}`;
+/** The leaf of the game at `unixSeconds`, as the chat card's `formatGameLeaf`. */
+export function formatCardLeaf(unixSeconds: number): CardLeaf {
+  const date = new Date(unixSeconds * 1000);
+  return {
+    month: MONTH_NAMES[date.getMonth()]!,
+    year: String(date.getFullYear()),
+    weekday: WEEKDAY_NAMES[date.getDay()]!,
+    day: String(date.getDate()),
+    time: formatCardClock(unixSeconds),
+  };
+}
+
+/** A count of players with its thousands split by commas, "12,480", written
+ *  out as the chat card's `formatCount` does rather than by the locale. */
+export function formatPlayerCount(count: number): string {
+  return String(Math.max(0, Math.floor(count))).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
 }

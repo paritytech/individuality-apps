@@ -50,17 +50,81 @@
 /* A caution deadline colours the block's edge: a warning, never red. */
 .game-block.is-caution { border: 1px solid color-mix(in srgb, var(--ds-stroke-warning) 40%, transparent); }
 
-/* The face of the chat's next-game card: the label, the main line 2px under
-   it, and the one button 12px under that (the block's own gap). */
+/* A game that is over, called off or shut: the label, and the line 2px under it. */
 .game-head { display: flex; flex-direction: column; gap: 2px; }
 .game-head .card-label { font-size: 12px; }
-/* A player who is in: See you soon, in the success colour. */
-.game-head .card-label.is-success { color: var(--success); }
-/* A game that is on: the red dot before Live now, and its date in amber. */
-.game-head .card-label.is-live { display: flex; align-items: center; gap: 6px; color: var(--fg-primary); }
-.live-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--error); flex: none; }
 .game-head .card-value { font-variant-numeric: tabular-nums; }
-.game-head .card-value.is-game { color: var(--warning); }
+
+/* A game ahead, as the chat's card draws it: Next game and its number, the
+   leaf, the foot, then the one button. The block's 12px gap spaces them; the
+   foot and the button sit 14px under what is above them. */
+.game-top { display: flex; justify-content: space-between; align-items: baseline; }
+.game-kick { font: 700 11px var(--font-body); letter-spacing: 0.07em; text-transform: uppercase; color: var(--fg-secondary); }
+.game-number { font: 700 12px var(--font-body); color: var(--fg-tertiary); font-variant-numeric: tabular-nums; }
+
+/* The leaf: its band in the primary ink of the theme, never amber, then the
+   day and the start, a small label over a large number on one line. */
+.game-leaf { border-radius: 14px; background: var(--surface-nested); border: 1px solid var(--stroke-secondary); overflow: hidden; }
+.game-leaf-band {
+  display: flex; justify-content: space-between; padding: 4px 14px;
+  background: var(--fg-primary); color: var(--ds-fg-primary-inverted);
+  font: 800 11px var(--font-body); letter-spacing: 0.12em; text-transform: uppercase;
+}
+.game-leaf-in { display: grid; grid-template-columns: minmax(0, 1fr) 1px minmax(0, 1.25fr); gap: 14px; align-items: end; padding: 12px 14px; }
+.game-leaf-in > i { background: var(--stroke-secondary); align-self: stretch; }
+.game-leaf-cap { font: 700 10.5px var(--font-body); letter-spacing: 0.08em; text-transform: uppercase; color: var(--fg-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.game-leaf-big { margin-top: 5px; font: 800 34px/1 var(--font-head); letter-spacing: -0.02em; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.game-leaf-big.is-word { letter-spacing: -0.03em; }
+
+/* The foot: one height whatever it holds, set in to the leaf's content. */
+.game-foot {
+  display: flex; justify-content: flex-end; align-items: center; gap: 10px;
+  height: 18px; margin-top: 2px; padding: 0 15px;
+  font: 400 12.5px var(--font-body); color: var(--fg-secondary);
+}
+.game-foot + .cta-pill { margin-top: 2px; }
+.game-status { display: inline-flex; align-items: center; gap: 7px; margin-right: auto; font: 600 13px var(--font-body); color: var(--fg-primary); white-space: nowrap; }
+/* Bare marks, the size of the Live dot, with no disc behind them. */
+.game-mark { width: 11px; height: 11px; flex: none; }
+.game-mark path { fill: none; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.game-mark.is-check path { stroke: var(--fg-primary); }
+.game-mark.is-dash path { stroke: var(--fg-secondary); }
+.game-players { display: inline-flex; align-items: baseline; gap: 5px; white-space: nowrap; }
+.game-players .game-count { color: var(--fg-primary); font-weight: 700; }
+
+/* Live now: the solid dot on top, and a ring that grows from behind it and
+   fades. Transform and opacity only; no pulse with reduced motion. */
+.live-dot { position: relative; width: 8px; height: 8px; margin: 0 1.5px; }
+.live-dot::before,
+.live-dot::after { content: ""; position: absolute; inset: 0; border-radius: 50%; background: var(--error); }
+.live-dot::before { opacity: 0; animation: livePulse 2.4s cubic-bezier(0.23, 1, 0.32, 1) infinite; }
+@keyframes livePulse {
+  0% { transform: scale(1); opacity: 0.45; }
+  55%, 100% { transform: scale(2.1); opacity: 0; }
+}
+@media (prefers-reduced-motion: reduce) { .live-dot::before { animation: none; } }
+body.reduced .live-dot::before { animation: none; }
+
+/* The count rolls: each changed character comes up from below as the one it
+   replaces leaves upward; the rest stay put. With reduced motion they only
+   fade. */
+.roll { display: inline-flex; font-variant-numeric: tabular-nums; }
+.roll-glyphs { display: inline-flex; }
+.roll-slot { position: relative; display: inline-block; overflow: hidden; height: 1.25em; line-height: 1.25em; vertical-align: bottom; }
+.roll-ch { display: inline-block; }
+.roll-ch.is-enter { animation: rollIn 420ms cubic-bezier(0.23, 1, 0.32, 1) both; }
+.roll-ch.is-leave { position: absolute; left: 0; top: 0; animation: rollOut 420ms cubic-bezier(0.23, 1, 0.32, 1) both; }
+@keyframes rollIn { from { transform: translateY(70%); opacity: 0; filter: blur(2px); } }
+@keyframes rollOut { to { transform: translateY(-70%); opacity: 0; filter: blur(2px); } }
+@keyframes rollFadeIn { from { opacity: 0; } }
+@keyframes rollFadeOut { to { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) {
+  .roll-ch.is-enter { animation: rollFadeIn 200ms ease both; }
+  .roll-ch.is-leave { animation: rollFadeOut 200ms ease both; }
+}
+body.reduced .roll-ch.is-enter { animation: rollFadeIn 200ms ease both; }
+body.reduced .roll-ch.is-leave { animation: rollFadeOut 200ms ease both; }
+
 /* The game's actions are the chat's amber pill with dark text, the host's
    warning tone (fg.warning on the chat card). Only these: no other button on
    the home is amber. */

@@ -14,22 +14,25 @@
 export const NEXT_GAME = "Next game";
 /** The button that signs the player up for the game. */
 export const ILL_BE_THERE = "I’ll be there";
-/** Over the start time, for a player who is in, until the last minutes. */
-export const SEE_YOU_SOON = "See you soon - the next game is at";
-/** Over the countdown to the join, in the last minutes before a game the player is in. */
-export const LEFT_TO_JOIN = "Left to join";
-/** Over the start of a game that is on, for a player who is in. */
+/** The same button for a player who opted out, on the face of a player who never signed up. */
+export const ILL_JOIN_AGAIN = "I’ll join again";
+/** Over the start time, in the right half of the leaf of a game ahead. */
+export const STARTS_AT = "Starts at";
+/** The large word of the left half of the leaf on the day of the game, the weekday and the day being its label. */
+export const TODAY = "Today";
+/** Where a player who is in, or whom the chat signs up by itself, stands, on every day before the game. */
+export const GOING = "You’re going";
+/** Where a player who is in stands once the game is on, beside the red dot. */
 export const LIVE_NOW = "Live now";
 /** The way into a game that is on. */
 export const START_PLAYING = "Start playing";
-/** Where the date was, for a player who skips this game. */
-export const SKIPPING = "You’re skipping this game.";
-/** Where the date was, for a player who opted out. */
-export const OPTED_OUT = "You’ve opted out.";
+/** Where a player who skips this game stands. */
+export const SKIPPING = "Skipping this game";
 /** The way back in for a player who skips this game, which signs nothing. */
 export const PLAY_AFTER_ALL = "Play after all";
-/** The way back in for a player who opted out, which signs nothing. */
-export const OPT_BACK_IN = "Opt back in";
+/** After the count of players: "558 going", and "558 playing" while the game is on. */
+export const PLAYERS_GOING = "going";
+export const PLAYERS_PLAYING = "playing";
 /** Where the date was, once sign-up has shut for a player who is not in. */
 export const REGISTRATION_CLOSED = "Registration closed";
 /** The line under Registration closed. */

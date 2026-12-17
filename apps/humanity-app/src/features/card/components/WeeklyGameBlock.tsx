@@ -2,30 +2,42 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 /** The live weekly-game block, drawn as the Jollity chat's next-game card
- * draws the same game, so a player who sees both knows it is one thing: a
- * small label, the main line under it (the date, the time, a countdown or a
- * sentence), and at most one button, full width. Everything shown comes from
+ * draws the same game, so a player who sees both knows it is one thing. For a
+ * game ahead: Next game and its number, a calendar leaf (the month and the
+ * year on its band, the weekday over the day and the start under Starts at),
+ * a foot with where the player stands at the left and how many are in at the
+ * right, then at most one button, full width. For a game that is over,
+ * called off or shut: a small label over a line. Everything shown comes from
  * the chain read; which face it is comes from `weeklyGameFace`, and its words
  * from `weekly-game-words.ts`, the chat's own.
  *
  * The button does one of three things. I'll be there signs the game account
  * up from here (`useRegisterForGame`, through `onRegister`); Start playing
  * hands off to DIM2, the game's own product, where playing happens; Play
- * after all and Opt back in record that the player takes part again, and sign
- * nothing. Before sign-up opens there is no button, only Next game and the
- * date. The game's actions are the game's amber; nothing else on the home is.
+ * after all and I'll join again record that the player takes part again, and
+ * sign nothing. The game's actions are the game's amber; nothing else on the
+ * home is.
  *
  * Where the player stands with the weekly games (`participation`) picks the
- * face of one who skips or opted out. A player who takes part, whom Jollity's
- * chat signs up for every game, still sees I'll be there while they are not
- * on the game, in case the chat has not signed them up yet; the home draws
- * Opt out of Polkadot membership beneath the block, one quiet line outside it
- * (`TakeABreak`). No line says how the player got on a game. The home may
- * colour the block's edge for a caution deadline and add a line under it. */
+ * face. A player who takes part, whom Jollity's chat signs up for every game,
+ * reads You're going from the start; the home draws Opt out of Polkadot
+ * membership beneath the block, one quiet line outside it (`TakeABreak`).
+ * The home may colour the block's edge for a caution deadline and add a line
+ * under it. */
 import type { ReactNode, Ref } from "react";
 
+import { RollingNumber } from "@features/card/components/RollingNumber.tsx";
 import { openGame } from "@features/card/domain/game-link.ts";
-import { resolveWeeklyGameView, weeklyGameFace, type GameFace } from "@features/card/domain/weekly-game-view.ts";
+import { formatPlayerCount } from "@features/card/domain/game-schedule.ts";
+import {
+  gameAhead,
+  resolveWeeklyGameView,
+  weeklyGameFace,
+  type AheadFace,
+  type AheadStatus,
+  type LineFace,
+} from "@features/card/domain/weekly-game-view.ts";
+import * as words from "@features/card/domain/weekly-game-words.ts";
 import type { CurrentGameResult } from "@features/card/domain/current-game.ts";
 import type { ParticipationControl } from "@features/card/hooks/use-participation.ts";
 
@@ -67,25 +79,90 @@ function Shell({ children, tone, focus }: { children: ReactNode; tone?: "caution
   );
 }
 
-/** The label over the main line. */
-function Head({ face }: { face: GameFace }) {
-  const labelClass =
-    face.labelTone === "success" ? "card-label is-success" : face.labelTone === "live" ? "card-label is-live" : "card-label";
+function Note({ text }: { text: string | null | undefined }) {
+  return text == null ? null : <div className="block-note">{text}</div>;
+}
+
+/** The small label over the line of a game that is over, called off or shut. */
+function LineHead({ face }: { face: LineFace }) {
   return (
     <div className="game-head">
-      {face.label != null && (
-        <div className={labelClass}>
-          {face.labelTone === "live" && <span className="live-dot" aria-hidden="true" />}
-          {face.label}
-        </div>
-      )}
-      <div className={face.mainTone === "game" ? "card-value is-game" : "card-value"}>{face.main}</div>
+      {face.label != null && <div className="card-label">{face.label}</div>}
+      <div className="card-value">{face.main}</div>
     </div>
   );
 }
 
-function Note({ text }: { text: string | null | undefined }) {
-  return text == null ? null : <div className="block-note">{text}</div>;
+/** Next game, and the game's number, its place kept while it is unknown. */
+function AheadTop({ face }: { face: AheadFace }) {
+  return (
+    <div className="game-top">
+      <span className="game-kick">{words.NEXT_GAME}</span>
+      <span className="game-number">{face.number == null ? "" : `#${face.number}`}</span>
+    </div>
+  );
+}
+
+/** The calendar leaf: the band of the month and the year, then the day and the start on one line. */
+function Leaf({ face }: { face: AheadFace }) {
+  const { leaf, today } = face;
+  return (
+    <div className="game-leaf">
+      <div className="game-leaf-band">
+        <span>{leaf.month}</span>
+        <span>{leaf.year}</span>
+      </div>
+      <div className="game-leaf-in">
+        <div>
+          <div className="game-leaf-cap">{today ? `${leaf.weekday} ${leaf.day}` : leaf.weekday}</div>
+          <div className={today ? "game-leaf-big is-word" : "game-leaf-big"}>{today ? words.TODAY : leaf.day}</div>
+        </div>
+        <i aria-hidden="true" />
+        <div>
+          <div className="game-leaf-cap">{words.STARTS_AT}</div>
+          <div className="game-leaf-big">{leaf.time}</div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/** The bare mark before where the player stands, each the size of the Live dot. */
+function Mark({ status }: { status: AheadStatus }) {
+  if (status === "live") return <span className="game-mark live-dot" aria-hidden="true" />;
+  return (
+    <svg className={status === "going" ? "game-mark is-check" : "game-mark is-dash"} viewBox="0 0 12 12" aria-hidden="true">
+      {status === "going" ? <path d="M1.5 6.4l3 3 6-6.6" /> : <path d="M2 6h8" />}
+    </svg>
+  );
+}
+
+const STATUS_WORDS: Record<AheadStatus, string> = {
+  going: words.GOING,
+  live: words.LIVE_NOW,
+  skipping: words.SKIPPING,
+};
+
+/** Where the player stands at the left, how many are in at the right; one height whatever it holds. */
+function Foot({ face }: { face: AheadFace }) {
+  return (
+    <div className="game-foot">
+      {face.status != null && (
+        <span className="game-status">
+          <Mark status={face.status} />
+          <span>{STATUS_WORDS[face.status]}</span>
+        </span>
+      )}
+      <span className="game-players" data-empty={face.players == null ? "" : undefined}>
+        {face.players != null && (
+          <>
+            <RollingNumber value={formatPlayerCount(face.players)} className="game-count" />
+            <span>{face.playing ? words.PLAYERS_PLAYING : words.PLAYERS_GOING}</span>
+          </>
+        )}
+      </span>
+    </div>
+  );
 }
 
 export function WeeklyGameBlock({
@@ -105,7 +182,11 @@ export function WeeklyGameBlock({
   onBroughtIntoView,
 }: WeeklyGameBlockProps) {
   const view = resolveWeeklyGameView(game, pending, unavailable, nowSeconds);
-  const face = weeklyGameFace(view, nowSeconds, { standing: participation?.standing.state, registering });
+  const face = weeklyGameFace(view, nowSeconds, {
+    ...gameAhead(game, view),
+    participation: participation?.standing,
+    registering,
+  });
   const focus = bringIntoView
     ? (node: HTMLElement | null) => {
         if (node == null) return;
@@ -171,10 +252,18 @@ export function WeeklyGameBlock({
 
   return (
     <Shell tone={tone} focus={focus}>
-      <Head face={face} />
+      {face.kind === "ahead" ? (
+        <>
+          <AheadTop face={face} />
+          <Leaf face={face} />
+          <Foot face={face} />
+        </>
+      ) : (
+        <LineHead face={face} />
+      )}
       {button}
       <Note text={error} />
-      <Note text={face.notice} />
+      {face.kind === "line" && <Note text={face.notice} />}
       <Note text={homeNote} />
     </Shell>
   );

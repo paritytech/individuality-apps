@@ -35,7 +35,7 @@ import {
 import type { HumanityCardState } from "@humanity/shared/card/humanity-card-state.ts";
 import type { CurrentGameResult } from "@features/card/domain/current-game.ts";
 import { formatGameTime } from "@features/card/domain/game-schedule.ts";
-import { ILL_BE_THERE, SEE_YOU_SOON } from "@features/card/domain/weekly-game-words.ts";
+import { GOING, ILL_BE_THERE } from "@features/card/domain/weekly-game-words.ts";
 
 const now = 1_800_000_000;
 const DAY = 86_400;
@@ -117,7 +117,7 @@ describe("MemberHomeScreen, the story ladder", () => {
 
   it("promises the change under a person's saved seat", () => {
     const html = render({ kind: "devicehood" });
-    expect(html).toContain(SEE_YOU_SOON);
+    expect(html).toContain(GOING);
     expect(html).toContain("Your card updates after you play.");
   });
 
@@ -327,7 +327,7 @@ describe("MemberHomeScreen, registering from here", () => {
       const signUp = { register: () => undefined, registering: true, registeringLabel, error: null };
       const html = render({ kind: "devicehood" }, { game: game(false), signUp });
       const block = html.slice(html.indexOf('class="card-block game-block'));
-      expect(block).toContain(SEE_YOU_SOON);
+      expect(block).toContain(GOING);
       expect(block).not.toContain("Registering…");
       expect(block).not.toContain("Getting your seat ready…");
       expect(block.slice(0, block.indexOf("</section>"))).not.toContain("<button");
