@@ -10637,6 +10637,7 @@ describe("the weekly sign-up keeps to the owner's rules on a phone that suspends
     // Then
     expect(engine.register).not.toHaveBeenCalled()
     expect(host.store.get(AUTO_KEY)).not.toMatchObject({ game: { signedUp: true } })
+    expect(card()).toContain(cardCopy.SEE_YOU_SOON)
   })
 
   it("spends no try when the player's tap is on its way as the try starts (finding 11)", async () => {
