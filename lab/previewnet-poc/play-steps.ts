@@ -24,6 +24,7 @@ import { afterGames, gamesPlayed } from './flow-state.ts';
 import { camera, playerOf, world, type Player } from './people.ts';
 import { chainedNth } from './rules.ts';
 import { CONSOLE_ALL, CONSOLE_KEY } from './session.ts';
+import { signedUp } from '../shared/player-record.ts';
 
 type Game = { index: number; game_date: number; state: { type: string } };
 const read = async (pallet: string, item: string, keys: unknown[], hash: string) =>
@@ -206,8 +207,8 @@ async function play(lab: StepLab, names: readonly unknown[]) {
   const [game, now] = await Promise.all([read('Game', 'Game', [], head.hash) as Promise<Game | undefined>, read('Timestamp', 'Now', [], head.hash) as Promise<bigint>]);
   if (!game) fail('not-on-chain', 'No game is on the chain to play');
   for (const person of people) {
-    const row = await read('Game', 'Players', [{ type: 'Account', value: person.account }], head.hash) as { registered?: boolean } | undefined;
-    if (row?.registered !== true) fail('not-on-chain', `${person.name} is not registered for game ${game.index}`);
+    const row = await read('Game', 'Players', [{ type: 'Account', value: person.account }], head.hash);
+    if (!signedUp(row)) fail('not-on-chain', `${person.name} is not registered for game ${game.index}`);
   }
   played = { index: game.index, gameDate: game.game_date, fromBlock: head.number, accounts: people.map(person => person.account) };
   for (const person of people) gamesPlayed.set(person.id, { index: game.index, gameDate: game.game_date, fromBlock: head.number });

@@ -22,6 +22,7 @@ import { reachHome } from '../../apps/jollity-app/lab/opening/gate.ts';
 import { camera, playerOf, world } from './people.ts';
 import { debugLog, keepingDebugLog } from './debug-sheet.ts';
 import { CONSOLE_KEY } from './session.ts';
+import { signedUp } from '../shared/player-record.ts';
 
 type Account = { data?: { free?: bigint; reserved?: bigint } } | undefined;
 const at = async (access: PapiChainAccess) => access.finalizedHead();
@@ -82,8 +83,8 @@ step('{actor} registers for the game in DIM2', async ({ lab }, name) => {
   const state = world(), who = playerOf(lab.actor(String(name)));
   const page = await who.page(), account = await who.account(), key = player(account);
   const head = await at(state.people);
-  const row = await read(state.people, 'Game', 'Players', key, head.hash) as { registered?: boolean } | undefined;
-  if (row?.registered) throw Error(`${who.name} is already registered for this game: the scenario needs a game she has not signed up for`);
+  const row = await read(state.people, 'Game', 'Players', key, head.hash);
+  if (signedUp(row)) throw Error(`${who.name} is already registered for this game: the scenario needs a game she has not signed up for`);
   const before = { people: held(await read(state.people, 'System', 'Account', [account], head.hash) as Account) };
   const signUp = { from: head.number, clicks: 0, before }; signUps.set(who.id, signUp);
   // Her name next to her account, so that the job's redaction keeps this account and replaces only other players'
@@ -94,8 +95,8 @@ step('{actor} registers for the game in DIM2', async ({ lab }, name) => {
       check: () => {}, beforeClick: async () => {}, input: sent => { if (sentRegistrationClick(sent)) signUp.clicks++; },
       attach: view => lab.attach({ registration: view }),
       registered: async () => {
-        const now = await at(state.people), found = await read(state.people, 'Game', 'Players', key, now.hash) as { registered?: boolean } | undefined;
-        return found?.registered ? { at: now, value: found } : undefined;
+        const now = await at(state.people), found = await read(state.people, 'Game', 'Players', key, now.hash);
+        return signedUp(found) ? { at: now, value: found } : undefined;
       },
     });
   } finally {
@@ -123,8 +124,8 @@ step('{actor} registers for the game in Humanity', async ({ lab }, name) => {
   const view = who.own?.inHumanity?.view; if (!view) fail('unsupported-here', `${who.name} has no Humanity page in this lab`);
   const page = view.page, account = await who.account(), key = player(account);
   const head = await at(state.people);
-  const row = await read(state.people, 'Game', 'Players', key, head.hash) as { registered?: boolean } | undefined;
-  if (row?.registered) throw Error(`${who.name} is already registered for this game: the scenario needs a game she has not signed up for`);
+  const row = await read(state.people, 'Game', 'Players', key, head.hash);
+  if (signedUp(row)) throw Error(`${who.name} is already registered for this game: the scenario needs a game she has not signed up for`);
   const before = { people: held(await read(state.people, 'System', 'Account', [account], head.hash) as Account) };
   const signUp = { from: head.number, clicks: 0, before }; signUps.set(who.id, signUp);
   const said = async (words: RegExp) => (await signUpLog(page)).lines.filter(line => words.test(line));
@@ -148,8 +149,8 @@ step('{actor} registers for the game in Humanity', async ({ lab }, name) => {
     const landed = Date.now() + 300_000;
     for (;;) {
       state.signal.throwIfAborted();
-      const now = await at(state.people), found = await read(state.people, 'Game', 'Players', key, now.hash) as { registered?: boolean } | undefined;
-      if (found?.registered) { await lab.attach(jsonEvidence({ registered: { at: now, value: found } })); break; }
+      const now = await at(state.people), found = await read(state.people, 'Game', 'Players', key, now.hash);
+      if (signedUp(found)) { await lab.attach(jsonEvidence({ registered: { at: now, value: found } })); break; }
       const handed = (await said(/Jollity takes the sign-up/)).filter(line => line.slice(0, 24) >= tappedAt);
       if (handed.length) fail('unsupported-here', `Humanity handed the sign-up to Jollity instead of signing: ${handed.at(-1)}`);
       if (Date.now() >= landed) fail('not-on-chain', `${who.name}'s sign-up from Humanity is not finalized after 5 minutes: ${JSON.stringify(await nextGame(page) ?? null)}`);
@@ -180,8 +181,8 @@ step("{actor}'s DIM2 registration on chain is:", async ({ lab }, name, table) =>
   const state = world(), who = playerOf(lab.actor(String(name))), account = await who.account(), signUp = signUps.get(who.id);
   if (!signUp) throw Error('No sign-up recorded in this scenario');
   const head = await at(state.people);
-  const row = await read(state.people, 'Game', 'Players', player(account), head.hash) as { registered?: boolean } | undefined;
-  if (row?.registered !== true) fail('not-on-chain', 'The sign-up is not finalized');
+  const row = await read(state.people, 'Game', 'Players', player(account), head.hash);
+  if (!signedUp(row)) fail('not-on-chain', 'The sign-up is not finalized');
   // The helper reads through the chain's access only; it sends nothing.
   const route = await readRegistrationRoute({ people: { access: state.people } } as unknown as ScenarioChain, account, 'free', signUp.from);
   routes.set(who.id, route);

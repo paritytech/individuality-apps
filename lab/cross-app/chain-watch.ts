@@ -6,6 +6,7 @@ import { Blake2256 } from '@polkadot-api/substrate-bindings';
 import { fromHex, toHex } from 'polkadot-api/utils';
 import type { GamesPeopleConnection } from '../shared/upstream/lab/steps/games/chain.ts';
 import { flowStorage } from '../shared/storage.ts';
+import { signedUp } from '../shared/player-record.ts';
 
 /** Whether a received socket frame carries the storage key, as JSON hex text or as raw bytes. Pure; payloads are never kept. */
 export function frameCarries(payload: string | Buffer | Uint8Array, keyHex: string): boolean {
@@ -49,7 +50,7 @@ export class RegistrationWatch {
   private async registered(hash: string) {
     if (this.qualifies) return this.qualifies(hash);
     const row = await flowStorage(this.people.access, 'Game', 'Players', [{ type: 'Account', value: this.account }], hash);
-    return (row as { registered?: boolean } | undefined)?.registered === true;
+    return signedUp(row);
   }
   private head(kind: 'best' | 'finalized', block: { number: number; hash: string }) {
     const at = Date.now(), key = `${kind}:${block.hash}`;

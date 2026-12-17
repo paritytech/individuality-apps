@@ -12,6 +12,7 @@ import { readRegistrationView, registerWhenReady, sentRegistrationClick, type Re
 import { jsonEvidence } from '../shared/observations.ts';
 import { flowStorage } from '../shared/storage.ts';
 import { readWatchedText } from '../shared/watched-text.ts';
+import { signedUp } from '../shared/player-record.ts';
 
 /** A real media peer of the same step: read beside the one being registered, so a failure names every peer's state. */
 export interface MediaPeerView { name: string; account: string; page: BrowserPage }
@@ -86,7 +87,7 @@ export async function withMediaRegistrationEvidence<T>(attach: (evidence: unknow
 }
 
 const players = (account: string) => [{ type: 'Account', value: account }];
-const registeredRow = (value: unknown) => Boolean((value as { registered?: boolean } | undefined)?.registered);
+const registeredRow = (value: unknown) => signedUp(value);
 const hexOf = (account: string) => { try { return accountKey(account); } catch { return 'unreadable'; } };
 const sameAccount = (a: string, b: string) => a === b || (hexOf(a) !== 'unreadable' && hexOf(a) === hexOf(b));
 const message = (error: unknown) => error instanceof Error ? error.message : String(error);

@@ -13,6 +13,7 @@ import { navigationPath } from './journey-observations.ts';
 import { currentReady } from './recovery-observations.ts';
 import { journeyBreakdown } from './timing.ts';
 import { output, save, capMs } from './steps.ts';
+import { signedUp } from '../shared/player-record.ts';
 
 step('Ada meets the local update gate during entry, U3 run {string}', async ({ lab }, run) => {
   const state = scenario(), actor = state.actor(), version = state.versionFile, game = state.chain.current;
@@ -69,9 +70,9 @@ step('Ada meets the local update gate during entry, U3 run {string}', async ({ l
     const at = await state.people.access.bestHead();
     const currentGame = await flowStorage(state.people.access, 'Game', 'Game', [], at.hash) as { index: number; game_date: number } | undefined;
     if (currentGame?.index !== game.index || currentGame.game_date !== game.playsAt) throw Error('Local gate did not retain the selected game');
-    const player = await flowStorage(state.people.access, 'Game', 'Players', [{ type: 'Account', value: actor.game.address }], at.hash) as { registered?: boolean } | undefined;
-    if (gate?.register || gate?.path !== '/' || gate.account !== actor.game.address || player?.registered) throw Error('Update gate did not retain the intended unregistered entry');
-    raw = { game: { ...game }, currentGame, at, tap, navigation, newerAt, newerDone, followAt, followed, shown, gate, expectedAccount: actor.game.address, playerRegistered: player?.registered ?? false, version: { url: version.url, build: version.build, requests: version.requests }, actions, updateAction: 'No update control exists on this screen; the app instructs a host restart. The experiment ends at the gate.' };
+    const player = await flowStorage(state.people.access, 'Game', 'Players', [{ type: 'Account', value: actor.game.address }], at.hash);
+    if (gate?.register || gate?.path !== '/' || gate.account !== actor.game.address || signedUp(player)) throw Error('Update gate did not retain the intended unregistered entry');
+    raw = { game: { ...game }, currentGame, at, tap, navigation, newerAt, newerDone, followAt, followed, shown, gate, expectedAccount: actor.game.address, playerRegistered: signedUp(player), version: { url: version.url, build: version.build, requests: version.requests }, actions, updateAction: 'No update control exists on this screen; the app instructs a host restart. The experiment ends at the gate.' };
     const value = journeyBreakdown({ direction: 'U3', run: String(run), reader: { app: 'Jollity', head: 'best', how: 'unchanged useStaleBuild, real loopback version file; endpoint is the blocking update screen' }, start: tap, end: shown.at,
       points: [{ name: 'tap to navigation', at: navigation.at }, { name: 'navigation to document load', at: shown.document.loaded ?? undefined }], actions });
     save(value, raw); await lab.attach(jsonEvidence(raw));

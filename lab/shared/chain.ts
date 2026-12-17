@@ -19,6 +19,7 @@ import { ringCollectionId } from '@parity/product-sdk/individuality';
 import { toHex } from 'polkadot-api/utils';
 import { rootBatch, gamePlan, scoreRecord, forcedAttendance, assertAttendance, gracePlan, drawPlan, drawWindows, prizeSource, peopleDrawId, prizeAsset, assertPrizeClaim, assertClaimExtrinsic, fundingPlan, drainPlan, memberMarks, thresholdPlan } from './chain-plan.ts';
 import { retryUnpinned, unpinnedTolerant, type SetupMode } from './setup-mode.ts';
+import { signedUp } from './player-record.ts';
 import type { Receipt, ReceiptValidator } from '@parity/product-lab/chain';
 
 /** The member fixture's game stays in Registration through Ada's recognition, and A4's grace step, until its real miss. */
@@ -196,13 +197,13 @@ export class ScenarioChain {
     if (!this.fast) await this.transactions.finalizePending();
     for (const p of players) await this.until(`${p.name} ${this.fast ? '' : 'finalized '}Game.Players`, async () => {
       const read = await this.setupRead('Game', 'Players', [{ type: 'Account', value: p.address }]);
-      return (read.value as { registered?: boolean } | undefined)?.registered === true ? read : undefined;
+      return signedUp(read.value) ? read : undefined;
     });
   }
   /** The players not yet registered for the current game, at the setup head. */
   async unregistered(players: readonly GameParticipant[]) {
     const reads = await Promise.all(players.map(p => this.setupRead('Game', 'Players', [{ type: 'Account', value: p.address }])));
-    return players.filter((_, n) => (reads[n]!.value as { registered?: boolean } | undefined)?.registered !== true);
+    return players.filter((_, n) => !signedUp(reads[n]!.value));
   }
   async score(account: string) { const read = await this.read('Score', 'Participants', [{ type: 'Account', value: account }]); return { ...read, value: scoreRecord(read.value) }; }
   async startReporting(index: number, players: readonly GameParticipant[]) {

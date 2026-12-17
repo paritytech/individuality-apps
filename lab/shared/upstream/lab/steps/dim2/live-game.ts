@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { UiReadiness } from "../../../../../../apps/humanity-app/lab/flows/ui-readiness.ts";
 import { Enum } from "polkadot-api";
+import { signedUp } from "../../../../player-record.ts";
 import { addressesEqual } from "@parity/product-sdk/address";
 import { findEvent, type FoundEvent, type RuntimeEvent } from "@parity/product-lab/chain";
 import type { AppSurface, LocatorRoot } from "@parity/product-lab/ports/browser";
@@ -386,7 +387,7 @@ export class Dim2ReportEvidence {
 }
 
 interface GameRecord { index: number; report_ends: number | bigint; state: { type: string } }
-interface PlayerRecord { registered?: boolean; sent_report?: boolean; early_attendance_enactment?: unknown }
+interface PlayerRecord { registered?: boolean; registration?: unknown; sent_report?: boolean; early_attendance_enactment?: unknown }
 const OPEN_STATES = ["Registration", "Shuffle", "Reporting"];
 const json = (value: unknown) => JSON.stringify(value, (_key, item: unknown) => typeof item === "bigint" ? item.toString() : item);
 
@@ -422,7 +423,7 @@ export async function readDim2ShutOut(chain: PeopleConnection, game: LiveGame, a
   const closed = `game ${game.index} left Reporting at finalized #${closedBlock} (${Number.isFinite(closedAt) ? `${Math.round(reportEnds - closedAt / 1000)} s before report_ends ${reportEnds}` : "no block time"})`;
   if (!(closedAt < reportEnds * 1000)) return { reading: `${closed}: not an early close`, final: true };
   if (!player) return { reading: `${closed}, but Game.Players holds no row for ${account} there`, final: true };
-  if (player.registered !== true) return { reading: `${closed}, but ${account} was not registered for it`, final: true };
+  if (!signedUp(player)) return { reading: `${closed}, but ${account} was not registered for it`, final: true };
   if (player.sent_report !== false) return { reading: `${closed}, but ${account}'s row reads sent_report ${json(player.sent_report)}`, final: true };
   if (player.early_attendance_enactment === undefined || player.early_attendance_enactment === null)
     return { reading: `${closed}, but ${account}'s attendance was not decided there`, final: true };
