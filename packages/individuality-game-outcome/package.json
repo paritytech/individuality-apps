@@ -26,11 +26,11 @@
     "@individuality/people-chain": "*"
   },
   "peerDependencies": {
-    "@parity/product-sdk-nfts": "0.4.1",
+    "@parity/product-sdk-nfts": "0.5.0",
     "polkadot-api": "^3.2.1"
   },
   "devDependencies": {
-    "@parity/product-sdk-nfts": "0.4.1",
+    "@parity/product-sdk-nfts": "0.5.0",
     "polkadot-api": "^3.2.1"
   }
 }
