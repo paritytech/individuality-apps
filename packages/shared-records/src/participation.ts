@@ -15,14 +15,17 @@
  *   build), and again on every later sign-up by hand that lands, or a tap that
  *   says take part again;
  * - Humanity's record (`HUMANITY_PARTICIPATION_KEY`, in Humanity's storage):
- *   the player's last word in Humanity, out or back in, and when;
- * - the chain: whether it holds the player for the game it runs.
+ *   the player's last word in Humanity, out, back in, or skip one game (by
+ *   its index), and when;
+ * - the chain: the index of the game it runs, and whether it holds the
+ *   player for it.
  *
  * Each product writes only its own record and reads the other's through a
  * storage grant, so neither can overwrite the other's word. The newest act
  * wins: the player is out when their opt-out is newer than every act of
- * taking part, in either product. Both stamps come from the same phone's
- * clock. An equal stamp goes to the opt-out, the side that signs nothing.
+ * taking part, in either product, and sits a game out when their skip of it
+ * is. Both stamps come from the same phone's clock. An equal stamp goes to the
+ * opt-out or the skip, the side that signs nothing.
  * A surface stamps a new act after every act it was shown (`actAt`), so a
  * clock set back between two acts never puts the newer one behind. A record
  * without its stamp does not parse.
@@ -32,12 +35,20 @@
  *     taking-part      an act of taking part, newer than any out     yes                as the chain says
  *     opted-out        an out newer than every act, chain not holding no                 none
  *     opted-out-held   the same, and the chain holds them            no                 none
+ *     skipping         a skip newer than every act, of the game the  no                 none
+ *                      chain runs or a later one (or the chain read
+ *                      unread), chain not holding them
+ *     skipping-held    the same, and the chain holds them            no                 none
  *     unknown          a record unread, or not parsed (see below)   no                 hold: book and cancel nothing
  *
  *     new            --sign-up of their own lands (Jollity)-->   taking-part
  *     taking-part    --opt out (Humanity)-->                     opted-out | opted-out-held
- *     opted-out(-held) --take part (Humanity, or the chat)-->    taking-part
- *     opted-out      --sign-up by hand lands (any surface)-->    taking-part
+ *     taking-part    --skip the next game (Humanity)-->          skipping | skipping-held
+ *     opted-out(-held), skipping(-held)
+ *                    --take part (Humanity, or the chat)-->      taking-part
+ *     opted-out, skipping
+ *                    --sign-up by hand lands (any surface)-->    taking-part
+ *     skipping(-held) --the chain runs a later game-->           taking-part, with no write
  *
  * Jollity's record unread is unknown. Humanity's unread is unknown only for a
  * player Jollity saw take part: one it saw no act of is new, since Humanity
@@ -48,8 +59,13 @@
  *
  * An automatic sign-up never changes the standing: it is the worker's, not an
  * act of the player's. The chain cannot take a sign-up back, so a player who
- * opts out while signed up for the game the chain runs stays on its list:
- * `opted-out-held`, treated as not coming.
+ * opts out or skips while signed up for the game the chain runs stays on its
+ * list: `opted-out-held` or `skipping-held`, treated as not coming.
+ *
+ * A skip names the one game sat out. It holds while the chain runs that game
+ * or an earlier one, and while the chain read is unread; once the chain runs
+ * a later game it is over and the player takes part, though nobody wrote a
+ * word. A skip signs nothing and takes nothing off the chain.
  *
  * Everything here is pure and depends on no product and no SDK.
  */
@@ -84,12 +100,20 @@ export interface JollityParticipation {
 }
 
 /** Humanity's record: the player's last word there on the weekly games. */
-export interface HumanityParticipation {
-  /** Opted out of the weekly games, or back in. */
-  choice: "out" | "in"
-  /** Device-clock milliseconds. */
-  at: number
-}
+export type HumanityParticipation =
+  | {
+      /** Opted out of the weekly games, or back in. */
+      choice: "out" | "in"
+      /** Device-clock milliseconds. */
+      at: number
+    }
+  | {
+      /** Sits one game out, and takes part again from the game after it. */
+      choice: "skip"
+      at: number
+      /** The index of the game sat out. */
+      game: number
+    }
 
 /** The game the chain runs, while the player can still be in it: from its registration until its play ends. */
 export interface ParticipationGame {
@@ -107,6 +131,12 @@ export interface ParticipationInput {
   humanity: HumanityParticipation | null | undefined
   /** Null while the chain runs no game the player could still be in. */
   game: ParticipationGame | null
+  /**
+   * The index of the game the chain runs, whatever its phase, which ends a
+   * skip of an earlier one; undefined while it is unread or the chain runs
+   * none. A surface drawing a later game passes that game's index.
+   */
+  runningIndex: number | undefined
 }
 
 /**
@@ -122,6 +152,8 @@ export type Participation =
   | { state: "taking-part"; game: TakingPartGame }
   | { state: "opted-out" }
   | { state: "opted-out-held" }
+  | { state: "skipping" }
+  | { state: "skipping-held" }
 
 export type ParticipationState = Participation["state"]
 
@@ -137,8 +169,8 @@ export interface ParticipationEffects {
   reminders: "follow-chain" | "none" | "hold"
 }
 
-/** The acts that change the standing. Jollity records only `take-part`. */
-export type ParticipationAct = "take-part" | "opt-out"
+/** The acts that change the standing: `skip` names the game sat out. Jollity records only `take-part`. */
+export type ParticipationAct = "take-part" | "opt-out" | { skip: number }
 
 /** The newest act in either record, or -Infinity for none. */
 function newestIn(jollity: JollityParticipation | null | undefined, humanity: HumanityParticipation | null | undefined): number {
@@ -146,14 +178,36 @@ function newestIn(jollity: JollityParticipation | null | undefined, humanity: Hu
 }
 
 /** The standing the inputs say. */
-export function participation({ jollity, humanity, game }: ParticipationInput): Participation {
+export function participation({ jollity, humanity, game, runningIndex }: ParticipationInput): Participation {
   if (jollity === undefined) return { state: "unknown" }
   if (humanity === undefined) return newestIn(jollity, null) === -Infinity ? { state: "new" } : { state: "unknown" }
   const inAt = newestIn(jollity, humanity)
-  // an equal stamp goes to the opt-out, which signs nothing in the player's name
-  if (humanity?.choice === "out" && humanity.at >= inAt) return { state: game?.registered === true ? "opted-out-held" : "opted-out" }
-  if (inAt === -Infinity) return { state: "new" }
+  // an equal stamp goes to the opt-out or the skip, which sign nothing in the player's name
+  const out = humanity !== null && humanity.choice !== "in" && humanity.at >= inAt ? humanity : null
+  const held = game?.registered === true
+  if (out?.choice === "out") return { state: held ? "opted-out-held" : "opted-out" }
+  if (out?.choice === "skip" && !(runningIndex !== undefined && runningIndex > out.game)) return { state: held ? "skipping-held" : "skipping" }
+  // a skip that is over is an act of taking part
+  if (inAt === -Infinity && out === null) return { state: "new" }
   return { state: "taking-part", game: takingPartGame(jollity, game) }
+}
+
+/**
+ * Whether the standing sits the player out of the game the chain runs,
+ * opted out or skipping it: `held` while the chain holds them for it all the
+ * same, `off` while it does not; null for any other standing.
+ */
+export function sittingOut(standing: Participation): "off" | "held" | null {
+  switch (standing.state) {
+    case "opted-out":
+    case "skipping":
+      return "off"
+    case "opted-out-held":
+    case "skipping-held":
+      return "held"
+    default:
+      return null
+  }
 }
 
 function takingPartGame(jollity: JollityParticipation | null, game: ParticipationGame | null): TakingPartGame {
@@ -174,6 +228,8 @@ export function participationEffects(standing: Participation): ParticipationEffe
       return { autoSignUp: true, reminders: "follow-chain" }
     case "opted-out":
     case "opted-out-held":
+    case "skipping":
+    case "skipping-held":
       return { autoSignUp: false, reminders: "none" }
   }
 }
@@ -189,7 +245,9 @@ export function actAt(nowMs: number, jollity: JollityParticipation | null | unde
 
 /** Humanity's record after the player's act there. */
 export function humanityAct(act: ParticipationAct, nowMs: number, jollity: JollityParticipation | null | undefined, humanity: HumanityParticipation | null | undefined): HumanityParticipation {
-  return { choice: act === "opt-out" ? "out" : "in", at: actAt(nowMs, jollity, humanity) }
+  const at = actAt(nowMs, jollity, humanity)
+  if (typeof act === "object") return { choice: "skip", at, game: act.skip }
+  return { choice: act === "opt-out" ? "out" : "in", at }
 }
 
 const finite = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value)
@@ -211,11 +269,17 @@ export function parseJollityParticipation(stored: unknown): JollityParticipation
   }
 }
 
-/** Humanity's record: null for none, undefined for one that does not parse. */
+/**
+ * Humanity's record: null for none, undefined for one that does not parse. A
+ * choice this build does not know does not parse, so it is unknown and signs
+ * nothing, never taken for back in.
+ */
 export function parseHumanityParticipation(stored: unknown): HumanityParticipation | null | undefined {
   if (stored === null) return null
   if (typeof stored !== "object" || stored === undefined) return undefined
-  const { choice, at } = stored as Record<string, unknown>
-  if ((choice !== "out" && choice !== "in") || !finite(at)) return undefined
+  const { choice, at, game } = stored as Record<string, unknown>
+  if (!finite(at)) return undefined
+  if (choice === "skip") return typeof game === "number" && Number.isInteger(game) ? { choice, at, game } : undefined
+  if (choice !== "out" && choice !== "in") return undefined
   return { choice, at }
 }
