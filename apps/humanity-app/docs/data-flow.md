@@ -105,16 +105,19 @@ like the sign-up record), this product's own (`humanity.participation`, in its
 raw host storage beside its sign-up record, where Jollity's worker reads it) and
 the game read (`use-participation.ts`, every 2 s while the home is on
 screen). Humanity writes only its own record: the player's opt-out or their
-skip of one game, and their way back in (Take part again, and a sign-up of
-their own tap here). Opt out on the next-game block, which replaces Register
+skip of one game, and their way back in (Opt back in or Play after all, and a
+sign-up of their own tap here). Opt out of Polkadot membership on the
+next-game block, one quiet line that is all link, which replaces Register
 and Registered for a player who takes part, asks first in a sheet
 (`Sheet.tsx`): skip the next game, opt out of all games, or cancel. A skip
 names the game sat out (`skipGameIndex`: the running game while its play
 time is ahead, otherwise the one after it), and is not offered while the
 game is unread; it ends by itself once the chain runs a later game. A player
-who opted out or skips reads only that, with Take part again, never that a
-sign-up of theirs is still on the chain. It writes nothing while either
-record is unknown, and a choice shows once storage took it. The chat card's Opt out opens the home
+who opted out or skips reads only that, with Opt back in or Play after all,
+never that a sign-up of theirs is still on the chain. No line says how the
+player got on a game, nor when the chain opens or closes a game's sign-up:
+the next game shows its date and time only. It writes nothing while either
+record is unknown, and a choice shows once storage took it. The chat card's opt-out line opens the home
 with `open=games`, which brings the next-game block into view
 (`open-scratch-intent.ts`). The manual flow can also prepare a free or
 deposit seat.
