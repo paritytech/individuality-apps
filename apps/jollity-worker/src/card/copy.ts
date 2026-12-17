@@ -36,6 +36,8 @@ export const AUTO_SIGNUP_STOPPED = "You weren't signed up automatically for this
 export const SIGNED_UP_AUTOMATICALLY = "Signed up automatically."
 /** Where the date was, for a player who opted out while the chain holds them for this game. */
 export const OPTED_OUT = "You opted out"
+/** The line of a player who skips this game, in the foot, or where the date was while the chain holds them for it. */
+export const SKIPPING = "You're skipping this game."
 /** The way back in for them, which signs nothing. */
 export const TAKE_PART_AGAIN = "Take part again"
 export const REGISTERED = "Registered"

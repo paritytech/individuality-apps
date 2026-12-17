@@ -892,6 +892,8 @@ describe("the weekly sign-up on the card", () => {
   const takingPart = (game: Extract<Participation, { state: "taking-part" }>["game"]): Participation => ({ state: "taking-part", game })
   const OUT: Participation = { state: "opted-out" }
   const HELD: Participation = { state: "opted-out-held" }
+  const SKIPPING: Participation = { state: "skipping" }
+  const SKIPPING_HELD: Participation = { state: "skipping-held" }
 
   it("words the weekly games as the voice of the card does", () => {
     expect(cardCopy.AUTO_SIGNUP_ON).toBe("You're signed up for every game automatically.")
@@ -900,6 +902,7 @@ describe("the weekly sign-up on the card", () => {
     expect(cardCopy.SIGNED_UP_AUTOMATICALLY).toBe("Signed up automatically.")
     expect(cardCopy.OPTED_OUT).toBe("You opted out")
     expect(cardCopy.TAKE_PART_AGAIN).toBe("Take part again")
+    expect(cardCopy.SKIPPING).toBe("You're skipping this game.")
   })
 
   it.each<[string, Participation, string[]]>([
@@ -981,6 +984,28 @@ describe("the weekly sign-up on the card", () => {
       const node = gameCardNode(slot, { ...IDLE_UI, participation: HELD }, now)
       expect(strings(node)).toEqual(expect.arrayContaining([cardCopy.OPTED_OUT, cardCopy.TAKE_PART_AGAIN]))
       expect(strings(node).join(" ")).not.toMatch(/still on the list|taken back/i)
+      expect(strings(node)).not.toContain(cardCopy.SEE_YOU_SOON)
+      expect(strings(node)).not.toContain(cardCopy.START_PLAYING)
+      expect(strings(node).join(" ")).not.toMatch(/\d+:\d+/)
+      expect(actions(node)).toEqual(["jollity.participation.take-part"])
+    }
+  })
+
+  it("says a player skips the game in one line, with Take part again, before the window opens and under I'll be there", () => {
+    for (const slot of [opening, open]) {
+      const node = gameCardNode(slot, { ...IDLE_UI, participation: SKIPPING }, PLAY - 86_400)
+      expect(strings(node)).toEqual(expect.arrayContaining([cardCopy.SKIPPING, cardCopy.TAKE_PART_AGAIN]))
+      expect(strings(node)).not.toContain(cardCopy.AUTO_SIGNUP_ON)
+      expect(strings(node)).not.toContain(cardCopy.AUTO_SIGNUP_OFF)
+      expect(participationActions(node)).toEqual(["jollity.participation.take-part"])
+    }
+  })
+
+  it("shows a player who skips a game they are on the list of only that, with no See you soon, no countdown and no way in but Take part again", () => {
+    for (const [slot, now] of [[registered, PLAY - 86_400], [starting, PLAY - 30], [starting, PLAY + 10]] as const) {
+      const node = gameCardNode(slot, { ...IDLE_UI, participation: SKIPPING_HELD }, now)
+      expect(strings(node)).toEqual(expect.arrayContaining([cardCopy.SKIPPING, cardCopy.TAKE_PART_AGAIN]))
+      expect(strings(node)).not.toContain(cardCopy.OPTED_OUT)
       expect(strings(node)).not.toContain(cardCopy.SEE_YOU_SOON)
       expect(strings(node)).not.toContain(cardCopy.START_PLAYING)
       expect(strings(node).join(" ")).not.toMatch(/\d+:\d+/)

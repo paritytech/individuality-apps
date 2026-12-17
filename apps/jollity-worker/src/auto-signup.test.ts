@@ -76,6 +76,8 @@ describe("the weekly sign-up decides", () => {
     ["the player is new to the weekly games", { standing: { state: "new" }, choice: null }, "off"],
     ["the player opted out", { standing: { state: "opted-out" } }, "off"],
     ["the player opted out and is still on the list", { standing: { state: "opted-out-held" } }, "off"],
+    ["the player skips this game", { standing: { state: "skipping" } }, "off"],
+    ["the player skips this game and is on the list", { standing: { state: "skipping-held" } }, "off"],
     ["the standing is unknown", { standing: { state: "unknown" } }, "unread"],
     ["Jollity's record could not be read", { choice: undefined }, "unread"],
     // the chain
@@ -143,6 +145,13 @@ describe("a sign-up the chain shows is the player taking part", () => {
 
   it("for a player who opted out, once a sign-up landed for a game the poll saw them off the list of (the app's Register)", () => {
     expect(tookPartSeen(OPTED_OUT_HELD, held, 7, ON)).toBe(true)
+  })
+
+  it("for a player who skips the game, as for one who opted out", () => {
+    expect(tookPartSeen({ state: "skipping-held" }, held, 7, ON)).toBe(true)
+    expect(tookPartSeen({ state: "skipping-held" }, held, 7, ON, false)).toBe(true)
+    expect(tookPartSeen({ state: "skipping-held" }, held, null, ON, true)).toBe(true)
+    expect(tookPartSeen({ state: "skipping-held" }, held, null, ON)).toBe(false)
   })
 
   it.each<[string, Participation, ChainRead | null, number | null, AutoSignupRecord | null | undefined]>([

@@ -97,6 +97,7 @@ import {
   parseHumanityParticipation,
   participation,
   participationEffects,
+  sittingOut,
   type HumanityParticipation,
   type Participation,
   type ParticipationEffects,
@@ -465,8 +466,9 @@ let humanityChoice: HumanityParticipation | null | undefined
 // When a read of it last answered, and the read on its way.
 let humanityChoiceReadAt: number | null = null
 let humanityChoiceReading: Promise<{ answered: boolean; changed: boolean }> | undefined
-// The game the chain ran without the player while they were opted out, so
-// a sign-up for it that appears later was made by hand (`tookPartSeen`).
+// The game the chain ran without the player while they sat out (opted out,
+// or skipping it), so a sign-up for it that appears later was made by hand
+// (`tookPartSeen`).
 let outOfGame: number | null = null
 // Set by main() to run a poll now, when the standing changed between polls.
 let pollNow: (() => void) | null = null
@@ -2839,7 +2841,19 @@ function storeAutoChoice(host: WorkerHost, next: AutoSignupRecord): Promise<bool
  * runs, or for the card of the game that starts at `gamePlayTime`.
  */
 function participationOf(read: ChainRead | null, gamePlayTime?: number): Participation {
-  return participation({ jollity: autoChoice, humanity: humanityChoice, game: participationGame(read, gamePlayTime) })
+  return participation({ jollity: autoChoice, humanity: humanityChoice, game: participationGame(read, gamePlayTime), runningIndex: standingIndex(read, gamePlayTime) })
+}
+
+/**
+ * The game index a skip is read against: the game the chain runs, whatever
+ * its phase, or for the card of the game after it, that one's, since indices
+ * are sequential and a card is drawn only for those two. Undefined while the
+ * chain is unread or runs no game, which keeps a skip on.
+ */
+export function standingIndex(read: ChainRead | null, gamePlayTime?: number): number | undefined {
+  const running = read?.running
+  if (!running) return undefined
+  return gamePlayTime !== undefined && gamePlayTime > running.gamePlayTime ? running.index + 1 : running.index
 }
 
 /** The game the chain runs as the standing reads it, from its registration until its play ends; null for another card's game. */
@@ -2852,7 +2866,8 @@ export function participationGame(read: ChainRead | null, gamePlayTime?: number,
 }
 
 /**
- * The reminders the standing allows. An opted-out player gets none, except
+ * The reminders the standing allows. A player who opted out or skips the
+ * game gets none, except
  * while a sign-up of their own for the game is on its way or has landed: one
  * they tapped in the chat, or one of the app's or Humanity's newer than the
  * opt-out (`byHandGame`, from `keepParticipation`). Its gate asked the host
@@ -2919,8 +2934,9 @@ async function keepParticipation(host: WorkerHost, read: ChainRead): Promise<num
   await refreshHumanityChoice(host, noWord ? Infinity : HUMANITY_CHOICE_POLL_MS)
   const standing = participationOf(read)
   const running = read.running
-  if (standing.state === "opted-out" && running?.registered === false) outOfGame = running.index
-  else if (standing.state !== "opted-out-held") outOfGame = null
+  const out = sittingOut(standing)
+  if (out === "off" && running?.registered === false) outOfGame = running.index
+  else if (out !== "held") outOfGame = null
   const byHand = await byHandGame(host, read, standing)
   // While Humanity's choice is unread a sign-up the chain holds proves nothing:
   // the player may have made it in Humanity, then opted out there. A host that
@@ -2935,13 +2951,14 @@ async function keepParticipation(host: WorkerHost, read: ChainRead): Promise<num
  * The game the chain runs when a sign-up for it from the Jollity app or
  * Humanity, on its way or landed and newer than the player's opt-out, is in
  * the shared registration records: an act of the player's own. Read only for
- * an opted-out player; null for none, or for a record that could not be read.
+ * a player who opted out or skips the game; null for none, or for a record
+ * that could not be read.
  * The chat's own record is no such act: a tap of the chat is `joiningGame`,
  * and the rest are the worker's.
  */
 async function byHandGame(host: WorkerHost, read: ChainRead, standing: Participation): Promise<number | null> {
   const running = read.running
-  if ((standing.state !== "opted-out" && standing.state !== "opted-out-held") || !isUpcoming(running)) return null
+  if (sittingOut(standing) === null || !isUpcoming(running)) return null
   const [stored, humanity] = await Promise.all([readJSON<unknown>(host, GAME_REGISTRATION_KEY), humanityRegistration(host)])
   const outAt = humanityChoice?.at ?? Infinity
   const byHand = (record: GameRegistration | null) =>
@@ -2967,15 +2984,15 @@ async function recordTookPart(host: WorkerHost, by: "sign-up-seen" | "tap-sign-u
 
 /**
  * Take part again, on the card of a player who opted out and is still on the
- * list, or a sign-up from the chat's own tap that landed while they were out
- * of the weekly games or new to them. It records the act and signs nothing.
+ * list or who skips the game, or a sign-up from the chat's own tap that
+ * landed while they were out of the weekly games, skipping, or new to them. It records the act and signs nothing.
  * It does nothing while a record is unread or unreadable, or once the player
  * takes part, so a second tap changes nothing.
  */
 export async function takePartAgain(host: WorkerHost, by: "tap-sign-up" | "take-part-again" = "take-part-again"): Promise<void> {
   await loadAutoChoice(host)
-  const state = participationOf(latest).state
-  if (state === "opted-out" || state === "opted-out-held" || (by === "tap-sign-up" && state === "new")) await recordTookPart(host, by)
+  const standing = participationOf(latest)
+  if (sittingOut(standing) !== null || (by === "tap-sign-up" && standing.state === "new")) await recordTookPart(host, by)
 }
 
 /**

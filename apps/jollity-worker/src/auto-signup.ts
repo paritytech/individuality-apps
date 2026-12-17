@@ -37,7 +37,7 @@
  * signature must never go out while the first may still land. A try left open
  * before its mark signed nothing, and is given back (`cutShort`).
  */
-import { participationEffects, type GameRegistration, type Participation } from "@individuality/shared-records"
+import { participationEffects, sittingOut, type GameRegistration, type Participation } from "@individuality/shared-records"
 import type { ChainRead } from "./chain"
 import type { SignupEnd } from "./signup"
 
@@ -169,10 +169,11 @@ export function ownTryMayHaveGoneOut(game: AutoSignupGame | undefined, gameIndex
  *   own. Sign-ups for games gone by do not count, neither the games the worker
  *   remembers nor the chain's history: a player who signed up before this
  *   existed starts like a new one.
- * - An opted-out player the chain now holds (`opted-out-held`) signed up by
- *   hand only if this run saw the chain not hold them for the same game while
- *   they were opted out (`outOfGame`): automatic sign-ups stop with the
- *   opt-out, so the sign-up came after it, from Jollity's app say. Or when
+ * - An opted-out or skipping player the chain now holds (`opted-out-held`,
+ *   `skipping-held`) signed up by hand only if this run saw the chain not
+ *   hold them for the same game while they sat out (`outOfGame`): automatic
+ *   sign-ups stop with the opt-out or the skip, so the sign-up came after it,
+ *   from Jollity's app say. Or when
  *   the record of a sign-up of the app's or Humanity's for that game, newer
  *   than the opt-out, is live (`byHand`), which a worker that never saw them
  *   off the list (restarted, or its read unanswered) still finds. A player
@@ -192,12 +193,12 @@ export function tookPartSeen(
   const running = read?.running
   if (!running || running.registered !== true || ownTryMayHaveGoneOut(record?.game, running.index)) return false
   if (standing.state === "new") return true
-  return standing.state === "opted-out-held" && (outOfGame === running.index || byHand)
+  return sittingOut(standing) === "held" && (outOfGame === running.index || byHand)
 }
 
 /** Why the poll leaves the game alone this time. */
 export type AutoSignupWait =
-  /** the standing is not taking part: new, or opted out */
+  /** the standing is not taking part: new, opted out, or skipping the game */
   | "off"
   /** the standing is unknown: a record could not be read, or did not parse */
   | "unread"

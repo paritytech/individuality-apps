@@ -68,7 +68,7 @@ import { JOIN_WINDOW_S, payoff, type GameResults, type GameSlot, type Payoff, ty
 import { claimRefusalWords } from "@jollity/protocol"
 import { type ClaimFailure } from "@individuality/prize"
 import { JOIN_LEAD_S } from "@individuality/sign-up/reminder"
-import type { Participation } from "@individuality/shared-records"
+import { sittingOut, type Participation } from "@individuality/shared-records"
 
 /** The transient state of a card, whether a tap is in flight and the notice under it. */
 export interface CardUi {
@@ -88,7 +88,8 @@ export interface CardUi {
   /**
    * Where the player stands with the weekly games, for this card's game
    * (@individuality/shared-records): the line of the weekly sign-up in the
-   * foot, and the face of a player who opted out while the chain holds them.
+   * foot, and the face of a player who opted out or skips the game while the
+   * chain holds them.
    * The standing says whether the worker signed them up for this game, or gave
    * up on it, from what host storage keeps, so it holds after a restart.
    */
@@ -321,7 +322,7 @@ export function gameCardNode(slot: GameSlot, ui: CardUi, nowSeconds: number, opt
     // no button, to the moment the pill of the host counts to. Start playing
     // is the way in from then on.
     case "starting": {
-      if (ui.participation?.state === "opted-out-held") return stillOnTheList(slot, ui)
+      if (ui.participation && sittingOut(ui.participation) === "held") return sittingOutFace(slot, ui, ui.participation)
       const progress = { gamesLeft: slot.gamesToMembership, counting: slot.counting }
       if (nowSeconds < slot.startAt - JOIN_LEAD_S) return withNotice(leftToJoin(slot.startAt, nowSeconds, progress), ui)
       return withNotice(
@@ -338,7 +339,7 @@ export function gameCardNode(slot: GameSlot, ui: CardUi, nowSeconds: number, opt
     }
 
     case "registered": {
-      if (ui.participation?.state === "opted-out-held") return stillOnTheList(slot, ui)
+      if (ui.participation && sittingOut(ui.participation) === "held") return sittingOutFace(slot, ui, ui.participation)
       const foot = [...(ui.camera === "off" ? [cameraFoot(ui.busy)] : []), ...(participationFoot(ui) ?? [])]
       return withNotice(
         seeYouSoon(slot.startAt, nowSeconds, {
@@ -850,28 +851,29 @@ const smallLine = (line: string) => text(line, { style: "body.small.regular", co
  * reads that they are signed up for every game, beside Opt out, which opens
  * the Humanity card where they opt out; a game the worker signed them up for
  * says so on a line of its own, so it never surprises. A player who opted out
- * reads that it is off, with I'll be there as the way back in. A new player
- * reads nothing.
+ * reads that it is off, with I'll be there as the way back in. One who skips
+ * the game reads that, beside Take part again. A new player reads nothing.
  */
 function participationFoot(ui: CardUi, stopped?: RenderNode): RenderNode[] | undefined {
   const standing = ui.participation
   if (standing?.state === "opted-out") return [smallLine(copy.AUTO_SIGNUP_OFF)]
+  if (standing?.state === "skipping") return [footRow(null, copy.SKIPPING, { label: copy.TAKE_PART_AGAIN, action: ACTION_TAKE_PART, busy: ui.busy })]
   if (standing?.state !== "taking-part") return undefined
   const optOut = footRow(null, copy.AUTO_SIGNUP_ON, { label: copy.OPT_OUT, action: ACTION_OPT_OUT, busy: ui.busy })
   if (standing.game === "signed-up-automatically") return [smallLine(copy.SIGNED_UP_AUTOMATICALLY), optOut]
   return stopped ? [stopped, optOut] : [optOut]
 }
 /**
- * The face of a player who opted out while the chain holds them for this
- * game, in place of See you soon and the countdown: they are treated as not
- * coming, and the card says only that they opted out. No time and no way in,
- * only Take part again, which signs nothing.
+ * The face of a player who opted out or skips this game while the chain
+ * holds them for it, in place of See you soon and the countdown: they are
+ * treated as not coming, and the card says only that they opted out, or skip
+ * it. No time and no way in, only Take part again, which signs nothing.
  */
-function stillOnTheList(slot: { gamesToMembership?: number | null; counting?: true }, ui: CardUi): RenderNode {
+function sittingOutFace(slot: { gamesToMembership?: number | null; counting?: true }, ui: CardUi, standing: Participation): RenderNode {
   return withNotice(
     partyClock(
       [
-        ...heading(copy.NEXT_GAME, copy.OPTED_OUT),
+        ...heading(copy.NEXT_GAME, standing.state === "skipping-held" ? copy.SKIPPING : copy.OPTED_OUT),
         spacer(12),
         actionPill(copy.TAKE_PART_AGAIN, "fg.warning", "bg.surface.main", ACTION_TAKE_PART),
       ],

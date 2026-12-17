@@ -9700,6 +9700,38 @@ describe("the weekly sign-up signs the player up from the poll", () => {
     expect(engine.register).not.toHaveBeenCalled()
   })
 
+  it("signs nothing for the game the player skips, then signs them up for the game after it with no act of theirs", async () => {
+    // Given: the player takes part and skips game 7, open with them off the list; then game 8 opens
+    const skipped = running()
+    const next = running({ index: 8, gamePlayTime: skipped.gamePlayTime + 7 * 86_400, registrationEnds: skipped.gamePlayTime + 7 * 86_400 - 90 })
+    await withChain(...Array.from({ length: 3 }, () => chainRead({ running: skipped })), chainRead({ running: next }), ...Array.from({ length: 4 }, () => chainRead({ running: { ...next, registered: true } })))
+    const engine = await signupEngineWith(async () => ({ ok: true }), 8)
+    const host = signingHost()
+    host.store.set(AUTO_KEY, ON)
+    const skip = { choice: "skip", at: 2, game: 7 }
+    humanityStorage(host).set(HUMANITY_KEY, skip)
+    const tick = await started(host)
+
+    // When: the polls run while game 7 is open
+    await poll(tick, host)
+    await poll(tick, host)
+
+    // Then: nothing is signed, and the card says the player skips it, with Take part again
+    expect(engine.register).not.toHaveBeenCalled()
+    expect(host.store.get(AUTO_KEY)).toEqual(ON)
+    const { card } = await gameCard(host, skipped.gamePlayTime)
+    expect(card()).toContain(cardCopy.SKIPPING)
+    expect(card()).toContain("jollity.participation.take-part")
+
+    // When: game 8 opens
+    await poll(tick, host)
+
+    // Then: the worker signs up for it by itself, though nobody wrote a word
+    await vi.waitFor(() => expect(host.store.get(AUTO_KEY)).toMatchObject({ ...ON, game: { index: 8, tries: 1, signedUp: true } }))
+    expect(engine.register).toHaveBeenCalledTimes(1)
+    expect(humanityStorage(host).get(HUMANITY_KEY)).toEqual(skip)
+  })
+
   it("takes a player back in who signed up in the app after opting out, and signs them up for the next game", async () => {
     // Given: the player opted out, the poll saw them off the list of game 7, then the app signs them up for it
     const out = running()
@@ -9817,6 +9849,29 @@ describe("the weekly sign-up signs the player up from the poll", () => {
       await poll(tick, host)
 
       // Then: taking part from after the opt-out, the alarm never cancelled
+      expect((host.store.get(AUTO_KEY) as { tookPartAt: number }).tookPartAt).toBeGreaterThan(2)
+      expect(host.game.cancelNextGame).not.toHaveBeenCalled()
+    })
+
+    it("does the same for a player who skips the game", async () => {
+      // Given: the app's sign-up is at its signer, after the player skipped the game
+      const { chain, game, host } = await signedUpInTheApp(false, "registering")
+      humanityStorage(host).set(HUMANITY_KEY, { choice: "skip", at: 2, game: game.index })
+
+      // When: polls run while it is on its way
+      const tick = await started(host)
+      await poll(tick, host)
+
+      // Then: the alarm stands
+      expect(host.game.cancelNextGame).not.toHaveBeenCalled()
+
+      // When: it lands
+      vi.mocked(chain.readGame).mockResolvedValue(chainRead({ running: { ...game, registered: true } }))
+      host.store.set(GAME_REGISTRATION_KEY, { gameIndex: game.index, phase: "registered", surface: "app", at: Date.now(), attempt: 1 })
+      await poll(tick, host)
+      await poll(tick, host)
+
+      // Then: taking part from after the skip, the alarm never cancelled
       expect((host.store.get(AUTO_KEY) as { tookPartAt: number }).tookPartAt).toBeGreaterThan(2)
       expect(host.game.cancelNextGame).not.toHaveBeenCalled()
     })
@@ -11851,6 +11906,54 @@ describe("where the player stands with the weekly games decides every reminder o
     expect((host.store.get(AUTO_KEY) as { tookPartAt: number }).tookPartAt).toBeGreaterThan(outAt)
     expect(host.game.remindNextGame).toHaveBeenCalledTimes(1)
     expect(host.store.get(REMINDER_KEY)).toMatchObject({ outcome: "held" })
+  })
+
+  it("cancels every notice booked for a game once the player skips it, and books none while they skip it", async () => {
+    // Given: a player who takes part, with the game's notices booked
+    const { game, host, tick } = await bookedForAnOpenGame((host) => host.store.set(AUTO_KEY, ON))
+    const humanity = humanityStorage(host)
+    await tick(host)
+    expect(pushes(host)).toBe(3)
+
+    // When: the player skips it in Humanity, and the polls go on
+    humanity.set(HUMANITY_KEY, { choice: "skip", at: Date.now(), game: game.index })
+    await later(tick, host)
+    await later(tick, host)
+
+    // Then: the three are cancelled, and nothing is booked or asked for
+    expect(cancelled(host)).toEqual([41, 42, 43])
+    expect(pushes(host)).toBe(3)
+    expect(host.game.remindNextGame).not.toHaveBeenCalled()
+  })
+
+  it("cancels the host's alarm of a game the player is on the list of once they skip it, and asks for it again once they take part again", async () => {
+    // Given: a player on the list of game 7, the host holding the alarm
+    const { game, host, tick } = await heldForARegisteredGame()
+    const humanity = humanityStorage(host)
+    await tick(host)
+    await later(tick, host)
+    expect(host.game.cancelNextGame).not.toHaveBeenCalled()
+
+    // When: they skip it in Humanity
+    humanity.set(HUMANITY_KEY, { choice: "skip", at: Date.now(), game: game.index })
+    await later(tick, host)
+    await later(tick, host)
+
+    // Then: the alarm goes, and nothing asks for it again
+    expect(host.game.cancelNextGame).toHaveBeenCalledTimes(1)
+    expect(host.store.get(REMINDER_KEY)).toMatchObject({ outcome: "dropped" })
+    expect(host.game.remindNextGame).not.toHaveBeenCalled()
+    expect(host.notifications.push).not.toHaveBeenCalled()
+
+    // When: Take part again, on the chat card
+    const skippedAt = (humanity.get(HUMANITY_KEY) as { at: number }).at
+    const { takePartAgain } = await import("./index")
+    await takePartAgain(host)
+    await later(tick, host)
+
+    // Then: the poll asks the host for the alarm again
+    expect((host.store.get(AUTO_KEY) as { tookPartAt: number }).tookPartAt).toBeGreaterThan(skippedAt)
+    expect(host.game.remindNextGame).toHaveBeenCalledTimes(1)
   })
 
   it("never records an automatic sign-up as the player taking part again", async () => {
