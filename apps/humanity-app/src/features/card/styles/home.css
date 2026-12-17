@@ -475,6 +475,10 @@ body.reduced .break-hold[data-holding] .break-hold-fill { clip-path: none; opaci
 }
 @media (max-height: 660px) {
   .body-col { gap: 7px; }
+  /* The leaf gives up a little height, so Take a break? clears the bottom
+     edge over a game ahead with a button. */
+  .game-leaf-in { padding-block: 10px; }
+  .game-leaf-big { font-size: 30px; }
 }
 
 @media (prefers-reduced-motion: reduce) {
