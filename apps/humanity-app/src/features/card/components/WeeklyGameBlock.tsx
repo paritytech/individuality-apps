@@ -15,7 +15,8 @@
  * action. A player who takes part, whom Jollity's chat signs up for every
  * game, reads so beside Opt out, in place of Register and Registered. One who
  * opted out keeps Register, with a way back in. One who opted out while on
- * the list of a game reads that they are, and may take part again. A new
+ * the list of a game reads only that they opted out, and may take part
+ * again: the list is the chain's detail, not theirs to mind. A new
  * player, or one whose standing is not read yet, sees the block as before. */
 import type { ReactNode, Ref } from "react";
 import type { ParticipationAct } from "@individuality/shared-records";
@@ -30,7 +31,7 @@ export const TAKING_PART = "You’re signed up for every game automatically.";
 export const OPT_OUT = "Opt out";
 export const AUTO_SIGNUP_OFF = "Automatic sign-up is off.";
 export const TAKE_PART_AGAIN = "Take part again";
-export const STILL_ON_THE_LIST = "You opted out. You’re still on the list for this game, since a sign-up can’t be taken back.";
+export const OPTED_OUT = "You opted out.";
 export const NOT_SIGNED_UP_AUTOMATICALLY = "You weren’t signed up automatically for this game. Register to join.";
 
 export interface WeeklyGameBlockProps {
@@ -94,10 +95,10 @@ function Standing({ line, label, act, control }: { line: string; label: string; 
 }
 
 /** For a player who opted out while on the list of this game: no way into it, only back into the weekly games. */
-function StillOnTheList({ control }: { control: ParticipationControl }) {
+function OptedOutHeld({ control }: { control: ParticipationControl }) {
   return (
     <>
-      <div className="block-note">{STILL_ON_THE_LIST}</div>
+      <div className="block-note">{OPTED_OUT}</div>
       <button type="button" className="cta-pill" disabled={control.acting} onClick={() => control.act("take-part")}>
         {TAKE_PART_AGAIN}
       </button>
@@ -197,7 +198,7 @@ export function WeeklyGameBlock({
         return (
           <Shell tone={tone} focus={focus}>
             <Head value={view.value} chip={chip ?? view.chip} warn={warnChip} />
-            <StillOnTheList control={participation} />
+            <OptedOutHeld control={participation} />
             <Note text={note} />
           </Shell>
         );
@@ -265,7 +266,7 @@ export function WeeklyGameBlock({
         return (
           <Shell tone={tone} focus={focus}>
             <Head value={view.value} chip={chip ?? view.chip} warn={warnChip} />
-            <StillOnTheList control={participation} />
+            <OptedOutHeld control={participation} />
             <Note text={note} />
           </Shell>
         );
