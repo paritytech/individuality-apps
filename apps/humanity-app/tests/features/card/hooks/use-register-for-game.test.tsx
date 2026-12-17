@@ -96,12 +96,13 @@ function fakeFlow() {
   };
 }
 
-function setup(options: { name?: string | null; signUp?: "none"; attended?: number; game?: CurrentGameResult; initialization?: Promise<void> } = {}) {
+function setup(options: { account?: string; renew?: typeof mocks.renew; name?: string | null; signUp?: "none"; attended?: number; game?: CurrentGameResult; initialization?: Promise<void> } = {}) {
   const fake = fakeFlow();
+  const account = options.account ?? SEAT;
   let name = options.name ?? null;
   mocks.createGameSignUp.mockImplementation(async () => {
     await options.initialization;
-    return options.signUp === "none" ? null : { account: SEAT, registrationKey: SEAT, canRegister: async () => true, renew: mocks.renew, flow: fake.flow, nameOutcome: () => name };
+    return options.signUp === "none" ? null : { account, registrationKey: account, canRegister: async () => true, renew: options.renew ?? mocks.renew, flow: fake.flow, nameOutcome: () => name };
   });
   const client = new QueryClient();
   const invalidate = vi.spyOn(client, "invalidateQueries");
@@ -109,7 +110,7 @@ function setup(options: { name?: string | null; signUp?: "none"; attended?: numb
   const wrapper = ({ children }: { children: ReactNode }) =>
     createElement(QueryClientProvider, { client }, children);
   const hook = renderHook(
-    ({ game }: { game: CurrentGameResult }) => useRegisterForGame(SEAT, game, handOff, options.attended, null, "owner"),
+    ({ game }: { game: CurrentGameResult }) => useRegisterForGame(account, game, handOff, options.attended, null, "owner"),
     { wrapper, initialProps: { game: options.game ?? openGame() } },
   );
   return { ...fake, hook, handOff, invalidate, setName: (next: string | null) => (name = next) };
@@ -122,6 +123,18 @@ describe("useRegisterForGame", () => {
     mocks.createGameSignUp.mockReset();
     mocks.recordMutation.mockReset();
     mocks.readGameRegistration.mockReset().mockResolvedValue(null);
+  });
+
+  it("starts one renewal on opening each returning player's card without a Register tap", async () => {
+    for (const account of ["first-seat", "second-seat"]) {
+      const renew = vi.fn().mockResolvedValue("registered");
+      const visit = setup({ account, renew, attended: 6, name: "already-linked" });
+      await waitFor(() => expect(renew).toHaveBeenCalledOnce());
+      visit.hook.rerender({ game: openGame(true) });
+      expect(visit.flow.register).not.toHaveBeenCalled();
+      expect(renew.mock.calls[0]![0]).toMatchObject({ index: 7 });
+      visit.hook.unmount();
+    }
   });
 
   it("shows Register after a lost confirmation and never automatically retries in the visit", async () => {

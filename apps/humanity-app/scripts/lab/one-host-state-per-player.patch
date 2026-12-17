@@ -1,0 +1,69 @@
+# Applied by qualify-weekly-registration.sh to the pinned lab support copy (b2cb02ed9) for the two-game lane.
+# Each player's Humanity and Jollity share one host data directory and open in turn, as in Previewnet game 365,
+# and the host serves Humanity's deployed grants from a local product config.
+--- a/lab/shared/session.ts
++++ b/lab/shared/session.ts
+@@ -103,7 +103,14 @@
+       unsetEnvironment: Object.keys(process.env).filter(name => /MNEMONIC|SECRET|TOKEN|^HOST_|^TRUAPI_|^VITE_|^NEXT_PUBLIC_/.test(name)) }) : undefined;
+     if (jollity) cleanups.push(() => jollity.stop());
+     const hostSystem = { processes: system.processes, commands: system.commands, ports: system.ports, locks: system.locks };
+-    const provider = truapiCliHost({ host: hostSelection, patches: [], stateRoot: join(directory, 'hosts'), ports: hostPortRange(range), browser, routes, system: hostSystem });
++    // LAB_ONE_HOST_STATE_PER_PLAYER: each player keeps one host data directory for all its apps, as one device does, so
++    // Jollity reads the communication key Humanity kept for the player's sign-up. The player's apps then open in turn.
++    const oneHostState = process.env.LAB_ONE_HOST_STATE_PER_PLAYER === '1';
++    const provider = truapiCliHost({ host: hostSelection, patches: [], stateRoot: join(directory, 'hosts'), ports: hostPortRange(range), browser, routes, system: hostSystem,
++      ...(oneHostState ? { oneWalletForAllApps: true } : {}),
++      // LAB_PRODUCT_CONFIGS: local product configs (absolute paths, ':'-separated) whose trustedProducts grants the
++      // host serves as published, for grants the forked snapshot predates.
++      ...(process.env.LAB_PRODUCT_CONFIGS ? { productConfigs: process.env.LAB_PRODUCT_CONFIGS.split(':') } : {}) });
+     cleanups.push(() => provider.dispose());
+     const provisioner = truapiCliProvisioner({ host: hostSelection, routes, dataRoot: join(directory, 'players'), system: hostSystem });
+     const actors: ActorSession[] = [];
+@@ -161,8 +168,9 @@
+         const selected = await provider.resolve(), acquired = await provisioner.host();
+         if (selected.sha256 !== acquired.binarySha256) throw Error('Provisioner and session selected different hosts');
+         await provider.prepare();
+-        const session = await provider.createSession({ actor: { id, name, identity }, approvals: 'approve-all', app: {
++        const openHumanity = () => provider.createSession({ actor: { id, name, identity }, approvals: 'approve-all', app: {
+           id: 'peopl', productId: `peopl.${routes.namespace}`, url: ({ hostBridgeUrl }) => { app.proxy.bridge(hostBridgeUrl ?? undefined); return app.url; } } });
++        const session = await openHumanity();
+         const game = gameParticipant(identity.entropy, routes.namespace, name);
+         const keys = new Sr25519ProductAccounts(), product = keys.productAccount(identity.entropy, `peopl.${routes.namespace}`, 0);
+         if ((await session.account(0)).address !== product.address) throw Error('Host payout account differs from derived product account zero');
+@@ -180,14 +188,24 @@
+         };
+         opened.set(id, view); cleanups.push(() => opened.delete(id));
+         let second: GameActor['jollity'];
+-        if (jollity) {
++        const openJollity = async () => {
++          if (!jollity) throw Error('This session serves no Jollity');
+           // Jollity in Ada's second host process (one per actor and app), as in the Humanity to DIM2 flow.
+           const jollitySession = await provider.createSession({ actor: { id, name, identity }, approvals: 'approve-all', app: {
+             id: 'dim2', productId: `dim2.${routes.namespace}`, url: ({ hostBridgeUrl }) => { jollity.proxy.bridge(hostBridgeUrl ?? undefined); return jollity.url; } } });
+           if ((await jollitySession.account(1)).address !== game.address) throw Error('Jollity account differs from the identity-derived game account');
+-          second = { session: jollitySession, page: await jollitySession.page() };
+-        }
+-        actor = { game, product: product.address, identityAddress: identity.evidence.identityAddress!, session, view, ...(second ? { jollity: second } : {}) };
++          return { session: jollitySession, page: await jollitySession.page() };
++        };
++        if (jollity && !oneHostState) second = await openJollity();
++        const me: GameActor = { game, product: product.address, identityAddress: identity.evidence.identityAddress!, session, view, ...(second ? { jollity: second } : {}),
++          ...(oneHostState ? {
++            /** Stop the player's open app and open the other one on the same host data directory. */
++            async useApp(next: 'peopl' | 'dim2') {
++              if (next === 'dim2') { await me.session.stop(); me.jollity = await openJollity(); return me.jollity.page; }
++              await me.jollity?.session.stop(); me.session = await openHumanity(); view.page = await me.session.page(); return view.page;
++            },
++          } : {}) };
++        actor = me;
+         const value = { id, name, username: identity.liteUsername, account: game.address, appUrl: app.url }; actors.push(value);
+         await view.showCard();
+         return value;
+@@ -200,6 +218,7 @@
+   game: ReturnType<typeof gameParticipant>; product: string; identityAddress: string; session: HostSession;
+   view: NonNullable<ReturnType<typeof opened.get>>;
+   jollity?: { session: HostSession; page: Awaited<ReturnType<HostSession['page']>> };
++  useApp?(next: 'peopl' | 'dim2'): Promise<Awaited<ReturnType<HostSession['page']>>>;
+ };
+ export async function humanityScenarioSessions(context: SessionContext): Promise<LabEnvironment> { return sessions(context, false); }
+ /** The cross-app lab: Humanity and Jollity, both built from this checkout, for one Ada. */
