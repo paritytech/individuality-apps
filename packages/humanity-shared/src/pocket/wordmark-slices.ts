@@ -27,7 +27,7 @@ import {
   type RendererNode,
 } from "@humanity/shared/renderer/index.ts";
 
-import { WORDMARK_CROP, WORDMARK_SLICES } from "@humanity/shared/pocket/card-layout.ts";
+import { WORDMARK_CROP, WORDMARK_SLICES } from "@humanity/shared/card-looks/card-layout.ts";
 
 export function wordmarkSlices(folder: string, strength: Modifier): RendererNode {
   const slices = WORDMARK_SLICES.map((slice) =>

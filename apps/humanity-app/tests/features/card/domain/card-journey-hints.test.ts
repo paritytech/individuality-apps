@@ -19,6 +19,7 @@ const member = (activeWeeks = 2): HumanityCardState => ({
   lastAttendedGame: 7,
   attendanceHistory: 0b11,
   window: 8,
+  tenureGames: 1,
 });
 const caution: HumanityCardState = {
   kind: "caution",
@@ -28,6 +29,7 @@ const caution: HumanityCardState = {
   window: 8,
   lastAttendedGame: 5,
   attendanceHistory: 0b110,
+  tenureGames: 0,
 };
 
 describe("homeTitle and homeSub", () => {
@@ -52,6 +54,7 @@ describe("homeTitle and homeSub", () => {
       lastAttendedGame: 7,
       attendanceHistory: 0b11,
       window: 8,
+      tenureGames: 2,
     };
     expect(homeTitle(ready)).toBeNull();
     expect(homeSub(ready)).toBeNull();
@@ -66,7 +69,7 @@ describe("homeTitle and homeSub", () => {
   });
 
   it("tells a suspended member the way back", () => {
-    const state: HumanityCardState = { kind: "suspended", reason: "attendance" };
+    const state: HumanityCardState = { kind: "suspended", reason: "attendance", tenureGames: 0 };
     expect(homeTitle(state)).toBe("Membership paused");
     expect(homeSub(state)).toBe("Register for another game to restart your membership journey.");
   });
@@ -78,7 +81,7 @@ describe("homeTitle and homeSub", () => {
       { kind: "candidate", score: 1, personhoodThreshold: 8, gamesRemaining: 1 },
       member(),
       caution,
-      { kind: "suspended", reason: "attendance" },
+      { kind: "suspended", reason: "attendance", tenureGames: 0 },
     ];
     for (const state of states) {
       const text = `${homeTitle(state) ?? ""} ${homeSub(state, "Saturday") ?? ""}`;
@@ -128,10 +131,10 @@ describe("cardStatusLabel", () => {
       [{ kind: "not-enrolled" }, "Not ready yet"],
       [{ kind: "devicehood" }, "Person"],
       [{ kind: "candidate", score: 1, personhoodThreshold: 8, gamesRemaining: 1 }, "Candidate"],
-      [{ kind: "membership-ready", activeWeeks: 0, lastAttendedGame: 7, attendanceHistory: 0, window: 8 }, "Member"],
+      [{ kind: "membership-ready", activeWeeks: 0, lastAttendedGame: 7, attendanceHistory: 0, window: 8, tenureGames: 1 }, "Member"],
       [member(0), "Member"],
       [caution, "Member, at risk"],
-      [{ kind: "suspended", reason: "attendance" }, "Suspended"],
+      [{ kind: "suspended", reason: "attendance", tenureGames: 0 }, "Suspended"],
     ];
     for (const [state, label] of cases) {
       expect(cardStatusLabel(state), state.kind).toBe(label);

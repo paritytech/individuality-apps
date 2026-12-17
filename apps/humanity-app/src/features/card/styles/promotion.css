@@ -138,7 +138,7 @@
   transform: translateX(-110%);
 }
 
-/* Card-less: a silver medallion in the member material (`SILVER_BASE_VARS`
+/* Card-less: a silver medallion in the member material (`cardFaceOf(STAGE_LOOKS.member)`
    arrives as inline custom properties): a turned rim, a face in the card's
    foil, an embossed check. Above the hero's pellets, like the sweep card. */
 .promotion-medal-wrap {

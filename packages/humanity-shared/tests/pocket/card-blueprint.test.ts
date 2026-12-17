@@ -5,7 +5,7 @@ import type { RendererNode } from "@parity/product-sdk/renderer";
 import { describe, expect, it } from "vitest";
 
 import { blueprintFace } from "@humanity/shared/pocket/card-blueprint.ts";
-import { MARK, QR_BOX, WORDMARK_CROP, WORDMARK_SLICES } from "@humanity/shared/pocket/card-layout.ts";
+import { MARK, QR_BOX, WORDMARK_CROP, WORDMARK_SLICES } from "@humanity/shared/card-looks/card-layout.ts";
 
 import { androidVerdict, hostLayoutProblems, imagesIn, missingImages } from "./face-rules.ts";
 

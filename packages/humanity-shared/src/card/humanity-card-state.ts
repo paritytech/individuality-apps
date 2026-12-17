@@ -51,9 +51,17 @@ import type { RingPosition } from "@humanity/shared/chain/ring-membership.ts";
  * has no use for it, but the debug panel reports it, because a person who
  * once cleared the threshold and no longer has the flag is a different story
  * from one who never did.
+ *
+ * `attendedGamesWhileRecognized` is ours too: the runtime's
+ * `attended_games_while_recognized`, the games attended while recognised as a
+ * person: a member's tenure, counted in games (one a week on a production
+ * network), and unlike the streak it never resets on a missed game. Null when
+ * the runtime's record has no such field (a runtime that does not keep it
+ * yet).
  */
 export interface HumanityCardParticipant extends PersonhoodParticipant {
   hasEverReachedPersonhood: boolean;
+  attendedGamesWhileRecognized: number | null;
 }
 
 /** Everything the card needs to derive a state, resolved per account. */
@@ -144,6 +152,8 @@ export type HumanityCardState =
       attendanceHistory: number | null;
       /** `Score.AbsenceGraceRatio`'s window: how many recent games count. */
       window: number;
+      /** See {@link TenureGames}. */
+      tenureGames: TenureGames;
     }
   | {
       kind: "member";
@@ -152,6 +162,7 @@ export type HumanityCardState =
       lastAttendedGame: number | null;
       attendanceHistory: number | null;
       window: number;
+      tenureGames: TenureGames;
     }
   | {
       kind: "caution";
@@ -164,6 +175,7 @@ export type HumanityCardState =
       window: number;
       lastAttendedGame: number | null;
       attendanceHistory: number | null;
+      tenureGames: TenureGames;
     }
   /**
    * Lost. The two roads here are not obviously one event, so the state says
@@ -172,11 +184,35 @@ export type HumanityCardState =
    * `"attendance"` is the score's, a person suspended for missing too many
    * games in the grace window. UI copy is the same for both today; keeping
    * them apart is what makes it possible for it not to be.
+   *
+   * It keeps the tenure: a suspended card still shows the rank it earned.
    */
-  | { kind: "suspended"; reason: SuspensionReason };
+  | { kind: "suspended"; reason: SuspensionReason; tenureGames: TenureGames };
 
 /** Why a card is suspended. See the `suspended` arm of {@link HumanityCardState}. */
 export type SuspensionReason = "ring" | "attendance";
+
+/**
+ * A member's tenure, in games: `Score.Participants`'
+ * `attended_games_while_recognized`, the games they attended while
+ * recognised. One game is one week on a production network, so it reads as
+ * weeks there; test networks play faster. It ranks the card (`card-looks/tenure.ts`) and, unlike
+ * `activeWeeks`, never drops on a missed game.
+ *
+ * Null when there is nothing to read it from: no participant record (a person
+ * recognised by another method who never enrolled in the games, or a ring
+ * suspension with no record behind it), or a runtime that does not keep the
+ * count. The card then reads plain "Member" in the first rank's metal, and
+ * claims no rank; a known 0 is the first rank. Carried on every
+ * member-family state and on Suspended, whatever road led there: the record
+ * is read for both keys (`Account` and `Person(alias)`), so an externally
+ * recognised person enrolled in the games has one too.
+ *
+ * A state cached by a build before this field has none, so a reader of a
+ * stored state must not trust it to be a number or null (`toPocketFaceState`
+ * checks).
+ */
+export type TenureGames = number | null;
 
 /**
  * The runtime's own view of this snapshot, in the runtime's own words.
@@ -204,7 +240,7 @@ function asCardState(
   state: PersonhoodState,
   attendance: Attendance,
 ): HumanityCardState {
-  const { activeWeeks, lastAttendedGame, attendanceHistory, window } =
+  const { activeWeeks, lastAttendedGame, attendanceHistory, window, tenureGames } =
     attendance;
   switch (state.tag) {
     case "NotEnrolled":
@@ -225,9 +261,10 @@ function asCardState(
         lastAttendedGame,
         attendanceHistory,
         window,
+        tenureGames,
       };
     case "Member":
-      return { kind: "member", activeWeeks, lastAttendedGame, attendanceHistory, window };
+      return { kind: "member", activeWeeks, lastAttendedGame, attendanceHistory, window, tenureGames };
     case "Caution":
       return {
         kind: "caution",
@@ -237,9 +274,10 @@ function asCardState(
         window: state.window,
         lastAttendedGame,
         attendanceHistory,
+        tenureGames,
       };
     case "Suspended":
-      return { kind: "suspended", reason: "attendance" };
+      return { kind: "suspended", reason: "attendance", tenureGames };
   }
 }
 
@@ -252,6 +290,7 @@ interface Attendance {
   readonly lastAttendedGame: number | null;
   readonly attendanceHistory: number | null;
   readonly window: number;
+  readonly tenureGames: TenureGames;
 }
 
 /**
@@ -303,11 +342,11 @@ function resolveMembership(
   }
   switch (position.kind) {
     case "suspended":
-      return { kind: "suspended", reason: "ring" };
+      return { kind: "suspended", reason: "ring", tenureGames: attendance.tenureGames };
     case "included":
       if (sdk.kind === "caution") return sdk;
       if (sdk.kind === "suspended") {
-        return { kind: "suspended", reason: "attendance" };
+        return { kind: "suspended", reason: "attendance", tenureGames: attendance.tenureGames };
       }
       return { kind: "member", ...attendance };
     case "onboarding":
@@ -381,6 +420,7 @@ export function deriveHumanityCardState(
     lastAttendedGame: participant?.lastAttendedGame ?? null,
     attendanceHistory: participant?.attendanceHistory ?? null,
     window: snapshot.policy.window,
+    tenureGames: participant?.attendedGamesWhileRecognized ?? null,
   };
   const sdk = asCardState(personhoodStateFor(snapshot), attendance);
   return (

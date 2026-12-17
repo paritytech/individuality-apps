@@ -65,6 +65,7 @@
     "humanity:pocket:faces": "npm run pocket:faces --workspace @humanity/app --",
     "humanity:pocket:images": "npm run pocket:images --workspace @humanity/app --",
     "humanity:pocket:publish": "npm run pocket:publish --workspace @humanity/app --",
+    "humanity:card:gallery": "npm run card:gallery --workspace @humanity/app --",
     "humanity:chain:compat": "npm run chain:compat --workspace @humanity/shared"
   },
   "dependencies": {

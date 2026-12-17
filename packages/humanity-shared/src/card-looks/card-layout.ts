@@ -2,20 +2,20 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 /**
- * Where everything sits on the Pocket card, in dp from its top-left corner.
+ * Where everything sits on a Humanity card, in dp from its top-left corner.
  *
- * The card is drawn three ways (`card-face.ts`): as a blueprint while it is
- * being prepared, with materials (shaders) where the host draws them, and
- * flat where it does not or they fail. All three read their geometry from
- * here, so the mark, the name, the QR glyph and the wordmark sit in the same
- * place whichever one is showing, and a swap from one to the next moves
- * nothing.
+ * Every surface reads its geometry from here: the Pocket card as a blueprint
+ * while it is being prepared (`pocket/card-blueprint.ts`), with materials
+ * where the host draws them and flat where it does not
+ * (`pocket/humanity-face.ts`), and the app's own card. So the mark, the name,
+ * the QR glyph and the wordmark sit in the same place whichever one is
+ * showing, and a swap from one to the next moves nothing.
  *
  * The materials card is the reference: its art is a canvas drawing
- * (`apps/humanity-worker/src/card-art.ts`) that places each part at exactly
- * these numbers. The flat card and the blueprint are renderer trees, which
- * place text by its box rather than its baseline and images by whole dp, so
- * they carry their own offsets for the same spots (`NAME.top`, `STATUS.top`).
+ * (`art.ts`) that places each part at exactly these numbers. The flat card
+ * and the blueprint are renderer trees, which place text by its box rather
+ * than its baseline and images by whole dp, so they carry their own offsets
+ * for the same spots (`NAME.top`, `STATUS.top`).
  */
 
 /** Pocket cards are this tall on every host; their width is the column's. */
@@ -24,13 +24,27 @@ export const CARD_HEIGHT = 234;
 export const CARD_RADIUS = 24;
 /** The narrowest Pocket column: anything fixed-width is laid out for it. */
 export const CARD_MIN_WIDTH = 330;
-/** The card art's canvas: wider than any Pocket column, drawn from the card's top-left. */
-export const ART_WIDTH = 420;
+/** The widest phone's Pocket column: the wordmark runs whole to here. */
+export const CARD_PHONE_MAX_WIDTH = 412;
+/**
+ * Past the widest phone's column the wordmark fades out over this many dp
+ * (`art.ts`), so a wider card sees it end softly rather than at a hard edge.
+ * Short, as the art is a host image of at most 64 KiB: a 24dp fade, on an
+ * art as much wider, put a caution or suspended card past it at the full
+ * scale (`HOST_ART`), and this one costs about 1 KiB.
+ */
+export const WORDMARK_FADE = 7;
+/**
+ * The card art's canvas, drawn from the card's top-left: wider than any
+ * Pocket column, the wordmark's fade and 1dp of nothing past it. A card wider
+ * still reads the art's last column again past it, which is black.
+ */
+export const ART_WIDTH = CARD_PHONE_MAX_WIDTH + WORDMARK_FADE + 1;
 /** The inset of everything from the card's edges. */
 export const EDGE = 16;
 
 /**
- * The Polkadot mark in the top-left corner (`assets/pocket/polkadot-mark.svg`,
+ * The Polkadot mark in the top-left corner (`card-looks/assets/polkadot-mark.svg`,
  * 58x65), drawn 44dp tall.
  */
 export const MARK = { left: 16, top: 14, width: 39, height: 44, scale: 44 / 65 } as const;
@@ -48,20 +62,25 @@ export const MARK = { left: 16, top: 14, width: 39, height: 44, scale: 44 / 65 }
 export const NAME = { left: 68, baseline: 38, size: 21, tracking: 0, top: 20 } as const;
 export const STATUS = { left: 69, baseline: 56, size: 12, tracking: 0.4, top: 44 } as const;
 
-/** The QR glyph's box (`assets/pocket/qr-code.svg`, a 24-unit icon), anchored to the top-right corner. */
+/** The QR glyph's box (`card-looks/assets/qr-code.svg`, a 24-unit icon, squared), anchored to the top-right corner. */
 export const QR_BOX = { right: 16, top: 16, size: 26 } as const;
+
+/**
+ * Room for the name on the narrowest card: from beside the mark to 10dp short
+ * of the QR glyph. A longer name is cut short with an ellipsis.
+ */
+export const NAME_ROOM = CARD_MIN_WIDTH - NAME.left - QR_BOX.right - QR_BOX.size - 10;
 
 /**
  * A candidate's stripe, under the status word: from the name's left edge,
  * stretched across the card to short of the QR glyph's column.
  */
 export const STRIPE_BOX = { left: NAME.left, right: QR_BOX.right + QR_BOX.size + 16, top: 66, height: 7 } as const;
-/** The stripe's ten segments share this width on the narrowest card. */
+/** The progress line's length on the narrowest card, which the flat card draws it at. */
 export const STRIPE_WIDTH = CARD_MIN_WIDTH - STRIPE_BOX.left - STRIPE_BOX.right;
-export const STRIPE_GAP = 4;
 
 /**
- * The Polkadot wordmark (`assets/pocket/wordmark-dark.svg`, 420.362x90.5553),
+ * The Polkadot wordmark (`card-looks/assets/wordmark-dark.svg`, 420.362x90.5553),
  * large and bleeding off the card's left edge and bottom: `left` and `top` are
  * where its box starts, `height` is its drawn height.
  */

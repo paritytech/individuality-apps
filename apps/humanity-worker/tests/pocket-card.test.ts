@@ -158,7 +158,7 @@ describe("pocket card stripe fill", () => {
   });
 
   it("draws any other standing once, with no frames", async () => {
-    const { sent } = await onScreen(() => ({ name: "x", state: { kind: "member", weeks: 3 } }));
+    const { sent } = await onScreen(() => ({ name: "x", state: { kind: "member", weeks: 3, tenureGames: null } }));
     await vi.advanceTimersByTimeAsync(1_000);
 
     expect(sent).toHaveLength(1);
@@ -167,7 +167,7 @@ describe("pocket card stripe fill", () => {
 });
 
 describe("pocket card follows the app's newer read", () => {
-  const member = (name: string): PocketFace => ({ name, state: { kind: "member", weeks: 3 } });
+  const member = (name: string): PocketFace => ({ name, state: { kind: "member", weeks: 3, tenureGames: null } });
 
   beforeEach(() => {
     vi.useFakeTimers();
@@ -278,8 +278,8 @@ describe("pocket card follows the app's newer read", () => {
 });
 
 describe("pocket card materials", () => {
-  const ART = { art: "0x01", qr: "0x02" };
-  const member: PocketFace = { name: "frank.01", state: { kind: "member", weeks: 3 } };
+  const ART = { art: "0x01", qr: "0x02" } as const;
+  const member: PocketFace = { name: "frank.01", state: { kind: "member", weeks: 3, tenureGames: null } };
 
   beforeEach(() => {
     vi.useFakeTimers();
@@ -378,9 +378,11 @@ describe("pocket card materials", () => {
     expect(sent).toEqual([member]);
   });
 
-  it("keeps a cautioned card plain", async () => {
-    const caution: PocketFace = { name: "frank.01", state: { kind: "caution", misses: 1, allowedMisses: 3 } };
-    expect(await drawn(caution, true)).toEqual([caution]);
+  it("draws Caution and Suspended with materials too", async () => {
+    const caution: PocketFace = { name: "frank.01", state: { kind: "caution", misses: 1, allowedMisses: 3, tenureGames: null } };
+    const suspended: PocketFace = { name: "frank.01", state: { kind: "suspended", tenureGames: null } };
+    expect((await drawn(caution, true)).map(tagOf)).toEqual(["Materials"]);
+    expect((await drawn(suspended, true)).map(tagOf)).toEqual(["Materials"]);
   });
 
   it("draws a candidate's stripe at its standing at once, without easing frames", async () => {
@@ -392,8 +394,8 @@ describe("pocket card materials", () => {
 });
 
 describe("pocket card materials that fall back", () => {
-  const ART = { art: "0x01", qr: "0x02" };
-  const member: PocketFace = { name: "frank.01", state: { kind: "member", weeks: 3 } };
+  const ART = { art: "0x01", qr: "0x02" } as const;
+  const member: PocketFace = { name: "frank.01", state: { kind: "member", weeks: 3, tenureGames: null } };
   const ours: MaterialsFallback = { context: { tag: "PocketCard", value: { cardId: "humanity" } }, reason: "NotFound" };
 
   beforeEach(() => {
