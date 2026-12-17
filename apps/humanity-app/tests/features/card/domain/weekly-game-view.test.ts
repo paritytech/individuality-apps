@@ -23,7 +23,7 @@ import {
 import * as words from "@features/card/domain/weekly-game-words.ts";
 import type { GamePhaseView } from "@humanity/shared/chain/game-phase.ts";
 import { offersRegister, type CurrentGameResult, type NextGame } from "@features/card/domain/current-game.ts";
-import { readFileSync } from "node:fs";
+import { AUTO_SIGNUP_CLOSE_MARGIN_MS } from "../../../../../jollity-worker/src/auto-signup-window.ts";
 
 const now = 1_800_000_000;
 const DAY = 86_400;
@@ -413,9 +413,7 @@ describe("weeklyGameFace, state for state as the chat card", () => {
     const context = { ...counted, participation: standing("taking-part"), closesAt };
     expect(weeklyGameFace(gameView, closesAt - AUTO_SIGN_UP_CLOSE_MARGIN_S - 1, context)).toMatchObject({ status: "going", action: null });
     expect(weeklyGameFace(gameView, closesAt - AUTO_SIGN_UP_CLOSE_MARGIN_S, context)).toMatchObject({ status: null, action: iWillBeThere });
-    // the chat's margin, read from its source: importing it would pull in the worker's build-time globals
-    const chat = /export const AUTO_SIGNUP_CLOSE_MARGIN_MS = ([\d_]+)/.exec(readFileSync("../jollity-worker/src/auto-signup.ts", "utf8"))?.[1];
-    expect(AUTO_SIGN_UP_CLOSE_MARGIN_S * 1000).toBe(Number(chat?.replace(/_/g, "")));
+    expect(AUTO_SIGN_UP_CLOSE_MARGIN_S * 1000).toBe(AUTO_SIGNUP_CLOSE_MARGIN_MS);
   });
 
   it("keeps the place of a number and a count it does not know", () => {

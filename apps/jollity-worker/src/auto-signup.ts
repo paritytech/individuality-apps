@@ -38,19 +38,16 @@
  * before its mark signed nothing, and is given back (`cutShort`).
  */
 import { participationEffects, sittingOut, type GameRegistration, type Participation } from "@individuality/shared-records"
+import { AUTO_SIGNUP_CLOSE_MARGIN_MS } from "./auto-signup-window"
 import type { ChainRead } from "./chain"
 import type { SignupEnd } from "./signup"
+
+export { AUTO_SIGNUP_CLOSE_MARGIN_MS }
 
 /** At most this many automatic sign-ups for one game. */
 export const AUTO_SIGNUP_TRIES = 3
 /** The wait after the first failed try, doubled after each one after it. */
 export const AUTO_SIGNUP_BACKOFF_MS = 5 * 60_000
-/**
- * No automatic sign-up starts this close to the end of the window: the draws,
- * the signing and the block it lands in take longer, and the chain would turn
- * it down as closed.
- */
-export const AUTO_SIGNUP_CLOSE_MARGIN_MS = 60_000
 
 /** Why the worker gave up on one game for good: each would fail the same way again, or would put a prompt in front of the player. */
 export type AutoSignupStop =

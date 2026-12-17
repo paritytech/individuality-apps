@@ -68,7 +68,7 @@ import { payoff, type Ahead, type GameResults, type GameSlot, type Payoff, type 
 import { claimRefusalWords } from "@jollity/protocol"
 import { type ClaimFailure } from "@individuality/prize"
 import { JOIN_LEAD_S } from "@individuality/sign-up/reminder"
-import { AUTO_SIGNUP_CLOSE_MARGIN_MS } from "../auto-signup"
+import { AUTO_SIGNUP_CLOSE_MARGIN_MS } from "../auto-signup-window"
 import { sittingOut, type Participation } from "@individuality/shared-records"
 
 /** The transient state of a card, whether a tap is in flight and the notice under it. */
