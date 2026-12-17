@@ -15,7 +15,6 @@ export type CollectablesViewState =
   | { kind: "empty"; gameIndex: number | null; reason: CollectablesEmptyReason }
   | { kind: "on-the-way"; gameIndex: number | null }
   | { kind: "voting"; gameIndex: number | null }
-  | { kind: "pocketed"; gameIndex: number | null }
   | { kind: "pruned"; gameIndex: number | null; unprovable: number }
   /** the bounded first read failed; later reads continue until host health decides */
   | { kind: "retrying"; gameIndex: number | null }

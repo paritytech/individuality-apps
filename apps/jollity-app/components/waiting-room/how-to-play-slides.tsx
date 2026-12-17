@@ -15,8 +15,8 @@ import { asset } from "@/lib/asset"
 import type { HowToPlayStep } from "@/lib/waiting-room"
 
 const STEPS = [
-  { title: "Copy the gesture", img: "/how-to-play/step-1-copy-host.png", ratio: "338 / 295" },
-  { title: "Tap other players who also copy the gesture", img: "/how-to-play/step-2-vote.png", ratio: "338 / 278.83" },
+  { title: "Copy the gesture", img: "/how-to-play/step-1-copy-host.webp", ratio: "1014 / 907" },
+  { title: "Tap other players who also copy the gesture", img: "/how-to-play/step-2-vote.webp", ratio: "1014 / 847" },
 ] as const
 
 /** a page moves a little more than its own width, so a page off screen is fully off */
@@ -27,8 +27,8 @@ export const SLIDE_CLASS = "transition-transform duration-[480ms] ease-[cubic-be
 /** the footer's fade and its row's move, on the pages' clock */
 const FADE_CLASS = "transition-opacity duration-[480ms] ease-[cubic-bezier(0.2,0.8,0.2,1)] motion-reduce:transition-none"
 const ROW_CLASS = "transition-[transform,opacity] duration-[480ms] ease-[cubic-bezier(0.2,0.8,0.2,1)] motion-reduce:transition-none"
-/** under the footer's bottom padding, so the closed row is off screen */
-const ROW_OUT = "translateY(calc(100% + max(39px, env(safe-area-inset-bottom))))"
+/** under the bottom padding of the footer and its docklet-lift, so the closed row is off screen */
+const ROW_OUT = "translateY(calc(100% + 39px + var(--docklet-lift)))"
 
 /** where page `page` sits while `step` is open */
 export function slideStyle(page: HowToPlayStep, step: HowToPlayStep): CSSProperties {

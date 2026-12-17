@@ -28,7 +28,7 @@ beforeEach(() => vi.spyOn(dom.window.Element.prototype, 'getClientRects').mockRe
 afterEach(() => { fixture.polls = 1; fixture.beforePoll = () => undefined; vi.restoreAllMocks(); document.body.innerHTML = ''; });
 it.each([6, 9])('dismisses only the urgent sheet and reaches the real attendance comparison with requested played=%s', async played => {
   document.body.innerHTML = '<dialog class="caution-sheet" open><button class="cta-ghost">Not this week</button></dialog>' + renderToStaticMarkup(createElement(AttendanceRow, {
-    state: { kind: 'member', activeWeeks: 0, attendanceHistory: 252, lastAttendedGame: 5, window: 8 },
+    state: { kind: 'member', activeWeeks: 0, attendanceHistory: 252, lastAttendedGame: 5, window: 8, tenureGames: null },
   }));
   const click = vi.fn(async () => document.querySelector('dialog')!.removeAttribute('open'));
   fixture.page = { evaluate: async (fn: (arg: unknown) => unknown, arg: unknown) => runInNewContext(`(${fn.toString()})(arg)`, { arg, document }), locator: (selector: string) => ({
@@ -53,7 +53,7 @@ it.each(['absent', 'closed', 'hidden'])('does not dismiss anything when the urge
 });
 it('records no sheet dismissal before the wrong-count comparison when the home has no sheet', async () => {
   document.body.innerHTML = renderToStaticMarkup(createElement(AttendanceRow, {
-    state: { kind: 'member', activeWeeks: 0, attendanceHistory: 252, lastAttendedGame: 5, window: 8 },
+    state: { kind: 'member', activeWeeks: 0, attendanceHistory: 252, lastAttendedGame: 5, window: 8, tenureGames: null },
   }));
   const locator = vi.fn();
   fixture.page = { evaluate: async (fn: (arg: unknown) => unknown, arg: unknown) => runInNewContext(`(${fn.toString()})(arg)`, { arg, document }), locator } as unknown as BrowserPage;
@@ -64,7 +64,7 @@ it('records no sheet dismissal before the wrong-count comparison when the home h
 
 function renderRow(history: number, lastAttendedGame = 5) {
   document.body.innerHTML = renderToStaticMarkup(createElement(AttendanceRow, {
-    state: { kind: 'member', activeWeeks: 0, attendanceHistory: history, lastAttendedGame, window: 8 },
+    state: { kind: 'member', activeWeeks: 0, attendanceHistory: history, lastAttendedGame, window: 8, tenureGames: null },
   }));
   fixture.page = { evaluate: async (fn: (arg: unknown) => unknown, arg: unknown) => runInNewContext(`(${fn.toString()})(arg)`, { arg, document }) } as unknown as BrowserPage;
 }

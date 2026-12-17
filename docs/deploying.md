@@ -104,9 +104,11 @@ endpoint supplied by you (each app's `.env.example`).
   whose chain discovery answers nothing, and relies on discovery on
   previewnet, whose genesis changes on every reset;
   `NEXT_PUBLIC_PEOPLE_GENESIS` and `NEXT_PUBLIC_ASSET_HUB_GENESIS` override
-  them. Humanity carries both networks' hashes; after a previewnet reset set
-  `VITE_PEOPLE_GENESIS_HASH` and `VITE_ASSET_HUB_GENESIS_HASH` until
-  `packages/humanity-shared/src/chain/networks.ts` is updated.
+  them. Humanity carries both networks' hashes as a fallback: inside a host it
+  asks the host which chains it serves (`host-genesis.ts`), so a previewnet
+  reset needs no change or redeploy. Outside a host,
+  `VITE_PEOPLE_GENESIS_HASH` and `VITE_ASSET_HUB_GENESIS_HASH` override
+  `packages/humanity-shared/src/chain/networks.ts` for one build.
 - **Telemetry** is off unless you set a Sentry DSN; see
   [telemetry.md](telemetry.md).
 

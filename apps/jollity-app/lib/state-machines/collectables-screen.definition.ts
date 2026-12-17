@@ -50,7 +50,6 @@ const ANSWERS = {
   pending: { kind: "waiting", game: GAME, failed: false },
   voting: { kind: "waiting", game: GAME, failed: false, voting: true },
   empty: { kind: "nothing", game: GAME, why: "no-attestations" },
-  claimed: { kind: "nothing", game: GAME, why: "pocketed" },
   unprovable: { kind: "nothing", game: GAME, why: "pruned" },
 } as const satisfies Record<string, CollectablesAnswer>
 type AnswerName = keyof typeof ANSWERS
@@ -172,7 +171,7 @@ function transitionsForState(stateKey: string): readonly CollectablesScreenEvent
   const parts = stateKey.split("|")
   if (parts[0] === "waiting" && parts[5]) {
     const [, seeded, landed, , slow, voting] = parts
-    const keys: CollectablesScreenEventKey[] = ["unmounted", "health:lost", "health:stall", "answer:failed", "answer:pending", "answer:empty", "answer:claimed", "answer:unprovable"]
+    const keys: CollectablesScreenEventKey[] = ["unmounted", "health:lost", "health:stall", "answer:failed", "answer:pending", "answer:empty", "answer:unprovable"]
     // C5: the voting notice and its Continue, which leaves unseen, are up once the voting notice wait has run
     if (slow === "slow" || !voting.startsWith("voting-held")) keys.push("cta")
     // C4: collectables-result is already sent, so claims act only to report a failed read recovered
@@ -183,7 +182,7 @@ function transitionsForState(stateKey: string): readonly CollectablesScreenEvent
   }
   if (parts[0] === "waiting") {
     const [, seeded, landed, rereads, slow] = parts
-    const keys: CollectablesScreenEventKey[] = ["unmounted", "health:lost", "health:stall", "answer:claims", "answer:claims-settling", "answer:voting", "answer:empty", "answer:claimed", "answer:unprovable"]
+    const keys: CollectablesScreenEventKey[] = ["unmounted", "health:lost", "health:stall", "answer:claims", "answer:claims-settling", "answer:voting", "answer:empty", "answer:unprovable"]
     // C5: a failed read turns the rereads on, once
     if (rereads === "-") keys.push("answer:failed", "answer:pending")
     // C5: a reread reads at once; the payoff's load-collectables after it is a no-op
@@ -195,12 +194,14 @@ function transitionsForState(stateKey: string): readonly CollectablesScreenEvent
     else keys.push("cta")
     return keys
   }
-  const [, vessel, way, all] = parts
-  const keys: CollectablesScreenEventKey[] = ["unmounted", "pick"]
+  const [, vessel, way] = parts
+  const keys: CollectablesScreenEventKey[] = ["unmounted"]
+  // C13: a pick is taken until the album closes
+  if (way !== "closing") keys.push("pick")
   if (vessel === "unlanded") keys.push("landed")
   if (vessel === "shut") keys.push("vessel-opened")
-  // C12: Continue on the way on sees a collectables screen that is all in; the album's end leaves
-  if (way === "way-on" && all === "all-in") keys.push("cta")
+  // C12: Continue on the way on marks the pieces in the book, all in or not. The end of the album leaves.
+  if (way === "way-on") keys.push("cta")
   if (way === "closing") keys.push("album-done")
   return keys
 }
@@ -274,7 +275,7 @@ const opensIn = (m: ModelCollectables) =>
   m.open || (m.phase === "collecting" && m.landed && m.collected > 0 && ((m.allIn && m.collected >= shownIn(m)) || m.waited))
 /** C5: the voting notice is up only once its wait has run from the open */
 const votingUp = (m: ModelCollectables) => m.voting && m.votingDue
-const NOTHING_REASON: Record<string, string> = { "no-attestations": "no-attestations", pocketed: "pocketed", pruned: "pruned", "no-identity": "no-identity" }
+const NOTHING_REASON: Record<string, string> = { "no-attestations": "no-attestations", pruned: "pruned", "no-identity": "no-identity" }
 
 /** Independent executable model of rules C1–C14. */
 function modelCollectables(previous: ModelCollectables, event: CollectablesScreenTestEvent): { state: ModelCollectables; output: string[] } {
@@ -352,10 +353,9 @@ function modelCollectables(previous: ModelCollectables, event: CollectablesScree
       result('{"chest.outcome":"none","chest.reason":"voting"}', tagOf(ANSWER_TAG))
       break
     case "answer:empty":
-    case "answer:claimed":
     case "answer:unprovable":
       if (!waiting || m.restart) break
-      toNothing(key === "answer:empty" ? "no-attestations" : key === "answer:claimed" ? "pocketed" : "pruned", tagOf(ANSWER_TAG))
+      toNothing(key === "answer:empty" ? "no-attestations" : "pruned", tagOf(ANSWER_TAG))
       break
     case "came:new":
       if (collecting && !m.allIn) m.claims += 1
@@ -432,6 +432,7 @@ function modelCollectables(previous: ModelCollectables, event: CollectablesScree
       }
       if (m.closing || !(m.open || m.slow)) break
       if (m.allIn) out.push(`mark-seen:${GAME}`)
+      out.push(`mark-pocketed:${GAME}:${shownIn(m)}`)
       m.closing = true
       break
     case "album-done":
@@ -441,7 +442,7 @@ function modelCollectables(previous: ModelCollectables, event: CollectablesScree
       if (collecting && m.closing) m.refusals += 1
       break
     case "pick":
-      if (collecting) out.push(`save-pick:${claim(1).hash.slice(0, 10)}:18`)
+      if (collecting && !m.closing) out.push(`save-pick:${claim(1).hash.slice(0, 10)}:18`)
       break
   }
   return done()
@@ -496,6 +497,8 @@ function normalizeCommand(command: CollectablesScreenCommand): string {
       return `rereads:${command.on ? "on" : "off"}`
     case "mark-seen":
       return `mark-seen:${command.game}`
+    case "mark-pocketed":
+      return `mark-pocketed:${command.game}:${command.hashes.length}`
     case "leave":
       return `leave:${command.via}`
     case "save-pick":

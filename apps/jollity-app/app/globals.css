@@ -502,6 +502,59 @@
   }
 }
 
+/* every bottom bar reads the docklet of the host here, never env(), so
+   lib/docklet-hold.ts can hold them all at once */
+@property --docklet-inset {
+  syntax: "<length>";
+  inherits: true;
+  initial-value: 0px;
+}
+:root {
+  --docklet-inset: env(safe-area-inset-bottom, 0px);
+}
+
+@utility docklet-glide {
+  transition: padding-bottom 300ms ease-out;
+  @media (prefers-reduced-motion: reduce) {
+    transition: none;
+  }
+}
+
+/* a bottom bar rises over the docklet without taking room from the page, so
+   the page stays still. --docklet-lift is how far, on an ancestor of both the
+   bar and the docklet-clear column above it. A bar with a transition of its
+   own has to list this one in it too */
+@utility docklet-lift {
+  translate: 0 calc(-1 * var(--docklet-lift, var(--docklet-inset)));
+  transition: translate 300ms ease-out;
+  @media (prefers-reduced-motion: reduce) {
+    transition: none;
+  }
+}
+
+/* a flex column whose content stays centred as the bar under it rises, and
+   gives way only where the bar would cover it. The number is its gap. The
+   margins take back the gap beside the two spacers */
+@utility docklet-clear-* {
+  gap: calc(var(--spacing) * --value(number));
+  &::before,
+  &::after {
+    content: "";
+    flex: 1 1 0;
+  }
+  &::before {
+    margin-bottom: calc(var(--spacing) * --value(number) * -1);
+  }
+  &::after {
+    margin-top: calc(var(--spacing) * --value(number) * -1);
+    min-height: var(--docklet-lift, var(--docklet-inset));
+    transition: min-height 300ms ease-out;
+    @media (prefers-reduced-motion: reduce) {
+      transition: none;
+    }
+  }
+}
+
 @layer base {
   * {
     @apply border-border outline-ring/50;
@@ -992,7 +1045,8 @@
   position: absolute;
   left: 16px;
   right: 16px;
-  bottom: max(24px, calc(env(safe-area-inset-bottom, 0px) + 16px));
+  bottom: max(24px, calc(var(--docklet-inset) + 16px));
+  transition: bottom 300ms ease-out;
   display: flex;
   justify-content: center;
   animation: pocket-rise 640ms 160ms cubic-bezier(0.34, 1.56, 0.64, 1) both;
@@ -1021,6 +1075,7 @@
   .pocket-claim.is-shut .pocket-title,
   .pocket-foot {
     animation: none;
+    transition: none;
   }
   .pocket-claim.is-shut .pocket-title {
     opacity: 1;

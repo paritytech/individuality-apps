@@ -22,7 +22,7 @@ const item = (n: number): CollectablesItem => ({
     { collectionId: 18, collection: "Jobs", name: `Job ${n}`, rarity: "common", image: `job:${n}` },
   ],
 })
-const view = (over: Partial<CollectablesView> = {}): CollectablesView => ({ gameIndex: 7, seed: "p:7", items: [], unprovable: 0, pending: 0, claimed: 0, ...over })
+const view = (over: Partial<CollectablesView> = {}): CollectablesView => ({ gameIndex: 7, seed: "p:7", items: [], unprovable: 0, pending: 0, ...over })
 
 /** deps that write what they are asked into `calls`, and hand each read, watch and timer to the test */
 function fakeDeps(over: Partial<CollectablesScreenDeps> = {}) {
@@ -75,6 +75,7 @@ function fakeDeps(over: Partial<CollectablesScreenDeps> = {}) {
     payoffHandedOff: () => calls.push("payoffHandedOff"),
     leaveForHumanity: () => calls.push("leaveForHumanity"),
     markSeen: (game) => calls.push(`markSeen ${game}`),
+    pocketed: (game, hashes) => calls.push(`pocketed ${game} ${hashes.join()}`),
     savePick: (hash, id) => calls.push(`savePick ${hash.slice(0, 10)} ${id}`),
     timer: (ms, onElapsed) => {
       calls.push(`timer ${ms}`)
@@ -394,9 +395,10 @@ describe("the collectables screen's host", () => {
     host.send({ type: "cta" })
     host.send({ type: "album-done" })
     host.send({ type: "album-done" })
-    expect(calls.filter((call) => /savePick|markSeen|payoffHandedOff|leaveForHumanity/.test(call))).toEqual([
+    expect(calls.filter((call) => /savePick|markSeen|pocketed|payoffHandedOff|leaveForHumanity/.test(call))).toEqual([
       `savePick ${item(1).hash.slice(0, 10)} 18`,
       "markSeen 7",
+      `pocketed 7 ${item(1).hash.slice(2)}`,
       "payoffHandedOff",
       "leaveForHumanity",
       "leaveForHumanity",

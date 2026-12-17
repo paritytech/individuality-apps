@@ -12,12 +12,20 @@ const chain = vi.hoisted(() => ({
   args: [] as unknown[],
   consumerAtBest: null as null | (() => Promise<unknown>),
   consumerArgs: [] as unknown[],
+  identity: { primaryUsername: "erin.dot", username: "erin", isUpgraded: false } as unknown,
+  truApi: null as unknown,
+  gameAccount: "game-account" as string | null,
+  gameAccountOutcome: "resolved" as string,
+}));
+
+vi.mock("@humanity/shared/chain/host-api.ts", async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  getTruApi: () => Promise.resolve(chain.truApi),
 }));
 
 vi.mock("@humanity/shared/identity/humanity-user-id.ts", async (importOriginal) => ({
   ...(await importOriginal<typeof HumanityUserIdModule>()),
-  resolveHumanityUserId: () =>
-    Promise.resolve({ primaryUsername: "erin.dot", username: "erin", isUpgraded: false }),
+  resolveHumanityUserId: () => Promise.resolve(chain.identity),
 }));
 
 vi.mock("@humanity/shared/airdrops/chain/airdrop-account.ts", () => ({
@@ -25,7 +33,8 @@ vi.mock("@humanity/shared/airdrops/chain/airdrop-account.ts", () => ({
 }));
 
 vi.mock("@humanity/shared/identity/game-account.ts", () => ({
-  resolveGameAccountAddress: () => Promise.resolve("game-account"),
+  resolveGameAccountAddress: () => Promise.resolve(chain.gameAccount),
+  getGameAccountDiagnostics: () => ({ outcome: chain.gameAccountOutcome }),
 }));
 
 vi.mock("@humanity/shared/card/read-humanity-card.ts", () => ({
@@ -71,14 +80,17 @@ describe("pocket card face state", () => {
     chain.args = [];
     chain.consumerAtBest = () => Promise.resolve(undefined);
     chain.consumerArgs = [];
+    chain.identity = { primaryUsername: "erin.dot", username: "erin", isUpgraded: false };
+    chain.gameAccount = "game-account";
+    chain.gameAccountOutcome = "resolved";
   });
 
   const resolveFace = () => createPocketCardDeps().resolveFace();
 
-  it("draws a member as a member, with their weeks", async () => {
-    chain.read = () => Promise.resolve(card({ kind: "member", activeWeeks: 7 }));
+  it("draws a member as a member, with their weeks and tenure", async () => {
+    chain.read = () => Promise.resolve(card({ kind: "member", activeWeeks: 7, tenureGames: 20 }));
     await expect(resolveFace()).resolves.toEqual({
-      face: { name: "erin.dot", state: { kind: "member", weeks: 7 } },
+      face: { name: "erin.dot", state: { kind: "member", weeks: 7, tenureGames: 20 } },
       floor: false,
     });
     expect(chain.args).toEqual([
@@ -97,47 +109,113 @@ describe("pocket card face state", () => {
 
   it("follows a claimed name the host has not caught up with", async () => {
     chain.read = () =>
-      Promise.resolve(card({ kind: "member", activeWeeks: 7 }, { primaryUsername: "erin", upgraded: true }));
+      Promise.resolve(card({ kind: "member", activeWeeks: 7, tenureGames: 20 }, { primaryUsername: "erin", upgraded: true }));
     await expect(resolveFace()).resolves.toEqual({
-      face: { name: "erin", state: { kind: "member", weeks: 7 } },
+      face: { name: "erin", state: { kind: "member", weeks: 7, tenureGames: 20 } },
       floor: false,
     });
     expect(chain.consumerArgs).toEqual([]);
   });
 
   it("draws a name claim as soon as it is in the best block, before finality", async () => {
-    chain.read = () => Promise.resolve(card({ kind: "member", activeWeeks: 7 }));
+    chain.read = () => Promise.resolve(card({ kind: "member", activeWeeks: 7, tenureGames: 20 }));
     chain.consumerAtBest = () =>
       Promise.resolve({ full_username: new TextEncoder().encode("erinfull") });
     await expect(resolveFace()).resolves.toEqual({
-      face: { name: "erinfull.dot", state: { kind: "member", weeks: 7 } },
+      face: { name: "erinfull.dot", state: { kind: "member", weeks: 7, tenureGames: 20 } },
       floor: false,
     });
     expect(chain.consumerArgs).toEqual([[OWNER, { at: "best" }]]);
   });
 
   it("keeps the finalized name when the best-block read fails", async () => {
-    chain.read = () => Promise.resolve(card({ kind: "member", activeWeeks: 7 }));
+    chain.read = () => Promise.resolve(card({ kind: "member", activeWeeks: 7, tenureGames: 20 }));
     chain.consumerAtBest = () => Promise.reject(new Error("rpc down"));
     await expect(resolveFace()).resolves.toEqual({
-      face: { name: "erin.dot", state: { kind: "member", weeks: 7 } },
+      face: { name: "erin.dot", state: { kind: "member", weeks: 7, tenureGames: 20 } },
       floor: false,
     });
   });
 
-  it("draws devicehood as a floor when the read fails", async () => {
+  it("draws a failed read as a floor, with no face", async () => {
     chain.read = () => Promise.reject(new Error("rpc down"));
-    await expect(resolveFace()).resolves.toEqual({
-      face: { name: "erin", state: { kind: "devicehood" } },
-      floor: true,
-    });
+    await expect(resolveFace()).resolves.toEqual({ face: null, floor: true });
   });
 
-  it("falls back to devicehood when the account is unavailable", async () => {
+  it("draws an unavailable account as a card not set up", async () => {
+    chain.gameAccount = null;
+    chain.gameAccountOutcome = "null-answer";
     chain.read = () => Promise.resolve({ kind: "account-unavailable" });
-    await expect(resolveFace()).resolves.toEqual({
-      face: { name: "erin", state: { kind: "devicehood" } },
-      floor: false,
-    });
+    await expect(resolveFace()).resolves.toEqual({ face: null, floor: false });
+  });
+
+  it.each(["timeout", "threw"])("draws a game account %s as a floor, not a card not set up", async (outcome) => {
+    chain.gameAccount = null;
+    chain.gameAccountOutcome = outcome;
+    chain.read = () => Promise.resolve({ kind: "account-unavailable" });
+    await expect(resolveFace()).resolves.toEqual({ face: null, floor: true });
+  });
+
+  it("draws a person who has not shared who they are as a card not set up", async () => {
+    chain.identity = null;
+    chain.read = () => Promise.reject(new Error("never read without an identity"));
+    await expect(resolveFace()).resolves.toEqual({ face: null, floor: false });
+  });
+});
+
+describe("materials fallback reports", () => {
+  type Observer = { next: (report: unknown) => void; error: (error: unknown) => void };
+  let observer: Observer | null;
+  let unsubscribed: boolean;
+
+  beforeEach(() => {
+    observer = null;
+    unsubscribed = false;
+    chain.truApi = {
+      renderer: {
+        failureSubscribe: () => ({
+          subscribe: (next: Observer) => {
+            observer = next;
+            return { unsubscribe: () => (unsubscribed = true) };
+          },
+        }),
+      },
+    };
+  });
+
+  const listen = (onFallback: (report: unknown) => void) => createPocketCardDeps().materials!.fallbacks!(onFallback);
+
+  it("passes the host's reports on, and unsubscribes when stopped", async () => {
+    const reports: unknown[] = [];
+    const stop = listen((report) => reports.push(report));
+    await vi.waitFor(() => expect(observer).not.toBeNull());
+    observer!.next({ context: { tag: "PocketCard", value: { cardId: "humanity" } }, reason: "NotFound" });
+    expect(reports).toHaveLength(1);
+    stop();
+    expect(unsubscribed).toBe(true);
+  });
+
+  it("never subscribes when stopped before the host answers", async () => {
+    const stop = listen(() => undefined);
+    stop();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(observer).toBeNull();
+  });
+
+  it("treats a host without the stream as one with no reports", async () => {
+    chain.truApi = { renderer: {} };
+    const reports: unknown[] = [];
+    const stop = listen((report) => reports.push(report));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(reports).toEqual([]);
+    stop();
+  });
+
+  it("treats a stream that errors as no reports", async () => {
+    const reports: unknown[] = [];
+    listen((report) => reports.push(report));
+    await vi.waitFor(() => expect(observer).not.toBeNull());
+    observer!.error(new Error("unknown request"));
+    expect(reports).toEqual([]);
   });
 });

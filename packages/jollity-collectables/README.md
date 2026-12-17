@@ -1,8 +1,8 @@
 # @jollity/collectables
 
-The collectables of a Jollity player: which claims the player holds, the item
-each one would mint in every collection it can be claimed from, the item's
-rarity, and the verified art. The app draws this on its collectables screen and the
+The collectables of a Jollity player: which claims the player holds, minted or
+not, the item each one would mint in every collection it can be claimed from,
+the item's rarity, and the verified art. The app draws this on its collectables screen and the
 chat worker on the results card, so both read it from one place and never
 disagree. Nothing here imports React or a host; the caller passes how art is
 read.
@@ -19,7 +19,8 @@ read.
   the Stash's, whose picks win (`JOLLITY_PICKS_KEY`, `STASH_PICKS_KEY`,
   `parseCollectablesPicks`, `collectionFor`, `defaultCollectionFor`, `indexFor`,
   `collectablesValue`, `normalizeCreditHash`, `storedJSON`).
-- `with-picks.ts`: `withPicks`, `canChangePick`.
+- `with-picks.ts`: `withPicks`, `canChangePick` (false for a minted claim and
+  for one the Stash picked).
 - `rarity.ts`: `DEFAULT_RARITIES`, `parseRarities`, `rarityName`,
   `compareRarities`, `effectiveRarities`, `rarerThanCommonest`, `Tier`.
 - `manifest.ts`: `manifestPicture`, `ManifestAsset`.

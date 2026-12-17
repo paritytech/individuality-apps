@@ -13,6 +13,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MemoryStorage } from "../prize/chain/pending-daily-claim.fixtures.ts";
 
 vi.mock("@humanity/shared/chain/connection.ts", () => ({ getProviderDiagnostics: () => ({}) }));
+vi.mock("@humanity/shared/chain/host-genesis.ts", () => ({ discoverHostGenesis: async () => {} }));
 vi.mock("@humanity/shared/identity/game-account.ts", () => ({ getGameAccountDiagnostics: () => ({}) }));
 vi.mock("@humanity/shared/chain/resources-alias.ts", () => ({ getResourcesAliasDiagnostics: () => ({}) }));
 vi.mock("@humanity/shared/chain/host-api.ts", () => ({ isInsideContainerSync: () => false }));
@@ -84,6 +85,20 @@ describe("debug store hydration", () => {
     window.localStorage.setItem("humanity-prizes:debug", JSON.stringify({ state: {}, version: 0 }));
     const fresh = await import("@features/debug/debug-store.ts");
     expect(fresh.useDebugStore.getState().memberWeeks).toBe(2);
+  });
+
+  it("snaps a persisted tenure to a rank's first game and defaults it when missing", async () => {
+    window.localStorage.setItem(
+      "humanity-prizes:debug",
+      JSON.stringify({ state: { tenureGames: 400 }, version: 0 }),
+    );
+    const { useDebugStore } = await import("@features/debug/debug-store.ts");
+    expect(useDebugStore.getState().tenureGames).toBe(52);
+
+    vi.resetModules();
+    window.localStorage.setItem("humanity-prizes:debug", JSON.stringify({ state: {}, version: 0 }));
+    const fresh = await import("@features/debug/debug-store.ts");
+    expect(fresh.useDebugStore.getState().tenureGames).toBe(2);
   });
 
   it("keeps a persisted promotion style it knows and drops one it does not", async () => {

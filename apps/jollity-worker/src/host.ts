@@ -42,6 +42,7 @@ import {
   getHostProvider,
   formatHostError,
   fromHex,
+  getNftPurseManager,
   getNotificationManager,
   getPaymentManager,
   getPreimageManager,
@@ -55,6 +56,7 @@ import {
   toHex,
   type ChatManager,
   type DevicePermissionKind,
+  type NftPurseManager,
   type PreimageManager,
   type RenderContextTag,
   type RenderHandler as ContextRenderHandler,
@@ -219,6 +221,8 @@ export interface WorkerHost {
   }
   /** Looks up Bulletin content by its digest, which is how the art of a collectible is read, or null when the host cannot. */
   preimages(): Promise<PreimageManager | null>
+  /** The NFT purses of the host, or null when it serves none. */
+  nftPurses(): Promise<NftPurseManager | null>
   /** The genesis the host maps to the People chain, or null when it maps none. */
   peopleGenesis(): Promise<`0x${string}` | null>
   /** The genesis of the Asset Hub the host serves, where the collectibles live, or null when it names none. */
@@ -836,6 +840,9 @@ export function createWorkerHost(): WorkerHost {
     },
     async preimages() {
       return callHost("preimages", () => getPreimageManager())
+    },
+    async nftPurses() {
+      return callHost("nftPurses", () => getNftPurseManager()).catch(() => null)
     },
     peopleGenesis,
     async assetHubGenesis() {

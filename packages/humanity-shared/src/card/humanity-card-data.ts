@@ -44,7 +44,7 @@ export interface RawRecognition {
 }
 
 /** The raw PAPI-shaped participant; every field is treated as untrusted.
- *  Wider than the SDK's `RawParticipant`, which drops the three fields its
+ *  Wider than the SDK's `RawParticipant`, which drops the fields its
  *  derivation has no use for. */
 export interface RawParticipant {
   score: number;
@@ -56,6 +56,11 @@ export interface RawParticipant {
   has_ever_reached_personhood: boolean;
   recognition: RawRecognition;
   last_attended_game?: number | undefined;
+  /** Games attended while recognised: a member's tenure, in games (one a
+   *  week in production). Optional because a runtime without it decodes no
+   *  such key; both live networks record it, though the Paseo metadata kept
+   *  in this repo predates it. */
+  attended_games_while_recognized?: number | undefined;
 }
 
 /**
@@ -64,8 +69,10 @@ export interface RawParticipant {
  *
  * The SDK's `toPersonhoodParticipant` does the decoding — including rejecting
  * a streak or recognition variant a runtime upgrade added, which must fail
- * loudly rather than map to something plausible. `has_ever_reached_personhood`
- * is added on top: the SDK drops it, and the debug panel reports it.
+ * loudly rather than map to something plausible. Two fields are added on top
+ * that the SDK drops: `has_ever_reached_personhood`, which the debug panel
+ * reports, and `attended_games_while_recognized`, the tenure that ranks a
+ * member's card.
  */
 export function toHumanityCardParticipant(
   raw: RawParticipant,
@@ -73,7 +80,22 @@ export function toHumanityCardParticipant(
   return {
     ...toPersonhoodParticipant(raw),
     hasEverReachedPersonhood: raw.has_ever_reached_personhood,
+    attendedGamesWhileRecognized: attendedGamesWhileRecognized(raw),
   };
+}
+
+/**
+ * The tenure the record carries, or null when it carries none: a runtime
+ * that does not keep the count, or a value that is not a count (a `u32`
+ * decodes to a whole, non-negative number, and anything else is not one).
+ * Null rather than a throw: the tenure only ranks the card's look, and a
+ * card worth rendering must not fail over it.
+ */
+function attendedGamesWhileRecognized(raw: RawParticipant): number | null {
+  const value: unknown = raw.attended_games_while_recognized;
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0
+    ? value
+    : null;
 }
 
 /** The raw `PeopleLite.LitePeople` value exactly as papi decodes it. */

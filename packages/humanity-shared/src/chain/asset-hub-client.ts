@@ -7,6 +7,7 @@ import { paseo_asset_hub } from "@parity/product-sdk-descriptors/paseo-asset-hub
 import { envConfig } from "@humanity/shared/config/env.ts";
 import { getOrCreateClient } from "./connection.ts";
 import { resolveNetwork, type NetworkConfig } from "./networks.ts";
+import { discoverHostGenesis } from "./host-genesis.ts";
 
 /**
  * The Asset Hub API as the SDK's paseo-next-v2 descriptors type it. Previewnet
@@ -29,6 +30,8 @@ export interface AssetHubClient {
  * like the People client, through the host bridge when inside a host.
  */
 export async function getAssetHubClient(): Promise<AssetHubClient> {
+  // The host names the chains it serves; until it has, the genesis below may be a reset network's old one.
+  await discoverHostGenesis();
   const network = resolveNetwork(envConfig.chain.network);
   const wsUrl = network.assetHub.wsUrl;
   const client = await getOrCreateClient(network.assetHub.genesisHash, wsUrl, {

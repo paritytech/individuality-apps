@@ -168,6 +168,7 @@ export const SLIT = {
      to right, and you last (walk.js) — win or lose. How much of each ticket
      and name shows is THE TICKETS', above */
   namesY: 183, //              the row's middle, from the top, nominal px
+  rowDropPx: 0, //             JOLLITY: the row and 'Not this time' this far further down, clear of the top bar of the host
   namesFromStopS: -0.5, //     it starts coming on this long from the wheel's stop (−2…0: before it)…
   namesWalkMs: 600, //         …the names on the stage one by one, all of them over this long — the rest with the last of them
   nameSlideMs: 250, //         the row sliding to put a name over its ticket
