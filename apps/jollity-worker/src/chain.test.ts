@@ -179,7 +179,9 @@ describe("game reading works", () => {
       airdropsScheduled: 2,
       registered: true,
       drawOpen: true,
+      players: null,
     })
+    expect(read?.lastIndex).toBe(7)
     expect(sdk.readPrizeStatus).toHaveBeenCalledWith(expect.anything(), { game: { index: 7, airdropsScheduled: 2 } })
     expect(read?.upcoming).toEqual([
       // opens when the running game ends (#1699), not at the schedule projection 1_800_080_000
@@ -239,7 +241,7 @@ describe("game reading works", () => {
 
     // Then
     expect(sdk.readCurrentGame).toHaveBeenCalledWith(expect.anything())
-    expect(read).toMatchObject({ running: null, upcoming: [], member: null })
+    expect(read).toMatchObject({ running: null, upcoming: [], member: null, lastIndex: 7 })
     expect(Math.abs(read!.clockOffsetMs)).toBeLessThan(5_000)
   })
 
@@ -366,6 +368,76 @@ describe("game reading works", () => {
         tags: expect.objectContaining({ reason: "read-failed", fallback: "none" }),
       }),
     )
+  })
+})
+
+describe("the count of players reading works", () => {
+  // Read from Previewnet (runtime 3_007_000) and paseo-next-v2 (3_006_000).
+  const registration = (count: number) => ({ index: 489, state: { type: "Registration", value: { next_player_index: count } } })
+  const shuffle = { index: 489, state: { type: "Shuffle", value: { step: { type: "Step1Insert", value: {} } } } }
+  const reporting = { index: 489, state: { type: "Reporting", value: { player_count: 562 } } }
+  const processing = { index: 489, state: { type: "PlayerProcess", value: { step: { type: "Attendance", value: { player_count: 525 } } } } }
+
+  it.each<[string, unknown, number | null]>([
+    ["sign-up as it opens", registration(0), 0],
+    ["sign-up, three in", registration(3), 3],
+    ["the shuffle, which carries none", shuffle, null],
+    ["reporting", reporting, 562],
+    ["processing", processing, 525],
+    ["a cancelled game", { state: { type: "Cancelling", value: { player_count: 4 } } }, null],
+    ["a state it does not know", { state: { type: "Lobby", value: { next_player_index: 4 } } }, null],
+    ["a count that is not a whole number", { state: { type: "Registration", value: { next_player_index: "4" } } }, null],
+    ["a negative count", { state: { type: "Reporting", value: { player_count: -1 } } }, null],
+    ["no game", undefined, null],
+  ])("says %s", async (_case, record, count) => {
+    // Given
+    const { playerCountOf } = await import("./chain")
+
+    // When
+    const read = playerCountOf(record)
+
+    // Then
+    expect(read).toBe(count)
+  })
+
+  it("counts the players from the game record the SDK reads, with no read of its own", async () => {
+    // Given
+    const sdk = await withDraws("Registering", "Registering")
+    const getValue = vi.fn().mockResolvedValue(registration(558))
+    vi.mocked(sdk.readCurrentGame).mockImplementation((async (chain: { individuality: { query: { Game: { Game: { getValue(at: unknown): Promise<unknown> } } } } }) => {
+      await chain.individuality.query.Game.Game.getValue({ at: "0x00" })
+      return { ok: true, value: { tag: "Running", at, game, registration: { tag: "NotRegistered" }, upcoming: [], durations: { registration: 3600 } } }
+    }) as never)
+    const { readGame } = await import("./chain")
+    const read = people()
+    ;(read as unknown as { chain: unknown }).chain = { individuality: { query: { Game: { Game: { getValue } } } }, raw: {} }
+
+    // When
+    const chainRead = await readGame(storage(), read, ADDRESS)
+
+    // Then
+    expect(getValue).toHaveBeenCalledTimes(1)
+    expect(chainRead?.running?.players).toBe(558)
+  })
+
+  it("says no count for a record without one, and keeps the SDK's when it read no record", async () => {
+    // Given
+    const sdk = await withDraws("Registering", "Registering")
+    const { readGame } = await import("./chain")
+    const shuffling = people()
+    ;(shuffling as unknown as { chain: unknown }).chain = { individuality: { query: { Game: { Game: { getValue: vi.fn().mockResolvedValue(shuffle) } } } }, raw: {} }
+    vi.mocked(sdk.readCurrentGame).mockImplementation((async (chain: { individuality?: { query: { Game: { Game: { getValue(): Promise<unknown> } } } } }) => {
+      await chain.individuality?.query.Game.Game.getValue()
+      return { ok: true, value: { tag: "Running", at, game: { ...game, phase: "Shuffle", playerCount: 9 }, registration: { tag: "NotRegistered" }, upcoming: [], durations: {} } }
+    }) as never)
+
+    // When
+    const inTheShuffle = await readGame(storage(), shuffling, ADDRESS)
+    const untapped = await readGame(storage(), people(), ADDRESS)
+
+    // Then
+    expect(inTheShuffle?.running?.players).toBeNull()
+    expect(untapped?.running?.players).toBe(9)
   })
 })
 

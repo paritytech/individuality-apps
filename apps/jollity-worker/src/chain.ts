@@ -90,6 +90,13 @@ export interface RunningGame {
    * the draws could not be read.
    */
   drawOpen: boolean | null
+  /**
+   * How many players are in the game: the sign-ups so far while its sign-up
+   * is open, the players once it has closed (`playerCountOf`). Null while the
+   * record says no count, such as in the shuffle, when the poll keeps the
+   * last count it read for the same game (`keepCount` in src/index.ts).
+   */
+  players?: number | null
 }
 
 /** A game on the schedule that the chain has not created yet. */
@@ -110,6 +117,13 @@ export interface ChainRead {
   clockOffsetMs: number
   /** Whether the player is a member, which a missed game pauses, or null when unread. */
   member: boolean | null
+  /**
+   * The index of the game the chain runs, or last ran between games, which
+   * numbers the games after it: indices count up by one, and the chain
+   * creates a game only when its sign-up opens. Null before the first game,
+   * and absent from a read that did not say.
+   */
+  lastIndex?: number | null
 }
 
 const PHASES: Record<GamePhase, RunningGame["phase"]> = {
@@ -379,7 +393,77 @@ export async function playerAddress(host: WorkerHost): Promise<string | null> {
   return player
 }
 
-function toChainRead(result: CurrentGameResult, clockOffsetMs: number): ChainRead {
+/**
+ * How many players a `Game.Game` record says are in the game, or null for a
+ * shape it does not know. These are the shapes read on Previewnet (runtime
+ * 3_007_000) and paseo-next-v2 (3_006_000):
+ *
+ *     Registration   { next_player_index }               the sign-ups so far
+ *     Shuffle        { step: { type, value: {} } }       none
+ *     Reporting      { player_count }                    the players
+ *     PlayerProcess  { step: { value: { player_count } } }
+ *
+ * `Game.GameParticipantCount` is not it: it holds nothing until the game is over.
+ */
+export function playerCountOf(record: unknown): number | null {
+  const state = field(record, "state")
+  const value = field(state, "value")
+  const count =
+    field(state, "type") === "Registration"
+      ? field(value, "next_player_index")
+      : field(state, "type") === "Reporting"
+        ? field(value, "player_count")
+        : field(state, "type") === "PlayerProcess"
+          ? field(field(field(value, "step"), "value"), "player_count")
+          : undefined
+  return typeof count === "number" && Number.isInteger(count) && count >= 0 ? count : null
+}
+
+function field(value: unknown, key: string): unknown {
+  return typeof value === "object" && value !== null ? (value as Record<string, unknown>)[key] : undefined
+}
+
+/**
+ * The chain the SDK reads the game through, with what it reads of
+ * `Game.Game` kept, so the count of players comes with no read of its own.
+ *
+ * The SDK keeps only the `player_count` of the record's state, so the sign-ups
+ * of an open game would take a second read. It reads `Game.Game` through
+ * `individuality.query.Game.Game.getValue`, which this wraps; should a
+ * release read it otherwise, `record()` stays undefined and the card shows no
+ * count (src/game-record-tap.test.ts runs the SDK's own read through it).
+ */
+export function tapGameRecord<C>(chain: C): { chain: C; record(): unknown } {
+  let record: unknown
+  const api = field(chain, "individuality")
+  if (typeof api !== "object" || api === null) return { chain, record: () => undefined }
+  const entry = (game: object) =>
+    new Proxy(game, {
+      get(target, key) {
+        const value: unknown = Reflect.get(target, key)
+        if (key !== "getValue" || typeof value !== "function") return value
+        return (...args: unknown[]) =>
+          Promise.resolve((value as (...args: unknown[]) => unknown).apply(target, args)).then((read) => {
+            record = read
+            return read
+          })
+      },
+    })
+  const individuality = through(api, "query", (query) => through(query, "Game", (pallet) => through(pallet, "Game", entry)))
+  return { chain: { ...(chain as object), individuality } as C, record: () => record }
+}
+
+/** `target` with `key` handed through `wrap` as it is read. */
+function through(target: object, key: string, wrap: (value: object) => object): object {
+  return new Proxy(target, {
+    get(inner, name) {
+      const value: unknown = Reflect.get(inner, name)
+      return name === key && typeof value === "object" && value !== null ? wrap(value) : value
+    },
+  })
+}
+
+function toChainRead(result: CurrentGameResult, clockOffsetMs: number, record?: unknown): ChainRead {
   // The chain opens each game when the one before it ends, not at the
   // schedule's kickoff-minus-registration projection.
   const previousGameEnds =
@@ -394,7 +478,7 @@ function toChainRead(result: CurrentGameResult, clockOffsetMs: number): ChainRea
     registrationEnds: schedule.timeline.registrationEnds,
     reportingEnds: schedule.timeline.reportingEnds,
   }))
-  if (result.tag === "BetweenGames") return { running: null, upcoming, clockOffsetMs, member: null }
+  if (result.tag === "BetweenGames") return { running: null, upcoming, clockOffsetMs, member: null, lastIndex: result.lastGameIndex }
   const { game, registration } = result
   return {
     running: {
@@ -410,10 +494,13 @@ function toChainRead(result: CurrentGameResult, clockOffsetMs: number): ChainRea
       registered:
         registration.tag === "Registered" ? true : registration.tag === "NotRegistered" || registration.tag === "Unregistered" ? false : null,
       drawOpen: null,
+      // The record the SDK read, or the count the SDK keeps should it read none.
+      players: record === undefined ? game.playerCount : playerCountOf(record),
     },
     upcoming,
     clockOffsetMs,
     member: null,
+    lastIndex: game.index,
   }
 }
 
@@ -459,13 +546,14 @@ async function drawOpen(people: People, game: RunningGame): Promise<boolean | nu
  * or null when the read fails or when no clock offset is known.
  */
 export async function readGame(host: StorageHost, people: People, address: string | null): Promise<ChainRead | null> {
+  const tapped = tapGameRecord(people.chain)
   const result = address
-    ? await readCurrentGame(people.chain, { players: [{ tag: "Account", accountAddress: address }] })
-    : await readCurrentGame(people.chain)
+    ? await readCurrentGame(tapped.chain, { players: [{ tag: "Account", accountAddress: address }] })
+    : await readCurrentGame(tapped.chain)
   if (!result.ok) return null
   const offset = await clockOffset(host, people.api)
   if (offset === null) return null
-  const read = toChainRead(result.value, offset)
+  const read = toChainRead(result.value, offset, tapped.record())
   if (read.running) read.running.drawOpen = await drawOpen(people, read.running)
   return read
 }
