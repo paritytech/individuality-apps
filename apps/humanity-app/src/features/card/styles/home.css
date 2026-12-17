@@ -189,8 +189,9 @@ button.route-card:active { transform: scale(0.985); }
 @keyframes hintIn { to { opacity: 1; } }
 @media (prefers-reduced-motion: reduce) { .hint-tip { opacity: 1; animation: none; } }
 body.reduced .hint-tip { opacity: 1; animation: none; }
-/* ---------- the last-day sheet ----------
-   Lays over the home on the last day of a grace window. A modal <dialog>:
+/* ---------- the sheet (Sheet.tsx) ----------
+   Lays over the home: the last day of a grace window, and the opt-out's
+   question. Its class keeps the name of the first. A modal <dialog>:
    the frame is transparent, padding included, so a click on it is a click
    on the scrim (its ::backdrop), and the visible sheet is its one child.
    The scrim and the second button both put it away; nothing here traps. */
