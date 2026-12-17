@@ -956,7 +956,8 @@ function aheadCard(slot: Ahead, startAt: number, nowSeconds: number, face: Ahead
       spacer(12),
       leaf(startAt, nowSeconds),
       spacer(12),
-      aheadFoot(face.status, slot.players),
+      // the game is on from the join, a minute ahead of the start, whoever looks
+      aheadFoot(face.status, slot.players, nowSeconds >= startAt - JOIN_LEAD_S),
       ...(face.action ? [spacer(14), face.action] : []),
       ...(foot.length > 0 ? [column(foot, [fill, { tag: "padding", value: [face.footPadding ?? 12, 0, 0, 0] }], { horizontalAlignment: "start" })] : []),
     ],
@@ -1035,13 +1036,13 @@ function leaf(startAt: number, nowSeconds: number): RenderNode {
  * stands at the left, how many are in at the right, each end set in to line
  * up with what the leaf holds.
  */
-function aheadFoot(status: AheadStatus, players: number | undefined): RenderNode {
+function aheadFoot(status: AheadStatus, players: number | undefined, on: boolean): RenderNode {
   return row(
     [
       horizontalSpacer(LEAF_GAP),
       column([standingLine(status)], [width(STATUS_WIDTH)], { horizontalAlignment: "start" }),
       flexibleSpacer(),
-      column([playersLine(players, status === "live")], [width(PLAYERS_WIDTH)], { horizontalAlignment: "end" }),
+      column([playersLine(players, on)], [width(PLAYERS_WIDTH)], { horizontalAlignment: "end" }),
       horizontalSpacer(LEAF_GAP),
     ],
     "start",
@@ -1071,12 +1072,12 @@ function mark(status: Exclude<AheadStatus, null>): RenderNode {
 }
 
 /** "558 going", or "558 playing" while the game is on, and nothing while the count is unknown, its place kept by the foot. */
-function playersLine(players: number | undefined, live: boolean): RenderNode {
+function playersLine(players: number | undefined, on: boolean): RenderNode {
   if (players === undefined) return spacer(1)
   return inline([
     text(formatCount(players), { style: "body.medium.regular", color: "fg.primary" }),
     horizontalSpacer(4),
-    text(live ? copy.PLAYERS_PLAYING : copy.PLAYERS_GOING, { style: "body.medium.regular", color: "fg.secondary" }),
+    text(on ? copy.PLAYERS_PLAYING : copy.PLAYERS_GOING, { style: "body.medium.regular", color: "fg.secondary" }),
   ])
 }
 

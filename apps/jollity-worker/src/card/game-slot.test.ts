@@ -1015,6 +1015,20 @@ describe("game card before the game works", () => {
     expect(propsOf(count, live ? "playing" : "going")).toEqual({ style: "body.medium.regular", color: "fg.secondary" })
   })
 
+  it("counts the players of a game that is on as playing for a player who sits it out too", () => {
+    // Given
+    const starting = { kind: "starting" as const, startAt: START, players: 558 }
+    const skipping = { ...IDLE_UI, participation: { state: "skipping-held" as const } }
+
+    // When
+    const before = gameCardNode(starting, skipping, START - 120)
+    const on = gameCardNode(starting, skipping, START + 30)
+
+    // Then
+    expect(strings(rowDrawing(before, "558")!)).toEqual(["558", "going"])
+    expect(strings(rowDrawing(on, "558")!)).toEqual(["558", "playing"])
+  })
+
   it("keeps the foot one height and each side one width whether the count is known or not, so nothing moves when it arrives", () => {
     // Given
     const registered = { kind: "registered" as const, startAt: START }

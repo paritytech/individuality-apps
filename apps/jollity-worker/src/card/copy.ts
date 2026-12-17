@@ -52,7 +52,7 @@ export const GAME_CANCELLED = "Game cancelled"
 export const START_PLAYING = "Start playing"
 /** Where a player who is in stands once the game is on, beside the red dot. */
 export const LIVE_NOW = "Live now"
-/** Along the top of the card of a game ahead, beside a circle for each game still between a candidate and membership. */
+/** Along the top of the card of a sign-up that has closed, beside a circle for each game still between a candidate and membership. */
 export const GAMES_TO_MEMBERSHIP = (count: number) => `${count} ${count === 1 ? "game" : "games"} to Membership`
 
 export const REGISTRATION_CLOSED_NOTICE = "You just missed this one. Stay tuned for the next game."
