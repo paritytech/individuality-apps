@@ -22,7 +22,7 @@
   flex: 0 1 auto;
   position: relative;
 }
-.card-wrap > .idcard,
+.card-wrap > .idcard { height: 100%; }
 
 /* ---------- the line under the card ---------- */
 .under-card { display: flex; flex-direction: column; align-items: center; gap: 3px; text-align: center; }
