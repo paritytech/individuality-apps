@@ -476,6 +476,9 @@ let pollNow: (() => void) | null = null
 const HUMANITY_CHOICE_POLL_MS = 60_000
 /** The same, when a game card is drawn: the player may be back from Humanity. */
 const HUMANITY_CHOICE_CARD_MS = 5_000
+/** After the chat's line sent the player to Humanity's weekly games, every poll reads the record for this long: they went there to change it. */
+const HUMANITY_CHOICE_AFTER_LINK_MS = 3 * 60_000
+let humanityChoiceSoughtUntil = 0
 // A live card drawn before the first chain read would guess its face from the
 // clock alone, so cards wait until the first poll has run, read or not.
 let firstPollDone = false
@@ -875,6 +878,7 @@ function renderGameCardHandler(
       }
       case ACTION_OPT_OUT:
         chatCount("chat.participation.opt_out_tap", {}, { key: "tap" })
+        humanityChoiceSoughtUntil = Date.now() + HUMANITY_CHOICE_AFTER_LINK_MS
         opening(navigate(host, weeklyGamesLink(), "the weekly games on the Humanity card", "peopl"), cardCopy.openFailed("Humanity"))
         return
       case ACTION_TAKE_PART:
@@ -2921,7 +2925,8 @@ function refreshHumanityChoice(host: WorkerHost, maxAgeMs: number): Promise<{ an
  * The poll's part in where the player stands, before its cards and its
  * reminders: Jollity's record once per run, Humanity's when it is due (on
  * the first poll, then once a minute for a player Jollity or Humanity has a
- * word of; a new player has nothing there to change), and a sign-up of the
+ * word of, and on every poll for three minutes after the chat's line sent
+ * them there; a new player has nothing there to change), and a sign-up of the
  * player's own that the chain shows (`tookPartSeen`), recorded as taking part.
  *
  * Resolves the game a sign-up of the app's or Humanity's is on its way for, or
@@ -2931,7 +2936,8 @@ function refreshHumanityChoice(host: WorkerHost, maxAgeMs: number): Promise<{ an
 async function keepParticipation(host: WorkerHost, read: ChainRead): Promise<number | null> {
   await loadAutoChoice(host)
   const noWord = autoChoice === null && humanityChoice === null
-  await refreshHumanityChoice(host, noWord ? Infinity : HUMANITY_CHOICE_POLL_MS)
+  const sought = Date.now() < humanityChoiceSoughtUntil
+  await refreshHumanityChoice(host, sought ? 0 : noWord ? Infinity : HUMANITY_CHOICE_POLL_MS)
   const standing = participationOf(read)
   const running = read.running
   const out = sittingOut(standing)

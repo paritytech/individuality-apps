@@ -10340,6 +10340,35 @@ describe("the weekly sign-up signs the player up from the poll", () => {
     }
   })
 
+  it("reads Humanity's record on the next poll once the line sent the player there, without waiting out the minute", async () => {
+    // Given: a player who takes part, whose record was read as the worker started
+    const game = running({ registered: true })
+    await withChain(...Array.from({ length: 8 }, () => chainRead({ running: game })))
+    const host = signingHost()
+    const humanity = humanityStorage(host)
+    vi.useFakeTimers({ toFake: ["Date"] })
+    try {
+      await started(host)
+      const { tick } = await import("./index")
+      const shown = await gameCard(host, game.gamePlayTime)
+      await vi.waitFor(() => expect(shown.card()).toContain(cardCopy.OPT_OUT))
+
+      // When: the line opens Humanity, the player opts out there, and a poll runs 15 seconds on
+      shown.press("jollity.participation.opt-out")
+      await vi.waitFor(() => expect(host.navigate).toHaveBeenCalledWith(WEEKLY_GAMES_LINK))
+      const before = humanityReads(host)
+      humanity.set(HUMANITY_KEY, { choice: "out", at: Date.now() })
+      vi.setSystemTime(Date.now() + 15_000)
+      await tick(host)
+
+      // Then: that poll read the record, and the card they left says so
+      expect(humanityReads(host)).toBeGreaterThan(before)
+      await vi.waitFor(() => expect(shown.card()).toContain(cardCopy.OPTED_OUT))
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it("draws no line for a player who never signed up", async () => {
     // Given
     const game = running()

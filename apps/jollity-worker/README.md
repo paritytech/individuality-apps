@@ -104,7 +104,9 @@ one a minute for a player either record has a word of, none for a new one. A
 game card drawn reads it again when the last read is over five seconds old,
 and asks for a poll at once when it changed, so a player back from Humanity
 sees the card follow at once; a poll asked for while one runs is dropped,
-and the next 15 s poll catches up. An automatic try reads it afresh after
+and the next 15 s poll catches up. For three minutes after the chat's line
+sent the player to Humanity, every poll reads it, so the card they come back
+to follows within a poll. An automatic try reads it afresh after
 counting itself, before the signer and before the send. So an opt-out goes unnoticed for at most
 a minute and a poll while the chat is open elsewhere, five seconds on the game
 card, and never by a try. A read the host refused (`ProductStorageRefused`) is
