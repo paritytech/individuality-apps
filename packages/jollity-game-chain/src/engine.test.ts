@@ -96,7 +96,7 @@ function fakeClient(overrides: Record<string, unknown> = {}): PeopleClient {
     constants: { Game: { airdrop_event_id_base: vi.fn().mockResolvedValue(GAME_AIRDROP_EVENT_ID_BASE) } },
     ...overrides,
   }
-  return { api, client: { destroy: vi.fn() } } as unknown as PeopleClient
+  return { api, client: { destroy: vi.fn(), getUnsafeApi: () => api } } as unknown as PeopleClient
 }
 
 /** `Airdrop.Events[id]` while it takes entries */
@@ -355,7 +355,7 @@ describe("report: the second report and the deadline", () => {
 
   it("reads sent_report off the player record", async () => {
     const client = fakeClient({
-      query: { Game: { Players: { getValue: vi.fn().mockResolvedValue({ registered: true, sent_report: true }) } } },
+      query: { Game: { Players: { getValue: vi.fn().mockResolvedValue({ registered: true, sent_report: true }) } }, Score: {} },
     })
     expect(await createChainEngine(client, { tld: "paseo" }).player("5Alice")).toEqual({ registered: true, sent_report: true })
   })
@@ -466,7 +466,7 @@ describe("reading through the SDK works", () => {
 
   /** Builds a client whose raw half answers the block pins the SDK asks for. */
   function sdkClient(
-    api: Record<string, unknown>,
+    api: { query: Record<string, unknown> },
     properties: Record<string, unknown> = { tokenDecimals: 10, tokenSymbol: "PAS" },
   ): PeopleClient {
     const client = {
@@ -474,6 +474,7 @@ describe("reading through the SDK works", () => {
       getFinalizedBlock: vi.fn().mockResolvedValue(FINALIZED),
       getBestBlocks: vi.fn().mockResolvedValue([BEST, FINALIZED]),
       getChainSpecData: vi.fn().mockResolvedValue({ properties }),
+      getUnsafeApi: () => ({ query: { Game: {}, Score: {}, ...api.query } }),
     }
     return { api, client } as unknown as PeopleClient
   }

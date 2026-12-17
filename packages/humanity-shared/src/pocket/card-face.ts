@@ -12,14 +12,13 @@
  *   or the materials card is on its way: the blueprint is the materials
  *   node's children, which the host draws while it loads the materials. It
  *   shows nothing about anyone, so it is right before anything is known.
- * - **Materials** (`card-designs.ts`): the card is set up and the host draws
- *   materials (shaders), and has not reported them failing for this card.
- *   The worker draws the art first; until it lands the host keeps showing the
- *   face it has.
+ * - **Materials** (`card-looks/layers.ts`): the card is set up and the host
+ *   draws materials (shaders), and has not reported them failing for this
+ *   card. Every standing has a look (`card-looks/look.ts`), Caution and
+ *   Suspended included. The worker draws the art first; until it lands the
+ *   host keeps showing the face it has.
  * - **Flat** (`humanity-face.ts`): the card is set up, and the host draws no
  *   materials, or reported them failing (a material expired on Bulletin, say).
- *   The same card in the same layout and colours, without the light. Caution
- *   and Suspended have no design and are always drawn flat.
  *
  * So the blueprint means the materials card is coming, and the flat card that
  * it is not. A host that drops the materials without reporting it draws the
@@ -28,15 +27,16 @@
  */
 import type { RendererNode } from "@parity/truapi";
 
+import { cardLayers, type CardArt } from "@humanity/shared/card-looks/layers.ts";
+import { lookOf } from "@humanity/shared/card-looks/look.ts";
 import { blueprintFace } from "@humanity/shared/pocket/card-blueprint.ts";
-import { cardDesignOf, cardLayers, hasCardDesign, type CardArt } from "@humanity/shared/pocket/card-designs.ts";
 import { humanityFace, type PocketFace } from "@humanity/shared/pocket/humanity-face.ts";
 
 export { blueprintFace, humanityFace as flatFace };
 
-export type CardLook = "blueprint" | "materials" | "flat";
+export type CardFaceKind = "blueprint" | "materials" | "flat";
 
-export interface CardLookInput {
+export interface CardFaceInput {
   /** The face to draw, or null while the card is not set up (`blueprint`). */
   face: PocketFace | null;
   /** Whether the host draws materials (`system.featureSupported`). */
@@ -46,19 +46,16 @@ export interface CardLookInput {
 }
 
 /** Which face the card is drawn as. */
-export function cardLook({ face, hostDrawsMaterials, materialsFailed }: CardLookInput): CardLook {
+export function cardFaceKind({ face, hostDrawsMaterials, materialsFailed }: CardFaceInput): CardFaceKind {
   if (face === null) return "blueprint";
-  if (hostDrawsMaterials && !materialsFailed && hasCardDesign(face.state)) return "materials";
+  if (hostDrawsMaterials && !materialsFailed) return "materials";
   return "flat";
 }
 
-/**
- * The materials stack of `face`'s design over the blueprint, which the host
- * draws while it loads the materials; the flat face alone where the standing
- * has no design.
- */
+/** The materials stack of `face`'s look over the blueprint, which the host draws while it loads the materials. */
 export function materialsFace(face: PocketFace, art: CardArt): RendererNode {
-  const design = cardDesignOf(face.state);
-  if (design === null) return humanityFace(face);
-  return { tag: "Materials", value: { props: { layers: cardLayers(design, art) }, children: [blueprintFace()] } };
+  return {
+    tag: "Materials",
+    value: { props: { layers: cardLayers(lookOf(face.state), art) }, children: [blueprintFace()] },
+  };
 }

@@ -92,14 +92,14 @@ export default function ConnectionHelpPage() {
   }
 
   return (
-    <div className="flex min-h-dvh flex-1 flex-col pt-6">
-      <main className="flex min-h-0 flex-1 flex-col items-center justify-center gap-4 px-6 text-center">
+    <div className="flex min-h-dvh flex-1 flex-col pt-[calc(1.5rem+env(safe-area-inset-top))]">
+      <main className="flex min-h-0 flex-1 flex-col items-center docklet-clear-4 px-6 text-center">
         <div className="text-xs font-semibold tracking-[0.08em] uppercase text-muted-foreground">
           Connection trouble
         </div>
         <HealthDetails verdict={verdict} />
       </main>
-      <footer className="flex flex-col items-center px-4 pt-3 pb-6">
+      <footer className="flex flex-col items-center px-4 pt-3 pb-6 docklet-lift">
         <Button size="lg" className="w-full max-w-sm" disabled={checking} onClick={() => void tryAgain()}>
           Try again
         </Button>

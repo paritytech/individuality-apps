@@ -43,7 +43,7 @@ describe("collectables view works", () => {
       },
       participant: vi.fn(async () => ({ last_attended_game: settled ? 92 : 91 })),
     } as unknown as GameEngine
-    readCollectablesPinned.mockResolvedValue({ gameIndex: 92, items: [], unprovable: 0, pending: 0, claimed: 0 })
+    readCollectablesPinned.mockResolvedValue({ gameIndex: 92, items: [], unprovable: 0, pending: 0 })
     const source = makeSource("ws", engine, { player: PLAYER })
 
     // When
@@ -61,7 +61,7 @@ describe("collectables view works", () => {
   })
 })
 
-const EMPTY = { gameIndex: 92, items: [], unprovable: 0, pending: 0, claimed: 0 }
+const EMPTY = { gameIndex: 92, items: [], unprovable: 0, pending: 0 }
 const ARRIVED = {
   ...EMPTY,
   items: [{ hash: "0x01", proof: null, state: "earned", name: "Hare", rarity: "common", image: "", collection: "Sports", choices: [] }],
@@ -268,7 +268,7 @@ describe("collectables view over a silent watch works", () => {
       participant: async () => ({ last_attended_game: lastAttended }),
     } as unknown as GameEngine
     readCollectablesPinned.mockClear()
-    readCollectablesPinned.mockResolvedValue({ gameIndex: 92, items: [], unprovable: 0, pending: 0, claimed: 0 })
+    readCollectablesPinned.mockResolvedValue({ gameIndex: 92, items: [], unprovable: 0, pending: 0 })
     const source = makeSource("ws", engine, { player: PLAYER })
 
     // When
@@ -416,7 +416,7 @@ describe("collectables view over a lost answer works", () => {
     readCollectablesPinned.mockReset()
     readCollectablesPinned
       .mockReturnValueOnce(new Promise(() => {}))
-      .mockResolvedValue({ gameIndex: 92, items: [], unprovable: 0, pending: 0, claimed: 1 })
+      .mockResolvedValue({ gameIndex: 92, items: [], unprovable: 1, pending: 0 })
     const source = makeSource("ws", engine, { player: PLAYER })
 
     // When
@@ -426,7 +426,7 @@ describe("collectables view over a lost answer works", () => {
     // Then
     const opened = await view
     expect(opened?.failed).toBeUndefined()
-    expect(opened?.claimed).toBe(1)
+    expect(opened?.unprovable).toBe(1)
     expect(readCollectablesPinned).toHaveBeenCalledTimes(2)
   })
 })
@@ -490,7 +490,7 @@ describe("collectables seed works", () => {
       watchGame: () => () => {},
       participant: async () => ({ last_attended_game: 92 }),
     } as unknown as GameEngine
-    readCollectablesPinned.mockResolvedValue({ gameIndex: 92, items: [], unprovable: 0, pending: 0, claimed: 0 })
+    readCollectablesPinned.mockResolvedValue({ gameIndex: 92, items: [], unprovable: 0, pending: 0 })
     const other = "5GrwvaEF5zXb26Fz9rcQpDWS57CtERHpNehXCPcNoHGKutQY"
 
     // When
@@ -521,7 +521,7 @@ describe("collectables view of a player whose report never landed (#303)", () =>
     }) as unknown as GameEngine
 
   it("carries reportSent false for an empty collectables screen of a game they did not attend, with no URL hint", async () => {
-    readCollectablesPinned.mockResolvedValue({ gameIndex: 92, items: [], unprovable: 0, pending: 0, claimed: 0 })
+    readCollectablesPinned.mockResolvedValue({ gameIndex: 92, items: [], unprovable: 0, pending: 0 })
     const view = await makeSource("ws", engineFor({ sent_report: false }), { player: PLAYER }).collectablesView({ gameIndex: 92 })
     expect(view?.attended).toBe(false)
     expect(view?.reportSent).toBe(false)
@@ -530,7 +530,7 @@ describe("collectables view of a player whose report never landed (#303)", () =>
   })
 
   it("says nothing about the report when the chain has no player row", async () => {
-    readCollectablesPinned.mockResolvedValue({ gameIndex: 92, items: [], unprovable: 0, pending: 0, claimed: 0 })
+    readCollectablesPinned.mockResolvedValue({ gameIndex: 92, items: [], unprovable: 0, pending: 0 })
     const view = await makeSource("ws", engineFor(undefined), { player: PLAYER }).collectablesView({ gameIndex: 92 })
     expect(view?.reportSent).toBeUndefined()
   })

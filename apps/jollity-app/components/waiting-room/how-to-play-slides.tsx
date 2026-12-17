@@ -27,8 +27,8 @@ export const SLIDE_CLASS = "transition-transform duration-[480ms] ease-[cubic-be
 /** the footer's fade and its row's move, on the pages' clock */
 const FADE_CLASS = "transition-opacity duration-[480ms] ease-[cubic-bezier(0.2,0.8,0.2,1)] motion-reduce:transition-none"
 const ROW_CLASS = "transition-[transform,opacity] duration-[480ms] ease-[cubic-bezier(0.2,0.8,0.2,1)] motion-reduce:transition-none"
-/** under the footer's bottom padding, so the closed row is off screen */
-const ROW_OUT = "translateY(calc(100% + max(39px, env(safe-area-inset-bottom))))"
+/** under the bottom padding of the footer and its docklet-lift, so the closed row is off screen */
+const ROW_OUT = "translateY(calc(100% + 39px + var(--docklet-lift)))"
 
 /** where page `page` sits while `step` is open */
 export function slideStyle(page: HowToPlayStep, step: HowToPlayStep): CSSProperties {

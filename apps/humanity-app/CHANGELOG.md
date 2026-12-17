@@ -1,5 +1,14 @@
 # @humanity/app
 
+## 0.28.0
+
+- **Card looks:** every standing has its own designed card, drawn the same way by the Pocket materials card, the Pocket flat card and the app's own card. Before membership the card is printed: a device card carries only the name and QR code, and a candidate's "Polkadot" print darkens as their score climbs, along a continuous progress line. A member's card is embossed in a metal that ranks their tenure, the games they attended while recognised (one a week in production): four silvers from Fresh to Familiar, three dark silvers from Reliable to Enduring, and black for Veteran after a year. Caution adds an edge tab, and a suspended card is punched and has its corner cut. The app's card is the same material in WebGL, with a CSS fallback (#303).
+- **Chain:** the card reads participant and player records in both the 3_006_000 and 3_007_000 runtime shapes, so it works on Previewnet's new runtime and keeps working when paseo-next-v2 upgrades; `npm run humanity:chain:compat` lists the entries a runtime upgrade changed (#306).
+
+## 0.27.0
+
+- **Pocket card:** the materials card no longer has the glossy 3D edge; a hairline bevel catches the light instead. Its name and status are set in Inter, the font the flat card's text is drawn in, with the status at the flat card's size, and the name back at 21 in Inter Medium (#291, #292).
+
 ## 0.26.0
 
 - **Pocket card:** until the card is ready it shows a blueprint (a drafting sheet of the card) instead of a flat card that looked broken; a reset device no longer shows the last person's card. Where the host draws no materials, the flat card now follows the materials' layout and colours. A candidate's progress stripe sits under the status word, and the whole "Polkadot" wordmark runs off the card's edge (#281).

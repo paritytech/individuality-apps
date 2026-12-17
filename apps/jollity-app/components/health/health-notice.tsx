@@ -44,7 +44,7 @@ export function HealthNotice({
         role="status"
         data-testid="host-stuck-bar"
         data-restart-advice="reconnecting"
-        className="fixed inset-x-0 top-0 z-[810] bg-secondary px-4 py-2.5 text-center text-sm font-medium text-secondary-foreground"
+        className="fixed inset-x-0 top-0 z-[810] bg-secondary px-4 pt-[calc(0.625rem+env(safe-area-inset-top))] pb-2.5 text-center text-sm font-medium text-secondary-foreground"
       >
         Reconnecting…
       </div>
@@ -55,7 +55,7 @@ export function HealthNotice({
       <div
         role="alert"
         data-testid="host-stuck-bar"
-        className="fixed inset-x-0 top-0 z-[810] bg-destructive px-4 py-2.5 text-center text-sm font-medium text-destructive-foreground"
+        className="fixed inset-x-0 top-0 z-[810] bg-destructive px-4 pt-[calc(0.625rem+env(safe-area-inset-top))] pb-2.5 text-center text-sm font-medium text-destructive-foreground"
       >
         Your Polkadot app is stuck, restart it
       </div>
@@ -68,12 +68,15 @@ export function HealthNotice({
       <div
         role="dialog"
         aria-label="Connection details"
-        className="fixed inset-0 z-[900] flex flex-col items-center justify-center gap-6 bg-background/97 px-6 backdrop-blur-sm"
+        className="fixed inset-0 z-[900] flex flex-col items-center docklet-clear-6 overflow-y-auto overscroll-contain bg-background/97 px-6 pt-[env(safe-area-inset-top)] backdrop-blur-sm"
       >
         <HealthDetails verdict={verdict} />
-        <Button variant="tertiary" onClick={() => setOpen(false)}>
-          Back to the game
-        </Button>
+        {/* the button has a 150 ms transition of its own, so the wrapper carries the 300 ms of the bars */}
+        <div className="sticky bottom-[var(--docklet-inset)] flex [transition:bottom_300ms_ease-out] motion-reduce:transition-none">
+          <Button variant="tertiary" onClick={() => setOpen(false)}>
+            Back to the game
+          </Button>
+        </div>
       </div>
     )
   }
@@ -81,7 +84,7 @@ export function HealthNotice({
   return (
     <div
       role="alert"
-      className="fixed inset-x-0 top-0 z-[800] flex items-center gap-3 bg-destructive px-4 py-2.5 text-sm font-medium text-destructive-foreground"
+      className="fixed inset-x-0 top-0 z-[800] flex items-center gap-3 bg-destructive px-4 pt-[calc(0.625rem+env(safe-area-inset-top))] pb-2.5 text-sm font-medium text-destructive-foreground"
     >
       <span className="flex-1 text-left">{noticeHeadline(blame.layer)}</span>
       <Button size="xs" variant="secondary" className="flex-none" onClick={() => setOpen(true)}>

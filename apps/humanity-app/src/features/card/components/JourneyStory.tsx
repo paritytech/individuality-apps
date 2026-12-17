@@ -10,7 +10,12 @@ import type { CSSProperties } from "react";
 import { Icon } from "@shared/components/icons.tsx";
 import type { HumanityCardState } from "@humanity/shared/card/humanity-card-state.ts";
 import { journeyStory, type JourneyStep } from "@features/card/domain/journey-story.ts";
-import { SWATCH_BACKGROUNDS } from "./card-materials.ts";
+import { STAGE_LOOKS, cardFaceOf } from "@features/card/domain/card-look.ts";
+
+/** Each rung's swatch, in the body of the card it earns (`card-looks/designs.ts`). */
+const swatchOf = (stage: keyof typeof STAGE_LOOKS): CSSProperties => ({
+  background: cardFaceOf(STAGE_LOOKS[stage]).vars["--c-bg"],
+});
 
 interface Rung {
   title: string;
@@ -25,12 +30,12 @@ const RUNGS: readonly Rung[] = [
     title: "Register for the game",
     // The time is on the game block; how the game works is in its chat.
     sub: "Only takes two minutes to win CASH prizes.",
-    swatch: { background: SWATCH_BACKGROUNDS.person },
+    swatch: swatchOf("device"),
   },
   {
     title: "Play every week",
     sub: "Each game counts toward membership.",
-    swatch: { background: SWATCH_BACKGROUNDS.candidate },
+    swatch: swatchOf("candidate"),
     stripe: "#E06716",
   },
   {
@@ -38,7 +43,7 @@ const RUNGS: readonly Rung[] = [
     // Not "marlow instead of marlow.42": the bare name can be taken, and the
     // person chooses any name they like.
     sub: "A name without numbers, and a daily chance to win a dollar.",
-    swatch: { background: SWATCH_BACKGROUNDS.member },
+    swatch: swatchOf("member"),
   },
 ];
 

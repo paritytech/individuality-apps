@@ -11,7 +11,7 @@ const snapshot: HumanityCardSnapshot = {
   participant: {
     score: 5, streak: { tag: "Absent", count: 4 }, attendanceHistory: 0,
     reachedPersonhood: false, hasEverReachedPersonhood: true,
-    recognition: "Suspended", lastAttendedGame: 6,
+    recognition: "Suspended", newlyRecognized: false, lastAttendedGame: 6, attendedGamesWhileRecognized: 12,
   },
 };
 describe("Score suspension recovery eligibility", () => {

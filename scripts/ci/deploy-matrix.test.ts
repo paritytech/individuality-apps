@@ -7,10 +7,10 @@ import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { describe, expect, it } from "vitest"
 import { parse } from "yaml"
-import { LEGS, PASEO_LABEL, PREVIEW_LABEL, planLegs } from "./deploy-matrix.mjs"
+import { LEGS, PASEO_LABEL, PREVIEW_LABEL, TESTNET_LABEL, planLegs } from "./deploy-matrix.mjs"
 
 type Step = { name?: string; uses?: string; id?: string; if?: string; run?: string; shell?: string; env?: Record<string, string>; with?: Record<string, unknown> }
-type Job = { name?: string; if?: string; needs?: string | string[]; strategy?: { "fail-fast": boolean; matrix: { include: string } }; steps: Step[] }
+type Job = { name?: string; if?: string; concurrency?: { group: string; "cancel-in-progress": boolean }; needs?: string | string[]; strategy?: { "fail-fast": boolean; matrix: { include: string } }; steps: Step[] }
 
 const wf = readFileSync(join(__dirname, "../../.github/workflows/deploy.yml"), "utf8")
 const doc = parse(wf) as { on: { pull_request: { types: string[] } }; concurrency: { group: string; "cancel-in-progress": boolean }; jobs: Record<string, Job> }
@@ -70,12 +70,12 @@ function evaluate(expr: string, c: Ctx): unknown {
 }
 
 // every event deploy.yml can see
-const LABEL_SETS = [[], [PREVIEW_LABEL], [PASEO_LABEL], [PREVIEW_LABEL, PASEO_LABEL], ["bug"]]
+const LABEL_SETS = [[], [PREVIEW_LABEL], [PASEO_LABEL], [PREVIEW_LABEL, PASEO_LABEL], [TESTNET_LABEL], [TESTNET_LABEL, PASEO_LABEL], ["bug"]]
 const CASES: Ctx[] = [
   { event: "push" },
   ...[undefined, "", "all", "preview", "paseo-next-v2"].map((network) => ({ event: "workflow_dispatch", network })),
   ...["opened", "synchronize", "reopened"].flatMap((action) => LABEL_SETS.map((labels) => ({ event: "pull_request", action, labels }))),
-  ...[PREVIEW_LABEL, PASEO_LABEL, "bug"].flatMap((label) =>
+  ...[PREVIEW_LABEL, PASEO_LABEL, TESTNET_LABEL, "bug"].flatMap((label) =>
     LABEL_SETS.map((labels) => ({ event: "pull_request", action: "labeled", label, labels: [...new Set([...labels, label])] })),
   ),
 ]
@@ -182,10 +182,10 @@ describe("deploy.yml's expressions are planLegs", () => {
     expect(evaluate(SUFFIX, paseo)).toBe("")
   })
   it("a label replacing a pending push preserves its full required leg set for every prior-label state", () => {
-    const states = [[], [PREVIEW_LABEL], [PASEO_LABEL], [PREVIEW_LABEL, PASEO_LABEL]]
+    const states = [[], [PREVIEW_LABEL], [PASEO_LABEL], [PREVIEW_LABEL, PASEO_LABEL], [TESTNET_LABEL], [TESTNET_LABEL, PASEO_LABEL]]
     for (const prior of states) {
       const pending = { event: "pull_request", action: "synchronize", labels: prior }
-      for (const added of [PREVIEW_LABEL, PASEO_LABEL]) {
+      for (const added of [PREVIEW_LABEL, PASEO_LABEL, TESTNET_LABEL]) {
         if (prior.includes(added)) continue
         const labels = [...prior, added]
         const replacement = { event: "pull_request", action: "labeled", label: added, labels }
@@ -196,6 +196,41 @@ describe("deploy.yml's expressions are planLegs", () => {
         expect(evaluate(SUFFIX, replacement), show(replacement)).toBe(evaluate(SUFFIX, pending))
       }
     }
+  })
+})
+
+describe("the testnet label", () => {
+  const pr = (action: string, labels: string[], label?: string): Ctx => ({ event: "pull_request", action, labels, label })
+  const step = (id: string) => deploy.steps.find((s) => s.id === id)!
+
+  it("starts the previewnet leg, and keeps paseo when deploy-paseo is on", () => {
+    expect(envs(planLegs({ event: "pull_request", action: "labeled", label: TESTNET_LABEL, labels: [TESTNET_LABEL] }))).toEqual(["preview"])
+    expect(envs(planLegs({ event: "pull_request", action: "labeled", label: TESTNET_LABEL, labels: [TESTNET_LABEL, PASEO_LABEL] }))).toEqual(["preview", "paseo-next-v2"])
+  })
+  it("queues every job that writes the release name on previewnet in one group, and no other job", () => {
+    const group = deploy.concurrency!.group
+    expect(deploy.concurrency!["cancel-in-progress"]).toBe(false)
+    for (const c of [...CASES, ...FORKS]) {
+      const writes = c.event !== "pull_request" || c.labels!.includes(TESTNET_LABEL)
+      expect(evaluate(group, { ...c, env: "preview" }), show(c)).toBe(writes ? "deploy-previewnet-release-name" : "deploy-42-preview")
+      expect(evaluate(group, { ...c, env: "paseo-next-v2" }), show(c)).toBe("deploy-42-paseo-next-v2")
+    }
+  })
+  it("moves when it is added, never on a push or for a fork", () => {
+    const cond = doc.jobs["testnet-label"].if!
+    expect(Boolean(evaluate(cond, pr("labeled", [TESTNET_LABEL], TESTNET_LABEL)))).toBe(true)
+    expect(Boolean(evaluate(cond, pr("opened", [TESTNET_LABEL])))).toBe(true)
+    expect(Boolean(evaluate(cond, pr("synchronize", [TESTNET_LABEL])))).toBe(false)
+    expect(Boolean(evaluate(cond, pr("labeled", [TESTNET_LABEL, "bug"], "bug")))).toBe(false)
+    expect(Boolean(evaluate(cond, pr("labeled", [PASEO_LABEL], PASEO_LABEL)))).toBe(false)
+    expect(Boolean(evaluate(cond, { event: "push" }))).toBe(false)
+    expect(Boolean(evaluate(cond, { ...pr("labeled", [TESTNET_LABEL], TESTNET_LABEL), fork: true }))).toBe(false)
+  })
+  it("names the release only while the label is still held, and then never reuses the cache", () => {
+    const at = (id: string) => deploy.steps.indexOf(step(id))
+    expect(at("testnet")).toBeLessThan(at("domain"))
+    expect(step("domain").env?.TESTNET).toBe("${{ steps.testnet.outputs.held }}")
+    expect(step("cache").if).toContain("steps.testnet.outputs.held != '1'")
   })
 })
 
@@ -212,7 +247,7 @@ describe("the Previewnet gate", () => {
     expect(gate.shell).toBe("bash")
     expect(gate.run).toContain("set -o pipefail")
     expect(gate.run).toContain("node scripts/ci/changes.mjs HEAD^1 HEAD")
-    expect(gate.env?.FORCED).toBe("${{ contains(github.event.pull_request.labels.*.name, 'deploy-preview') }}")
+    expect(gate.env?.FORCED).toBe("${{ contains(github.event.pull_request.labels.*.name, 'deploy-preview') || contains(github.event.pull_request.labels.*.name, 'testnet') }}")
   })
   it("every deploy-only step is behind the gate, except recording and uploading the skip", () => {
     const UNGATED = ["Record the skipped preview", "Upload the deployment result"]
@@ -297,7 +332,7 @@ describe("deploy.yml wiring", () => {
     expect(doc.on.pull_request.types).toEqual(["opened", "synchronize", "reopened", "labeled"])
   })
   it("has no job in front of the deploy", () => {
-    expect(Object.keys(doc.jobs).sort()).toEqual(["comment", "deploy", "humanity", "humanity-sources"])
+    expect(Object.keys(doc.jobs).sort()).toEqual(["comment", "deploy", "humanity", "humanity-sources", "testnet-label"])
     expect(deploy.needs).toBeUndefined()
     expect(doc.jobs.humanity.needs).toBe("humanity-sources")
     expect(wf).not.toContain("needs.plan")

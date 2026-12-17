@@ -102,7 +102,8 @@ apps/jollity-worker/    ② CHAT, @jollity/worker: the chat extension the
 │                              host runs under QuickJS
 ├── src/                       index, state, renderer, host (the SDK doorway),
 │                              chain (the reads), signup (Register, with the
-│                              prize draw)
+│                              prize draw), mint (mints earned collectibles
+│                              into the jollity purse of the host)
 ├── src/card/                  the card it posts, also @jollity/worker/card
 ├── src/migrations/            one-off rewrites of the stored state, numbered
 │                              NNN-<name>.ts, each run once per phone at boot
@@ -154,8 +155,11 @@ from the chat in `apps/jollity-worker/src/signup.ts`, with the engine of
 `@jollity/game-chain/engine` over the unsafe API of that client, which keeps
 the descriptors out of the worker bundle, and with the signer, the draw
 tickets and the lite proof of the host. The worker hands the app the tutorial
-flag, and the app hands back what the player has seen of the results, and
-that their report landed, as `jollity.seen`, both in `lib/worker-bridge.ts`.
+flag, and the app hands back what the player has seen of the results, that
+their report landed, and which collectibles were in the Pocket book when
+the player closed it, as `jollity.seen`, both in `lib/worker-bridge.ts`.
+The worker mints a collectible once it is on that list, or a day after its
+award.
 A player whose report landed and who did not pass reads "You played but
 didn't pass." on the card, never that they missed the game. The sign-up
 either surface has on its way, or has just ended, is kept under

@@ -37,9 +37,15 @@ async function storedPicks(): Promise<CollectablesPicks> {
 
 /** The picks the last read found, plus every pick saved since. */
 let known: CollectablesPicks = new Map()
+/** The picks the last read or write that succeeded left on storage. */
+let onStorage: CollectablesPicks = new Map()
 /** Whether a read has landed, since until one has, writing the picks would wipe the stored ones. */
 let loaded = false
 let saving = Promise.resolve()
+
+/** The hashes whose last pick is not on storage, once every save in flight has ended. */
+export const unsavedPicks = (): Promise<ReadonlySet<string>> =>
+  saving.then(() => new Set([...known].filter(([hash, collectionId]) => onStorage.get(hash) !== collectionId).map(([hash]) => hash)))
 
 /** Reads the saved picks once the saves in flight have landed, and keeps the last ones read when this read fails. */
 export async function readCollectablesPicks(options: { timeoutMs?: number } = {}): Promise<CollectablesPicks> {
@@ -56,6 +62,7 @@ export async function readCollectablesPicks(options: { timeoutMs?: number } = {}
       return new Map(known)
     }
     known = read
+    onStorage = read
     loaded = true
   } catch (error) {
     devLog("chest", "saved picks unreadable, keeping the last ones read", { detail: describeError(error) }, "warn")
@@ -84,7 +91,10 @@ export function saveCollectablesPick(hash: string, collectionId: number): Promis
     }
     try {
       const store = await hostStorage()
-      await store?.writeJSON(PICKS_KEY, collectablesValue(known))
+      if (!store) return
+      const written = known
+      await store.writeJSON(PICKS_KEY, collectablesValue(written))
+      onStorage = written
     } catch (error) {
       devLog("chest", "pick not saved", { hash, detail: describeError(error) }, "warn")
     }

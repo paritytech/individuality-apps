@@ -81,8 +81,7 @@ export function WaitingRoom(props: {
   return (
     <div
       {...rootAttrs}
-      className="relative flex min-h-dvh flex-1 flex-col overflow-clip bg-background text-foreground"
-      style={{ paddingTop: "env(safe-area-inset-top)" }}
+      className="relative flex min-h-dvh flex-1 flex-col overflow-clip bg-background pt-[env(safe-area-inset-top)] text-foreground [--docklet-lift:max(0px,calc(var(--docklet-inset)+16px-39px))]"
     >
       {cameraHelp ? <CameraCard help={cameraHelp} hidden={step !== -1} className={sideMotion} /> : null}
       <div className={"flex flex-1 flex-col " + blockMotion}>
@@ -114,21 +113,18 @@ export function WaitingRoom(props: {
             <h1 className="w-full max-w-[390px] px-6 font-heading text-[32px] leading-10 font-semibold text-foreground">Game starting</h1>
             <p className="w-full max-w-[390px] px-6 text-lg leading-[22px] font-semibold text-muted-foreground">at {formatClock(clock.kickoffAt)}</p>
             {/* the dial centred between the time line and the footer's top */}
-            <div className="flex w-full flex-1 items-center justify-center">
+            <div className="flex w-full flex-1 flex-col items-center docklet-clear-0">
               <ClockSlot kickoffAt={clock.kickoffAt} nowMs={clock.nowMs} Art={Art} onStage={setStage} />
             </div>
             {/* the footer's foot 39 over How to play */}
-            <div className="mb-[39px] w-full shrink-0">
+            <div className="mb-[39px] w-full shrink-0 docklet-lift">
               <ConnectionFooter camera={camera} footer={footer} peers={peers} />
             </div>
           </div>
           <HowToPlaySlides step={step} />
         </div>
       </div>
-      <footer
-        className={"px-6 " + sideMotion}
-        style={{ paddingBottom: "max(39px, env(safe-area-inset-bottom))" }}
-      >
+      <footer className={"px-6 pb-[39px] docklet-lift " + sideMotion}>
         {/* the Back and Next row is 4 px taller than the button and grows up */}
         <div className="relative flex h-12 items-end justify-center">
           <HowToPlayFooter step={step} onStep={(next) => howToPlay.set(gameAt, next)} />

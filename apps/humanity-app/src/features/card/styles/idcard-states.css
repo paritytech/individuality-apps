@@ -3,148 +3,15 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-/* Humanity card state-specific rules — sash, caution strip, faded, heat stripe.
-   Imported by idcard.css. */
+/* The card's back and the turn, and reduced motion. Imported after idcard.css. */
 
-/* ---- Candidate heat: ten skewed segments filled by the share of the threshold covered,
-   lit in --c-score. Each <i> carries --seg-fill (how full it is, 0..1) and --seg-before
-   (the fill to its left, in segments). */
-
-.idcard-stripe {
-  /* A full segment's slice of the mount sweep. */
-  --seg-sweep: 0.12s;
-  position: absolute;
-  left: 16px;
-  right: 16px;
-  bottom: 8px;
-  display: flex;
-  gap: 4px;
-  transform: skewX(-22deg);
-  pointer-events: none;
-}
-
-.idcard-stripe i {
-  position: relative;
-  flex: 1;
-  height: 7px;
-  min-width: 6px;
-  background: rgba(16, 17, 20, 0.14);
-  border-radius: 2px;
-  overflow: hidden;
-}
-
-.idcard-stripe i::before {
-  content: "";
-  position: absolute;
-  top: 0;
-  bottom: 0;
-  left: 0;
-  width: calc(var(--seg-fill) * 100%);
-  border-radius: inherit;
-  background: var(--c-score);
-  transform-origin: left center;
-  /* On mount each segment grows for its fill's share of the sweep, starting
-     where the fill before it stopped, so the row fills as one motion. */
-  animation-name: segSweep;
-  animation-duration: calc(var(--seg-fill) * var(--seg-sweep));
-  animation-delay: calc(0.55s + var(--seg-before) * var(--seg-sweep));
-  animation-timing-function: linear;
-  animation-fill-mode: backwards;
-  /* After mount a new share slides the fill across rather than jumping. */
-  transition: width 0.6s cubic-bezier(0.22, 1, 0.36, 1);
-}
-
-@keyframes segSweep {
-  from {
-    transform: scaleX(0);
-  }
-}
-
-/* Wordmark shifts up when stripe is present */
-.idcard.has-stripe .idcard-wordmark {
-  top: 52%;
-}
-
-/* ---- Corner sash (caution / suspended) -----------------------------------
-   A ribbon across the top-right corner: centred on the corner's diagonal so
-   its two ends run off the card symmetrically, the text centred along it.
-   Sized for the 343×199 card; the card's own overflow trims the ends. */
-.idcard-pill {
-  position: absolute;
-  top: 0;
-  right: 0;
-  width: 200px;
-  padding: 7px 0;
-  transform: translate(58px, 30px) rotate(45deg);
-  transform-origin: center;
-  text-align: center;
-  background: var(--c-border);
-  color: #1a1a22;
-  font: 700 10px/1 var(--font-body);
-  letter-spacing: 0.18em;
-  text-transform: uppercase;
-  text-indent: 0.18em;
-  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.3),
-    inset 0 1px 0 rgba(255, 255, 255, 0.25);
-  display: none;
-  pointer-events: none;
-}
-.idcard.has-pill .idcard-pill {
-  display: block;
-}
-.idcard.is-suspended .idcard-pill {
-  background: var(--c-border);
-  color: #fff;
-}
-/* ---- Diagonal sash (candidate / caution) --------------------------------------- */
-
-.idcard-sash {
-  position: absolute;
-  inset: 0;
-  background: linear-gradient(
-    125deg,
-    transparent 35%,
-    rgba(0, 0, 0, 0.18) 45%,
-    rgba(0, 0, 0, 0.22) 55%,
-    transparent 65%
-  );
-  pointer-events: none;
-  animation: sashIn 0.6s ease forwards;
-}
-
-@keyframes sashIn {
-  from { opacity: 0; }
-  to   { opacity: 1; }
-}
-
-/* ---- Suspended fade --------------------------------------------------------------
-   The design dims the whole face: the avatar and the Polkadot wordmark sink into
-   the gray, the QR glyph with them. The name and status stay at full ink so the
-   card still says whose it is and why; the red edge and sash carry the state. */
-.idcard.is-faded .idcard-avatar { opacity: 0.6; }
-.idcard.is-faded .idcard-wordmark { opacity: 0.1; }
-.idcard.is-faded .idcard-qr { opacity: 0.5; }
-
-/* ---- Reduced-motion resets ------------------------------------------------------ */
+/* ---- Reduced motion: the progress line lands without sliding. ------------- */
 
 @media (prefers-reduced-motion: reduce) {
-  .idcard-sash {
-    animation: none;
-  }
-  .idcard-stripe i::before {
-    animation: none;
-    transition: none;
-  }
+  .idcard-progress > i { transition: none; }
 }
 
-body.reduced .idcard-sash {
-  animation: none;
-}
-
-body.reduced .idcard-stripe i::before {
-  animation: none;
-  transition: none;
-}
+body.reduced .idcard-progress > i { transition: none; }
 
 /* ---- The back, and the turn -----------------------------------------------
    An interactive card turns as one slab; the face swaps at 90° so the back is
@@ -153,7 +20,8 @@ body.reduced .idcard-stripe i::before {
 .idcard.is-interactive { touch-action: pan-y; user-select: none; -webkit-user-select: none; cursor: grab; }
 .idcard.is-interactive[data-dragging="1"] { cursor: grabbing; }
 .idcard.is-interactive .idcard-qr { cursor: pointer; }
-.idcard.is-interactive .idcard-qr:hover { background: color-mix(in srgb, var(--c-ink2) 12%, transparent); }
+.idcard.is-interactive .idcard-qr:hover { background: color-mix(in srgb, var(--c-ink) 10%, transparent); }
+.idcard.is-interactive .idcard-qr:focus-visible { outline: 2px solid var(--c-ink); outline-offset: -2px; }
 .idcard-back {
   position: absolute;
   inset: 0;
@@ -179,9 +47,13 @@ body.reduced .idcard-stripe i::before {
   cursor: pointer;
 }
 .idcard-back-turn:focus-visible { outline: 2px solid var(--c-ink); outline-offset: -6px; }
-.idcard.is-flipped .idcard-inner > :not(.idcard-back):not(.idcard-sheen):not(.idcard-grain):not(.idcard-holo) {
+/* The back is the bare body: the CSS card keeps its field and sheen, the
+   materials draw the back's own stack (`card-canvas.ts`), mirrored, so
+   Suspended's hole sits where it would be seen from behind. */
+.idcard.is-flipped .idcard-inner > :not(.idcard-back):not(.idcard-face):not(.idcard-canvas) {
   visibility: hidden;
 }
+.idcard.is-flipped .idcard-canvas { transform: scaleX(-1); }
 .idcard.is-flipped .idcard-back { display: flex; }
 /* Three passes of the same shape, each masked by the code: a shadow wall
    toward the light, a lit wall away from it, and the floor of the pit over
@@ -217,7 +89,7 @@ body.reduced .idcard-stripe i::before {
    and a scanner needs the modules as dark (or light) as the ink allows. */
 .idcard-qr-relief .qr-face { background: var(--c-qr, var(--c-ink)); }
 .idcard-back-name { font: 600 13px var(--font-body); color: var(--c-ink); }
-.idcard-back-note { font: 400 10px var(--font-body); color: var(--c-ink2); }
+.idcard-back-note { font: 400 10px var(--font-body); color: var(--c-ink); opacity: 0.7; }
 /* A short card keeps the code and the name, and lets the note go. */
 @container (max-height: 170px) {
   .idcard-back-note { display: none; }

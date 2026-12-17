@@ -74,7 +74,7 @@ function ActionFooter({
   return (
     <div
       className={
-        "flex flex-col items-center gap-3 px-6 pt-3 pb-8 " +
+        "flex flex-col items-center gap-3 px-6 pt-3 pb-8 docklet-lift " +
         (anchor === "pinned" ? "absolute inset-x-0 bottom-0 z-10 " : "") +
         className
       }
@@ -113,8 +113,8 @@ export function MessageScreen({
   rootAttrs?: Record<string, string | number | boolean | undefined>
 }) {
   return (
-    <div {...rootAttrs} className="flex min-h-dvh flex-1 flex-col pt-6">
-      <main className="flex min-h-0 flex-1 flex-col items-center justify-center gap-4 px-6 text-center">
+    <div {...rootAttrs} className="flex min-h-dvh flex-1 flex-col pt-[calc(1.5rem+env(safe-area-inset-top))]">
+      <main className="flex min-h-0 flex-1 flex-col items-center docklet-clear-4 px-6 text-center">
         {eyebrow ? <Eyebrow>{eyebrow}</Eyebrow> : null}
         <Heading>{heading}</Heading>
         {body ? <Body>{body}</Body> : null}

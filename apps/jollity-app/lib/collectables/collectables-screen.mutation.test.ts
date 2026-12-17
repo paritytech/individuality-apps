@@ -32,6 +32,7 @@ const item = (n: number): CollectablesItem => ({
   ],
 })
 const TWO = [item(1), item(2)]
+const bare = (items: CollectablesItem[]) => items.map((each) => each.hash.slice(2))
 const claims = (settling = false, items = TWO): CollectablesAnswer => ({ kind: "claims", game: 7, seed: "p:7", items, settling, partial: false })
 
 function walk(events: ((state: CollectablesScreenState) => CollectablesScreenEvent)[], from = startCollectablesScreen()) {
@@ -74,12 +75,11 @@ describe("collectables-screen mutation guards", () => {
   })
 
   it("classifies each read the way the screen takes it", () => {
-    const view = { gameIndex: 7, seed: "s", items: [], unprovable: 0, pending: 0, claimed: 0 }
+    const view = { gameIndex: 7, seed: "s", items: [], unprovable: 0, pending: 0 }
     expect(classifyCollectables(null)).toEqual({ kind: "nothing", game: null, why: "no-identity" })
     expect(classifyCollectables({ ...view, items: TWO, settling: true, partial: true })).toMatchObject({ kind: "claims", settling: true, partial: true })
     expect(classifyCollectables({ ...view, failed: "x" })).toEqual({ kind: "waiting", game: 7, failed: true })
     expect(classifyCollectables({ ...view, pending: 1 })).toEqual({ kind: "waiting", game: 7, failed: false })
-    expect(classifyCollectables({ ...view, claimed: 1 })).toEqual({ kind: "nothing", game: 7, why: "pocketed" })
     expect(classifyCollectables({ ...view, unprovable: 2 })).toEqual({ kind: "nothing", game: 7, why: "pruned" })
     expect(classifyCollectables({ ...view, attended: true })).toEqual({ kind: "nothing", game: 7, why: "no-attestations" })
   })
@@ -164,15 +164,45 @@ describe("collectables-screen mutation guards", () => {
 
   it("leaves a collectables screen that is all in seen through the album, one still settling unseen, and a nothing screen at once", () => {
     const open = walk([opened, source(), answer(claims()), is("landed"), collected(2), is("vessel-opened")])
-    expect(walk([is("cta")], open.state)).toMatchObject({ commands: [{ kind: "mark-seen", game: 7 }], state: { closing: true } })
+    expect(walk([is("cta")], open.state)).toMatchObject({
+      commands: [
+        { kind: "mark-seen", game: 7 },
+        { kind: "mark-pocketed", game: 7, hashes: bare(TWO) },
+      ],
+      state: { closing: true },
+    })
     expect(walk([is("cta"), is("album-done")], open.state).commands).toEqual([{ kind: "leave", via: "collectables-continue" }])
     expect(walk([is("album-done")], open.state).commands).toEqual([])
-    expect(walk([is("cta")], walk([opened, source(), answer(claims(true)), is("landed"), collected(2), is("vessel-opened")]).state).commands).toEqual([])
+    expect(walk([is("cta")], walk([opened, source(), answer(claims(true)), is("landed"), collected(2), is("vessel-opened")]).state).commands).toEqual([
+      { kind: "mark-pocketed", game: 7, hashes: bare(TWO) },
+    ])
     expect(walk([is("cta")], walk([opened, source(), answer(claims())]).state).commands).toEqual([])
     expect(walk([is("cta")], walk([opened, source(), answer({ kind: "nothing", game: 7, why: "absent" })]).state).commands).toEqual([
       { kind: "mark-seen", game: 7 },
       { kind: "leave", via: "collectables-continue" },
     ])
+  })
+
+  it("marks no pieces on the screen of every game, or on a second close", () => {
+    const everyGame = walk([opened, source(), answer({ ...claims(), game: null } as CollectablesAnswer), is("landed"), collected(2), is("vessel-opened")])
+    expect(walk([is("cta")], everyGame.state)).toMatchObject({ commands: [], state: { closing: true } })
+    const open = walk([opened, source(), answer(claims()), is("landed"), collected(2), is("vessel-opened")])
+    expect(walk([is("cta"), is("cta")], open.state).commands).toEqual([])
+  })
+
+  it("marks only the pieces in the book at the close, never one that lands after it or past the ten it holds", () => {
+    const eleven = Array.from({ length: 11 }, (_, n) => item(n + 1))
+    const full = walk([opened, source(), answer(claims(true, eleven)), is("landed"), collected(10), is("vessel-opened"), is("cta")])
+    expect(full.commands).toEqual([{ kind: "mark-pocketed", game: 7, hashes: bare(eleven.slice(0, 10)) }])
+    const closed = walk([opened, source(), answer(claims(true)), is("landed"), collected(2), is("vessel-opened"), is("cta")])
+    expect(closed.commands).toEqual([{ kind: "mark-pocketed", game: 7, hashes: bare(TWO) }])
+    expect(walk([came([item(3)])], closed.state).commands).toEqual([])
+    expect(walk([settled([item(4)])], closed.state).commands).toEqual([])
+  })
+
+  it("takes no pick once the Pocket closes", () => {
+    const closing = walk([opened, source(), answer(claims()), is("landed"), collected(2), is("vessel-opened"), is("cta")])
+    expect(walk([() => ({ type: "pick", index: 0, collectionId: 18 })], closing.state)).toEqual({ state: closing.state, commands: [] })
   })
 
   it("counts a refused hand-off only while the album is up", () => {
@@ -193,6 +223,12 @@ describe("collectables-screen mutation guards", () => {
     expect(walk([() => ({ type: "pick", index: 9, collectionId: 18 })], shown.state).state).toBe(shown.state)
   })
 
+  it("takes no pick on a minted piece", () => {
+    const minted: CollectablesItem = { ...item(5), state: "claimed" }
+    const shown = walk([opened, source(), answer(classifyCollectables({ gameIndex: 7, seed: "s", items: [minted], unprovable: 0, pending: 0 })), is("landed"), collected(1), is("vessel-opened")])
+    expect(walk([() => ({ type: "pick", index: 0, collectionId: 18 })], shown.state)).toEqual({ state: shown.state, commands: [] })
+  })
+
   it("is inert before it opens, after it closes, and to a stale answer", () => {
     const start = startCollectablesScreen()
     expect(collectablesScreenStep(start, { type: "cta" }).state).toBe(start)
@@ -205,7 +241,7 @@ describe("collectables-screen mutation guards", () => {
 
   it("takes a voting answer as an answered wait: collectables-result once, no rereads", () => {
     const voting: CollectablesAnswer = { kind: "waiting", game: 7, failed: false, voting: true }
-    expect(classifyCollectables({ gameIndex: 7, seed: "s", items: [], unprovable: 0, pending: 0, claimed: 0, voting: true })).toEqual(voting)
+    expect(classifyCollectables({ gameIndex: 7, seed: "s", items: [], unprovable: 0, pending: 0, voting: true })).toEqual(voting)
     const read = walk([opened, source(), timer("voting"), answer({ kind: "waiting", game: 7, failed: true }), answer(voting)])
     expect(read.commands).toEqual([
       { kind: "rereads", on: false },

@@ -2,11 +2,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { useQuery } from "@tanstack/react-query";
-import { Enum } from "polkadot-api";
 
 
 import { runBoundedChainRead } from "@humanity/shared/chain/bounded-read.ts";
 import { getPeopleClient } from "@humanity/shared/chain/client.ts";
+import { readPlayerRegistered } from "@humanity/shared/chain/runtime-records.ts";
 import { fromPapi, readCurrentGame } from "@humanity/shared/chain/individuality.ts";
 import { fromHex } from "@humanity/shared/chain/host-api.ts";
 import type { QueryView } from "@shared/chain/query-view.ts";
@@ -44,7 +44,7 @@ function readGameForCard(
 
       const at = await client.getFinalizedBlock();
       // Every read here is a finalized one, so "best" is pinned to the same block.
-      const pinned = { getFinalizedBlock: async () => at, getBestBlocks: async () => [at] };
+      const pinned = { getFinalizedBlock: async () => at, getBestBlocks: async () => [at], getUnsafeApi: () => client.getUnsafeApi() };
 
       const [read, registeredAtBest, liteSignUp] = await Promise.all([
         readCurrentGame(fromPapi(pinned, api), {
@@ -54,7 +54,7 @@ function readGameForCard(
         // DIM2 confirms a sign-up at the best block, and the finalized read
         // trails it by a few blocks (more on paseo). Without this a person
         // back from registering would be offered Register again.
-        registeredAtBestBlock(api, identities.accountAddress),
+        registeredAtBestBlock(client, identities.accountAddress),
         readLiteSignUpVerdict({
           api,
           client: pinned,
@@ -104,14 +104,11 @@ function readGameForCard(
  *  adds a registration the finalized read has not caught up with: a failed
  *  read answers false and leaves the finalized answer standing. */
 async function registeredAtBestBlock(
-  api: Awaited<ReturnType<typeof getPeopleClient>>["api"],
+  client: Awaited<ReturnType<typeof getPeopleClient>>["client"],
   accountAddress: string,
 ): Promise<boolean> {
   try {
-    const player = await api.query.Game.Players.getValue(Enum("Account", accountAddress), {
-      at: "best",
-    });
-    return player?.registered === true;
+    return await readPlayerRegistered(client, accountAddress, { at: "best" });
   } catch {
     return false;
   }

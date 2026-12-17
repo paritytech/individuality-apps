@@ -773,7 +773,7 @@ export function CollectablesScene({
           <p
             ref={wordsRef}
             aria-live="polite"
-            className="pointer-events-none absolute inset-x-0 top-[62px] text-center font-[family-name:var(--font-manrope)] text-[15px] leading-5 font-medium text-[rgba(232,236,255,0.72)] opacity-0"
+            className="pointer-events-none absolute inset-x-0 top-[calc(62px+env(safe-area-inset-top))] text-center font-[family-name:var(--font-manrope)] text-[15px] leading-5 font-medium text-[rgba(232,236,255,0.72)] opacity-0"
           >
             {hint}
             {subHint ? <span className="block text-[13px] text-[rgba(232,236,255,0.5)]">{subHint}</span> : null}

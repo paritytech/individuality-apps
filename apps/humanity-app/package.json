@@ -1,6 +1,6 @@
 {
   "name": "@humanity/app",
-  "version": "0.26.0",
+  "version": "0.28.0",
   "private": true,
   "license": "GPL-3.0-or-later",
   "author": "Parity Technologies <admin@parity.io>",
@@ -26,7 +26,8 @@
     "dev:host": "node scripts/dev-host.mjs",
     "pocket:faces": "tsx scripts/write-pocket-faces.mts",
     "pocket:images": "tsx scripts/render-pocket-images.mts",
-    "pocket:publish": "tsx scripts/publish-pocket-cards.mts"
+    "pocket:publish": "tsx scripts/publish-pocket-cards.mts",
+    "card:gallery": "tsx scripts/card-gallery.mts"
   },
   "dependencies": {
     "@humanity/shared": "*",
@@ -35,8 +36,8 @@
     "@individuality/shared-records": "*",
     "@individuality/sign-up": "*",
     "@parity/product-sdk": "0.42.0",
-    "@parity/product-sdk-descriptors": "0.14.0",
-    "@parity/product-sdk-individuality": "0.11.4",
+    "@parity/product-sdk-descriptors": "0.17.0",
+    "@parity/product-sdk-individuality": "0.13.1",
     "@polkadot-api/descriptors": "file:../../packages/humanity-shared/.papi/descriptors",
     "@scure/sr25519": "^2.4.0",
     "@sentry/browser": "^11.8.0",
@@ -54,7 +55,7 @@
   "devDependencies": {
     "@eslint/js": "^9.39.4",
     "@noble/hashes": "^2.4.0",
-    "@parity/trinity-stack": "0.2.1",
+    "@parity/trinity-stack": "0.4.0",
     "@sentry/vite-plugin": "^11.12.0",
     "@tailwindcss/vite": "^4.0.0",
     "@testing-library/react": "16.3.2",

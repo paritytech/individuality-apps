@@ -6,17 +6,19 @@ sheet.
 - `src/pocket-card.ts` registers the card with `getPocketManager().drawCard` and draws it while the
   host has its render open.
 - `@humanity/shared/pocket/card-face.ts` decides which of the card's three faces is drawn (below), and
-  the faces are built in `@humanity/shared/pocket/`: `card-blueprint.ts`, `humanity-face.ts` (flat) and
-  `card-designs.ts` (materials), all laid out by `card-layout.ts`. **The same modules for both surfaces.**
+  the faces are built in `@humanity/shared/pocket/` (`card-blueprint.ts`, `humanity-face.ts` for the flat
+  face) and `@humanity/shared/card-looks/` (the materials: [its guide](../../packages/humanity-shared/src/card-looks/README.md)),
+  all laid out by `card-looks/card-layout.ts`. **The same modules for both surfaces.**
 - `public/pocket/*.json` are generated from them — `npm run humanity:pocket:faces` from the repo root. Never
   edit them by hand; the sheet must not disagree with the card it offers.
 - `public/pocket/*.png` and the wordmark's slices in `public/pocket/*wordmark-slices/` (the mark, the QR glyph
-  and the wordmark, flat and traced) are rendered from the
-  SVGs in `assets/pocket/` at the spots `card-layout.ts` gives them — `npm run humanity:pocket:images`.
+  and the wordmark, flat in dark and light and traced, and the flat body's `shade.png` and `sheen.png`) are
+  rendered from the SVGs in `packages/humanity-shared/src/card-looks/assets/` at the spots `card-looks/card-layout.ts`
+  gives them — `npm run humanity:pocket:images`.
 
 ## Which face the card shows
 
-The card has three faces, and the same rule picks one on every host (`cardLook` in `card-face.ts`):
+The card has three faces, and the same rule picks one on every host (`cardFaceKind` in `card-face.ts`):
 
 | Situation | Face |
 | :-- | :-- |
@@ -24,7 +26,8 @@ The card has three faces, and the same rule picks one on every host (`cardLook` 
 | Set up, the host draws materials, the art is still being drawn | Whatever the host shows: last time's card, or the blueprint of a card just added |
 | Set up, the host draws materials | **Materials**, over the blueprint while the host loads them |
 | Set up, the host draws none, reported them failing in the last 10 minutes, or the art failed or took over 10 s | **Flat** |
-| Caution, Suspended | **Flat**: no design yet |
+
+Every standing has a materials face, Caution and Suspended included.
 
 - **Blueprint** (`card-blueprint.ts`): a drafting sheet of the card in hairlines on the screen's ground, the
   grid and guide circles of an icon template with the mark, QR glyph and wordmark traced where the card
@@ -32,10 +35,10 @@ The card has three faces, and the same rule picks one on every host (`cardLook` 
   shows from the moment it is added until the worker first draws it, and it is the `Materials` node's
   children, which a host draws while it loads the materials. So the blueprint means the materials card
   is coming.
-- **Materials** (`card-designs.ts`): see [Materials](#materials).
-- **Flat** (`humanity-face.ts`): the materials card without the light, for a host that draws none or
+- **Materials** (`card-looks/layers.ts`): see [Materials](#materials).
+- **Flat** (`humanity-face.ts`): the materials card at rest, for a host that draws none or
   reports them failing (`renderer.failureSubscribe`: an expired material, one it could not check or
-  compile). The same layout and the same design's colours, reached with tokens and opacity. Once the host
+  compile). The same look, layout and design's colours, reached with tokens and opacity (`card-looks/flat.ts`). Once the host
   reports a failure for the card the worker draws it flat, and a render opened ten minutes later tries
   the materials again (a missing material may be a fetch that failed offline).
 
@@ -72,7 +75,11 @@ scenario to the product's host storage, and a worker built with the same flag po
 seconds while its card is on screen, so **Candidate**, **Caution** and the rest show up on the
 native card as well as in the app. With **Candidate** picked, the panel's **Score** and
 **Threshold** steppers move the progress stripe, its heat and the home copy on both cards (past
-twelve point is a tenth of the threshold's share of the stripe). **Read from chain** clears it. A
+twelve point is a tenth of the threshold's share of the stripe). With **Membership ready**,
+**Member**, **Caution** or **Suspended** picked, the **Tenure** chips pick the rank the card is
+drawn at (each rank's first week, carried as the record's games while recognised); Member and
+Membership ready also have a **Streak** stepper, the run of weeks the home counts (no card is
+ranked by it). **Devicehood** is the plain card. **Read from chain** clears it. A
 worker built without the flag compiles that read out, so picking a state in the panel then leaves
 the card alone.
 
@@ -93,23 +100,25 @@ Two rules that catch most first attempts:
 
 ## The flat card
 
-The flat face is the materials card without the light, built in the host's vocabulary
-(`humanity-face.ts`). Every part is where the materials card's art puts it (`card-layout.ts`). The body
-is the design's colour halfway down its gradient. The vocabulary names no colours, but opacity composes:
-an opaque `BgSurfaceMain` ground under `FgPrimary` at an opacity is any neutral grey in the dark theme,
-and `FgSuccess` over that gives the member's green. `flatFill` searches for the pair of opacities closest
-to the design's colour, and the tests check each design lands within a few steps of it. The ink is the
-ground token at the opacity that reads as the design's ink over that body. Caution and Suspended have no
-design and keep the greys, edge and ribbon of the app's card.
+The flat face is the materials card at rest, built in the host's vocabulary (`humanity-face.ts`). It asks
+`lookOf` for the look, like the materials card, and takes its colours from the same `CardDesign`
+through `card-looks/flat.ts`, so a look is restyled once, in `card-looks/designs.ts`, for both. Every part
+is where the materials card's art puts it (`card-looks/card-layout.ts`). The vocabulary names no colours, but opacity
+composes: the body is `FgPrimary`, `FgSecondary` and a hue token (`FgError`, `FgWarning`, `FgSuccess`)
+laid over the `BgSurfaceMain` ground at the opacities closest to the design's colour at rest, with
+`shade.png` and `sheen.png` over it for the body's gradient and its sheen. The ink is the ground's near-black
+or `FgPrimary`'s near-white at the opacity that lands on the design's ink. Caution adds the amber tab and
+Suspended the hole and the cut corner, over the member's unchanged card. How each look maps, and what it
+cannot match, is in [the card looks' guide](../../packages/humanity-shared/src/card-looks/README.md#the-flat-card);
+`npm run humanity:card:gallery` draws each flat card beside its materials card.
 
-The candidate's stripe is ten segments on every card (`packages/humanity-shared/src/card/progress-stripe.ts`),
-under the status word, from the name's left edge to short of the QR glyph (`STRIPE_BOX`),
-filled by the share of the threshold covered, the last lit one partway: a point is always the same
-length of it, whatever the threshold. On the flat face the worker eases it: the host shows the card's
-last face before the worker runs, so the worker keeps the share it last drew (`pocket:last-fill` in
-the product's storage) and eases from there. An unchanged standing holds still, a moved one eases
-across, and a card that has never drawn a stripe fills in from empty. The materials card draws it at
-its standing at once, since easing would redraw the art every frame.
+A candidate's progress line is one continuous bar under the status line, at `STRIPE_BOX`, laid out for
+the narrowest card (`STRIPE_WIDTH`) and filled by the share of the threshold covered. On the flat face the
+worker eases it: the host shows the card's last face before the worker runs, so the worker keeps the share
+it last drew (`pocket:last-fill` in the product's storage) and eases from there. An unchanged standing holds
+still, a moved one eases across, and a card that has never drawn a line fills in from empty. The materials
+card draws it at its standing at once: the line's length is a material argument, but each frame of an ease
+would send the whole face again, its inline art included, for the host to decode and keep.
 
 ### Gaps to take to the renderer
 
@@ -118,33 +127,39 @@ against the Android host. Each is a protocol change (`truapi` `custom_renderer`)
 fake here, and has been raised with the host:
 
 - **Colour.** Nine theme-bound tokens and no literal colour. Greys are reachable only by stacking
-  two tokens with opacity, which inverts in a light theme (`BgSurfaceMain` and `FgPrimary` swap
-  ends, so white plastic draws dark), and hues are limited to red, amber and green: no lilac for
-  the foil. The Android host already models a
+  tokens with opacity, which inverts in a light theme (`BgSurfaceMain` and `FgPrimary` swap
+  ends, so white plastic draws dark), and hues are limited to red, amber and green: no blue or
+  violet, so Familiar's lilac and Enduring's plum draw as greys. The Android host already models a
   `FG_STATIC_WHITE` the core enum cannot reach.
-- **Gradients.** None, so each material is a solid fill (stacked bands faking a ramp drew lines on iOS); vertical, diagonal and conic
-  gradients, and the diagonal sheen, are out of reach. `Effect::Rainbow` is a single fixed
-  six-colour linear gradient drawn over its children.
+- **Gradients.** None in the vocabulary (stacked bands faking a ramp drew lines on iOS). The body's
+  gradient and its sheen are near-black and near-white alpha ramps in the archive (`shade.png`,
+  `sheen.png`) stretched over the card, which follow no theme and carry no hue: a rank's coloured
+  sheen is a white one over a tinted body. `Effect::Rainbow` is a single fixed six-colour linear
+  gradient drawn over its children.
+- **Transparency.** Nothing takes paint away: the blending modes have no clear or erase, and there is
+  no clip shape. Suspended's hole and cut corner are painted `BgSurfaceMain`, the Pocket's ground,
+  where the materials card truly cuts them out.
 - **Typography.** Five presets: no serif and nothing above 32sp (the wordmark is an image in the archive for that reason),
-  no weight choice (the name is 700), no letter-spacing (the status word and ribbon are tracked
-  0.14-0.2em), no `text-transform`, no `maxLines`/ellipsis/alignment.
-- **Transforms.** No rotate, skew or offset: the ribbon lies flat instead of crossing the corner at
-  33deg and the stripe does not lean. The wordmark bleeds off the left edge only because its image is
+  nothing between 16 and the bold 32 (the name is 16 regular against the art's Inter Medium 21), no
+  weight choice, no letter-spacing (the status line is tracked 0.4), no `text-transform`, no
+  `maxLines`/ellipsis/alignment.
+- **Transforms.** No rotate, skew or offset, and no triangle: Suspended's cut corner is a stair of
+  1dp rows. The wordmark bleeds off the left edge only because its image is
   cut that way, and off the right as a row of 12dp slices past the narrowest card (`WORDMARK_SLICES`):
   Android fits an image wider than its card into the card instead of clipping it.
-- **Layout.** No flex weight or fractional fill, so stripe segments are sized for a 330dp card and
-  spread with `SpaceBetween` rather than sharing the width. No per-corner radius, no `Clip`.
-- **Filters and shadows.** No blur (holo), no drop shadow under the card, no inset shadow (the
-  hairlines are 1dp boxes).
+- **Layout.** No flex weight or fractional fill, so the progress line is sized for a 330dp card and
+  ends short of the materials line on a wider one. No per-corner radius (the caution tab squares its
+  right-hand corners with a second box), no `Clip`.
+- **Filters and shadows.** No blur, no drop shadow under the card or the tab, no inset shadow.
 - **Image formats.** Android decodes SVG, iOS does not (SwiftUI `AsyncImage`), so a face ships
   PNG or WebP only. The mark, the QR glyph and the wordmark are rendered at 3x from the SVGs in
-  `apps/humanity-worker/assets/pocket/`, which do not ship (`npm run humanity:pocket:images`). An image
+  `packages/humanity-shared/src/card-looks/assets/`, which do not ship (`npm run humanity:pocket:images`). An image
   takes no colour token, so they do not follow a light theme: the blueprint's white lines would not show
   on one.
 - **Images in a dev loop.** `Image` resolves only from Bulletin or the *published* worker archive,
   so a face served from a laptop draws none, and the grain texture cannot be iterated on
   from there.
-- **Animation.** None in the format. The stripe's fill is eased by the worker sending about fifteen
+- **Animation.** None in the format. The progress line's fill is eased by the worker sending about fifteen
   trees over 0.9s (`apps/humanity-worker/src/pocket-card.ts`), which the host decodes, redraws and keeps
   one by one: it works for a short fill, and could not carry anything continuous. The parallax
   tilt has no home.
@@ -157,23 +172,34 @@ fake here, and has been raised with the host:
 
 Where the host draws [materials](https://github.com/paritytech/trinity-user-agents/blob/main/docs/rfcs/materials.md)
 (the Android and iOS apps with them switched on), the card is a physical object rather than flat greys:
-frosted white plastic for Devicehood, smoky plastic for a candidate, emerald glass with an inner glow for a
-member, each lit by the phone's tilt. Caution and suspended are drawn flat, and so is the card on every host that does
-not draw materials.
+white plastic for Devicehood, plastic whose print darkens as a candidate nears membership, and a metal per
+tenure rank for a member, each lit by the phone's tilt; Caution adds a sticker tab on the edge, Suspended
+a punched hole and a cut corner. The card on a host that does not draw materials is flat. What each
+standing looks like, and how to change it, is in [the card looks' guide](../../packages/humanity-shared/src/card-looks/README.md).
 
 - The worker asks `system.featureSupported(Materials)` once when it starts (`src/host-deps.ts`); no answer
   in two seconds is a no. A host that cannot read a `Materials` node refuses the whole tree, so the node is
   never sent to one.
-- `@humanity/shared/pocket/card-designs.ts` picks the standing's design and builds its layers;
+- `@humanity/shared/card-looks/layers.ts` builds the layers of the card's look (`lookOf` in `look.ts`);
   `card-face.ts` lays them in one `Materials` node over the blueprint, which a host draws while it loads
   them. A host that reports them failing gets the flat card from then on.
-- `src/card-art.ts` draws what the card shows (name, status, mark, wordmark, QR glyph, a candidate's stripe)
-  with a canvas, in the system sans-serif with the brand mark, as inline PNG masks under the host's 64 KiB limit.
-- The materials are `packages/humanity-shared/src/pocket/materials/*.glsl`, named by their BLAKE2b-256,
+- `src/card-art.ts` draws what the card shows (name, status, mark, wordmark, QR glyph, the tab's and the
+  punch's masks) with `@humanity/shared/card-looks/art.ts` on a canvas, as inline PNG masks under the
+  host's 64 KiB limit. The name and status are set in Inter (`card-looks/assets/inter-400.woff2` and
+  `inter-500.woff2`), the font the phone draws the flat card's text in.
+- The last layer is drawn over whatever is behind the card, by its alpha, on Android and iOS alike, so the
+  suspended card's hole and cut corner are cut out of it and the Pocket shows through.
+- **The materials card is the design; the flat card follows it.** Change a look on the materials card
+  first, then bring the flat card as close as the host's renderer nodes allow. Never shrink the materials
+  card to what the flat card can draw: where the flat card falls short (its text comes only in the SDK's
+  presets, so the name is 16 there against the art's 21), the gap stays and is noted in `card-looks/card-layout.ts`.
+- The materials are `packages/humanity-shared/src/card-looks/materials/*.glsl`, named by their BLAKE2b-256,
   which the tests check. The host fetches them from the network's Bulletin by that ID, so **each network
   needs them published, and renewed before Bulletin's retention (about 14 days) runs out**; a missing one
   falls back to the flat card. An edited file is a new material with a new ID.
-- A candidate's stripe is drawn at its standing, not eased: easing would redraw the art every frame.
+- A candidate's progress line is drawn at its standing, not eased, by its own material, with no image.
+- `npm run humanity:card:gallery` draws every look with the same layers in a browser (`card-looks/webgl.ts`)
+  into `apps/humanity-app/.card-gallery/cards.png`: see the guide.
 
 ### When a card shows materials
 
@@ -182,8 +208,8 @@ For a card that is set up, all of these must hold, or it is flat:
 | | |
 | :-- | :-- |
 | Host | The Android or iOS app, with materials on: both follow the `materials_enabled` remote flag, read at launch (a missing flag is off). An Android debug-menu switch for it is in review ([trinity-user-agents#2391](https://github.com/paritytech/trinity-user-agents/pull/2391)). |
-| Standing | Devicehood and not enrolled: frosted plastic. Candidate: smoky plastic with the progress stripe. Membership ready and member: emerald glass. Caution and suspended: flat. Later tenures get designs of their own in `cardDesignOf`. |
-| Materials | All three published on the network's Bulletin and not yet expired. |
+| Standing | Any: every look has a materials face (`card-looks/designs.ts`, [the tenure ranks](../humanity-app/docs/card-tenure-ranks.md)). |
+| Materials | All five published on the network's Bulletin and not yet expired. |
 | Art | The worker could draw the masks (a canvas, and each PNG under 64 KiB). |
 
 A host that drops materials mid-way draws the blueprint under the stack; one that reports it (a lost or
@@ -192,7 +218,7 @@ host says it draws them, so a host that drops them without a report is a host bu
 
 ### Publishing and renewing the materials
 
-`scripts/publish-materials.mjs` submits the three files with a throwaway CLI account, never a personal
+`scripts/publish-materials.mjs` submits the five files with a throwaway CLI account, never a personal
 mnemonic, and prints the ID each was stored under:
 
 ```sh
@@ -204,14 +230,14 @@ truapi-host signing-host --network previewnet --session cardmaterials \
 Run it from the repository root, for `previewnet` and `paseo-next-v2`:
 
 - before a release reaches a network, and after a previewnet reset;
-- after editing a `.glsl` file: the edit is a new material, so update `CARD_MATERIAL_IDS` (the test names
-  the new hash) and publish;
+- after editing a `.glsl` file: the edit is a new material, so update `CARD_MATERIALS` in `card-looks/materials.ts` (the test
+  names the new hash) and publish;
 - every 10 days or so, until hosts renew Bulletin data themselves
   ([RFC #1833](https://github.com/paritytech/trinity-user-agents/pull/1833)). A submit of the same bytes
   stores them again under the same ID.
 
 To check a network without a phone, write any card face from `materialsFace` to a file and run
-`truapi-host materials resolve --network <network> <file>`: it prints `ready, 6 layers`, or the layer that
+`truapi-host materials resolve --network <network> <file>`: it prints `ready, <n> layers`, or the layer that
 falls back and why (`NotFound` is an unpublished or expired material). `--metal` builds the shaders the
 way iOS would.
 
@@ -225,8 +251,8 @@ In a build with materials on (the remote flag, or on Android **Debug menu → Ma
 `<label>next.paseo`. The card shows the account's own standing, so trying the other designs takes an
 account in that standing.
 
-Colours, the stripe and the tilt response (`TILT`) are arguments in `card-designs.ts`: changing them needs
-no publish. The tilt is eased (strong near the resting pose, gentle at the extremes) and never stops: a
+Colours, the progress line and the tilt response (`TILT`) are arguments in `card-looks/designs.ts`:
+changing them needs no publish. The tilt is eased (strong near the resting pose, gentle at the extremes) and never stops: a
 card that freezes at full tilt reads as broken.
 
 ## Keeping the face current

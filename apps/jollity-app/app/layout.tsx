@@ -1,12 +1,13 @@
 // Copyright 2026 Parity Technologies (UK) Ltd.
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
 import Script from "next/script";
 import localFont from "next/font/local";
 import "./globals.css";
 import { CrashBoundary } from "@/components/telemetry/crash-boundary";
 import { DebugBoot } from "@/components/debug/debug-boot";
+import { DockletHold } from "@/components/docklet-hold";
 import { FrontDoor } from "@/components/front-door";
 import { CarriedBubbleLayer } from "@/components/carried-bubble";
 import { RESOURCE_COUNTERS_INIT_SCRIPT } from "@/lib/telemetry/resource-counters";
@@ -59,6 +60,9 @@ export const metadata: Metadata = {
   description: "Jollity — the proof-of-personhood video game: copy the gesture on camera with strangers and vote on who was human.",
 };
 
+// the host reports its top bar and docklet through env(safe-area-inset-*), which stays 0 without this
+export const viewport: Viewport = { viewportFit: "cover" };
+
 export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
     // dark by default — the Polkadot app look is dark-first (Berlin Night is
@@ -84,6 +88,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
           <FrontDoor>{children}</FrontDoor>
         </CrashBoundary>
         <DebugBoot />
+        <DockletHold />
         {/* the draw's hold carrying its bubble to /collectables, over the route change */}
         <CarriedBubbleLayer />
       </body>

@@ -39,7 +39,7 @@
             },
             {
               "tag": "Opacity",
-              "value": 236
+              "value": 245
             },
             {
               "tag": "Background",
@@ -66,12 +66,12 @@
             },
             {
               "tag": "Opacity",
-              "value": 47
+              "value": 44
             },
             {
               "tag": "Background",
               "value": {
-                "color": "FgSuccess"
+                "color": "FgSecondary"
               }
             }
           ],
@@ -80,7 +80,7 @@
         }
       },
       {
-        "tag": "Box",
+        "tag": "Image",
         "value": {
           "modifiers": [
             {
@@ -90,44 +90,23 @@
             {
               "tag": "FillHeight",
               "value": true
+            },
+            {
+              "tag": "Opacity",
+              "value": 91
             }
           ],
           "props": {
-            "contentAlignment": "TopStart"
-          },
-          "children": [
-            {
-              "tag": "Box",
-              "value": {
-                "modifiers": [
-                  {
-                    "tag": "FillWidth",
-                    "value": true
-                  },
-                  {
-                    "tag": "Height",
-                    "value": 1
-                  },
-                  {
-                    "tag": "Opacity",
-                    "value": 56
-                  },
-                  {
-                    "tag": "Background",
-                    "value": {
-                      "color": "FgPrimary"
-                    }
-                  }
-                ],
-                "props": {},
-                "children": []
-              }
-            }
-          ]
+            "source": {
+              "tag": "Archive",
+              "value": "pocket/shade.png"
+            },
+            "fit": "Fill"
+          }
         }
       },
       {
-        "tag": "Box",
+        "tag": "Image",
         "value": {
           "modifiers": [
             {
@@ -137,40 +116,19 @@
             {
               "tag": "FillHeight",
               "value": true
+            },
+            {
+              "tag": "Opacity",
+              "value": 40
             }
           ],
           "props": {
-            "contentAlignment": "BottomStart"
-          },
-          "children": [
-            {
-              "tag": "Box",
-              "value": {
-                "modifiers": [
-                  {
-                    "tag": "FillWidth",
-                    "value": true
-                  },
-                  {
-                    "tag": "Height",
-                    "value": 1
-                  },
-                  {
-                    "tag": "Opacity",
-                    "value": 38
-                  },
-                  {
-                    "tag": "Background",
-                    "value": {
-                      "color": "BgSurfaceMain"
-                    }
-                  }
-                ],
-                "props": {},
-                "children": []
-              }
-            }
-          ]
+            "source": {
+              "tag": "Archive",
+              "value": "pocket/sheen.png"
+            },
+            "fit": "Fill"
+          }
         }
       },
       {
@@ -204,7 +162,7 @@
                   },
                   {
                     "tag": "Opacity",
-                    "value": 18
+                    "value": 21
                   }
                 ],
                 "props": {
@@ -255,7 +213,7 @@
                 "modifiers": [
                   {
                     "tag": "Opacity",
-                    "value": 18
+                    "value": 21
                   }
                 ],
                 "props": {
@@ -708,7 +666,7 @@
                 "modifiers": [
                   {
                     "tag": "Opacity",
-                    "value": 208
+                    "value": 214
                   }
                 ],
                 "props": {
@@ -760,7 +718,7 @@
                 "modifiers": [
                   {
                     "tag": "Opacity",
-                    "value": 146
+                    "value": 150
                   }
                 ],
                 "props": {
@@ -771,7 +729,7 @@
                   {
                     "tag": "String",
                     "value": {
-                      "text": "MEMBERSHIP READY"
+                      "text": "FRESH MEMBER"
                     }
                   }
                 ]
@@ -820,7 +778,7 @@
                   },
                   {
                     "tag": "Opacity",
-                    "value": 122
+                    "value": 144
                   }
                 ],
                 "props": {
@@ -833,6 +791,38 @@
               }
             }
           ]
+        }
+      },
+      {
+        "tag": "Box",
+        "value": {
+          "modifiers": [
+            {
+              "tag": "FillWidth",
+              "value": true
+            },
+            {
+              "tag": "FillHeight",
+              "value": true
+            },
+            {
+              "tag": "Opacity",
+              "value": 64
+            },
+            {
+              "tag": "Border",
+              "value": {
+                "width": 1,
+                "color": "FgPrimary",
+                "shape": {
+                  "tag": "Rounded",
+                  "value": 24
+                }
+              }
+            }
+          ],
+          "props": {},
+          "children": []
         }
       }
     ]

@@ -6,7 +6,6 @@
  *  tile only while a ticket is open, the name row only while the claim is on
  *  offer, no play button without a card, and nothing anywhere about money
  *  won or the chain's words. */
-import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { createElement } from "react";
@@ -66,6 +65,7 @@ const member: HumanityCardState = {
   lastAttendedGame: 42,
   attendanceHistory: 0b1110_1111,
   window: 8,
+  tenureGames: 4,
 };
 const candidate: HumanityCardState = {
   kind: "candidate",
@@ -81,6 +81,7 @@ const caution: HumanityCardState = {
   window: 8,
   lastAttendedGame: 41,
   attendanceHistory: 0b1100_1110,
+  tenureGames: 0,
 };
 
 function render(state: HumanityCardState, extra: Partial<MemberHomeScreenProps> = {}): string {
@@ -139,7 +140,7 @@ describe("MemberHomeScreen, the story ladder", () => {
   });
 
   it("drops the ladder once the person has arrived", () => {
-    for (const state of [member, caution, { kind: "suspended", reason: "attendance" } as const]) {
+    for (const state of [member, caution, { kind: "suspended", reason: "attendance", tenureGames: 0 } as const]) {
       expect(render(state), state.kind).not.toContain("How membership works");
     }
   });
@@ -206,7 +207,7 @@ describe("MemberHomeScreen, caution and suspended", () => {
   });
 
   it("offers a suspended member the way back", () => {
-    const html = render({ kind: "suspended", reason: "attendance" }, { game: game(false) });
+    const html = render({ kind: "suspended", reason: "attendance", tenureGames: 0 }, { game: game(false) });
     expect(html).toContain("Membership paused");
     expect(html).toContain("Register");
     expect(html).not.toContain("Attendance");
@@ -242,7 +243,8 @@ describe("MemberHomeScreen card", () => {
     const person = render({ kind: "devicehood" }, { game: game(false), hints: { enabled: true } });
     expect(person).toContain('data-hint="register"');
     expect(render(candidate)).toContain('data-hint="stripe"');
-    expect(render({ kind: "devicehood", personhoodThreshold: 6 })).toContain('data-hint="stripe"');
+    // The device card has no progress line (card-looks/README.md), so no tip points at one.
+    expect(render({ kind: "devicehood", personhoodThreshold: 6 })).not.toContain('data-hint="stripe"');
     expect(html).not.toContain('role="tooltip"');
     expect(html).not.toContain("aria-describedby");
   });
@@ -294,7 +296,7 @@ describe("MemberHomeScreen vocabulary", () => {
       candidate,
       member,
       caution,
-      { kind: "suspended", reason: "attendance" },
+      { kind: "suspended", reason: "attendance", tenureGames: 0 },
     ];
     const banned = /devicehood|personhood|\blite\b|score|wallet|meet in person|prize draws|\u2014/i;
     for (const state of states) {
@@ -442,34 +444,21 @@ describe("MemberHomeScreen, the caution deadline in calendar days", () => {
 });
 
 describe("MemberHomeScreen, the suspended card", () => {
-  it("fades the suspended card face", () => {
+  it("punches the member's own card through, rather than fading it", () => {
     mocks.cardHidden = false;
     try {
-      const html = render({ kind: "suspended", reason: "attendance" });
-      expect(html).toMatch(/class="idcard [^"]*\bis-faded\b[^"]*\bis-suspended\b/);
-      expect(render(member)).not.toContain("is-faded");
+      const html = render({ kind: "suspended", reason: "attendance", tenureGames: 0 });
+      expect(html).toMatch(/class="idcard [^"]*\bhas-suspended\b/);
+      expect(html).toContain("--punch-mask:");
+      expect(html).toContain('data-rank="fresh"');
+      expect(render(member)).not.toContain("has-suspended");
     } finally {
       mocks.cardHidden = true;
     }
   });
 
-  it("sinks the avatar and wordmark into the faded face but keeps the name at full ink", () => {
-    const css = readFileSync(
-      new URL("../../../../src/features/card/styles/idcard-states.css", import.meta.url),
-      "utf8",
-    );
-    const faded = (part: string): number | null => {
-      const rule = new RegExp(`\\.idcard\\.is-faded \\.${part} \\{ opacity: ([0-9.]+); \\}`).exec(css);
-      return rule == null ? null : Number(rule[1]);
-    };
-    expect(faded("idcard-avatar")).toBeLessThan(1);
-    // The wordmark's resting opacity on every other face is 0.14.
-    expect(faded("idcard-wordmark")).toBeLessThan(0.14);
-    expect(css).not.toMatch(/\.idcard\.is-faded \.idcard-(top|name|idcol)\b/);
-  });
-
   it("picks the paused line from whether the games already cover the way back", () => {
-    const suspended = { kind: "suspended", reason: "attendance" } as const;
+    const suspended = { kind: "suspended", reason: "attendance", tenureGames: 0 } as const;
     expect(render(suspended, { suspendedRecovery: "ready" })).toContain(
       "Register for the next game to pick up where you left off.",
     );

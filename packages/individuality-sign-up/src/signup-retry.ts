@@ -120,15 +120,15 @@ export const isActionableRetry = (reason: RetryReason): reason is ActionableRetr
  *  - this account cannot sign up for it: NoInvites, AlreadyInvited,
  *    UseInviteButAlreadyPlaying, AnotherAccountInvited, NotAccountPlayer,
  *    StatementAccountAlreadyInUse, InvalidStatementAccountSignature,
- *    InvalidPlayDeposit, CreditCapacityExhausted, and the extension's own
- *    BadOrigin / Payment (the fee cannot be paid)
+ *    InvalidPlayDeposit, CreditCapacityExhausted, NotActivePlayer,
+ *    UnregisteredFromGame, and the extension's own BadOrigin / Payment (the fee cannot be paid)
  */
 export type Permanent = "registered" | "closed" | "refused"
 export function classifyPermanent(error: string): Permanent | null {
   if (/AlreadyRegistered/.test(error)) return "registered"
   if (/\b(NoRegistration|GameOngoing|NoGame|InvalidGameState|InvalidState|RegistrationClosed)\b/.test(error)) return "closed"
   if (
-    /NoInvites|AlreadyInvited|UseInviteButAlreadyPlaying|AnotherAccountInvited|NotAccountPlayer|StatementAccountAlreadyInUse|InvalidStatementAccountSignature|InvalidPlayDeposit|CreditCapacityExhausted|BadOrigin|Invalid\.Payment|\bPayment\b/.test(
+    /NoInvites|AlreadyInvited|UseInviteButAlreadyPlaying|AnotherAccountInvited|NotAccountPlayer|StatementAccountAlreadyInUse|InvalidStatementAccountSignature|InvalidPlayDeposit|CreditCapacityExhausted|NotActivePlayer|UnregisteredFromGame|BadOrigin|Invalid\.Payment|\bPayment\b/.test(
       error,
     )
   )
