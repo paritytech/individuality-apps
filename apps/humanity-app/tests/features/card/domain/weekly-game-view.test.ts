@@ -165,7 +165,7 @@ describe("resolveWeeklyGameView", () => {
       mode: "closed",
       chip: "closed",
       warn: true,
-      note: "Registration has just closed for this game.",
+      note: "You just missed this one. Stay tuned for the next game.",
     });
   });
 
@@ -284,7 +284,6 @@ describe("resolveWeeklyGameView", () => {
           mode: "upcoming",
           value: nextDate,
           chip: formatCountdown(next.gameDateSeconds, now),
-          note: `Registration opens ${formatGameDate(next.registrationStartsSeconds, now, "lower")}.`,
         });
       }
       expect(
@@ -292,15 +291,16 @@ describe("resolveWeeklyGameView", () => {
       ).toBe("upcoming");
     });
 
-    it("says registration opens soon once its projected start has passed", () => {
-      const late = { ...next, registrationStartsSeconds: now - 1 };
-      const view = resolveWeeklyGameView(
-        game({ ...over, nextGame: late, registered: false, phase: phase("processing") }),
-        false,
-        false,
-        now,
-      );
-      expect(view).toMatchObject({ mode: "upcoming", note: "Registration opens soon." });
+    it("says nothing of when the next game's sign-up opens, ahead or past", () => {
+      for (const registrationStartsSeconds of [now + 5 * MINUTE, now - 1]) {
+        const view = resolveWeeklyGameView(
+          game({ ...over, nextGame: { ...next, registrationStartsSeconds }, registered: false, phase: phase("processing") }),
+          false,
+          false,
+          now,
+        );
+        expect(view).toEqual({ mode: "upcoming", value: nextDate, chip: formatCountdown(next.gameDateSeconds, now) });
+      }
     });
 
     it("keeps the live game for a player who can still play it", () => {
@@ -376,22 +376,8 @@ describe("formatGameDate", () => {
   });
 
   it("lowercases the day word where the date sits inside a sentence", () => {
-    const next: NextGame = {
-      gameDateSeconds: at(18, 19),
-      registrationStartsSeconds: at(17, 12),
-    };
-    const over = { gameDateSeconds: at(17, 9), registrationEndsSeconds: at(17, 9) - 60, nextGame: next };
-    const view = resolveWeeklyGameView(
-      game({ ...over, registered: false, phase: phase("processing") }),
-      false,
-      false,
-      thursday,
-    );
-    expect(view).toMatchObject({
-      mode: "upcoming",
-      value: `Tomorrow ${formatGameTime(at(18, 19))}`,
-      note: `Registration opens today ${formatGameTime(at(17, 12))}.`,
-    });
+    expect(formatGameDate(at(17, 12), thursday, "lower")).toBe(`today ${formatGameTime(at(17, 12))}`);
+    expect(formatGameDate(at(18, 19), thursday, "lower")).toBe(`tomorrow ${formatGameTime(at(18, 19))}`);
   });
 });
 

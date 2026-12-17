@@ -15,11 +15,12 @@ export type WeeklyGameView =
   | { mode: "no-game" }
   | {
       /** The next scheduled game, once the running one (if any) is behind
-       *  the player: "Next game" never points back in time. */
+       *  the player: "Next game" never points back in time. Its date and
+       *  time, and nothing of when the chain opens its sign-up: that is the
+       *  runtime's schedule, not the player's. */
       mode: "upcoming";
       value: string;
       chip: string;
-      note: string;
     }
   | { mode: "confirmed"; value: string; chip: string }
   | {
@@ -53,20 +54,22 @@ export type WeeklyGameView =
 
 /** Sub-copy for the game's current phase. Registration-open and play-now
  *  carry no note at all — the action speaks for itself — so every case here
- *  is closed. */
+ *  is closed. It says what the player missed, in the chat card's words
+ *  (apps/jollity-worker/src/card/copy.ts), never when the runtime closed
+ *  its sign-up. */
 function phaseNote(label: GamePhaseLabel): string {
   switch (label) {
     case "registration":
-      return "Registration has just closed for this game.";
+      return "You just missed this one. Stay tuned for the next game.";
     case "shuffle":
     case "reporting":
-      return "This game is under way, and registration has closed.";
+      return "This game is under way.";
     case "processing":
       return "This game is being wrapped up.";
     case "cancelling":
       return "This game was called off.";
     default:
-      return "Registration has closed for this game.";
+      return "You missed this one. Stay tuned for the next game.";
   }
 }
 
@@ -95,19 +98,12 @@ const PLAY_NOW_CTA = "Play now";
 /** Once the player's game is over, in the words of the chat card (apps/jollity-worker/src/card/copy.ts). */
 const RESULTS_PENDING = { chip: "results pending", cta: "Game results pending", note: "It may take a little while to process." };
 
-/** The next scheduled game, with when its registration opens. The chain
- *  creates the game (and opens registration) only when the running one ends,
- *  so a projected opening already past reads as "soon". */
+/** The next scheduled game: its date and time, and the countdown to it. */
 function upcomingView(next: NextGame, nowSeconds: number): WeeklyGameView {
-  const opens = next.registrationStartsSeconds;
   return {
     mode: "upcoming",
     value: formatGameDate(next.gameDateSeconds, nowSeconds),
     chip: formatCountdown(next.gameDateSeconds, nowSeconds),
-    note:
-      opens > nowSeconds
-        ? `Registration opens ${formatGameDate(opens, nowSeconds, "lower")}.`
-        : "Registration opens soon.",
   };
 }
 

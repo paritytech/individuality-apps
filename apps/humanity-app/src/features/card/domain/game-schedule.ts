@@ -26,7 +26,7 @@ export function calendarDaysBetween(nowSeconds: number, thenSeconds: number): nu
  *  reads "Today", one on the next "Tomorrow", both with the clock time; the
  *  weekday joins in once the day word alone would mislead, and the calendar
  *  date once "Saturday" alone would be ambiguous. `dayWord` lowercases the
- *  day word where the date sits inside a sentence ("Registration opens
+ *  day word where the date sits inside a sentence ("The game starts
  *  today 17:00."); the locale weekday rendering keeps its own casing. */
 export function formatGameDate(
   gameDateSeconds: number,

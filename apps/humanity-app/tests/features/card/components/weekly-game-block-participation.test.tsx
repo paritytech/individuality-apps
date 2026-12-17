@@ -104,8 +104,8 @@ describe("WeeklyGameBlock by where the player stands", () => {
     for (const line of lines) expect(view.container.textContent).toContain(line);
     expect(buttons(view)).toEqual(shown);
     for (const text of hidden) expect(buttons(view)).not.toContain(text);
-    // the player's words only, never how the chat gets them on a game
-    expect(view.container.textContent).not.toMatch(/automatic|signed up|the list/i);
+    // the player's words only, never how the chat or the chain gets them on a game
+    expect(view.container.textContent).not.toMatch(/automatic|registration|sign-up|signed up|the list/i);
   });
 
   it.each<[string, CurrentGameResult, Participation]>([

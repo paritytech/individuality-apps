@@ -357,7 +357,7 @@ export function WeeklyGameBlock({
         <Shell tone={tone} focus={focus}>
           <Head value={view.value} chip={chip ?? view.chip} warn={warnChip} />
           {standingRow}
-          <Note text={note ?? view.note} />
+          <Note text={note} />
         </Shell>
       );
 
