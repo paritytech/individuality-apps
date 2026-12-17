@@ -13,35 +13,27 @@
  *
  * Where the player stands with the weekly games (`participation`) changes the
  * action. A player who takes part, whom Jollity's chat signs up for every
- * game, sees no Register or Registered, only Opt out of Polkadot membership:
- * one quiet line, like the unsubscribe line of an email, the whole of it a
- * link. It asks first, in a sheet: skip the next game, opt out of all of
- * them, or nothing. One who opted out keeps Register, with Opt back in; one
- * who skips the next game too, with Play after all. One who opted out or
- * skips while on the list of a game reads only that, with the same way back:
- * the list is the chain's detail, not theirs to mind. No line says how the
- * player got on a game. A new player, or one whose standing is not read yet,
- * sees the block as before. */
-import { useState, type ReactNode, type Ref } from "react";
+ * game, sees no Register or Registered: the block names the game and nothing
+ * to do, and the home draws Opt out of Polkadot membership beneath it, one
+ * quiet line outside the block (`TakeABreak`). One who opted out keeps
+ * Register, with Opt back in; one who skips the next game too, with Play
+ * after all. One who opted out or skips while on the list of a game reads
+ * only that, with the same way back: the list is the chain's detail, not
+ * theirs to mind. No line says how the player got on a game. A new player,
+ * or one whose standing is not read yet, sees the block as before. */
+import type { ReactNode, Ref } from "react";
 import type { ParticipationAct } from "@individuality/shared-records";
 
 import { Icon } from "@shared/components/icons.tsx";
 import type { CurrentGameResult } from "@features/card/domain/current-game.ts";
 import { openGame } from "@features/card/domain/game-link.ts";
-import { resolveWeeklyGameView, skipGameIndex } from "@features/card/domain/weekly-game-view.ts";
+import { resolveWeeklyGameView } from "@features/card/domain/weekly-game-view.ts";
 import type { ParticipationControl } from "@features/card/hooks/use-participation.ts";
-import { Sheet } from "./Sheet.tsx";
 
-export const OPT_OUT = "Opt out of Polkadot membership";
 export const OPTED_OUT = "You’ve opted out.";
 export const OPT_BACK_IN = "Opt back in";
 export const PLAY_AFTER_ALL = "Play after all";
 export const SKIPPING = "You’re skipping the next game.";
-export const STOP_PLAYING = "Stop playing the weekly games?";
-export const MISS_TOO_MANY = "Members who miss too many games lose their Membership.";
-export const SKIP_NEXT_GAME = "Skip the next game";
-export const OPT_OUT_OF_ALL = "Opt out of all games";
-export const CANCEL = "Cancel";
 
 export interface WeeklyGameBlockProps {
   game: CurrentGameResult | null;
@@ -74,7 +66,7 @@ export interface WeeklyGameBlockProps {
   /** Where the player stands with the weekly games, and the acts that change
    *  it; none draws the block as for a new player. */
   participation?: ParticipationControl;
-  /** Brings the block into view once it is drawn, as the chat card's Opt out asks (`open=games`). */
+  /** Brings the block into view once it is drawn, as the chat card's opt-out line asks (`open=games`). */
   bringIntoView?: boolean;
   onBroughtIntoView?: () => void;
 }
@@ -99,43 +91,6 @@ function Standing({ line, label, act, control }: { line: string; label: string; 
         </button>
       </div>
       <Note text={control.error ?? undefined} />
-    </>
-  );
-}
-
-/**
- * The line of a player who takes part, Opt out of Polkadot membership, quiet
- * and all link, which asks first: skip
- * the next game (the one the chain runs while its play is ahead on the home's
- * clock, else the one after it, and not offered while the game is unread),
- * opt out of all of them, or cancel, which changes nothing.
- */
-function OptOut({ game, nowSeconds, control }: { game: CurrentGameResult | null; nowSeconds: number; control: ParticipationControl }) {
-  const [asking, setAsking] = useState(false);
-  const choose = (act: ParticipationAct) => {
-    setAsking(false);
-    control.act(act);
-  };
-  const skipped = skipGameIndex(game, nowSeconds);
-  return (
-    <>
-      <button type="button" className="opt-out-link" disabled={control.acting} onClick={() => setAsking(true)}>
-        {OPT_OUT}
-      </button>
-      <Note text={control.error ?? undefined} />
-      {asking && (
-        <Sheet title={STOP_PLAYING} sub={MISS_TOO_MANY} onDismiss={() => setAsking(false)}>
-          <button type="button" className="cta-pill" disabled={skipped === undefined} onClick={() => skipped !== undefined && choose({ skip: skipped })}>
-            {SKIP_NEXT_GAME}
-          </button>
-          <button type="button" className="cta-pill is-quiet" onClick={() => choose("opt-out")}>
-            {OPT_OUT_OF_ALL}
-          </button>
-          <button type="button" className="cta-ghost" onClick={() => setAsking(false)}>
-            {CANCEL}
-          </button>
-        </Sheet>
-      )}
     </>
   );
 }
@@ -212,17 +167,17 @@ export function WeeklyGameBlock({
         onBroughtIntoView?.();
       }
     : undefined;
-  // The line of a player who takes part, opted out or skips, with what changes it.
+  // The line of a player who opted out or skips, with what changes it. A
+  // player who takes part has none in the block: their opt-out is the
+  // home's quiet line beneath it.
   const standingRow =
     participation == null
       ? null
-      : standing?.state === "taking-part"
-        ? <OptOut game={game} nowSeconds={nowSeconds} control={participation} />
-        : standing?.state === "opted-out"
-          ? <Standing line={OPTED_OUT} label={OPT_BACK_IN} act="take-part" control={participation} />
-          : standing?.state === "skipping"
-            ? <Standing line={SKIPPING} label={PLAY_AFTER_ALL} act="take-part" control={participation} />
-            : null;
+      : standing?.state === "opted-out"
+        ? <Standing line={OPTED_OUT} label={OPT_BACK_IN} act="take-part" control={participation} />
+        : standing?.state === "skipping"
+          ? <Standing line={SKIPPING} label={PLAY_AFTER_ALL} act="take-part" control={participation} />
+          : null;
   // A player who opted out or skips while on the list of this game.
   const held =
     standing?.state === "opted-out-held"
@@ -262,7 +217,6 @@ export function WeeklyGameBlock({
         return (
           <Shell tone={tone} focus={focus}>
             <Head value={view.value} chip={chip ?? view.chip} warn={warnChip} />
-            {standingRow}
             <Note text={confirmedNote ?? note} />
           </Shell>
         );
@@ -291,7 +245,6 @@ export function WeeklyGameBlock({
         return (
           <Shell tone={tone} focus={focus}>
             <Head value={view.value} chip={chip ?? view.chip} warn={warnChip} label={view.eyebrow} />
-            {standingRow}
             <Note text={note} />
           </Shell>
         );

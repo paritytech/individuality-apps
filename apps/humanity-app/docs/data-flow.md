@@ -106,13 +106,18 @@ raw host storage beside its sign-up record, where Jollity's worker reads it) and
 the game read (`use-participation.ts`, every 2 s while the home is on
 screen). Humanity writes only its own record: the player's opt-out or their
 skip of one game, and their way back in (Opt back in or Play after all, and a
-sign-up of their own tap here). Opt out of Polkadot membership on the
-next-game block, one quiet line that is all link, which replaces Register
-and Registered for a player who takes part, asks first in a sheet
-(`Sheet.tsx`): skip the next game, opt out of all games, or cancel. A skip
-names the game sat out (`skipGameIndex`: the running game while its play
-time is ahead, otherwise the one after it), and is not offered while the
-game is unread; it ends by itself once the chain runs a later game. A player
+sign-up of their own tap here). A player who takes part sees no Register or
+Registered on the next-game block; under it, outside the block, sits Opt out
+of Polkadot membership, one quiet line that is all link, for a player who
+takes part or skips a game. It opens "Take a break?" in place
+(`TakeABreak.tsx`): skip the next game, or opt out until they opt back in (a
+press and hold, or two presses), or Keep playing, which changes nothing. Its
+row of the next games is as long as the games missed in a row that suspend
+Membership, one more than `Score.AbsenceGraceRatio` allows, read with the
+card; without it, no row. A skip names the game sat out (`skipGameIndex`:
+the running game while its play time is ahead, otherwise the one after it),
+and is not offered while the game is unread or the player already skips; it
+ends by itself once the chain runs a later game. A player
 who opted out or skips reads only that, with Opt back in or Play after all,
 never that a sign-up of theirs is still on the chain. No line says how the
 player got on a game, nor when the chain opens or closes a game's sign-up:

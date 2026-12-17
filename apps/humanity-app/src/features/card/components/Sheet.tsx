@@ -1,9 +1,9 @@
 // Copyright 2026 Parity Technologies (UK) Ltd.
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-/** The sheet the home lays over itself: the last-day sheet (`CautionSheet`)
- *  and the opt-out's question (`WeeklyGameBlock`). It says a title and a line
- *  and holds the buttons it is given. It never traps: the scrim and Escape
+/** The sheet the home lays over itself, for the last-day sheet
+ *  (`CautionSheet`). It says a title and a line and holds the buttons it is
+ *  given. It never traps: the scrim and Escape
  *  put it away, as a button of its own does.
  *
  *  A modal `<dialog>` supplies the semantics: focus moves in on open, the

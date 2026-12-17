@@ -68,6 +68,7 @@ export function PrizeLiveHomeBlock({
         gameUnavailable={gameUnavailable}
         signUp={signUp}
         participation={participation}
+        absencePolicy={cardResult.snapshot.policy}
         onOpenPrize={openDaily}
         dailyPrizeAvailable={dailyPrizeAvailable}
         usernameClaim={usernameClaim}

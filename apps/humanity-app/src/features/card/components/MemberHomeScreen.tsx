@@ -9,7 +9,15 @@
  *  beneath it), the line under it, the next game (the one verb), the story
  *  ladder while there is a rung left to climb, and a member's rows. Blocks
  *  that have nothing to say return null. Everything shown comes from chain
- *  reads; no fake timestamps, balances, dates, or product data. */
+ *  reads; no fake timestamps, balances, dates, or product data.
+ *
+ *  Under the next game, for a player who takes part or skips a game, sits
+ *  the quiet Opt out of Polkadot membership, which opens "Take a break?" in
+ *  place (`TakeABreak`). The view never scrolls, so while it is open the home
+ *  makes room for it: the blocks below it fade out and give up their height
+ *  first, the card gives up the rest (all of it on a short screen, where it
+ *  fades too), and the column keeps clear of the host's game pill at the
+ *  bottom of the screen (`.is-asking` in `home.css`). */
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { animate, stagger, type AnimationPlaybackControlsWithThen } from "motion";
 
@@ -28,6 +36,7 @@ import { DailyDollarTile, NameClaimRow, UnderCard } from "./home-blocks.tsx";
 import { JourneyStory } from "./JourneyStory.tsx";
 import { AttendanceRow } from "./AttendanceRow.tsx";
 import { WeeklyGameBlock } from "./WeeklyGameBlock.tsx";
+import { TakeABreak } from "./TakeABreak.tsx";
 import { OnboardingHint } from "./OnboardingHint.tsx";
 import { CautionSheet } from "./CautionSheet.tsx";
 import { openGame } from "@features/card/domain/game-link.ts";
@@ -39,6 +48,7 @@ import { useOnboardingHint } from "@features/card/hooks/use-onboarding-hint.ts";
 import type { OnboardingHintId } from "@features/card/storage/onboarding-hints-store.ts";
 import { onboardingHintCopy } from "@features/card/domain/onboarding-hints.ts";
 import { resolveWeeklyGameView } from "@features/card/domain/weekly-game-view.ts";
+import { gamesToSuspension, offersBreak } from "@features/card/domain/take-a-break.ts";
 import { cautionChip, cautionDeadline } from "@features/card/domain/caution-deadline.ts";
 import {
   formatGameDay,
@@ -96,6 +106,10 @@ export interface MemberHomeScreenProps {
   signUp?: RegisterForGameState;
   /** Where the player stands with the weekly games. Fixtures draw a new player. */
   participation?: ParticipationControl;
+  /** The runtime's absence policy (`Score.AbsenceGraceRatio`), for how many
+   *  of the next games "Take a break?" draws; a cautioned card carries its
+   *  own, and without either the panel draws none. */
+  absencePolicy?: { allowedMisses: number } | null;
   /** For a suspended member, whether their games already cover the way back;
    *  picks the line under the card. */
   suspendedRecovery?: SuspensionRecovery;
@@ -115,6 +129,8 @@ const BLOCK_RISE = {
   scale: [BLOCK_FROM.scale, 1],
 };
 const BLOCK_TIMING = { duration: 0.55, ease: power3Out };
+/** Too short for the card beside an open "Take a break?": it fades out and gives up its height. */
+const SHORT_SCREEN = "(max-height: 760px)";
 
 export function MemberHomeScreen({
   state,
@@ -133,6 +149,7 @@ export function MemberHomeScreen({
   cautionSheet = { enabled: false },
   signUp,
   participation,
+  absencePolicy = null,
   suspendedRecovery = "unknown",
   membershipNote = null,
 }: MemberHomeScreenProps) {
@@ -247,6 +264,47 @@ export function MemberHomeScreen({
     if (gameView.mode === "registration-open") signUp?.register();
     else openGame();
   };
+
+  // The quiet line under the next game, and whether its panel is open.
+  const breakShown =
+    kind !== "not-enrolled" && participation != null && offersBreak(gameView.mode, participation.standing.state);
+  const [askingBreak, setAskingBreak] = useState(false);
+  const asking = askingBreak && breakShown;
+  // An answer that takes the line away (an opt-out) leaves nothing to reopen.
+  useEffect(() => {
+    if (!breakShown) setAskingBreak(false);
+  }, [breakShown]);
+  const suspendAfter = gamesToSuspension(absencePolicy ?? (state.kind === "caution" ? state : null));
+
+  // While the panel is open, the blocks below it fade out and take no taps,
+  // and on a short screen the card does too; they come back as it closes.
+  // Their height is CSS (`.is-asking`), which lets the panel push them down
+  // and out rather than under the host's pill.
+  const madeRoom = useRef(false);
+  useEffect(() => {
+    const body = bodyRef.current;
+    if (body == null || (!asking && !madeRoom.current)) return;
+    madeRoom.current = asking;
+    let targets: HTMLElement[];
+    if (asking) {
+      const panel = body.querySelector(":scope > .take-break");
+      targets = [];
+      for (let next = panel?.nextElementSibling; next != null; next = next.nextElementSibling) {
+        if (next instanceof HTMLElement && next.getAttribute("role") !== "tooltip") targets.push(next);
+      }
+      const card = cardWrapRef.current;
+      if (card != null && window.matchMedia?.(SHORT_SCREEN).matches === true) targets.push(card);
+    } else {
+      targets = Array.from(body.querySelectorAll<HTMLElement>(":scope > [data-made-room]"));
+    }
+    for (const target of targets) {
+      target.toggleAttribute("inert", asking);
+      target.toggleAttribute("data-made-room", asking);
+    }
+    if (targets.length === 0) return;
+    const fade = animate(targets, { opacity: asking ? 0 : 1 }, { duration: 0.2, ease: "easeOut", delay: asking ? 0 : 0.1 });
+    return () => fade.stop();
+  }, [asking]);
   const hint = useOnboardingHint(
     {
       // Both point at the card, so neither has anything to point at while it is hidden.
@@ -303,7 +361,7 @@ export function MemberHomeScreen({
   return (
     <Screen>
       <div
-        className="body-col member-home-col"
+        className={asking ? "body-col member-home-col is-asking" : "body-col member-home-col"}
         ref={bodyRef}
         style={glow}
         data-testid="humanity-home"
@@ -363,6 +421,18 @@ export function MemberHomeScreen({
           />
         )}
 
+        {breakShown && (
+          <TakeABreak
+            open={asking}
+            onOpen={() => setAskingBreak(true)}
+            onClose={() => setAskingBreak(false)}
+            game={shownGame}
+            nowSeconds={now}
+            control={participation}
+            suspendAfter={suspendAfter}
+          />
+        )}
+
         {showDollar && <DailyDollarTile onOpen={onOpenPrize} />}
 
         {early && <JourneyStory state={state} />}
@@ -376,7 +446,7 @@ export function MemberHomeScreen({
           />
         )}
 
-        {hint.active != null && settled && !cardFlipped && sheet == null && (
+        {hint.active != null && settled && !cardFlipped && sheet == null && !asking && (
           <OnboardingHint
             // A new tip is a new element, so it fades in like the first.
             key={hint.active}

@@ -48,11 +48,6 @@
 .block-note { font: 400 11px var(--font-body); color: var(--fg-secondary); }
 .game-block .block-note { text-align: center; }
 .game-block .block-participation .block-note { text-align: left; }
-/* The opt-out of a player who takes part, quiet as the unsubscribe line of an
-   email: no call to action, and the whole line takes the tap. It is the
-   tertiary step by design, which reads quieter than the notes above. */
-.game-block .opt-out-link { display: block; width: 100%; padding: 8px 0 2px; font: 400 11px var(--font-body); color: var(--fg-tertiary); text-align: center; }
-.game-block .opt-out-link:disabled { cursor: default; }
 .chip.is-warning { color: var(--warning); }
 /* A caution deadline colours the block's edge: a warning, never red. */
 .game-block.is-caution { border: 1px solid color-mix(in srgb, var(--ds-stroke-warning) 40%, transparent); }
@@ -195,8 +190,8 @@ button.route-card:active { transform: scale(0.985); }
 @media (prefers-reduced-motion: reduce) { .hint-tip { opacity: 1; animation: none; } }
 body.reduced .hint-tip { opacity: 1; animation: none; }
 /* ---------- the sheet (Sheet.tsx) ----------
-   Lays over the home: the last day of a grace window, and the opt-out's
-   question. Its class keeps the name of the first. A modal <dialog>:
+   Lays over the home on the last day of a grace window, which its class
+   is named after. A modal <dialog>:
    the frame is transparent, padding included, so a click on it is a click
    on the scrim (its ::backdrop), and the visible sheet is its one child.
    The scrim and the second button both put it away; nothing here traps. */
@@ -229,6 +224,148 @@ body.reduced .hint-tip { opacity: 1; animation: none; }
 }
 body.reduced .caution-sheet,
 body.reduced .caution-sheet::backdrop { animation: none; }
+/* ---------- take a break (TakeABreak.tsx) ----------
+   The quiet line under the next game, outside the block, and the panel it
+   opens in place. The panel grows from nothing (grid rows, 0fr to 1fr) and
+   pushes what is below it down; its content fades in a beat later. The line
+   collapses as it opens. Lines that swap in place (the caption, the action,
+   the hold's label) share one cell and cross-fade. Only opacity, transform
+   and clip-path move, beside the one expansion; reduced motion keeps the
+   fades and drops the movement. */
+.take-break { --break-ease: cubic-bezier(0.23, 1, 0.32, 1); display: flex; flex-direction: column; }
+.opt-out-row {
+  display: grid; grid-template-rows: 1fr; opacity: 1;
+  transition: grid-template-rows 220ms var(--break-ease), opacity 160ms ease;
+}
+.take-break.is-open .opt-out-row { grid-template-rows: 0fr; opacity: 0; }
+/* The overflow is the collapse; the padding keeps the focus ring inside it. */
+.opt-out-row > div { overflow: hidden; min-height: 0; padding: 2px 4px; text-align: center; }
+/* Quiet as the unsubscribe line of an email: no call to action, and the
+   whole line takes the tap. The tertiary step fails AA at 11px, so it is
+   13px here, which reads as quiet and still reads. */
+.opt-out-link {
+  display: inline-block; padding: 6px 10px; font: 400 13px var(--font-body); color: var(--fg-tertiary);
+  text-decoration: underline; text-underline-offset: 3px;
+  text-decoration-color: color-mix(in srgb, var(--fg-tertiary) 50%, transparent);
+}
+.opt-out-link:disabled { cursor: default; }
+.opt-out-row .block-note { text-align: center; }
+
+.break-panel { display: grid; grid-template-rows: 0fr; transition: grid-template-rows 300ms var(--break-ease); }
+.take-break.is-open .break-panel { grid-template-rows: 1fr; }
+.break-panel > div { overflow: hidden; min-height: 0; }
+.break-panel-in {
+  display: flex; flex-direction: column; text-align: center;
+  opacity: 0; transform: translateY(-6px);
+  transition: opacity 160ms ease, transform 260ms var(--break-ease);
+}
+.take-break.is-open .break-panel-in {
+  opacity: 1; transform: none;
+  transition: opacity 220ms ease 80ms, transform 300ms var(--break-ease) 40ms;
+}
+.break-title { font: 700 17px/1.25 var(--font-head); outline: none; }
+.break-label { margin-top: 2px; }
+
+/* The next games, one each, as many as miss in a row before Membership is
+   suspended. A filled one is a game played; an answer empties them, one
+   after another, and an opt-out shows where Membership stops. */
+.break-games { display: flex; justify-content: center; align-items: center; gap: 8px; margin: 10px 0 2px; }
+.break-game {
+  position: relative; flex: 0 1 24px; min-width: 12px; aspect-ratio: 1; border-radius: 50%;
+  border: 1.5px dashed var(--fg-tertiary);
+}
+.break-game::after {
+  content: ""; position: absolute; inset: -1.5px; border-radius: 50%; background: var(--fg-primary);
+  transition: opacity 180ms ease, transform 220ms var(--break-ease);
+  transition-delay: calc(var(--i, 0) * 45ms);
+}
+.break-game[data-off]::after { opacity: 0; transform: scale(0.6); }
+.break-game.is-next { outline: 2px solid color-mix(in srgb, var(--fg-primary) 30%, transparent); outline-offset: 3px; }
+.break-suspended {
+  flex: none; font: 700 11px var(--font-body); color: var(--warning); white-space: nowrap;
+  opacity: 0; transform: translateX(-6px);
+  transition: opacity 200ms ease, transform 240ms var(--break-ease);
+}
+.break-panel-in[data-pick='out'] .break-suspended { opacity: 1; transform: none; transition-delay: 280ms; }
+
+/* Lines that swap in place: one cell, the outgoing line fades, the incoming
+   one a little after. */
+.break-swap { display: grid; }
+.break-swap > * {
+  grid-area: 1 / 1; opacity: 0; visibility: hidden;
+  transition: opacity 200ms ease, visibility 0s linear 200ms;
+}
+.break-swap > .is-on { opacity: 1; visibility: visible; transition: opacity 200ms ease 60ms, visibility 0s; }
+.break-caption { margin: 10px 0 12px; font: 400 13px/1.45 var(--font-body); color: var(--fg-secondary); }
+
+.break-options { display: flex; flex-direction: column; gap: 8px; margin-bottom: 12px; text-align: left; }
+.break-option {
+  display: flex; align-items: center; gap: 12px; padding: 10px 12px; border-radius: 14px; cursor: pointer;
+  border: 1.5px solid var(--stroke-secondary); font: 600 14px var(--font-body);
+  transition: border-color 180ms ease, background-color 180ms ease, transform 140ms var(--break-ease);
+}
+.break-option:active { transform: scale(0.98); }
+.break-option[data-checked] { border-color: var(--fg-secondary); background: var(--surface-nested); }
+.break-option[data-disabled] { opacity: 0.45; cursor: default; }
+.break-option[data-disabled]:active { transform: none; }
+.break-option:has(:focus-visible) { outline: 2px solid var(--fg-primary); outline-offset: 2px; }
+.break-option small { display: block; margin-top: 1px; font: 400 12px var(--font-body); color: var(--fg-secondary); }
+.break-radio {
+  flex: none; display: grid; place-items: center; width: 18px; height: 18px; border-radius: 50%;
+  border: 1.5px solid var(--fg-tertiary);
+}
+.break-radio::after {
+  content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--fg-primary);
+  opacity: 0; transform: scale(0.6); transition: opacity 160ms ease, transform 200ms var(--break-ease);
+}
+.break-option[data-checked] .break-radio::after { opacity: 1; transform: none; }
+
+.break-action .cta-pill:disabled { opacity: 0.45; cursor: default; transform: none; }
+/* Hold to opt out: a fill runs across the button while it is held and snaps
+   back when it is let go early. */
+.break-hold {
+  position: relative; overflow: hidden; touch-action: none;
+  user-select: none; -webkit-user-select: none; -webkit-touch-callout: none;
+}
+.break-hold-fill {
+  position: absolute; inset: 0; background: color-mix(in srgb, var(--warning) 35%, transparent);
+  clip-path: inset(0 100% 0 0); transition: clip-path 200ms var(--break-ease);
+}
+.break-hold[data-holding] .break-hold-fill { clip-path: inset(0 0 0 0); transition: clip-path 1400ms linear; }
+.break-hold .break-swap { position: relative; }
+.break-keep { align-self: center; margin-top: 4px; }
+
+/* Room for the open panel in a view that never scrolls. The blocks below it
+   fade out (MemberHomeScreen) and give up their height before the card
+   gives up any; the card may give up all of it; and the column keeps clear
+   of the host's floating game pill at the bottom of the screen, whose
+   height is a guess at the host's layout, as the spinner's offset is. */
+.member-home-col.is-asking { padding-bottom: calc(72px + env(safe-area-inset-bottom)); }
+.member-home-col.is-asking > .card-wrap { min-height: 0; }
+.member-home-col.is-asking > .take-break ~ :not([role='tooltip']) { flex: 0 1000 auto; min-height: 0; overflow: hidden; }
+
+@media (prefers-reduced-motion: reduce) {
+  .opt-out-row, .break-panel { transition: opacity 160ms ease; }
+  .break-panel-in, .take-break.is-open .break-panel-in { transform: none; transition: opacity 200ms ease; }
+  .break-game::after, .break-game[data-off]::after { transform: none; transition: opacity 180ms ease; transition-delay: 0s; }
+  .break-suspended, .break-panel-in[data-pick='out'] .break-suspended { transform: none; transition: opacity 200ms ease; }
+  .break-option, .break-option:active, .break-panel .cta-pill:active { transform: none; }
+  .break-hold-fill { clip-path: none; opacity: 0; transition: opacity 200ms ease; }
+  .break-hold[data-holding] .break-hold-fill { clip-path: none; opacity: 1; transition: opacity 1400ms linear; }
+}
+body.reduced .opt-out-row,
+body.reduced .break-panel { transition: opacity 160ms ease; }
+body.reduced .break-panel-in,
+body.reduced .take-break.is-open .break-panel-in { transform: none; transition: opacity 200ms ease; }
+body.reduced .break-game::after,
+body.reduced .break-game[data-off]::after { transform: none; transition: opacity 180ms ease; transition-delay: 0s; }
+body.reduced .break-suspended,
+body.reduced .break-panel-in[data-pick='out'] .break-suspended { transform: none; transition: opacity 200ms ease; }
+body.reduced .break-option,
+body.reduced .break-option:active,
+body.reduced .break-panel .cta-pill:active { transform: none; }
+body.reduced .break-hold-fill { clip-path: none; opacity: 0; transition: opacity 200ms ease; }
+body.reduced .break-hold[data-holding] .break-hold-fill { clip-path: none; opacity: 1; transition: opacity 1400ms linear; }
 /* ---------- assistive text ---------- */
 .sr-only {
   position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
