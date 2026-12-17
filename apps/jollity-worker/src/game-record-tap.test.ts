@@ -10,7 +10,7 @@
  */
 import { fromPapi, readCurrentGame } from "@parity/product-sdk-individuality"
 import { describe, expect, it, vi } from "vitest"
-import { playerCountOf, tapGameRecord } from "./chain"
+import { playerCountOf, tapGameRecord } from "./game-record"
 
 const record = {
   index: 490,
