@@ -281,6 +281,8 @@ body.reduced .caution-sheet::backdrop { animation: none; }
   opacity: 1; transform: none;
   transition: opacity 220ms ease 80ms, transform 300ms var(--break-ease) 40ms;
 }
+/* A long press on a button or an option here must not select its words. */
+.break-panel-in button, .break-option { user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
 .break-title { font: 700 17px/1.25 var(--font-head); outline: none; }
 .break-label { margin-top: 2px; }
 
