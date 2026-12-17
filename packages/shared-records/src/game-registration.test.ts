@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { describe, expect, it } from "vitest"
-import { ENDED_TTL_MS, liveGameRegistration, REGISTERING_TTL_MS, registrationInFlight, SENT_TTL_MS } from "./game-registration"
+import { ENDED_TTL_MS, liveGameRegistration, REGISTERING_TTL_MS, registrationInFlight, SENT_TTL_MS, storedGameRegistration } from "./game-registration"
 
 const NOW = 1_700_000_000_000
 const base = { gameIndex: 7, surface: "chat", attempt: NOW - 5_000 } as const
@@ -48,6 +48,14 @@ describe("liveGameRegistration", () => {
     expect(liveGameRegistration({ ...base, phase: "registering" }, NOW)).toBeNull()
     expect(liveGameRegistration({ gameIndex: 7, phase: "sent", at: NOW, attempt: 1 }, NOW)).toBeNull()
     expect(liveGameRegistration({ gameIndex: 7, phase: "registering", surface: "chat", at: NOW }, NOW)).toBeNull()
+  })
+
+  it("parses a stored record whatever its age with storedGameRegistration, and drops a malformed one", () => {
+    const lapsed = { ...base, phase: "sent", at: NOW - SENT_TTL_MS - 1 } as const
+    expect(storedGameRegistration(lapsed)).toEqual(lapsed)
+    expect(storedGameRegistration(null)).toBeNull()
+    expect(storedGameRegistration("sent")).toBeNull()
+    expect(storedGameRegistration({ ...base, phase: "busy", at: NOW })).toBeNull()
   })
 })
 
