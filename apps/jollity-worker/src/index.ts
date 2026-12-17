@@ -2952,8 +2952,9 @@ async function byHandGame(host: WorkerHost, read: ChainRead, standing: Participa
 /**
  * Records an act of taking part from Jollity: stamped after every act either
  * record holds (`actAt`), so a clock set back never leaves it behind an
- * opt-out. The standing turns to taking part at once, and a poll runs now, so
- * the reminders follow without waiting for the next one.
+ * opt-out. The standing turns to taking part at once, and a poll is asked for
+ * now, so the reminders follow without waiting for the next one (one asked
+ * for while a poll runs is dropped, and the next 15 s poll catches up).
  */
 async function recordTookPart(host: WorkerHost, by: "sign-up-seen" | "tap-sign-up" | "take-part-again"): Promise<void> {
   if (autoChoice === undefined) return

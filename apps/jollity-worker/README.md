@@ -64,48 +64,68 @@ is an opt-out. Every act is stamped after the newest one either record holds
 | Taking part | the newest act is a take-part | "You're signed up for every game automatically." with Opt out | yes | as the chain says |
 | Opted out | the newest act is Humanity's opt-out, not on the list | I'll be there, with "Automatic sign-up is off." | no | none |
 | Opted out, still on the list | as above, the chain holds them | "You opted out", "You're still on the list for this game, since a sign-up can't be taken back.", Take part again | no | none |
-| Unknown | Jollity's record unread or unreadable, or Humanity's when Jollity saw them take part | as New | no | held as they are: nothing booked, nothing cancelled |
+| Unknown | Jollity's record unread or unreadable, or Humanity's when Jollity saw them take part | as New | no | held as they are: nothing booked, and nothing cancelled but the alarm of a game called off or over |
 
 What changes the standing:
 
 - **New to taking part**: the chain holds the player for the game it runs and
   no try of the worker's for that game may have gone out (`tookPartSeen`).
   The worker records `tookPartAt`. Its own sign-ups never count, so an
-  automatic sign-up never changes the standing.
+  automatic sign-up never changes the standing. Nor does anything while
+  Humanity's record is unread: the sign-up may be one the player made in
+  Humanity before opting out there, and recording it would stamp a take-part
+  newer than that opt-out. A read the host refused is no record, not unread,
+  so on such a host the player still turns the weekly sign-up on.
 - **Taking part to opted out**: Opt out on the card opens the Humanity card at
   its weekly games (`polkadotapp://pocket/open?product=…&card=humanity&open=games`)
   and writes nothing; Humanity records the opt-out.
 - **Opted out to taking part**: Humanity's opt back in or its own Register
   (it records `in`); the chat's Register, once its sign-up goes out; Take part
   again on the card of a player still on the list, which signs nothing; or a
-  sign-up from the app for a game the poll saw them off the list of.
+  sign-up from the app for a game the poll saw them off the list of; or a
+  sign-up of the app's or Humanity's for the game the chain runs, newer than
+  the opt-out, whose shared registration record is still live (on its way,
+  or landed within its lifetime). That record also finds the sign-up for a
+  worker that never saw them off the list (it just started, or the read in
+  between got no answer). For an opted-out player each poll reads the two
+  registration records for it.
 
 **Reading Humanity's record** costs one read on the worker's first poll, then
 one a minute for a player either record has a word of, none for a new one. A
 game card drawn reads it again when the last read is over five seconds old,
-and polls at once when it changed, so a player back from Humanity sees the
-card follow at once. An automatic try reads it afresh after counting itself,
-before the signer and before the send. So an opt-out goes unnoticed for at most
+and asks for a poll at once when it changed, so a player back from Humanity
+sees the card follow at once; a poll asked for while one runs is dropped,
+and the next 15 s poll catches up. An automatic try reads it afresh after
+counting itself, before the signer and before the send. So an opt-out goes unnoticed for at most
 a minute and a poll while the chat is open elsewhere, five seconds on the game
 card, and never by a try. A read the host refused (`ProductStorageRefused`) is
 no record. A read with no answer keeps the last known record. A record that
 does not parse is unknown and the worker never writes it (it cannot write
 Humanity's storage at all). A Jollity record this build cannot parse is
-unknown for the run, and nothing writes over it.
+unknown for the run, and nothing writes over it. A Jollity record that parses
+keeps the fields this build does not know, so its next write leaves a newer
+build's word in place.
 
 **Reminders follow the standing.** Opting out cancels the host's reminder of
 the running game (`cancelNextGame`, counted as `chat.reminder.cancel` with
 `why: opted-out`) and every notification of the worker's booked for it, and
 none is booked while the player is out: the opening of sign-up, the closing
 notices and the start notices. Taking part again books them as the chain says.
-The tap of the chat's Register is the one exception: while its sign-up is on
-its way, the alarm its gate asked for stands. A player who takes part never
-has a reminder cancelled for it, and an unknown standing books and cancels
-nothing.
+A sign-up of the player's own for the game is the one exception: the tap of
+the chat's Register while its sign-up is on its way, or a sign-up of the
+app's or Humanity's newer than the opt-out whose record is live. The alarm
+its gate asked for stands, and the sign-up takes part again once it lands. A
+player who takes part never has a reminder cancelled for it. An unknown
+standing books nothing and makes no cancel that depends on the standing:
+only the host's alarm of a game the chain called off or finished is
+cancelled, as for every player.
 
 ### The automatic sign-up
 
-- **The record** is read once per run of the worker. Games gone by do not
+- **The record** is read once per run of the worker. A read that fails goes
+  again on the next poll, for three reads in all, then after a wait that
+  doubles from a minute up to fifteen, so a host with no storage costs few
+  reads and a read that failed for a while still gets the standing back. Games gone by do not
   count, so a player from before this existed starts like a new one: they sign
   up by hand once, and every game after that is signed up for them. A record
   of the old `jollity.wg.autoSignup` is not read.
@@ -165,10 +185,12 @@ nothing.
   granted notification permission is no such evidence: the host may still ask
   for the alarm or the calendar inside its reminder call. Without evidence the
   game stops as `would-ask`. It never opens the app, for an unfunded account
-  or a host with no signer. A player who opts out while it runs gets nothing
-  signed. A held reminder that answers late sends a sign-up again only
-  when the chat's last word on that game is a tap's failure, never for an
-  automatic try.
+  or a host with no signer. A player whose opt-out the read right before the
+  send finds gets nothing signed. One who opts out after that read is too
+  late for the try: the sign-up goes out and, since the chain cannot take it
+  back, they are opted out and still on the list. A held reminder that
+  answers late sends a sign-up again only when the chat's last word on that
+  game is a tap's failure, never for an automatic try.
 - **Tries**: at most three per game, counted in the record and marked open
   before each runs, five minutes and then ten apart. A try that ended before
   anything was signed (the sign-up was busy, a recovery failed) gives its try
