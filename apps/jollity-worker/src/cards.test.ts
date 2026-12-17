@@ -15,6 +15,7 @@ import { ACTION_REGISTER, cardCopy, gameCardNode, gameSlot, IDLE_UI, INTRO, intr
 import { backfillOutcome, endedCard, humanitySignup, mergePrize, settledCard, signupUi, signupUiWithHumanity, slotInputFor, welcomeCard } from "./index"
 import type { ChainRead, RunningGame } from "./chain"
 import { UNSEEN, type Seen, type SeenGame, type StoredOutcome } from "./state"
+import type { Participation } from "@individuality/shared-records"
 
 function strings(node: RenderNode): string[] {
   if (node.tag === "String") return [node.value]
@@ -874,5 +875,126 @@ describe("the slide of Register works", () => {
       expect(find(gameCardNode(slot, ui, now, { slide: true }), "SlideToConfirm")).toEqual([])
       expect(gameCardNode(slot, ui, now, { slide: true })).toEqual(gameCardNode(slot, ui, now))
     }
+  })
+})
+
+describe("the weekly sign-up on the card", () => {
+  const actions = (node: RenderNode): string[] => {
+    if (node.tag === "String" || node.tag === "Nil") return []
+    if (node.tag === "Button") return [node.value.props.clickAction ?? ""]
+    return node.value.children.flatMap(actions)
+  }
+  const participationActions = (node: RenderNode) => actions(node).filter((name) => name.startsWith("jollity.participation"))
+  const registered = gameSlot({ game: { id: "7", status: "scheduled", startAt: PLAY }, registered: true, results: null, nowSeconds: PLAY - 86_400, member: false, window: { opensAt: PLAY - 2 * 86_400, closesAt: PLAY - 90 } })
+  const opening = gameSlot({ game: { id: "7", status: "scheduled", startAt: PLAY }, registered: false, results: null, nowSeconds: PLAY - 86_400, member: false, window: { opensAt: PLAY - 3600, closesAt: PLAY - 90 } })
+  const open = gameSlot({ game: { id: "7", status: "scheduled", startAt: PLAY }, registered: false, results: null, nowSeconds: PLAY - 86_400, member: false, window: { opensAt: PLAY - 2 * 86_400, closesAt: PLAY - 90 } })
+  const starting = gameSlot({ game: { id: "7", status: "scheduled", startAt: PLAY }, registered: true, results: null, nowSeconds: PLAY - 30, member: false, window: { opensAt: PLAY - 2 * 86_400, closesAt: PLAY - 90 } })
+  const takingPart = (game: Extract<Participation, { state: "taking-part" }>["game"]): Participation => ({ state: "taking-part", game })
+  const OUT: Participation = { state: "opted-out" }
+  const HELD: Participation = { state: "opted-out-held" }
+
+  it("words the weekly games as the voice of the card does", () => {
+    expect(cardCopy.AUTO_SIGNUP_ON).toBe("You're signed up for every game automatically.")
+    expect(cardCopy.OPT_OUT).toBe("Opt out")
+    expect(cardCopy.AUTO_SIGNUP_OFF).toBe("Automatic sign-up is off.")
+    expect(cardCopy.SIGNED_UP_AUTOMATICALLY).toBe("Signed up automatically.")
+    expect(cardCopy.OPTED_OUT).toBe("You opted out")
+    expect(cardCopy.STILL_ON_THE_LIST).toBe("You're still on the list for this game, since a sign-up can't be taken back.")
+    expect(cardCopy.TAKE_PART_AGAIN).toBe("Take part again")
+  })
+
+  it.each<[string, Participation, string[]]>([
+    ["a game the worker signed the player up for", takingPart("signed-up-automatically"), [cardCopy.SIGNED_UP_AUTOMATICALLY, cardCopy.AUTO_SIGNUP_ON, cardCopy.OPT_OUT]],
+    ["a game the player signed up for themselves", takingPart("registered"), [cardCopy.AUTO_SIGNUP_ON, cardCopy.OPT_OUT]],
+  ])("says the player takes part on %s, with Opt out beside it, and no switch", (_case, participation, lines) => {
+    const node = gameCardNode(registered, { ...IDLE_UI, participation }, PLAY - 86_400)
+    expect(registered.kind).toBe("registered")
+    expect(strings(node)).toEqual(expect.arrayContaining([cardCopy.SEE_YOU_SOON, ...lines]))
+    if (participation.state === "taking-part" && participation.game !== "signed-up-automatically") expect(strings(node)).not.toContain(cardCopy.SIGNED_UP_AUTOMATICALLY)
+    expect(participationActions(node)).toEqual(["jollity.participation.opt-out"])
+    expect(actions(node).join()).not.toContain("auto-signup")
+  })
+
+  it("draws nothing of the weekly games for a new player, or while the standing is unknown", () => {
+    for (const participation of [undefined, { state: "new" }, { state: "unknown" }] as const) {
+      for (const slot of [opening, open, registered]) {
+        const node = gameCardNode(slot, { ...IDLE_UI, participation }, PLAY - 86_400)
+        expect(participationActions(node)).toEqual([])
+        expect(strings(node)).not.toEqual(expect.arrayContaining([cardCopy.AUTO_SIGNUP_ON]))
+        expect(strings(node)).not.toContain(cardCopy.AUTO_SIGNUP_OFF)
+      }
+    }
+  })
+
+  it("says so before the window opens", () => {
+    expect(opening.kind).toBe("next")
+    const node = gameCardNode(opening, { ...IDLE_UI, participation: takingPart("none") }, PLAY - 86_400)
+    expect(strings(node)).toEqual(expect.arrayContaining([cardCopy.AUTO_SIGNUP_ON, cardCopy.OPT_OUT]))
+    expect(participationActions(node)).toEqual(["jollity.participation.opt-out"])
+    expect(strings(gameCardNode(opening, { ...IDLE_UI, participation: OUT }, PLAY - 86_400))).toContain(cardCopy.AUTO_SIGNUP_OFF)
+  })
+
+  it("says so under I'll be there, below a notice of a try that failed, and keeps a blocked notice's foot to itself", () => {
+    expect(open.kind).toBe("register")
+    const participation = takingPart("signing")
+    const plain = gameCardNode(open, { ...IDLE_UI, participation }, PLAY - 86_400)
+    expect(strings(plain)).toContain(cardCopy.AUTO_SIGNUP_ON)
+    expect(actions(plain)).toEqual(expect.arrayContaining(["jollity.register", "jollity.participation.opt-out"]))
+    const failed = gameCardNode(open, { ...signupUi({ kind: "failed", gameIndex: 7, notice: cardCopy.SIGN_UP_FAILED, auto: true }, 7), participation }, PLAY - 86_400)
+    expect(strings(failed)).toEqual(expect.arrayContaining([cardCopy.AUTO_SIGN_UP_FAILED, cardCopy.AUTO_SIGNUP_ON]))
+    const blocked = gameCardNode(open, { ...signupUi({ kind: "failed", gameIndex: 7, notice: cardCopy.NOTIFICATIONS_REQUIRED, needs: "notifications" }, 7), participation }, PLAY - 86_400)
+    expect(strings(blocked)).toContain(cardCopy.NOTIFICATIONS_REQUIRED)
+    expect(strings(blocked)).not.toContain(cardCopy.AUTO_SIGNUP_ON)
+    expect(strings(gameCardNode(open, { ...IDLE_UI, participation }, PLAY - 86_400, { slide: true }))).toContain(cardCopy.AUTO_SIGNUP_ON)
+  })
+
+  it("keeps the face of Register for a player who opted out and is not on the list, with a line that it is off", () => {
+    const node = gameCardNode(open, { ...IDLE_UI, participation: OUT }, PLAY - 86_400)
+    expect(strings(node)).toEqual(expect.arrayContaining([cardCopy.ILL_BE_THERE, cardCopy.AUTO_SIGNUP_OFF]))
+    expect(strings(node)).not.toContain(cardCopy.AUTO_SIGNUP_ON)
+    expect(actions(node)).toEqual(["jollity.register"])
+  })
+
+  it("tells the player under I'll be there that this game's automatic sign-up stopped, and to sign up themselves (verification 2)", () => {
+    const stopped = takingPart("gave-up")
+    expect(cardCopy.AUTO_SIGNUP_STOPPED).toBe("You weren't signed up automatically for this game. Sign up to join.")
+    // from the stored state alone, as after a restart
+    const plain = gameCardNode(open, { ...IDLE_UI, participation: stopped }, PLAY - 86_400)
+    expect(strings(plain)).toEqual(expect.arrayContaining([cardCopy.AUTO_SIGNUP_STOPPED, cardCopy.AUTO_SIGNUP_ON, cardCopy.OPT_OUT]))
+    expect(actions(plain)).toEqual(expect.arrayContaining(["jollity.register", "jollity.participation.opt-out"]))
+    expect(strings(gameCardNode(open, { ...IDLE_UI, participation: stopped }, PLAY - 86_400, { slide: true }))).toContain(cardCopy.AUTO_SIGNUP_STOPPED)
+    // the line says more than the try's own failure, and stands for it
+    const failed = gameCardNode(open, { ...signupUi({ kind: "failed", gameIndex: 7, notice: cardCopy.SIGN_UP_FAILED, auto: true }, 7), participation: stopped }, PLAY - 86_400)
+    expect(strings(failed)).toContain(cardCopy.AUTO_SIGNUP_STOPPED)
+    expect(strings(failed)).not.toContain(cardCopy.AUTO_SIGN_UP_FAILED)
+    // a blocked notice keeps what it waits on, with the line under it
+    const blocked = gameCardNode(open, { ...signupUi({ kind: "failed", gameIndex: 7, notice: cardCopy.NOTIFICATIONS_REQUIRED, needs: "notifications", auto: true }, 7), participation: stopped }, PLAY - 86_400)
+    expect(strings(blocked)).toEqual(expect.arrayContaining([cardCopy.NOTIFICATIONS_REQUIRED, cardCopy.AUTO_SIGNUP_STOPPED]))
+  })
+
+  it("says nothing of a stop while a try runs, or once the player opted out", () => {
+    expect(strings(gameCardNode(open, { ...IDLE_UI, participation: takingPart("signing") }, PLAY - 86_400))).not.toContain(cardCopy.AUTO_SIGNUP_STOPPED)
+    expect(strings(gameCardNode(open, { ...IDLE_UI, participation: OUT }, PLAY - 86_400))).not.toContain(cardCopy.AUTO_SIGNUP_STOPPED)
+  })
+
+  it("shows a player who opted out while on the list that they are, with no See you soon, no countdown and no way in but Take part again", () => {
+    for (const [slot, now] of [[registered, PLAY - 86_400], [starting, PLAY - 30], [starting, PLAY + 10]] as const) {
+      const node = gameCardNode(slot, { ...IDLE_UI, participation: HELD }, now)
+      expect(strings(node)).toEqual(expect.arrayContaining([cardCopy.OPTED_OUT, cardCopy.STILL_ON_THE_LIST, cardCopy.TAKE_PART_AGAIN]))
+      expect(strings(node)).not.toContain(cardCopy.SEE_YOU_SOON)
+      expect(strings(node)).not.toContain(cardCopy.START_PLAYING)
+      expect(strings(node).join(" ")).not.toMatch(/\d+:\d+/)
+      expect(actions(node)).toEqual(["jollity.participation.take-part"])
+    }
+  })
+
+  it("keeps the camera line beside it", () => {
+    const node = gameCardNode(registered, { ...IDLE_UI, camera: "off", participation: takingPart("registered") }, PLAY - 86_400)
+    expect(strings(node)).toEqual(expect.arrayContaining([cardCopy.CAMERA_OFF, cardCopy.AUTO_SIGNUP_ON]))
+  })
+  it("names an automatic sign-up that failed as such, and leaves a reminder notice as it is", () => {
+    expect(signupUi({ kind: "failed", gameIndex: 7, notice: cardCopy.SIGN_UP_FAILED, auto: true }, 7).notice?.text).toBe(cardCopy.AUTO_SIGN_UP_FAILED)
+    expect(signupUi({ kind: "failed", gameIndex: 7, notice: cardCopy.SIGN_UP_FAILED }, 7).notice?.text).toBe(cardCopy.SIGN_UP_FAILED)
+    expect(signupUi({ kind: "failed", gameIndex: 7, notice: cardCopy.NOTIFICATIONS_REQUIRED, needs: "notifications", auto: true }, 7).notice?.text).toBe(cardCopy.NOTIFICATIONS_REQUIRED)
   })
 })

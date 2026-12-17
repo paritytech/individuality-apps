@@ -97,14 +97,28 @@ bind and the name link in the background, then the sign-up with its draw
 entries. A host that cannot sign the game account up, or a name this product
 cannot link (no PGAS on the game account), hands the sign-up to `dim2.<tld>`.
 
-Signing up in Humanity opts the player into renewal for the following game.
-On a foreground visit, Humanity waits for a fresh identity, card, game and
-registration record. Renewal requires attendance in the immediately preceding
-game, a previous Humanity sign-up, a returning seat and a fresh name-link read for the game account. The
-manual flow can also prepare a free or deposit seat.
+Humanity signs nothing up by itself: the weekly sign-up is Jollity's chat
+worker's (`apps/jollity-worker/README.md`). Where the player stands with the
+weekly games comes from `participation` in `@individuality/shared-records`,
+over Jollity's record (`jollity.participation`, read from Jollity's storage
+like the sign-up record), this product's own (`humanity.participation`, in its
+raw host storage beside its sign-up record, where Jollity's worker reads it) and
+the game read (`use-participation.ts`, every 2 s while the home is on
+screen). Humanity writes only its own record: the player's opt-out (Opt out
+on the next-game block, which replaces Register and Registered for a player
+who takes part) and their way back in (Take part again, and a sign-up of
+their own tap here). It writes nothing while either record is unknown, and a
+choice shows once storage took it. The chat card's Opt out opens the home
+with `open=games`, which brings the next-game block into view
+(`open-scratch-intent.ts`). The manual flow can also prepare a free or
+deposit seat.
 
-One Web Lock per game account serializes membership promotion, manual and
-automatic weekly sign-up, seat binding and each transaction that links the seat
+The automatic renewal on a foreground visit (`use-weekly-renewal.ts`, the
+`renew` of `game-sign-up.ts` and the automatic branch of
+`renew-game-registration.ts`) is no longer called; its code stays for now.
+
+One Web Lock per game account serializes membership promotion, the weekly
+sign-up, seat binding and each transaction that links the seat
 name. Membership releases the lock when its transaction is included in a best
 block. A failed dispatch there also keeps the sent receipt. Only a finalized
 dispatch failure permits the shorter retry backoff. The membership receipt
@@ -145,7 +159,7 @@ A separate Web Lock on that slot lasts until the host acknowledges the write, ev
 account submission times out. A later game waits for that write before reserving its own
 signature. Humanity checks the game again before releasing the signed transaction.
 Other tabs and reloads use the same flags. An unanswered host call, timeout
-or disconnection returns the open game to Register. If host setup misses its deadline, a queued tap hands off once. A recovered host can take a fresh tap that visit, and automatic renewal can run on a later visit. Hiding or closing Humanity ends the visit. A foreground return can retry a pre-prompt failure. The next game has its own eligibility check and flags.
+or disconnection returns the open game to Register. If host setup misses its deadline, a queued tap hands off once. A recovered host can take a fresh tap that visit. Hiding or closing Humanity ends the visit. A foreground return can retry a pre-prompt failure. The next game has its own eligibility check and flags.
 
 Q2 is the game's account, `dim2.<tld>` at index 1 by default
 (`GAME_ACCOUNT_INDEX`, overridable with `VITE_GAME_ACCOUNT_INDEX`), the one the

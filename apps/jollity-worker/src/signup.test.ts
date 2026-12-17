@@ -13,11 +13,14 @@ import { deriveSeat, GameRegistrationError, type GameSeat, type LiteSignUpBlocke
 import type { DispatchResult } from "@individuality/people-chain"
 import { BIND_TIMEOUT_MS, communicationKeyFrom, communicationKeyRecord, type BindResult, type RegisterOptions, type RegisterResult } from "@individuality/sign-up"
 import {
+  AUTO_SEND_FRESH_MS,
+  AUTO_SIGN_DEADLINE_MS,
   createSignup,
   LANDING_WAIT_MS,
   reportInterruptedSignup,
   signingRefused,
   submitSignUp,
+  type RegisterFrom,
   type Signup,
   type SignupDependencies,
   type SignupEngine,
@@ -50,7 +53,8 @@ function seatOf(spec: ReturnType<typeof facts>, litePerson = false): GameSeat {
     unregisteredFromGame: false,
     open: true,
     required: 20n,
-    requirement: { blockers } as unknown as GameSeat["requirement"],
+    // the game the chain runs, which an automatic sign-up checks against its own
+    requirement: { gameIndex: 7, blockers } as unknown as GameSeat["requirement"],
     funds: { free: spec.free, deposit: 10n, estimatedFee: 5n, decimals: 10, symbol: "PAS" } as GameSeat["funds"],
   }
 }
@@ -949,6 +953,24 @@ describe("sign-up from the chat is recorded", () => {
     expect(sent.filter((record) => record.tags["failure.kind"] === "draw-skipped")).toEqual([])
   })
 
+  it.each(["tap", "auto"] as const)("tells a %s's signup-failed apart (finding 10)", async (source) => {
+    await signupWith(fakeEngine(facts(["AlreadyPlaying"]), async () => ({ ok: false, error: "GameFull" }))).signup.register(7, source === "auto" ? { source } : {})
+    await flush()
+    expect(failures().map((record) => record.tags["signup.source"])).toEqual([source])
+  })
+
+  it.each(["tap", "auto"] as const)("tells a %s's draw-skipped apart (finding 10)", async (source) => {
+    const engine = fakeEngine(facts(["AlreadyPlaying"]), async (options) => {
+      options.onDraws!({ entered: 0, skipped: "draw #0 is not taking entries yet", kind: "not-open", scheduled: 1, waitedMs: 0, retries: 0 })
+      options.onBroadcast!()
+      return { ok: true }
+    })
+    await signupWith(engine).signup.register(7, source === "auto" ? { source } : {})
+    await flush()
+    const skipped = telemetryRecords(sent, "failure", "metric").filter((e) => e.tags["failure.kind"] === "draw-skipped")
+    expect(skipped.map((e) => e.tags["signup.source"])).toEqual([source])
+  })
+
   it("sends a signup-failed event with the reason and the error text on a refusal", async () => {
     await signupWith(fakeEngine(facts(["AlreadyPlaying"]), async () => ({ ok: false, error: "GameFull" }))).signup.register(7)
     await flush()
@@ -1083,7 +1105,7 @@ describe("a sign-up that fails after the broadcast reads the chain before it is 
   afterEach(() => resetTelemetry())
   const journeys = () => telemetryRecords(sent, "journey.game-signup", "transaction")
 
-  async function run(register: (options: RegisterOptions) => Promise<RegisterResult>, after: ReturnType<typeof facts> | null, seatReads?: "fail" | "not-in") {
+  async function run(register: (options: RegisterOptions) => Promise<RegisterResult>, after: ReturnType<typeof facts> | null, seatReads?: "fail" | "not-in", from: RegisterFrom = {}) {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
     try {
       const engine = fakeEngine(facts(["AlreadyPlaying"]), register)
@@ -1092,10 +1114,10 @@ describe("a sign-up that fails after the broadcast reads the chain before it is 
       else if (seatReads === "not-in") engine.seat.mockResolvedValue(seatOf(facts(["AlreadyPlaying"])))
       else engine.seat.mockRejectedValue(new Error("read failed"))
       const { signup, linkName, host } = signupWith(engine)
-      const signingUp = signup.register(7)
+      const signingUp = signup.register(7, from)
       await vi.advanceTimersByTimeAsync(60_000)
-      await signingUp
-      return { signup, engine, linkName, host }
+      const end = await signingUp
+      return { signup, engine, linkName, host, end }
     } finally {
       vi.useRealTimers()
     }
@@ -1168,6 +1190,103 @@ describe("a sign-up that fails after the broadcast reads the chain before it is 
     expect(telemetryRecords(sent, "chat.signup.resend", "metric")).toEqual([expect.objectContaining({ value: 1 })])
   })
 
+  it("tells a tap's resend apart (finding 10)", async () => {
+    const answers: Array<RegisterResult> = [poolRefusal("Future"), { ok: true }]
+    await run(
+      async (options) => {
+        options.onBroadcast!()
+        return answers.shift()!
+      },
+      null,
+      "fail",
+    )
+    await flush()
+    expect(telemetryRecords(sent, "chat.signup.resend", "metric").map((e) => e.tags["signup.source"])).toEqual(["tap"])
+  })
+
+  it("tells an automatic try's resend apart, which goes only when nothing of it went out (finding 10)", async () => {
+    // Given: the pool refuses the first send's nonce as Future before it was broadcast
+    const answers: Array<(options: RegisterOptions) => RegisterResult> = [() => poolRefusal("Future"), (options) => (options.onBroadcast!(), { ok: true })]
+    const { engine } = await run(async (options) => answers.shift()!(options), null, "fail", { source: "auto" })
+    await flush()
+
+    // Then: nothing was on the wire, so the one resend is the first signature to go out
+    expect(engine.register).toHaveBeenCalledTimes(2)
+    expect(telemetryRecords(sent, "chat.signup.resend", "metric").map((e) => e.tags["signup.source"])).toEqual(["auto"])
+  })
+
+  it.each<[string, string, ReturnType<typeof facts> | null, "fail" | "not-in"]>([
+    ["Future, and the re-read fails", "Future", null, "fail"],
+    ["Future, and the re-read answers not-in", "Future", null, "not-in"],
+  ])("never signs an automatic try a second time once its first send went out: the pool says %s (verification 1)", async (_case, code, after, reads) => {
+    // Given: the first send is broadcast, then refused for its nonce
+    const { signup, engine, host } = await run(
+      async (options) => {
+        options.onBroadcast!()
+        return code === "Stale" ? poolRefusal("Stale") : poolRefusal("Future")
+      },
+      after,
+      reads,
+      { source: "auto" },
+    )
+    await flush()
+
+    // Then: one signature, the try ends with its broadcast on record, and the sent record stands for every surface
+    expect(engine.register).toHaveBeenCalledTimes(1)
+    expect(telemetryRecords(sent, "chat.signup.resend", "metric")).toEqual([])
+    expect(journeys()[0]!.tags).toMatchObject({ "journey.outcome": "withdrawn", "signup.withdrawn": "broadcast", "signup.broadcast": "true" })
+    expect(signup.state()).toEqual({ kind: "idle", unsettled: 7 })
+    expect(host.store.get(GAME_REGISTRATION_KEY)).toMatchObject({ gameIndex: 7, phase: "sent" })
+  })
+
+  it("sends an automatic try once more when its first send cannot land: a Stale nonce and a read that answers not-in", async () => {
+    // Given: the first send is broadcast, another transaction of the account
+    // (the prize claim sent as the game settled) takes its nonce, and the
+    // chain says the player is not in, so the first is dead
+    const answers: Array<(options: RegisterOptions) => RegisterResult> = [(options) => (options.onBroadcast!(), poolRefusal("Stale")), () => ({ ok: true })]
+    const { signup, engine } = await run(async (options) => answers.shift()!(options), null, "not-in", { source: "auto" })
+    await flush()
+
+    // Then: the one resend lands, and it is counted as the automatic sign-up's
+    expect(engine.register).toHaveBeenCalledTimes(2)
+    expect(signup.state()).toEqual({ kind: "sent", gameIndex: 7 })
+    expect(telemetryRecords(sent, "chat.signup.resend", "metric").map((e) => e.tags["signup.source"])).toEqual(["auto"])
+  })
+
+  it("leaves an automatic try to the poll when its first send met a Stale nonce and the seat cannot be read", async () => {
+    // Given: nothing says whether the first landed
+    const { signup, engine } = await run(async (options) => (options.onBroadcast!(), poolRefusal("Stale")), null, "fail", { source: "auto" })
+    await flush()
+
+    // Then: one signature, and the game is left to what the chain says
+    expect(engine.register).toHaveBeenCalledTimes(1)
+    expect(signup.state()).toEqual({ kind: "idle", unsettled: 7 })
+  })
+
+  it("sends no second automatic signature when the player turned the weekly sign-up off before a resend", async () => {
+    // Given: the first send is broadcast and refused as Future, and the
+    // weekly sign-up is off by the time the resend would sign
+    let wanted = true
+    const asked: string[] = []
+    const { signup, engine } = await run(
+      async (options) => {
+        options.onBroadcast!()
+        wanted = false
+        return poolRefusal("Future")
+      },
+      null,
+      "fail",
+      { source: "auto", stillWanted: (at) => (asked.push(at), wanted) },
+    )
+    await flush()
+
+    // Then: one signature, and the try ends as withdrawn with its broadcast on record
+    expect(engine.register).toHaveBeenCalledTimes(1)
+    expect(asked).toEqual(["signer", "send"])
+    expect(signup.state()).toEqual({ kind: "idle", unsettled: 7 })
+    expect(journeys()[0]!.tags).toMatchObject({ "journey.outcome": "withdrawn" })
+  })
+
   it("leaves it to the poll when a Future resend fails before its own broadcast after the first was sent (row 11)", async () => {
     // Given: the first send is broadcast and refused as Future, the reads
     // fail, and the resend fails before it goes out — the first may still land
@@ -1180,6 +1299,21 @@ describe("a sign-up that fails after the broadcast reads the chain before it is 
     expect(engine.register).toHaveBeenCalledTimes(2)
     expect(signup.state()).toEqual({ kind: "idle", unsettled: 7 })
     expect(sent.filter((record) => record.tags["failure.kind"] === "signup-failed")).toEqual([])
+  })
+
+  it.each<[string, (options: RegisterOptions) => Promise<RegisterResult>, ReturnType<typeof facts>]>([
+    ["a Stale refusal after the broadcast and a re-read", async (options) => (options.onBroadcast!(), poolRefusal("Stale")), facts(["AlreadyPlaying", "AlreadyRegistered"])],
+    ["a Tracking stopped result and a re-read", async (options) => (options.onBroadcast!(), { ok: false, error: "Tracking stopped" }), facts(["AlreadyPlaying", "AlreadyRegistered"])],
+  ])("never says its own transaction landed when the chain holds the player after %s (verification 6)", async (_case, register, after) => {
+    const { signup, end } = await run(register, after, undefined, { source: "auto" })
+    await flush()
+    expect(signup.state()).toEqual({ kind: "sent", gameIndex: 7 })
+    expect(end).toEqual({ outcome: "sent", broadcast: true, landedBy: "reread" })
+  })
+
+  it("says its own transaction landed only when the chain confirmed it (verification 6)", async () => {
+    const { end } = await run(async (options) => (options.onBroadcast!(), { ok: true }), facts(["AlreadyPlaying"]), undefined, { source: "auto" })
+    expect(end).toEqual({ outcome: "sent", broadcast: true, confirmed: true })
   })
 
   it("ends sent, and links the name, when the chain holds the player after a Tracking stopped result", async () => {
@@ -1518,6 +1652,17 @@ describe("a sign-up a stopped worker left behind is reported on the next start (
       "signup.broadcast": "true",
       "signup.game_index": "7",
     })
+  })
+
+  it.each([
+    ["the weekly sign-up's", "auto"],
+    ["a tap's", "tap"],
+  ] as const)("names who started an interrupted attempt, here %s (finding 10)", async (_case, source) => {
+    const host = fakeHost()
+    host.store.set(GAME_REGISTRATION_KEY, { gameIndex: 7, phase: "sent", surface: "chat", at: Date.now() - 90_000, attempt: 123 })
+    await reportInterruptedSignup(host, async () => source)
+    await flush()
+    expect(journeys()[0]!.tags).toMatchObject({ "journey.outcome": "interrupted", "signup.source": source })
   })
 
   it("ends a sign-up the stopped worker never broadcast, so Humanity stops showing Registering", async () => {
@@ -1916,5 +2061,315 @@ describe("the chat's submission of a sign-up (the SDK's submit capability)", () 
     const result = submitSignUp(pending, SIGNER, { waitFor: "finalized", signal: abort.signal })
     abort.abort(new Error("the page left"))
     expect(await result).toEqual({ ok: false, code: "Aborted" })
+  })
+})
+
+describe("a sign-up nobody tapped for (the weekly sign-up)", () => {
+  const sent: TelemetryRecord[] = []
+  beforeEach(() => {
+    sent.length = 0
+    configureTelemetry({
+      dsn: "https://k@o1.ingest.de.sentry.io/1",
+      product: "dim2.paseo",
+      fetchImpl: async (_url, init) => {
+        sent.push(...decodeTelemetryEnvelope(init.body))
+      },
+    })
+  })
+  afterEach(() => resetTelemetry())
+  const journeys = () => telemetryRecords(sent, "journey.game-signup", "transaction")
+
+  it("goes like a tap's, tells its journey apart, and says it landed", async () => {
+    // Given
+    const engine = fakeEngine(facts(["AlreadyPlaying"]))
+    const gates: { silent: boolean }[] = []
+    const { signup } = signupWith(engine, fakeHost(), async (_blocked, options) => {
+      gates.push(options)
+      return null
+    })
+
+    // When
+    const auto = await signup.register(7, { source: "auto" })
+    const tap = await signup.register(8)
+    await flush()
+
+    // Then: the gate of the automatic one is silent, and the journeys carry their source
+    expect(auto).toEqual({ outcome: "sent", confirmed: true })
+    expect(tap).toEqual({ outcome: "sent", confirmed: true })
+    expect(gates).toEqual([{ silent: true }, { silent: false }])
+    expect(engine.register).toHaveBeenCalledTimes(2)
+    expect(journeys().map((journey) => journey.tags["signup.source"])).toEqual(["auto", "tap"])
+  })
+
+  it("opens nothing for an account that cannot pay or a host with no signer, and names why", async () => {
+    // Given
+    const broke = signupWith(fakeEngine(facts([], 0n)))
+    const signerless = signupWith(fakeEngine(facts(["AlreadyPlaying"])), fakeHost({ signer: null }))
+
+    // When
+    const unfunded = await broke.signup.register(7, { source: "auto" })
+    const noSigner = await signerless.signup.register(7, { source: "auto" })
+
+    // Then
+    expect(broke.openApp).not.toHaveBeenCalled()
+    expect(signerless.openApp).not.toHaveBeenCalled()
+    expect(unfunded).toEqual({ outcome: "handoff", reason: "unfunded" })
+    expect(noSigner).toEqual({ outcome: "handoff", reason: "no-signer" })
+  })
+
+  it("names the reminder block it met, and marks its failure as its own for the card", async () => {
+    // Given: the silent gate would have to ask for the notifications
+    const engine = fakeEngine(facts(["AlreadyPlaying"]))
+    const { signup } = signupWith(engine, fakeHost(), async (blocked) => {
+      blocked("would-ask", "notifications")
+      return cardCopy.NOTIFICATIONS_REQUIRED
+    })
+
+    // When
+    const end = await signup.register(7, { source: "auto" })
+
+    // Then
+    expect(end).toEqual({ outcome: "blocked", reason: "would-ask" })
+    expect(engine.register).not.toHaveBeenCalled()
+    expect(signup.state()).toEqual({ kind: "failed", gameIndex: 7, notice: cardCopy.NOTIFICATIONS_REQUIRED, needs: "notifications", auto: true })
+  })
+
+  it("names a signing the player turned down", async () => {
+    // Given
+    const engine = fakeEngine(facts(["AlreadyPlaying"]), async () => {
+      throw new Error("Transaction signing was rejected.")
+    })
+    const { signup } = signupWith(engine)
+
+    // When
+    const end = await signup.register(7, { source: "auto" })
+
+    // Then
+    expect(end).toEqual({ outcome: "failed", reason: "signing-refused" })
+  })
+
+  it("signs nothing when the player turned it off before the signer, and clears its record", async () => {
+    // Given
+    const engine = fakeEngine(facts(["AlreadyPlaying"]))
+    const host = fakeHost()
+    const { signup } = signupWith(engine, host)
+
+    // When
+    const end = await signup.register(7, { source: "auto", stillWanted: () => false })
+    await flush()
+
+    // Then
+    expect(end).toEqual({ outcome: "withdrawn", reason: "reminders" })
+    expect(host.accounts.signer).not.toHaveBeenCalled()
+    expect(engine.register).not.toHaveBeenCalled()
+    expect(signup.state()).toEqual({ kind: "idle" })
+    expect(marks(host).at(-1)).toBeNull()
+  })
+
+  it("signs nothing when the player turned it off while the route was read", async () => {
+    // Given: still wanted at the signer, no longer once the seat is read
+    const engine = fakeEngine(facts(["AlreadyPlaying"]))
+    let asked = 0
+    const { signup } = signupWith(engine)
+
+    // When
+    const end = await signup.register(7, { source: "auto", stillWanted: () => ++asked === 1 })
+
+    // Then
+    expect(asked).toBe(2)
+    expect(engine.seat).toHaveBeenCalled()
+    expect(engine.register).not.toHaveBeenCalled()
+    expect(end).toEqual({ outcome: "withdrawn", reason: "route" })
+  })
+
+  it.each([
+    ["the chain runs the next game by now", { requirement: { gameIndex: 8, blockers: [] } }],
+    ["the chain closed the game's window", { open: false }],
+  ])("signs nothing for an automatic sign-up when %s (finding 6)", async (_case, moved) => {
+    // Given: the seat read before the send no longer names the open game the try was for
+    const engine = fakeEngine(facts(["AlreadyPlaying"]))
+    engine.seat.mockImplementation(async () => ({ ...seatOf(facts(["AlreadyPlaying"])), ...moved }) as GameSeat)
+    const asked: string[] = []
+    const { signup } = signupWith(engine)
+
+    // When
+    const end = await signup.register(7, { source: "auto", stillWanted: (at) => (asked.push(at), true) })
+
+    // Then
+    expect(asked).toEqual(["signer"])
+    expect(engine.register).not.toHaveBeenCalled()
+    expect(end).toEqual({ outcome: "withdrawn", reason: "route" })
+  })
+
+  it("asks whether an automatic sign-up still stands before the signer and before the send, and waits for the answer (finding 6)", async () => {
+    // Given
+    const engine = fakeEngine(facts(["AlreadyPlaying"]))
+    const asked: string[] = []
+    const { signup } = signupWith(engine)
+
+    // When
+    const end = await signup.register(7, { source: "auto", stillWanted: async (at) => (asked.push(at), true) })
+
+    // Then
+    expect(asked).toEqual(["signer", "send"])
+    expect(end).toMatchObject({ outcome: "sent" })
+  })
+
+  it("never checks a tap against the seat's game", async () => {
+    // Given
+    const engine = fakeEngine(facts(["AlreadyPlaying"]))
+    engine.seat.mockImplementation(async () => ({ ...seatOf(facts(["AlreadyPlaying"])), requirement: { gameIndex: 8, blockers: [] } }) as unknown as GameSeat)
+    const { signup } = signupWith(engine)
+
+    // When
+    await signup.register(7)
+
+    // Then
+    expect(engine.register).toHaveBeenCalledTimes(1)
+  })
+
+  it("resolves null when a sign-up is already on its way", async () => {
+    // Given: a tap whose gate has not answered yet
+    let open!: (value: string | null) => void
+    const engine = fakeEngine(facts(["AlreadyPlaying"]))
+    const { signup } = signupWith(engine, fakeHost(), () => new Promise((resolve) => (open = resolve)))
+    const tap = signup.register(7)
+    await flush()
+
+    // When
+    const auto = await signup.register(7, { source: "auto" })
+    open(null)
+    await tap
+
+    // Then
+    expect(auto).toBeNull()
+    expect(engine.register).toHaveBeenCalledTimes(1)
+  })
+
+  describe("stores that it may have gone out right before it submits (verification 4)", () => {
+    it("stores the marker after its last checks and before the submit", async () => {
+      // Given
+      const order: string[] = []
+      const engine = fakeEngine(facts(["AlreadyPlaying"]), async () => (order.push("submit"), { ok: true }))
+      const { signup } = signupWith(engine)
+
+      // When
+      const end = await signup.register(7, {
+        source: "auto",
+        stillWanted: (at) => (order.push(`checked:${at}`), true),
+        beforeSend: async () => (order.push("marker"), true),
+      })
+
+      // Then
+      expect(order).toEqual(["checked:signer", "checked:send", "marker", "submit"])
+      expect(end).toMatchObject({ outcome: "sent" })
+    })
+
+    it("submits nothing when storage did not take the marker", async () => {
+      const engine = fakeEngine(facts(["AlreadyPlaying"]))
+      const { signup, host } = signupWith(engine)
+      const end = await signup.register(7, { source: "auto", beforeSend: async () => false })
+      expect(engine.register).not.toHaveBeenCalled()
+      expect(end).toEqual({ outcome: "withdrawn", reason: "route" })
+      expect(signup.state()).toEqual({ kind: "idle" })
+      expect(host.store.get(GAME_REGISTRATION_KEY)).toBeNull()
+      expect(journeys()[0]!.tags).toMatchObject({ "journey.outcome": "withdrawn", "signup.withdrawn": "marker-unwritten" })
+    })
+
+    it("submits nothing when the worker was frozen while it stored the marker, since its checks are stale by then", async () => {
+      // Given: the marker's write resolves only after the phone kept the worker suspended for minutes
+      const engine = fakeEngine(facts(["AlreadyPlaying"]))
+      const { signup } = signupWith(engine)
+      vi.useFakeTimers({ toFake: ["Date"] })
+      try {
+        // When
+        const end = await signup.register(7, {
+          source: "auto",
+          beforeSend: async () => {
+            vi.setSystemTime(Date.now() + AUTO_SEND_FRESH_MS + 1)
+            return true
+          },
+        })
+
+        // Then
+        expect(engine.register).not.toHaveBeenCalled()
+        expect(end).toEqual({ outcome: "withdrawn", reason: "route" })
+        expect(journeys()[0]!.tags).toMatchObject({ "signup.withdrawn": "checks-stale" })
+      } finally {
+        vi.useRealTimers()
+      }
+    })
+
+    it("never asks a tap for a marker", async () => {
+      const engine = fakeEngine(facts(["AlreadyPlaying"]))
+      const beforeSend = vi.fn(async () => false)
+      await signupWith(engine).signup.register(7, { beforeSend })
+      expect(beforeSend).not.toHaveBeenCalled()
+      expect(engine.register).toHaveBeenCalledTimes(1)
+    })
+  })
+
+  describe("gives up a submit the host never puts on the wire (verification 4)", () => {
+    it("aborts it, frees the sign-up for a tap, and ends unknown for the worker to stop the game", async () => {
+      // Given: the host call behind the signing dies, so the SDK never answers
+      const signals: (AbortSignal | undefined)[] = []
+      const engine = fakeEngine(facts(["AlreadyPlaying"]), (options) => (signals.push(options.signal), new Promise<never>(() => {})))
+      const { signup, host } = signupWith(engine)
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
+      try {
+        // When
+        const signingUp = signup.register(7, { source: "auto" })
+        await vi.advanceTimersByTimeAsync(AUTO_SIGN_DEADLINE_MS - 1)
+        expect(signup.state()).toMatchObject({ kind: "busy" })
+        await vi.advanceTimersByTimeAsync(1)
+        const end = await signingUp
+
+        // Then
+        expect(signals[0]?.aborted).toBe(true)
+        expect(end).toEqual({ outcome: "unknown", reason: "sign-deadline" })
+        expect(signup.state()).toEqual({ kind: "idle" })
+        expect(host.store.get(GAME_REGISTRATION_KEY)).toBeNull()
+      } finally {
+        vi.useRealTimers()
+      }
+
+      // And: the player's tap starts at once
+      engine.register.mockResolvedValue({ ok: true })
+      await signup.register(7)
+      expect(engine.register).toHaveBeenCalledTimes(2)
+    })
+
+    it("never gives up on a tap's signing, which may be waiting on the player", async () => {
+      const signals: (AbortSignal | undefined)[] = []
+      const engine = fakeEngine(facts(["AlreadyPlaying"]), (options) => (signals.push(options.signal), new Promise<never>(() => {})))
+      const { signup } = signupWith(engine)
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
+      try {
+        void signup.register(7)
+        await vi.advanceTimersByTimeAsync(AUTO_SIGN_DEADLINE_MS * 10)
+        expect(signup.state()).toMatchObject({ kind: "busy" })
+        expect(signals[0]).toBeUndefined()
+      } finally {
+        vi.useRealTimers()
+      }
+    })
+
+    it("keeps the watch's own deadline once the sign-up is on the wire, however late it went out", async () => {
+      // Given: the sign-up goes out a while after its submit, and its watch never settles
+      const engine = fakeEngine(
+        facts(["AlreadyPlaying"]),
+        (options) => new Promise<never>(() => void setTimeout(() => options.onBroadcast!(), AUTO_SIGN_DEADLINE_MS - 1000)),
+      )
+      engine.seat.mockResolvedValueOnce(seatOf(facts(["AlreadyPlaying"]))).mockRejectedValue(new Error("read failed"))
+      const { signup } = signupWith(engine)
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
+      try {
+        const signingUp = signup.register(7, { source: "auto" })
+        await vi.advanceTimersByTimeAsync(AUTO_SIGN_DEADLINE_MS + REGISTRATION_WATCH_MS)
+        expect(await signingUp).toEqual({ outcome: "unknown", reason: "watch-timeout", broadcast: true })
+      } finally {
+        vi.useRealTimers()
+      }
+    })
   })
 })

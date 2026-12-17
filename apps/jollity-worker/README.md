@@ -9,6 +9,8 @@ surface and the work that must happen while the app is closed:
   the results and what is left to collect (`src/card/`, `src/index.ts`);
 - signs the player up from the card's Register button, with the prize-draw
   tickets the host signs (`src/signup.ts`, over `@individuality/sign-up`);
+- signs a player up for every game by itself once they signed up for one,
+  until they opt out on the Humanity card (`src/auto-signup.ts`, see below);
 - asks the host for its game reminder, and books the player's own
   notifications for a game (`src/host.ts`, `src/index.ts`);
 - registers the person for the Daily Dollar draws and posts their news in the
@@ -24,6 +26,200 @@ The worker navigates to the app by product name, not by path, because some
 hosts drop the path; that is why every build must state the name it is
 deployed under. Where a host draws less than the card design assumes, the
 worker says so in plain text instead of faking it.
+
+## The weekly sign-up
+
+Once a player has signed up for a game of their own accord, the poll signs
+them up for every game after it, with no tap and with neither Jollity nor
+Humanity open, until they opt out in Humanity. The rules are the pure
+`autoSignupDecision` in `src/auto-signup.ts`; `keepAutoSignup` in
+`src/index.ts` runs them on every poll.
+
+The host runs the worker only while the Polkadot app is in the foreground and
+suspends it at any point, so every rule below holds when a timer or a decision
+is acted on minutes or hours late.
+
+### Where the player stands
+
+Whether the player takes part is one pure state machine both products derive
+what they show from: `participation()` in `@individuality/shared-records`
+(`packages/shared-records/src/participation.ts`, with its table test). It
+reads two records and the chain:
+
+- **Jollity's** `jollity.participation`, which this worker keeps: when the
+  player last took part from Jollity (`tookPartAt`), the tries for the running
+  game, and `hostHeld`. Written only by this worker.
+- **Humanity's** `humanity.participation`, which only Humanity writes: the
+  player's last word, `out` or `in`, and when. The worker reads it with
+  `readProductJSON`.
+- **The chain**: whether the player is on the list of the game it runs.
+
+The newest act wins; an opt-out and a take-part stamped the same millisecond
+is an opt-out. Every act is stamped after the newest one either record holds
+(`actAt`), so a clock set back never leaves a new act behind an old one.
+
+| Standing | From | Chat card | Auto sign-up | Reminders |
+| :-- | :-- | :-- | :-- | :-- |
+| New | no act in either record | as before, no line | no | as the chain says |
+| Taking part | the newest act is a take-part | "You're signed up for every game automatically." with Opt out | yes | as the chain says |
+| Opted out | the newest act is Humanity's opt-out, not on the list | I'll be there, with "Automatic sign-up is off." | no | none |
+| Opted out, still on the list | as above, the chain holds them | "You opted out", "You're still on the list for this game, since a sign-up can't be taken back.", Take part again | no | none |
+| Unknown | Jollity's record unread or unreadable, or Humanity's when Jollity saw them take part | as New | no | held as they are: nothing booked, nothing cancelled |
+
+What changes the standing:
+
+- **New to taking part**: the chain holds the player for the game it runs and
+  no try of the worker's for that game may have gone out (`tookPartSeen`).
+  The worker records `tookPartAt`. Its own sign-ups never count, so an
+  automatic sign-up never changes the standing.
+- **Taking part to opted out**: Opt out on the card opens the Humanity card at
+  its weekly games (`polkadotapp://pocket/open?product=…&card=humanity&open=games`)
+  and writes nothing; Humanity records the opt-out.
+- **Opted out to taking part**: Humanity's opt back in or its own Register
+  (it records `in`); the chat's Register, once its sign-up goes out; Take part
+  again on the card of a player still on the list, which signs nothing; or a
+  sign-up from the app for a game the poll saw them off the list of.
+
+**Reading Humanity's record** costs one read on the worker's first poll, then
+one a minute for a player either record has a word of, none for a new one. A
+game card drawn reads it again when the last read is over five seconds old,
+and polls at once when it changed, so a player back from Humanity sees the
+card follow at once. An automatic try reads it afresh after counting itself,
+before the signer and before the send. So an opt-out goes unnoticed for at most
+a minute and a poll while the chat is open elsewhere, five seconds on the game
+card, and never by a try. A read the host refused (`ProductStorageRefused`) is
+no record. A read with no answer keeps the last known record. A record that
+does not parse is unknown and the worker never writes it (it cannot write
+Humanity's storage at all). A Jollity record this build cannot parse is
+unknown for the run, and nothing writes over it.
+
+**Reminders follow the standing.** Opting out cancels the host's reminder of
+the running game (`cancelNextGame`, counted as `chat.reminder.cancel` with
+`why: opted-out`) and every notification of the worker's booked for it, and
+none is booked while the player is out: the opening of sign-up, the closing
+notices and the start notices. Taking part again books them as the chain says.
+The tap of the chat's Register is the one exception: while its sign-up is on
+its way, the alarm its gate asked for stands. A player who takes part never
+has a reminder cancelled for it, and an unknown standing books and cancels
+nothing.
+
+### The automatic sign-up
+
+- **The record** is read once per run of the worker. Games gone by do not
+  count, so a player from before this existed starts like a new one: they sign
+  up by hand once, and every game after that is signed up for them. A record
+  of the old `jollity.wg.autoSignup` is not read.
+- **It lives on this device only.** Jollity's record is in this phone's host
+  storage. A storage wipe, a reinstall or a new phone leaves none, and the
+  player's next sign-up records them taking part again, unless Humanity's
+  record says they opted out after it.
+- **Writing it**: a write that fails leaves the record dirty: the next poll
+  writes it again, at most three times per run, and nothing is tried while it
+  is dirty or a write is on its way. A try whose own claim could not be
+  written does not run. Take part again does nothing once the player takes
+  part, so a double tap writes once.
+- **The card** says "Signed up automatically." on a line of its own for a game
+  the worker signed them up for, above the line of the weekly games. That foot
+  is on the faces with nothing left to tap (Opening soon, and See you soon once
+  the player is in) and under the Register button, below a notice unless the
+  notice is one that blocks the sign-up. "Signed up automatically." is shown
+  only when the chain confirmed the worker's own transaction (its watch
+  settled with success), never for a sign-up a re-read found after a refusal
+  or a lost watch, which may be another surface's. Once the worker gave up on
+  the game (any stop below), the Register face says "You weren't signed up
+  automatically for this game. Sign up to join." in place of the try's own
+  failure notice, from the stop host storage keeps, so it holds after a
+  restart.
+- **When it acts**: the player takes part, the chain runs a game in registration
+  whose window closes more than a minute ahead on the chain clock and whose
+  draws take entries, the read says the player is out (`false`, never an
+  unread `null`), and no sign-up of the chat, the app or Humanity is on its
+  way or has landed. Every other state costs the poll nothing: the chain read
+  and the records are the ones it reads anyway for the reminders.
+- **Right before the signer, and again right before the send**, it checks,
+  from the latest poll's read at no extra cost, that the player still takes part,
+  the chain still runs the same game in registration with the window open on
+  the chain clock, and the player is not shown registered. Each time it also
+  reads the shared registration record, Humanity's record of its sign-up and
+  Humanity's record of the player's choice, and signs nothing when the player
+  opted out, when another surface's sign-up for the game is on its way, landed
+  or failed, or when any of them got no answer: an unread Humanity record is
+  not evidence that Humanity has nothing on its way. A read of Humanity's
+  storage the host refused counts as no record, since a host that grants no
+  such read refuses every time and would otherwise sign nobody up; the chain
+  still refuses a second sign-up of one game. Before the send it reads
+  its own stored try as well, which must still be the open one this run
+  counted: the host may have started another run while this one was frozen.
+  The read and the clock are checked after the reads, since a frozen worker
+  resumes with time gone by. The seat the SDK read must name the same game
+  and be open: the sign-up call takes no game index and goes to whichever game
+  the chain runs. These reads happen only inside a try.
+- **What it never does**: put a prompt in front of the player. Its reminder
+  gate is silent (`remindersInPlace(..., silent)`): it never asks the phone
+  for the notifications, and it asks the host for the game reminder only on
+  evidence that doing so prompts nothing: the last reminder record is `held`
+  or `unsupported`, or the record holds `hostHeld`. The worker sets `hostHeld`
+  when the poll finds the host holding a reminder, when the poll drops a held
+  reminder after a game (before the record is rewritten as `dropped`, which no
+  longer shows the hold), and from a booking made while the host held one. A
+  granted notification permission is no such evidence: the host may still ask
+  for the alarm or the calendar inside its reminder call. Without evidence the
+  game stops as `would-ask`. It never opens the app, for an unfunded account
+  or a host with no signer. A player who opts out while it runs gets nothing
+  signed. A held reminder that answers late sends a sign-up again only
+  when the chat's last word on that game is a tap's failure, never for an
+  automatic try.
+- **Tries**: at most three per game, counted in the record and marked open
+  before each runs, five minutes and then ten apart. A try that ended before
+  anything was signed (the sign-up was busy, a recovery failed) gives its try
+  back. Only a real refusal ends the tries for that game: a declined signing,
+  a closed window, an unfunded account, no signer, an unowned username, an
+  outdated host, or a reminder it would have to ask for, or that the host
+  refused or denied. Anything else is a counted retry, a try withdrawn by the
+  checks above included.
+- **A try cut short**: right before its first submit the try stores a marker
+  (`sending`) and waits for storage to take it; if it does not, nothing is
+  sent. If the marker's write took longer than a minute (the worker was
+  frozen in it), the checks are stale and nothing is sent either. A run that
+  finds a try left open that it is not running gives the try back when the
+  marker is not there, since nothing was signed, and the usual rules run again
+  after its wait (at most three times a game, then it counts). With the marker
+  it stops the game as `unconfirmed`. A try of this run that is thawed rather
+  than restarted goes on, and runs every check above before it signs.
+- **Never a second signature**: an automatic try never signs again while its
+  first send may still land: a nonce refusal after the broadcast ends it
+  withdrawn, with the sent record kept for every surface. One refusal says the
+  first cannot land, and the try sends once more: a Stale nonce with a seat
+  read that answers "not in", since another transaction of the account took
+  the nonce. That was seen on a phone: the prize claim the worker sends as a
+  game settles went out with the sign-up and took its nonce. So the two also
+  wait for each other: no automatic sign-up starts while a claim is on its
+  way, and no automatic claim while a sign-up is. A try that broadcast and was
+  never confirmed (the watch ran out, the pool refused it after the
+  broadcast), or a try cut short after its marker, stops the game as
+  `unconfirmed`. So does a submit that was not on the wire three minutes after
+  it started: that is a host call that died, since an automatic signing
+  prompts nothing; it is aborted, which keeps it off the wire, and the worker's
+  sign-up is free again for the player's tap. The transaction is mortal, but
+  over a count of blocks a suspended phone cannot time (papi's default era, 32
+  blocks and at most 4096, about 6.8 hours), so the worker does not try that
+  game again at all. Every step of a try has a deadline, so a host call that
+  died never leaves the worker's sign-up busy for good.
+- **Telemetry**: the `game-signup` journey, `signup-failed`, `draw-skipped`
+  and `chat.signup.resend` carry `signup.source` (`tap` or `auto`; an
+  interrupted journey says `unknown` when the stored record cannot be read),
+  and `chat.register.blocked` and the gate's `chat.reminder.ask` carry
+  `source`. The per-session caps of those two counts are now kept per source:
+  their keys gained a suffix (`<reason>:tap` or `<reason>:auto`, and
+  `<outcome>:tap` or `<outcome>:auto` for an ask of the gate; the poll's own
+  asks keep the bare `<outcome>`). A withdrawn automatic journey names why in
+  `signup.withdrawn` (`not-wanted`, `game-moved`, `broadcast`,
+  `marker-unwritten`, `checks-stale`), and one given up on before its broadcast
+  ends `unknown` with `signup.stage` `sign-deadline`. The worker counts
+  `chat.autosignup.try` (`try`) and `chat.autosignup.end` (`outcome`,
+  `stopped`), and for the standing `chat.participation.took_part` (`by`:
+  `sign-up-seen`, `tap-sign-up`, `take-part-again`),
+  `chat.participation.opt_out_tap` and `chat.participation.read_failed`.
 
 ## Entry points
 

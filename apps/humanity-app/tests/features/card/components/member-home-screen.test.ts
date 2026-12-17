@@ -311,10 +311,10 @@ describe("MemberHomeScreen vocabulary", () => {
 });
 
 describe("MemberHomeScreen, registering from here", () => {
-  it("offers the first registration and explains when the next one can happen", () => {
+  it("offers the first registration, and promises no sign-up on open", () => {
     const signUp = { register: () => undefined, registering: false, registeringLabel: null, error: null };
     const html = render({ kind: "devicehood" }, { game: game(false), signUp });
-    expect(html).toContain("when you open Humanity during sign-up");
+    expect(html).not.toContain("when you open Humanity");
     expect(html).toContain("Register");
     expect(html).toContain('data-hint="register"');
     expect(html).not.toMatch(/Reserve|seat/i);

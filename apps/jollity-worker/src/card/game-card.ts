@@ -59,6 +59,8 @@ import {
   ACTION_STASH,
   ACTION_TURN_ON_CAMERA,
   ACTION_NOTIFICATION_SETTINGS,
+  ACTION_OPT_OUT,
+  ACTION_TAKE_PART,
 } from "./actions"
 import * as copy from "./copy"
 import { formatCountdown, formatGameDate, formatGameTime, formatPrize, formatPrizeAmount, formatSpokenTime, prizeUnit } from "./format"
@@ -66,6 +68,7 @@ import { JOIN_WINDOW_S, payoff, type GameResults, type GameSlot, type Payoff, ty
 import { claimRefusalWords } from "@jollity/protocol"
 import { type ClaimFailure } from "@individuality/prize"
 import { JOIN_LEAD_S } from "@individuality/sign-up/reminder"
+import type { Participation } from "@individuality/shared-records"
 
 /** The transient state of a card, whether a tap is in flight and the notice under it. */
 export interface CardUi {
@@ -82,6 +85,14 @@ export interface CardUi {
   } | null
   /** Set when the stored answer is a refusal, which draws the camera line. */
   camera?: "off"
+  /**
+   * Where the player stands with the weekly games, for this card's game
+   * (@individuality/shared-records): the line of the weekly sign-up in the
+   * foot, and the face of a player who opted out and is still on the list.
+   * The standing says whether the worker signed them up for this game, or gave
+   * up on it, from what host storage keeps, so it holds after a restart.
+   */
+  participation?: Participation
 }
 
 export const IDLE_UI: CardUi = { busy: false, notice: null }
@@ -251,12 +262,22 @@ export function gameCardNode(slot: GameSlot, ui: CardUi, nowSeconds: number, opt
       return nil()
 
     case "next":
-      return openingSoon(slot.startAt, { gamesLeft: slot.gamesToMembership, counting: slot.counting })
+      return openingSoon(slot.startAt, { gamesLeft: slot.gamesToMembership, counting: slot.counting, foot: participationFoot(ui) })
 
     case "register": {
       const blocked = ui.notice?.blocked === true
       const off = Boolean(ui.notice?.registerOff)
-      const notice = ui.notice ? registerFoot(ui.notice, ui.busy) : undefined
+      // A game the worker gave up on says so, so the player knows it is
+      // theirs to sign up for; the line says more than the try's own failure,
+      // and stands for it.
+      const standing = ui.participation
+      const stopped = standing?.state === "taking-part" && standing.game === "gave-up" ? smallLine(copy.AUTO_SIGNUP_STOPPED) : undefined
+      const shownNotice = ui.notice && !(stopped && ui.notice.text === copy.AUTO_SIGN_UP_FAILED) ? ui.notice : null
+      const notice = shownNotice ? registerFoot(shownNotice, ui.busy) : undefined
+      // The weekly sign-up under the notice; a blocked notice keeps the foot to
+      // itself but for the line of a stop.
+      const auto = blocked ? (stopped ? [stopped] : undefined) : participationFoot(ui, stopped)
+      const foot = notice && auto ? [notice, ...auto] : (notice ?? auto)
       const date = options.registerCountdown ? formatCountdown(slot.startAt, nowSeconds) : formatGameTime(slot.startAt)
       // The slide stands in for the label, the time and the button: it says the
       // time on its second line. A blocked or greyed-out sign-up keeps the
@@ -272,7 +293,7 @@ export function gameCardNode(slot: GameSlot, ui: CardUi, nowSeconds: number, opt
               loading: ui.busy,
             }),
           ],
-          { gamesLeft: slot.gamesToMembership, counting: slot.counting, foot: notice },
+          { gamesLeft: slot.gamesToMembership, counting: slot.counting, foot },
         )
       if (ui.busy && !blocked && !off) {
         const progress = { gamesLeft: slot.gamesToMembership, counting: slot.counting }
@@ -290,7 +311,7 @@ export function gameCardNode(slot: GameSlot, ui: CardUi, nowSeconds: number, opt
         {
           gamesLeft: slot.gamesToMembership,
           counting: slot.counting,
-          foot: notice && blocked && ui.camera === "off" ? [notice, cameraFoot(ui.busy)] : notice,
+          foot: notice && blocked && ui.camera === "off" ? [notice, ...(stopped ? [stopped] : []), cameraFoot(ui.busy)] : foot,
           footPadding: blocked ? BLOCKED_FOOT_PADDING : undefined,
         },
       )
@@ -300,6 +321,7 @@ export function gameCardNode(slot: GameSlot, ui: CardUi, nowSeconds: number, opt
     // no button, to the moment the pill of the host counts to. Start playing
     // is the way in from then on.
     case "starting": {
+      if (ui.participation?.state === "opted-out-held") return stillOnTheList(slot, ui)
       const progress = { gamesLeft: slot.gamesToMembership, counting: slot.counting }
       if (nowSeconds < slot.startAt - JOIN_LEAD_S) return withNotice(leftToJoin(slot.startAt, nowSeconds, progress), ui)
       return withNotice(
@@ -315,15 +337,18 @@ export function gameCardNode(slot: GameSlot, ui: CardUi, nowSeconds: number, opt
       )
     }
 
-    case "registered":
+    case "registered": {
+      if (ui.participation?.state === "opted-out-held") return stillOnTheList(slot, ui)
+      const foot = [...(ui.camera === "off" ? [cameraFoot(ui.busy)] : []), ...(participationFoot(ui) ?? [])]
       return withNotice(
         seeYouSoon(slot.startAt, nowSeconds, {
           gamesLeft: slot.gamesToMembership,
           counting: slot.counting,
-          foot: ui.camera === "off" ? cameraFoot(ui.busy) : undefined,
+          foot: foot.length > 0 ? foot : undefined,
         }),
         ui,
       )
+    }
 
     // The game after, where the chain lists one, since nothing is left to tap
     // for this one. Without it, Registration closed where the date was.
@@ -818,17 +843,55 @@ function registerFoot(notice: NonNullable<CardUi["notice"]>, busy: boolean): Ren
 function cameraFoot(busy: boolean): RenderNode {
   return footRow(CAMERA_OFF, copy.CAMERA_OFF, { label: copy.TURN_ON, action: ACTION_TURN_ON_CAMERA, busy })
 }
+const smallLine = (line: string) => text(line, { style: "body.small.regular", color: "fg.secondary" })
+/**
+ * The weekly sign-up on the faces of a game ahead: before the window opens,
+ * under I'll be there, and once the player is in. A player who takes part
+ * reads that they are signed up for every game, beside Opt out, which opens
+ * the Humanity card where they opt out; a game the worker signed them up for
+ * says so on a line of its own, so it never surprises. A player who opted out
+ * reads that it is off, with I'll be there as the way back in. A new player
+ * reads nothing.
+ */
+function participationFoot(ui: CardUi, stopped?: RenderNode): RenderNode[] | undefined {
+  const standing = ui.participation
+  if (standing?.state === "opted-out") return [smallLine(copy.AUTO_SIGNUP_OFF)]
+  if (standing?.state !== "taking-part") return undefined
+  const optOut = footRow(null, copy.AUTO_SIGNUP_ON, { label: copy.OPT_OUT, action: ACTION_OPT_OUT, busy: ui.busy })
+  if (standing.game === "signed-up-automatically") return [smallLine(copy.SIGNED_UP_AUTOMATICALLY), optOut]
+  return stopped ? [stopped, optOut] : [optOut]
+}
+/**
+ * The face of a player who opted out while the chain holds them for this
+ * game, in place of See you soon and the countdown: a sign-up cannot be taken
+ * back, so they are on the list all the same, and treated as not coming. No
+ * time and no way in, only Take part again, which signs nothing.
+ */
+function stillOnTheList(slot: { gamesToMembership?: number | null; counting?: true }, ui: CardUi): RenderNode {
+  return withNotice(
+    partyClock(
+      [
+        ...heading(copy.NEXT_GAME, copy.OPTED_OUT),
+        spacer(8),
+        text(copy.STILL_ON_THE_LIST, { style: "body.medium.regular", color: "fg.secondary" }),
+        spacer(12),
+        actionPill(copy.TAKE_PART_AGAIN, "fg.warning", "bg.surface.main", ACTION_TAKE_PART),
+      ],
+      { gamesLeft: slot.gamesToMembership, counting: slot.counting },
+    ),
+    ui,
+  )
+}
 /**
  * A picture and a line at the left, and a word that takes a tap at the right edge when there is one.
  *
  * A filled column here would leave the word no width on Android, which measures
  * the children of a row in order, so the flexible spacer does the pushing.
  */
-function footRow(picture: { path: string; size: number }, line: string, tap?: { label: string; action: string; busy: boolean }): RenderNode {
+function footRow(picture: { path: string; size: number } | null, line: string, tap?: { label: string; action: string; busy: boolean }): RenderNode {
   return row(
     [
-      image(picture.path, [width(picture.size), height(picture.size)], "fill"),
-      horizontalSpacer(8),
+      ...(picture ? [image(picture.path, [width(picture.size), height(picture.size)], "fill"), horizontalSpacer(8)] : []),
       column([text(line, { style: "body.small.regular", color: "fg.secondary" })], [width(FOOT_LINE_WIDTH)], { horizontalAlignment: "start" }),
       ...(tap
         ? [

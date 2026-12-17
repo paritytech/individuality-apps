@@ -3,6 +3,7 @@
 import { useNavigate } from "@tanstack/react-router";
 
 import type { RegisterForGameState } from "@features/card/hooks/use-register-for-game.ts";
+import type { ParticipationControl } from "@features/card/hooks/use-participation.ts";
 import { MemberHomeScreen } from "@features/card/components/MemberHomeScreen.tsx";
 import { cardQrPayload } from "@features/card/domain/card-qr.ts";
 import { PromotionScreen } from "@features/card/components/PromotionScreen.tsx";
@@ -14,6 +15,7 @@ import { suspensionRecovery } from "@features/card/domain/suspension-recovery.ts
 
 interface PrizeLiveHomeBlockProps {
   signUp: RegisterForGameState;
+  participation: ParticipationControl;
   cardResult: Extract<HumanityCardResult, { kind: "card" }>;
   game: CurrentGameResult | null;
   gamePending: boolean;
@@ -29,6 +31,7 @@ interface PrizeLiveHomeBlockProps {
 export function PrizeLiveHomeBlock({
   cardResult,
   signUp,
+  participation,
   game,
   gamePending,
   gameUnavailable,
@@ -64,6 +67,7 @@ export function PrizeLiveHomeBlock({
         gamePending={gamePending}
         gameUnavailable={gameUnavailable}
         signUp={signUp}
+        participation={participation}
         onOpenPrize={openDaily}
         dailyPrizeAvailable={dailyPrizeAvailable}
         usernameClaim={usernameClaim}
