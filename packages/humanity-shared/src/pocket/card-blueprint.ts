@@ -10,7 +10,7 @@
  * the person's standing is under way or has failed, and while the person has
  * not shared who they are. It shows nothing about anyone, only the card's
  * construction: a drafting grid with guide circles, a ruler along the top,
- * and the card's own parts traced in outline where `card-layout.ts` puts them
+ * and the card's own parts traced in outline where `card-looks/card-layout.ts` puts them
  * (the Polkadot mark, the QR glyph, the wordmark bleeding off the bottom
  * and sides), so
  * the real card lands on its own drawing.
@@ -52,7 +52,7 @@ import {
   MARK,
   QR_BOX,
   WORDMARK_CROP,
-} from "@humanity/shared/pocket/card-layout.ts";
+} from "@humanity/shared/card-looks/card-layout.ts";
 import { wordmarkSlices } from "@humanity/shared/pocket/wordmark-slices.ts";
 
 /** How strongly each kind of line is drawn, 0 to 1. */

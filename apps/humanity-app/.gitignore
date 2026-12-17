@@ -14,3 +14,5 @@ dist-dev
 *.car
 # jollity's root ignores .env*; the example is committed
 !.env.example
+# The card gallery's contact sheets (`npm run humanity:card:gallery`)
+.card-gallery

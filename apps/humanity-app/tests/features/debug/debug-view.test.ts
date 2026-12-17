@@ -62,6 +62,7 @@ function participant(
     recognition: "NotRecognized",
     newlyRecognized: false,
     lastAttendedGame: 42,
+    attendedGamesWhileRecognized: 0,
     ...overrides,
   };
 }

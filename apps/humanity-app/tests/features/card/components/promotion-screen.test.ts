@@ -40,7 +40,7 @@ function renderPromotion(onChooseName?: () => void): string {
   return renderToStaticMarkup(
     createElement(PromotionScreen, {
       fromState: { kind: "candidate", score: 4, personhoodThreshold: 5, gamesRemaining: 1 },
-      toState: { kind: "member", activeWeeks: 1, lastAttendedGame: 7, attendanceHistory: 1, window: 8 },
+      toState: { kind: "member", activeWeeks: 1, lastAttendedGame: 7, attendanceHistory: 1, window: 8, tenureGames: 1 },
       accountAddress: "5GrwvaEF5zXb26Fz9rcQpDWS57CtERHpNehXCPcNoHGKutQY",
       displayName: "dave.42",
       onChooseName,
@@ -126,7 +126,7 @@ describe("PromotionScreen", () => {
     motionMode.reduced = true;
     for (const style of ["current", "fit", "sweep"] as const) {
       const html = renderStyle(style, vi.fn());
-      expect(html).toContain('sr-only" data-testid="card-label">Member<');
+      expect(html).toContain('sr-only" data-testid="card-label">Fresh Member<');
       expect(html).not.toContain('sr-only" data-testid="card-label">Candidate<');
     }
     expect(renderStyle("card-less", vi.fn())).toContain("promotion-medal");
