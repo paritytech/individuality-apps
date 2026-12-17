@@ -105,14 +105,27 @@ like the sign-up record), this product's own (`humanity.participation`, in its
 raw host storage beside its sign-up record, where Jollity's worker reads it) and
 the game read (`use-participation.ts`, every 2 s while the home is on
 screen). Humanity writes only its own record: the player's opt-out or their
-skip of one game, and their way back in (Opt back in or Play after all, and a
+skip of one game, and their way back in (I’ll join again or Play after all, and a
 sign-up of their own tap here). The next-game block is drawn as the chat's
-next-game card, face for face and in its words (`weekly-game-words.ts`), so a
-player who is not in yet sees I’ll be there whatever their standing; under it,
+next-game card, face for face and in its words (`weekly-game-words.ts`): Next
+game and its number, the calendar leaf (month and year on a band, the weekday
+over the day, or Today on the game’s day, and Starts at over the time), a foot
+with where the player stands (You’re going, Live now or Skipping this game)
+and how many are in (“558 going”, “558 playing” once the game is on), then
+the button, if the standing has one. A player who takes part reads You’re
+going from the start, while the worker signs them up; one the worker gave up
+on, or has not signed up by the last minute of the window, sees I’ll be there,
+as does one who never signed up; one who opted out sees that card with I’ll
+join again. There is no countdown. The count is the game record’s
+(`gamePlayerCount` in `@humanity/shared`, read by `use-current-game.ts` from
+the `Game.Game` value the SDK already reads, never `Game.GameParticipantCount`);
+a read with no count, as in the shuffle, keeps the last count of the same game
+(`keepPlayers`), and it rolls to a new value (`RollingNumber.tsx`), only
+fading with reduced motion. Under the block,
 outside the block, sits Opt out
 of Polkadot membership, one quiet line that is all link, for a player who
 takes part or skips a game. It opens "Take a break?" in place
-(`TakeABreak.tsx`): skip the next game, or opt out until they opt back in (a
+(`TakeABreak.tsx`): skip the next game, or opt out until they join again (a
 press and hold, or two presses), or Keep playing, which changes nothing. Its
 row of the next games is as long as the games missed in a row that suspend
 Membership, one more than `Score.AbsenceGraceRatio` allows, read with the
@@ -120,8 +133,9 @@ card; without it, no row. A skip names the game sat out (`skipGameIndex`:
 the running game while its play time is ahead, otherwise the one after it),
 and is not offered while the game is unread or the player already skips; it
 ends by itself once the chain runs a later game. A player
-who opted out or skips reads only that, with Opt back in or Play after all,
-never that a sign-up of theirs is still on the chain. No line says how the
+who skips reads only that, with Play after all, and one who opted out the
+card of one who never signed up, with I’ll join again, never that a sign-up
+of theirs is still on the chain. No line says how the
 player got on a game, nor when the chain opens or closes a game's sign-up:
 the next game shows its date and time only. It writes nothing while either
 record is unknown, and a choice shows once storage took it. The chat card's opt-out line opens the home
