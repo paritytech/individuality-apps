@@ -12,6 +12,7 @@ const DAY = 86_400;
 const DAY_MS = DAY * 1000;
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 const WEEKDAY_NAMES = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
@@ -91,10 +92,10 @@ export function formatCardClock(unixSeconds: number): string {
   return `${twoDigits(hours)}:${minutes}`;
 }
 
-/** The date of a game ahead: "Dec 24 at 20:00". */
+/** The date of a game ahead, with its short weekday: "Thu, Dec 24 at 20:00". */
 export function formatCardDate(unixSeconds: number): string {
   const date = new Date(unixSeconds * 1000);
-  return `${MONTHS[date.getMonth()]} ${date.getDate()} at ${formatCardClock(unixSeconds)}`;
+  return `${WEEKDAYS[date.getDay()]}, ${MONTHS[date.getMonth()]} ${date.getDate()} at ${formatCardClock(unixSeconds)}`;
 }
 
 function ordinal(day: number): string {

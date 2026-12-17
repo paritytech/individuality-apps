@@ -18,7 +18,6 @@ describe("the weekly game block's words", () => {
   it.each<[string, string, string]>([
     ["NEXT_GAME", words.NEXT_GAME, chat.NEXT_GAME],
     ["ILL_BE_THERE", words.ILL_BE_THERE, chat.ILL_BE_THERE],
-    ["OPENING_SOON", words.OPENING_SOON, chat.OPENING_SOON],
     ["SEE_YOU_SOON", words.SEE_YOU_SOON, chat.SEE_YOU_SOON],
     ["LEFT_TO_JOIN", words.LEFT_TO_JOIN, chat.LEFT_TO_JOIN],
     ["LIVE_NOW", words.LIVE_NOW, chat.LIVE_NOW],

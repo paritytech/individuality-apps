@@ -8,12 +8,12 @@
  * the chain read; which face it is comes from `weeklyGameFace`, and its words
  * from `weekly-game-words.ts`, the chat's own.
  *
- * The button does one of four things. I'll be there signs the game account
+ * The button does one of three things. I'll be there signs the game account
  * up from here (`useRegisterForGame`, through `onRegister`); Start playing
  * hands off to DIM2, the game's own product, where playing happens; Play
  * after all and Opt back in record that the player takes part again, and sign
- * nothing. Opening soon takes no tap. The game's actions are the game's amber;
- * nothing else on the home is.
+ * nothing. Before sign-up opens there is no button, only Next game and the
+ * date. The game's actions are the game's amber; nothing else on the home is.
  *
  * Where the player stands with the weekly games (`participation`) picks the
  * face of one who skips or opted out. A player who takes part, whom Jollity's
@@ -120,13 +120,6 @@ export function WeeklyGameBlock({
   let button: ReactNode = null;
   let error: string | null = null;
   switch (action?.kind) {
-    case "opening-soon":
-      button = (
-        <button type="button" className="cta-pill is-off" disabled>
-          {action.label}
-        </button>
-      );
-      break;
     case "register":
       button = (
         <button type="button" className="cta-pill is-game" onClick={onRegister} data-hint="register">

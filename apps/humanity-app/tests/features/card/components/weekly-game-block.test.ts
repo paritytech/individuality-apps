@@ -131,7 +131,7 @@ describe("WeeklyGameBlock faces", () => {
     ["in for the game", game({ registered: true }), now, words.SEE_YOU_SOON, formatSpokenTime(now + 7 * DAY, now), null],
     ["the last minutes", soon(true), now, words.LEFT_TO_JOIN, "4:00", null],
     ["the game is on", soon(true), join, words.LIVE_NOW, formatCardDate(join + MINUTE), words.START_PLAYING],
-    ["before sign-up opens", { kind: "no-game", gameIndex: 6, nextGame: { gameDateSeconds: now + DAY, registrationStartsSeconds: now + HOUR } } as CurrentGameResult, now, words.NEXT_GAME, formatCardDate(now + DAY), words.OPENING_SOON],
+    ["before sign-up opens", { kind: "no-game", gameIndex: 6, nextGame: { gameDateSeconds: now + DAY, registrationStartsSeconds: now + HOUR } } as CurrentGameResult, now, words.NEXT_GAME, formatCardDate(now + DAY), null],
     ["sign-up shut", soon(false), now, words.NEXT_GAME, words.REGISTRATION_CLOSED, null],
   ])("draws %s as the chat card: label, main line, one button", (_case, result, at, label, main, button) => {
     const html = render(result, false, null, at);
@@ -144,11 +144,12 @@ describe("WeeklyGameBlock faces", () => {
     expect(html).not.toMatch(/Register|Your first game|Play now/);
   });
 
-  it("colours the game's actions amber, and Opening soon as the chat's disabled pill", () => {
+  it("colours the game's actions amber, and draws no button before sign-up opens", () => {
     expect(render(game())).toMatch(/<button[^>]*class="cta-pill is-game"/);
     expect(render(soon(true), false, null, join)).toMatch(/<button[^>]*class="cta-pill is-game"/);
     const upcoming = render({ kind: "no-game", gameIndex: 6, nextGame: { gameDateSeconds: now + DAY, registrationStartsSeconds: now + HOUR } } as CurrentGameResult);
-    expect(upcoming).toMatch(/<button[^>]*class="cta-pill is-off"[^>]*disabled/);
+    expect(upcoming).not.toContain("<button");
+    expect(upcoming).not.toContain("Opening soon");
   });
 
   it("says See you soon in the success colour, and the live date in amber", () => {

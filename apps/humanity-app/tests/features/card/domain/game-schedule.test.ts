@@ -44,10 +44,11 @@ describe("the block's dates are the chat card's", () => {
     expect(formatSpokenTime(instant, now)).toBe(chat.formatSpokenTime(instant, now));
   });
 
-  it("names the date and time of a game ahead", () => {
-    expect(formatCardDate(at(11, 24, 20))).toBe(`Dec 24 at ${clock("20:00", "8:00 PM")}`);
-    expect(formatCardDate(at(11, 18, 0))).toBe(`Dec 18 at ${clock("00:00", "12:00 AM")}`);
-    expect(formatCardDate(new Date(2027, 0, 7, 18, 5).getTime() / 1000)).toBe(`Jan 7 at ${clock("18:05", "6:05 PM")}`);
+  it("names the weekday, date and time of a game ahead", () => {
+    expect(formatCardDate(at(11, 24, 20))).toBe(`Thu, Dec 24 at ${clock("20:00", "8:00 PM")}`);
+    expect(formatCardDate(at(11, 18, 0))).toBe(`Fri, Dec 18 at ${clock("00:00", "12:00 AM")}`);
+    expect(formatCardDate(at(11, 21, 19, 30))).toBe(`Mon, Dec 21 at ${clock("19:30", "7:30 PM")}`);
+    expect(formatCardDate(new Date(2027, 0, 7, 18, 5).getTime() / 1000)).toBe(`Thu, Jan 7 at ${clock("18:05", "6:05 PM")}`);
   });
 
   it("says the start of a game the player is in as a person says it", () => {

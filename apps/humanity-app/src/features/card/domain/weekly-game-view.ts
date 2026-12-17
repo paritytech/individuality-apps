@@ -143,10 +143,9 @@ function playedOut(label: GamePhaseLabel, nowSeconds: number, playEndsSeconds: n
  *  (`JOIN_WINDOW_S` in apps/jollity-worker/src/card/game-slot.ts). */
 export const JOIN_WINDOW_S = 300;
 
-/** The one button of the block, and what a tap on it does. */
+/** The one button of the block, and what a tap on it does. Before sign-up
+ *  opens there is none, as on the chat card. */
 export type GameFaceAction =
-  /** Disabled: sign-up is not open yet. */
-  | { kind: "opening-soon"; label: string }
   /** Signs up for the game here (`useRegisterForGame`). */
   | { kind: "register"; label: string }
   /** Hands off to the game, DIM2. */
@@ -178,7 +177,6 @@ export interface GameFaceContext {
 }
 
 const REGISTER: GameFaceAction = { kind: "register", label: words.ILL_BE_THERE };
-const OPENING: GameFaceAction = { kind: "opening-soon", label: words.OPENING_SOON };
 
 /** "Next game" over the date. */
 const nextGame = (startAt: number, action: GameFaceAction | null): GameFace => ({
@@ -223,7 +221,7 @@ function inForGame(startAt: number, nowSeconds: number): GameFace {
 /**
  * The face of the block, state for state as the chat card draws it
  * (apps/jollity-worker/src/card/game-card.ts):
- *  - before sign-up opens: Next game, the date, and Opening soon, disabled;
+ *  - before sign-up opens: Next game and the date, with no button;
  *  - sign-up open and the player not in: Next game, the date, and I'll be
  *    there, whatever their standing, a player the chat signs up by itself
  *    included, as a way in should it not have yet;
@@ -246,7 +244,7 @@ export function weeklyGameFace(view: WeeklyGameView, nowSeconds: number, context
     case "no-game":
       return sittingOut(standing) ?? { label: words.NEXT_GAME, main: words.NOT_SCHEDULED, action: null };
     case "upcoming":
-      return sittingOut(standing) ?? nextGame(view.startAt, OPENING);
+      return sittingOut(standing) ?? nextGame(view.startAt, null);
     case "registration-open":
       if (registering) return inForGame(view.startAt, nowSeconds);
       return sittingOut(standing) ?? nextGame(view.startAt, REGISTER);

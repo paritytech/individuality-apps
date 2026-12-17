@@ -66,8 +66,6 @@
    the home is amber. */
 .cta-pill.is-game { background: var(--warning); color: var(--fg-inverted); }
 .cta-pill.is-game:disabled { opacity: 0.45; cursor: default; transform: none; }
-/* Opening soon: the chat's disabled pill, dark, in the quietest ink. */
-.cta-pill.is-off { background: var(--surface-nested); color: var(--fg-tertiary); cursor: default; transform: none; }
 
 /* A confirmed seat keeps the pill silhouette and hands off to the game (the
    last-day sheet's). */

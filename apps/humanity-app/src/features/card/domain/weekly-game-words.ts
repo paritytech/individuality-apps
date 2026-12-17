@@ -14,8 +14,6 @@
 export const NEXT_GAME = "Next game";
 /** The button that signs the player up for the game. */
 export const ILL_BE_THERE = "I’ll be there";
-/** The disabled button before sign-up opens. */
-export const OPENING_SOON = "Opening soon";
 /** Over the start time, for a player who is in, until the last minutes. */
 export const SEE_YOU_SOON = "See you soon - the next game is at";
 /** Over the countdown to the join, in the last minutes before a game the player is in. */
