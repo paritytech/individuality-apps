@@ -24,10 +24,14 @@ import { decPayload, encPayload, type GameCardData, type IntroData } from "./ren
 import { BOT_ICON, ROOM_ICON, UNSEEN, WORKER_HEARTBEAT_KEY, type Scheduled, type SeenGame, type StoredOutcome } from "./state"
 import { decodeTelemetryEnvelope, telemetryRecords, type TelemetryRecord } from "./testing/telemetry-envelope"
 
-/** Whether a frame is the card before sign-up opens: Next game over the date, with no button to sign up. */
+/** Whether a frame is the card before sign-up opens: Next game over the leaf of its date, with no button to sign up and no word on the player. */
 function isNextGameAhead(frame: unknown): boolean {
   const json = JSON.stringify(frame)
-  return json.includes(`"text":"${cardCopy.NEXT_GAME}"`) && ![cardCopy.ILL_BE_THERE, cardCopy.SLIDE_TO_REGISTER, cardCopy.SEE_YOU_SOON].some((line) => json.includes(line))
+  return (
+    json.includes(`"text":"${cardCopy.NEXT_GAME.toUpperCase()}"`) &&
+    json.includes(`"text":"${cardCopy.STARTS_AT.toUpperCase()}"`) &&
+    ![cardCopy.ILL_BE_THERE, cardCopy.ILL_JOIN_AGAIN, cardCopy.SLIDE_TO_REGISTER, cardCopy.GOING].some((line) => json.includes(line))
+  )
 }
 
 vi.mock("./signup", async (importOriginal) => ({
@@ -2266,7 +2270,8 @@ describe("the chain poll works", () => {
 
   it("keeps the circles of a candidate on the card when a later read of the standing fails", async () => {
     // Given
-    const game = running()
+    // registration closed, with no game after it: the face that draws the circles
+    const game = running({ registrationEnds: nowSeconds() - 60 })
     const chain = await withChain(...Array.from({ length: 8 }, () => chainRead({ running: game })))
     vi.mocked(chain.readStanding).mockResolvedValueOnce({ tag: "Candidate", gamesToMembership: 3 }).mockResolvedValue(null)
     const host = welcomedHost()
@@ -2282,6 +2287,44 @@ describe("the chain poll works", () => {
     // Then
     expect(vi.mocked(chain.readStanding).mock.calls.length).toBeGreaterThan(1)
     expect(JSON.stringify(send.mock.calls.at(-1)![0])).toContain("3 games to Membership")
+  })
+
+  it("redraws the card when the count of players changes, keeps the count through a read without one, and draws nothing more", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] })
+    try {
+      // Given: the sign-up reads 3 players, then a read with no count (the shuffle), then 3 again, then 5
+      const game = running()
+      let players: number | null = 3
+      const chain = await withChain()
+      vi.mocked(chain.readGame).mockImplementation(async () => chainRead({ running: { ...game, players } }))
+      const host = welcomedHost()
+      const handler = await renderHandler(host)
+      const { tick } = await import("./index")
+      await tick(host)
+      const send = vi.fn()
+      handler({ messageId: "m-count", messageType: "jollity.gamecard", payload: encPayload({ gamePlayTime: game.gamePlayTime }) }, send, () => () => {})
+      await flush()
+      const going = (frame: unknown) => {
+        const words = [...JSON.stringify(frame).matchAll(/"text":"([^"]*)"/g)].map((match) => match[1])
+        return words[words.indexOf(cardCopy.PLAYERS_GOING) - 1]
+      }
+
+      // When: a poll at a time, each followed by the card's own clock
+      const drawn: (string | undefined)[][] = [send.mock.calls.map(([frame]) => going(frame))]
+      for (const read of [null, 3, 5]) {
+        const before = send.mock.calls.length
+        players = read
+        await tick(host)
+        await vi.advanceTimersByTimeAsync(3_000)
+        await flush()
+        drawn.push(send.mock.calls.slice(before).map(([frame]) => going(frame)))
+      }
+
+      // Then: the read without a count draws nothing new, nor does the same count again
+      expect(drawn).toEqual([["3"], [], [], ["5"]])
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it("stores the outcome early once the chain has applied the player's attendance, before the game settles", async () => {
@@ -4508,7 +4551,7 @@ describe("the card works", () => {
     // Then: the tap signs up for the card's game (index 7), not opens the app, and the card shows it.
     expect(host.navigate).not.toHaveBeenCalled()
     expect(host.store.get(GAME_REGISTRATION_KEY)).toMatchObject({ gameIndex: game.index, surface: "chat" })
-    expect(card()).toContain("See you soon - the next game is at")
+    expect(card()).toContain(cardCopy.GOING)
     teardown?.()
   })
 
@@ -4630,7 +4673,7 @@ describe("the card works", () => {
     await vi.waitFor(() => expect(JSON.stringify(send.mock.calls.at(-1)![0])).toContain("Couldn't sign you up"))
 
     // Then: the resolved index lets the card draw the sign-up's failure notice, and the record names the card's game.
-    expect(JSON.stringify(send.mock.calls.at(-1)![0])).toContain("I'll be there")
+    expect(JSON.stringify(send.mock.calls.at(-1)![0])).toContain(cardCopy.GOING)
     expect(host.store.get(GAME_REGISTRATION_KEY)).toMatchObject({ gameIndex: game.index, phase: "failed", surface: "chat" })
     expect(host.navigate).not.toHaveBeenCalled()
     teardown?.()
@@ -4666,7 +4709,7 @@ describe("the card works", () => {
       expect.anything(),
     )
     expect(host.navigate).not.toHaveBeenCalled()
-    expect(JSON.stringify(send.mock.calls.at(-1)![0])).toContain("See you soon - the next game is at")
+    expect(JSON.stringify(send.mock.calls.at(-1)![0])).toContain(cardCopy.GOING)
   })
 
   it("Register signs up when the host refuses a past reminder, while preserving the refusal record", async () => {
@@ -4698,7 +4741,7 @@ describe("the card works", () => {
     // Then
     expect(engine.register).toHaveBeenCalled()
     expect(host.store.get("jollity.wg.host-reminder")).toMatchObject({ gamePlayTime: game.gamePlayTime, outcome: "starts-in-past" })
-    expect(JSON.stringify(send.mock.calls.at(-1)![0])).toContain("See you soon - the next game is at")
+    expect(JSON.stringify(send.mock.calls.at(-1)![0])).toContain(cardCopy.GOING)
     expect(JSON.stringify(send.mock.calls)).not.toContain("You just missed this one")
   })
 
@@ -4727,9 +4770,11 @@ describe("the card works", () => {
 
     // Then
     const last = JSON.stringify(send.mock.calls.at(-1)![0])
+    // the tap took the player part, so the worker signs them up from here: the
+    // card reads that they are going, with the failure of the tap under it
     expect(last).toContain("Couldn't sign you up")
-    expect(last).toContain("I'll be there")
-    expect(last).not.toContain("See you soon")
+    expect(last).toContain(cardCopy.GOING)
+    expect(last).not.toContain(cardCopy.ILL_BE_THERE)
   })
 
   it("keeps the host reminder while a sign-up is on its way, though the chain still reads the player as out", async () => {
@@ -5666,7 +5711,7 @@ describe("the card works", () => {
       const { card } = await registeredCard(host)
 
       // Then
-      expect(card()).toContain("See you soon - the next game is at")
+      expect(card()).toContain(cardCopy.GOING)
       expect(card()).toContain("Camera is off. Turn it on to play.")
       expect(card()).toContain("Turn on")
       expect(card()).toContain("jollity.turn-on-camera")
@@ -5685,7 +5730,7 @@ describe("the card works", () => {
       const { card } = await registeredCard(host)
 
       // Then
-      expect(card()).toContain("See you soon - the next game is at")
+      expect(card()).toContain(cardCopy.GOING)
       expect(card()).not.toContain("Camera is off")
     })
 
@@ -5703,7 +5748,7 @@ describe("the card works", () => {
       const { card } = await registeredCard(host)
 
       // Then
-      expect(card()).toContain("See you soon - the next game is at")
+      expect(card()).toContain(cardCopy.GOING)
       expect(card()).not.toContain("Camera is off")
     })
 
@@ -5719,7 +5764,7 @@ describe("the card works", () => {
         await flush()
 
         // Then
-        expect(card()).toContain("See you soon - the next game is at")
+        expect(card()).toContain(cardCopy.GOING)
         expect(send.mock.calls.length).toBe(sentAfterTheFirstDraw)
       } finally {
         vi.useRealTimers()
@@ -6048,7 +6093,7 @@ describe("the card works", () => {
 
       // Then
       const card = send.mock.calls.at(-1)![0] as DrawnNode
-      expect(draws(card, "Next game")).toBe(true)
+      expect(draws(card, cardCopy.NEXT_GAME.toUpperCase())).toBe(true)
       expect(draws(card, NOTICE)).toBe(true)
       expect(JSON.stringify(card)).toContain("chat-card/bell-off.png")
       expect(draws(card, "Enable")).toBe(false)
@@ -6231,7 +6276,7 @@ describe("the card works", () => {
       expect(engine.register).toHaveBeenCalledTimes(1)
       const card = send.mock.calls.at(-1)![0] as DrawnNode
       expect(draws(card, NOTICE)).toBe(false)
-      expect(JSON.stringify(card)).toContain("See you soon - the next game is at")
+      expect(JSON.stringify(card)).toContain(cardCopy.GOING)
     })
   })
 })
@@ -7901,7 +7946,7 @@ describe("the worker's telemetry is sent", () => {
     // Then
     expect(claimPrize).toHaveBeenCalledTimes(1)
     expect(engine.register).toHaveBeenCalledTimes(2)
-    expect(JSON.stringify(send.mock.calls.at(-1)![0])).toContain("See you soon - the next game is at")
+    expect(JSON.stringify(send.mock.calls.at(-1)![0])).toContain(cardCopy.GOING)
     expect(events.filter((record) => record.tags["failure.kind"] === "signup-failed")).toEqual([])
   })
 
@@ -8399,7 +8444,7 @@ describe("the worker's telemetry is sent", () => {
     // Then
     expect(metrics(events, "chat.register.blocked").map((event) => event.tags.reason)).toEqual(["ask-failed"])
     const card = JSON.stringify(send.mock.calls.at(-1)![0])
-    expect(card).toContain("Next game")
+    expect(card).toContain(cardCopy.NEXT_GAME.toUpperCase())
     expect(card).toContain("Enable notifications to join game.")
     expect(card).not.toContain("Not registered")
     expect(card).toContain("jollity.register")
@@ -8437,7 +8482,7 @@ describe("the worker's telemetry is sent", () => {
   })
 
   describe("while the camera is asked", () => {
-    const BUSY_REGISTER = "See you soon - the next game is at"
+    const BUSY_REGISTER = cardCopy.GOING
 
     async function registerCard(register: Parameters<typeof signupEngineWith>[0] = async () => ({ ok: true })) {
       let answer: (granted: boolean | undefined) => void = () => {}
@@ -9774,7 +9819,7 @@ describe("the weekly sign-up signs the player up from the poll", () => {
     vi.mocked(host.game.remindNextGame).mockResolvedValue("held")
     const tick = await started(host)
     const { press, card } = await gameCard(host, game.gamePlayTime)
-    expect(card()).toContain(cardCopy.OPTED_OUT)
+    expect(card()).toContain(cardCopy.ILL_JOIN_AGAIN)
     expect(host.game.remindNextGame).not.toHaveBeenCalled()
 
     // When
@@ -10330,11 +10375,11 @@ describe("the weekly sign-up signs the player up from the poll", () => {
       vi.setSystemTime(outAt + 6_000)
       const back = await gameCard(host, game.gamePlayTime)
 
-      // Then: the card says they opted out, with no See you soon
-      await vi.waitFor(() => expect(back.card()).toContain(cardCopy.OPTED_OUT))
-      expect(back.card()).not.toContain(cardCopy.SEE_YOU_SOON)
+      // Then: the card offers I'll join again, and no longer says they are going
+      await vi.waitFor(() => expect(back.card()).toContain(cardCopy.ILL_JOIN_AGAIN))
+      expect(back.card()).not.toContain(cardCopy.GOING)
 
-      // When: Opt back in
+      // When: I'll join again
       back.press("jollity.participation.take-part")
 
       // Then: the player takes part again from after the opt-out, and nothing is signed
@@ -10367,9 +10412,9 @@ describe("the weekly sign-up signs the player up from the poll", () => {
       vi.setSystemTime(Date.now() + 15_000)
       await tick(host)
 
-      // Then: that poll read the record, and the card they left says so
+      // Then: that poll read the record, and the card they left offers I'll join again
       expect(humanityReads(host)).toBeGreaterThan(before)
-      await vi.waitFor(() => expect(shown.card()).toContain(cardCopy.OPTED_OUT))
+      await vi.waitFor(() => expect(shown.card()).toContain(cardCopy.ILL_JOIN_AGAIN))
     } finally {
       vi.useRealTimers()
     }
@@ -10387,7 +10432,7 @@ describe("the weekly sign-up signs the player up from the poll", () => {
 
     // Then
     expect(card()).not.toContain(cardCopy.OPT_OUT)
-    expect(card()).not.toContain(cardCopy.OPTED_OUT)
+    expect(card()).not.toContain(cardCopy.ILL_JOIN_AGAIN)
   })
 
   it("starts one sign-up however many polls run while its try is being counted", async () => {
@@ -10672,7 +10717,7 @@ describe("the weekly sign-up keeps to the owner's rules on a phone that suspends
     // Then
     expect(engine.register).not.toHaveBeenCalled()
     expect(host.store.get(AUTO_KEY)).not.toMatchObject({ game: { signedUp: true } })
-    expect(card()).toContain(cardCopy.SEE_YOU_SOON)
+    expect(card()).toContain(cardCopy.GOING)
   })
 
   it("spends no try when the player's tap is on its way as the try starts (finding 11)", async () => {
@@ -11479,7 +11524,7 @@ describe("the weekly sign-up keeps to the owner's rules on a phone that suspends
       expect(host.store.get(AUTO_KEY)).toEqual(stored)
       expect(engine.register).not.toHaveBeenCalled()
       expect(card()).not.toContain(cardCopy.OPT_OUT)
-      expect(card()).not.toContain(cardCopy.OPTED_OUT)
+      expect(card()).not.toContain(cardCopy.ILL_JOIN_AGAIN)
     })
 
     it("records a new player as taking part once the chain holds their sign-up (finding 9)", async () => {

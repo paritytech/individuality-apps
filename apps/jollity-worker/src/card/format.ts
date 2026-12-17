@@ -3,8 +3,8 @@
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
 const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
+const MONTH_NAMES = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"]
 const WEEKDAY_NAMES = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"]
-const DAY_MS = 24 * 60 * 60 * 1000
 
 function ordinal(day: number): string {
   const rest = day % 100
@@ -55,15 +55,44 @@ export function formatGameTime(unixSeconds: number, locale?: string): string {
   return `${WEEKDAYS[date.getDay()]}, ${MONTHS[date.getMonth()]} ${date.getDate()} at ${formatClock(unixSeconds, locale)}`
 }
 
-/** The start of a game as a person says it, such as "4 PM today", "4:30 PM tomorrow" or "4 PM on Wednesday". */
-export function formatSpokenTime(unixSeconds: number, nowUnixSeconds: number, locale?: string): string {
-  const start = new Date(unixSeconds * 1000)
-  const clock = formatClock(unixSeconds, locale).replace(":00 ", " ")
-  // Rounded, since the day of a daylight saving switch is 23 or 25 hours long.
-  const days = Math.round((dayStart(start) - dayStart(new Date(nowUnixSeconds * 1000))) / DAY_MS)
-  if (days === 0) return `${clock} today`
-  if (days === 1) return `${clock} tomorrow`
-  return `${clock} on ${WEEKDAY_NAMES[start.getDay()]}`
+/** What the calendar leaf of a game ahead says: the month and the year on its band, the weekday over the day, and the time. */
+export interface GameLeaf {
+  /** Spelled out, "December". */
+  month: string
+  year: string
+  /** Spelled out, "Thursday". */
+  weekday: string
+  day: string
+  /** In the hour cycle of the phone, as `formatClock`. */
+  time: string
+}
+
+/** The calendar leaf of a game ahead, in the local zone of the phone. */
+export function formatGameLeaf(unixSeconds: number, locale?: string): GameLeaf {
+  const date = new Date(unixSeconds * 1000)
+  return {
+    month: MONTH_NAMES[date.getMonth()]!,
+    year: String(date.getFullYear()),
+    weekday: WEEKDAY_NAMES[date.getDay()]!,
+    day: String(date.getDate()),
+    time: formatClock(unixSeconds, locale),
+  }
+}
+
+/** Whether a game is on the same local day as now, when the leaf says Today. */
+export function isSameDay(unixSeconds: number, nowUnixSeconds: number): boolean {
+  return dayStart(new Date(unixSeconds * 1000)) === dayStart(new Date(nowUnixSeconds * 1000))
+}
+
+/**
+ * A count of players with its thousands separated by commas, "12,480".
+ *
+ * Written out rather than through `toLocaleString`, whose grouping follows the
+ * locale and the engine, so the card and Humanity read the same everywhere.
+ */
+export function formatCount(count: number): string {
+  const whole = String(Math.max(0, Math.floor(count)))
+  return whole.replace(/\B(?=(\d{3})+(?!\d))/g, ",")
 }
 
 /** The day divider of the chat, such as "Wed, 14 Jan". */

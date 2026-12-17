@@ -295,6 +295,9 @@ export function slotInputFor(
   })
   const member = (known?.memberBefore ?? outcome?.memberBefore ?? read?.member) === true
   const gamesToMembership = read?.gamesToMembership
+  const number = gameNumber(read, data.gamePlayTime)
+  const players = running?.players ?? undefined
+  const ahead = { ...(number === undefined ? {} : { number }), ...(players === undefined ? {} : { players }) }
 
   if (outcome) {
     return {
@@ -330,6 +333,7 @@ export function slotInputFor(
       nowSeconds,
       window,
       gamesToMembership,
+      ...ahead,
       resultsAt: running.reportingEnds,
       ...(gameAfter !== undefined && gameAfter > data.gamePlayTime ? { nextGameAt: gameAfter } : {}),
     }
@@ -362,6 +366,7 @@ export function slotInputFor(
       gamesToMembership,
       window: { opensAt: upcoming.registrationStarts, closesAt: upcoming.registrationEnds },
       ...counting,
+      ...ahead,
     }
   }
 
@@ -379,6 +384,36 @@ export function slotInputFor(
     }
   }
   return { game: slotGame("reporting"), registered, results: null, member, nowSeconds, gamesToMembership }
+}
+
+/**
+ * A read with the count of the read before it, for the same game, while this
+ * one says none: between the close of the sign-up and the reporting, the
+ * shuffle carries no count, and the card keeps the last one rather than
+ * blank it.
+ */
+export function keepCount(read: ChainRead, before: ChainRead | null): ChainRead {
+  const running = read.running
+  if (!running || running.players != null) return read
+  const kept = before?.running?.index === running.index ? before.running.players : null
+  return kept == null ? read : { ...read, running: { ...running, players: kept } }
+}
+
+/**
+ * The index of the game at `gamePlayTime`, which the card shows as its
+ * number: the game the chain runs, or one on the schedule after it, counted
+ * on from the index the chain runs or last ran, since indices count up by one
+ * and the chain creates a game only when its sign-up opens. Undefined when
+ * the read lists the game nowhere, or does not say the index.
+ */
+export function gameNumber(read: ChainRead | null, gamePlayTime: number): number | undefined {
+  if (!read) return undefined
+  if (read.running?.gamePlayTime === gamePlayTime) return read.running.index
+  const after = read.upcoming.findIndex((game) => game.gamePlayTime === gamePlayTime)
+  const last = read.running?.index ?? read.lastIndex
+  if (after < 0 || last === undefined) return undefined
+  // before the first game, the first is game 1
+  return (last ?? 0) + 1 + after
 }
 
 function previousPending(read: ChainRead | null, games: SeenGame[], gamePlayTime: number, nowSeconds: number): boolean {
@@ -1331,7 +1366,8 @@ export async function tick(host: WorkerHost, autoClaim?: AutoClaim): Promise<voi
     const nameReady = nameSet || (readyRead ?? latest?.nameReady ?? false)
     readBeforeLatest = latest
     const gamesToMembership = standing ? standing.gamesToMembership : (latest?.gamesToMembership ?? null)
-    latest = { ...read, member, nameSet, nameReady, standing, gamesToMembership }
+    // The shuffle's record says no count, so the card keeps the last one of the game.
+    latest = { ...keepCount(read, latest), member, nameSet, nameReady, standing, gamesToMembership }
     latestObservation = ++readObservation
     // Before the cards and the reminders, which both go by where the player stands.
     stage = "participation"

@@ -37,7 +37,7 @@ import type { GameStatus } from "@jollity/protocol"
  *  test fixtures.
  */
 export const REGISTRATION_OPENS_S = 3600
-/** Registration closes this long before the game without a window, and a registered player counts down from then. */
+/** Registration closes this long before the game without a window, and the face of a registered player is `starting` from then. */
 export const JOIN_WINDOW_S = 300
 
 /** The scheduled or active game as the worker sees it, in seconds. */
@@ -130,6 +130,10 @@ export interface SlotInput {
   votes?: Votes
   /** The game before this one has been played and waits for its results, which its first circle counts. */
   previousPending?: boolean
+  /** The index of this game on the chain, which the card shows as "#487"; absent when unknown. */
+  number?: number
+  /** How many players are in this game so far, from the game record of the chain; absent before the chain has created the game, and while the record says no count. */
+  players?: number
 }
 
 export interface Votes {
@@ -140,14 +144,21 @@ export interface Votes {
 /** The games still between a candidate and membership, which the cards of a game ahead count down. Absent or null when unknown, or for a member. */
 type Progress = { gamesToMembership?: number | null; counting?: true }
 
+/**
+ * The number of the game a card of a game ahead shows, and how many are in
+ * it, each absent when unknown. A card whose sign-up closed shows the game
+ * after, whose number is one more, and which has no players yet.
+ */
+export type Ahead = { number?: number; players?: number }
+
 export type GameSlot =
   | { kind: "none" }
   | ({ kind: "cancelled"; startAt: number } & Progress)
-  | ({ kind: "next"; startAt: number; opensAt: number } & Progress)
-  | ({ kind: "register"; startAt: number; closesAt: number } & Progress)
-  | ({ kind: "registered"; startAt: number } & Progress)
-  | ({ kind: "starting"; startAt: number } & Progress)
-  | ({ kind: "closed"; startAt: number; nextStartAt?: number } & Progress)
+  | ({ kind: "next"; startAt: number; opensAt: number } & Progress & Ahead)
+  | ({ kind: "register"; startAt: number; closesAt: number } & Progress & Ahead)
+  | ({ kind: "registered"; startAt: number } & Progress & Ahead)
+  | ({ kind: "starting"; startAt: number } & Progress & Ahead)
+  | ({ kind: "closed"; startAt: number; nextStartAt?: number } & Progress & Ahead)
   | ({ kind: "pending"; endedAt: number; resultsAt?: number; votes?: Votes } & Progress)
   | { kind: "results"; results: GameResults }
   | {
@@ -179,7 +190,7 @@ export function gameSlot(input: SlotInput): GameSlot {
     case "registered":
     case "starting":
     case "closed":
-      return { ...slot, ...progress, ...(input.previousPending ? { counting: true as const } : {}) }
+      return { ...slot, ...progress, ...(input.previousPending ? { counting: true as const } : {}), ...ahead(input, slot.kind === "closed" && slot.nextStartAt !== undefined) }
     default:
       return { ...slot, ...progress }
   }
@@ -219,6 +230,15 @@ function baseSlot(input: SlotInput): GameSlot {
       if (!registered && !input.reported) return missed(input, "never-registered")
       if (results) return { kind: "results", results: { ...results, endedAt: game.startAt } }
       return missed(input, input.reported ? "not-passed" : "no-show")
+  }
+}
+
+/** The number and the players of the game the card shows: the game after, when `after`, is one more and has no players yet. */
+function ahead(input: SlotInput, after: boolean): Ahead {
+  if (after) return input.number === undefined ? {} : { number: input.number + 1 }
+  return {
+    ...(input.number === undefined ? {} : { number: input.number }),
+    ...(input.players === undefined ? {} : { players: input.players }),
   }
 }
 

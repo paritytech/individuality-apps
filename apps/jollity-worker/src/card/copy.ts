@@ -26,33 +26,34 @@ export const CAMERA_OFF = "Camera is off. Turn it on to play."
 export const TURN_ON = "Turn on"
 /** Under the card of a game ahead, for a player who takes part or skips a game: one quiet centred line, the whole of it a link to the weekly games on the Humanity card, where the player opts out. */
 export const OPT_OUT = "Opt out of Polkadot membership"
-/** The foot of the card of a player who opted out, whose way back in is I'll be there, and where the date was while the chain holds them for this game. */
-export const OPTED_OUT = "You've opted out."
-/** The line of a player who skips this game, in the foot, or where the date was while the chain holds them for it. */
-export const SKIPPING = "You're skipping this game."
-/** The way back in for a player who opted out while the chain holds them for this game, which signs nothing. */
-export const OPT_BACK_IN = "Opt back in"
+/** Where a player who skips this game stands, at the left of the foot of the card of a game ahead, over Play after all. */
+export const SKIPPING = "Skipping this game"
+/** Where a player who is in, or whom the worker signs up by itself, stands, at the left of the foot of the card of a game ahead, on every day. */
+export const GOING = "You're going"
+/** The button of a player who opted out, on the card a player who never signed up sees, in place of I'll be there. */
+export const ILL_JOIN_AGAIN = "I'll join again"
 /** The way back in for a player who skips this game, which signs nothing. */
 export const PLAY_AFTER_ALL = "Play after all"
 export const REGISTERED = "Registered"
 export const HOW_TO_PLAY = "How to play"
-/** Heads the countdown of the last five minutes, on the pill of a host or on the card. */
+/** Heads the countdown of the last five minutes, on the pill of a host. */
 export const GAME_STARTING_IN = "Game starting in"
-/** Heads the countdown to the join on the card of a registered player, in the join window. */
-export const LEFT_TO_JOIN = "Left to join"
-/** Heads the start time on the card of a registered player, from the sign-up until the join window. */
-export const SEE_YOU_SOON = "See you soon - the next game is at"
+/** Over the start time in the right half of the leaf of a game ahead, the weekday being over the day in the left. */
+export const STARTS_AT = "Starts at"
+/** The large word of the left half of the leaf on the day of the game, under the weekday and the day. */
+export const TODAY = "Today"
+/** At the right of the foot of the card of a game ahead: how many signed up so far, "558 going", and while the game is on, "558 playing". */
+export const PLAYERS_GOING = "going"
+export const PLAYERS_PLAYING = "playing"
 /** It stands where the date was once registration has shut. */
 export const REGISTRATION_CLOSED = "Registration closed"
 export const GAME_CANCELLED = "Game cancelled"
 /** The way into a running game from the card. */
 export const START_PLAYING = "Start playing"
-/** Heads the card once the game has started, for a registered player. */
+/** Where a player who is in stands once the game is on, beside the red dot. */
 export const LIVE_NOW = "Live now"
 /** Along the top of the card of a game ahead, beside a circle for each game still between a candidate and membership. */
 export const GAMES_TO_MEMBERSHIP = (count: number) => `${count} ${count === 1 ? "game" : "games"} to Membership`
-/** Beside the circles of the countdown to the join, where the card already speaks of the game ahead. */
-export const GAMES_LEFT = (count: number) => `${count} ${count === 1 ? "game" : "games"} left`
 
 export const REGISTRATION_CLOSED_NOTICE = "You just missed this one. Stay tuned for the next game."
 /** The notice under I'll be there when a sign-up from the chat did not go through. */
