@@ -330,7 +330,7 @@ describe("useCurrentGame on the assembled card's game account", () => {
     expect(latestQuery().queryKey).toContain(CANDIDATE);
   });
 
-  it("shows a sign-up on the game account as Registered, not Register", async () => {
+  it("shows a sign-up on the game account as on the game, not offered the sign-up", async () => {
     const nowSeconds = Math.floor(Date.now() / 1000);
     mocks.getPeopleClient.mockResolvedValue(PEOPLE);
     mocks.readCurrentGame.mockImplementation((_chain, options) =>
@@ -345,7 +345,7 @@ describe("useCurrentGame on the assembled card's game account", () => {
   });
 
   // DIM2 confirms at the best block and the finalized read trails it: a
-  // person back from registering must not be offered Register again.
+  // person back from registering must not be offered the sign-up again.
   it("shows a best-block seat until a reorg removes it before finality", async () => {
     const players = vi.fn(async () => ({ registered: true }));
     mocks.getPeopleClient.mockResolvedValue({
@@ -360,9 +360,7 @@ describe("useCurrentGame on the assembled card's game account", () => {
     expect(players).toHaveBeenCalledWith(expect.anything(), { at: "best" });
 
     players.mockResolvedValue({ registered: false });
-    expect(resolveWeeklyGameView(await read(), false, false, now)).toMatchObject({
-      mode: "registration-open", cta: "Register",
-    });
+    expect(resolveWeeklyGameView(await read(), false, false, now).mode).toBe("registration-open");
   });
 
   it("keeps the finalized answer when the best-block read fails", async () => {

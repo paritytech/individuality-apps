@@ -1,7 +1,7 @@
 // Copyright 2026 Parity Technologies (UK) Ltd.
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { describe, expect, it } from "vitest";
-import { cautionChip, cautionDeadline } from "@features/card/domain/caution-deadline.ts";
+import { cautionDeadline } from "@features/card/domain/caution-deadline.ts";
 import type { CurrentGameResult } from "@features/card/domain/current-game.ts";
 
 /** Local wall-clock instants, so the calendar-day rules hold in any zone. */
@@ -58,27 +58,5 @@ describe("caution deadlines", () => {
     expect(cautionDeadline(open(at(18, 8)), false, false, now)).toMatchObject({ daysLeft: 1, urgent: false });
     expect(cautionDeadline(open(at(19, 19)), false, false, now)).toMatchObject({ daysLeft: 2, urgent: false });
     expect(cautionDeadline(open(at(21, 9)), false, false, now)?.daysLeft).toBe(4);
-  });
-});
-
-describe("caution chip", () => {
-  const deadline = (gameDateSeconds: number) =>
-    cautionDeadline({ ...on(gameDateSeconds), registrationEndsSeconds: gameDateSeconds - 600 }, false, false, now);
-  const chip = (gameDateSeconds: number) => {
-    const d = deadline(gameDateSeconds);
-    if (d == null) throw new Error("expected a deadline");
-    return cautionChip(d);
-  };
-
-  it("says today and tomorrow by the calendar, not by 24-hour blocks", () => {
-    expect(chip(at(17, 23, 30))).toBe("today");
-    // 33 hours out, but tomorrow.
-    expect(chip(at(18, 19))).toBe("tomorrow");
-    // 22 hours out, and still tomorrow rather than today.
-    expect(chip(at(18, 8))).toBe("tomorrow");
-  });
-  it("counts whole days further out", () => {
-    expect(chip(at(19, 19))).toBe("2 days left");
-    expect(chip(at(21, 9))).toBe("4 days left");
   });
 });

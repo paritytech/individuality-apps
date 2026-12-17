@@ -47,12 +47,30 @@
    secondary step instead. */
 .block-note { font: 400 11px var(--font-body); color: var(--fg-secondary); }
 .game-block .block-note { text-align: center; }
-.game-block .block-participation .block-note { text-align: left; }
-.chip.is-warning { color: var(--warning); }
 /* A caution deadline colours the block's edge: a warning, never red. */
 .game-block.is-caution { border: 1px solid color-mix(in srgb, var(--ds-stroke-warning) 40%, transparent); }
 
-/* A confirmed seat keeps the pill silhouette and hands off to the game. */
+/* The face of the chat's next-game card: the label, the main line 2px under
+   it, and the one button 12px under that (the block's own gap). */
+.game-head { display: flex; flex-direction: column; gap: 2px; }
+.game-head .card-label { font-size: 12px; }
+/* A player who is in: See you soon, in the success colour. */
+.game-head .card-label.is-success { color: var(--success); }
+/* A game that is on: the red dot before Live now, and its date in amber. */
+.game-head .card-label.is-live { display: flex; align-items: center; gap: 6px; color: var(--fg-primary); }
+.live-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--error); flex: none; }
+.game-head .card-value { font-variant-numeric: tabular-nums; }
+.game-head .card-value.is-game { color: var(--warning); }
+/* The game's actions are the chat's amber pill with dark text, the host's
+   warning tone (fg.warning on the chat card). Only these: no other button on
+   the home is amber. */
+.cta-pill.is-game { background: var(--warning); color: var(--fg-inverted); }
+.cta-pill.is-game:disabled { opacity: 0.45; cursor: default; transform: none; }
+/* Opening soon: the chat's disabled pill, dark, in the quietest ink. */
+.cta-pill.is-off { background: var(--surface-nested); color: var(--fg-tertiary); cursor: default; transform: none; }
+
+/* A confirmed seat keeps the pill silhouette and hands off to the game (the
+   last-day sheet's). */
 .cta-confirmed {
   width: 100%; min-height: 54px; border-radius: 999px;
   display: flex; align-items: center; justify-content: center; gap: 8px;

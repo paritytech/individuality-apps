@@ -31,7 +31,7 @@ export function cautionDeadline(
   nowSeconds: number,
 ): CautionDeadline | null {
   if (game?.kind !== "game" || game.registered === null) return null;
-  const view = resolveWeeklyGameView(game, pending, unavailable, nowSeconds, false);
+  const view = resolveWeeklyGameView(game, pending, unavailable, nowSeconds);
   const action: CautionAction | null =
     view.mode === "registration-open" || view.mode === "confirmed" || view.mode === "play-now"
       ? view.mode
@@ -49,13 +49,4 @@ export function cautionDeadline(
         ? formatRemaining(game.registrationEndsSeconds - nowSeconds)
         : null,
   };
-}
-
-/** The grace-window chip on the game block: "today", "tomorrow", or the
- *  whole calendar days left. Calendar days, so a game tomorrow evening never
- *  reads "today" the night before, and the sheet and the chip always agree. */
-export function cautionChip(deadline: CautionDeadline): string {
-  if (deadline.daysLeft === 0) return "today";
-  if (deadline.daysLeft === 1) return "tomorrow";
-  return `${deadline.daysLeft} days left`;
 }
