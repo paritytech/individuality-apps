@@ -327,6 +327,8 @@ const footers = (host: WorkerHost) => vi.mocked(host.chat.setRoomFooter).mock.ca
 const fedCards = (host: WorkerHost) =>
   vi.mocked(host.chat.postMessage).mock.calls.flatMap(([, type, payload]) => (type === "jollity.gamecard" ? [decPayload<{ gamePlayTime: number }>(payload).gamePlayTime] : []))
 const nextGameAt = (gamePlayTime: number) => chainRead({ running: running({ gamePlayTime }) })
+const scheduled = (gamePlayTime: number) => ({ gamePlayTime, registrationStarts: gamePlayTime - 3600, registrationEnds: gamePlayTime - 90, reportingEnds: gamePlayTime + 600 })
+const onlyScheduled = (...gamePlayTimes: number[]) => chainRead({ running: null, upcoming: gamePlayTimes.map(scheduled) })
 const reportingAt = (gamePlayTime: number) => running({ gamePlayTime, phase: "reporting", playEnds: gamePlayTime + 144 })
 const noGameLeft = () => chainRead({ running: null, upcoming: [] })
 const registeredAt = (gamePlayTime: number, phase: RunningGame["phase"] = "shuffle") =>
@@ -340,6 +342,39 @@ const cardFooterAnswers = (outcome: RoomFooterOutcome, game?: number) =>
   vi.fn<WorkerHost["chat"]["setRoomFooter"]>(async (_room, footer) =>
     typeof footer === "string" || (game !== undefined && decPayload<{ gamePlayTime: number }>(footer.card.payload).gamePlayTime !== game) ? "set" : outcome,
   )
+
+const blank = { tag: "Spacer", value: { modifiers: [{ tag: "Height", value: 1 }] } }
+
+/** A host whose footer takes no card, so the live card goes to the feed. */
+const feedHost = () => fakeHost({ chat: { ...fakeHost().chat, setRoomFooter: cardFooterAnswers("unsupported") } })
+
+/** Polls, under fake timers, through a footer call that waits out the call deadline. */
+async function silentPoll(tick: (host: WorkerHost) => Promise<void>, host: WorkerHost) {
+  const polled = tick(host)
+  await vi.advanceTimersByTimeAsync(45_000)
+  await polled
+}
+
+/** A host that docks one card, loses the call for the next, and answers the Empty call that follows once `answerEmpty` runs. */
+function lateEmptyHost() {
+  let answer!: (outcome: RoomFooterOutcome) => void
+  const setRoomFooter = vi
+    .fn<WorkerHost["chat"]["setRoomFooter"]>()
+    .mockResolvedValue("set")
+    .mockResolvedValueOnce("set")
+    .mockResolvedValueOnce("set")
+    .mockRejectedValueOnce(new Error("no answer"))
+    .mockReturnValueOnce(new Promise((resolve) => (answer = resolve)))
+  return { host: footerHost(setRoomFooter), answerEmpty: () => answer("set") }
+}
+
+/** The frames a game card draws when the host asks for it. */
+async function framesOf(host: WorkerHost, messageId: string, gamePlayTime: number): Promise<unknown[]> {
+  const send = vi.fn()
+  vi.mocked(host.renderer.onRender).mock.calls[0]![0]({ messageId, messageType: "jollity.gamecard", payload: encPayload({ gamePlayTime }) }, send, () => () => {})
+  await flush()
+  return send.mock.calls.map(([frame]) => frame)
+}
 
 /** Boots the worker and waits out its first poll. */
 async function started(host: WorkerHost) {
@@ -890,6 +925,93 @@ describe("the boot sequence works", () => {
       expect(host.store.get("jollity.wg.docked")).toBeNull()
     })
 
+    it("docks the next game in place of the one the last run docked, and keeps it out of the feed, when the host refuses the room", async () => {
+      // Given
+      await withChain(nextGameAt(6_000))
+      const host = welcomedHost({ chat: { ...fakeHost().chat, registerRoom: vi.fn().mockRejectedValue(new Error("refused")) } })
+      host.store.set("jollity.wg.docked", 5_000)
+
+      // When
+      await started(host)
+
+      // Then
+      expect(fedCards(host)).toEqual([5_000])
+      expect(footers(host)).toEqual([docked(6_000)])
+    })
+
+    it("docks a sooner game in place of one still ahead, and posts neither to the feed", async () => {
+      // Given
+      const sooner = nowSeconds() + 3 * 3600
+      const later = sooner + 3 * 3600
+      await withChain(onlyScheduled(later), onlyScheduled(sooner, later))
+      const host = welcomedHost()
+      const tick = await started(host)
+
+      // When
+      await poll(tick, host)
+
+      // Then
+      expect(footers(host)).toEqual(["Empty", docked(later), docked(sooner)])
+      expect(fedCards(host)).toEqual([])
+    })
+
+    it("posts a docked game that leaves the schedule once two reads miss it, though another game is listed", async () => {
+      // Given
+      const first = nowSeconds() + 3 * 3600
+      const second = first + 3 * 3600
+      const without = onlyScheduled(second)
+      await withChain(onlyScheduled(first, second), without, without)
+      const host = welcomedHost()
+      const tick = await started(host)
+
+      // When
+      await poll(tick, host)
+      const afterOneRead = { fed: fedCards(host), footer: footers(host).at(-1) }
+      await poll(tick, host)
+
+      // Then
+      expect(afterOneRead).toEqual({ fed: [], footer: docked(first) })
+      expect(fedCards(host)).toEqual([first])
+      expect(footers(host).at(-1)).toEqual(docked(second))
+      expect(host.store.get("jollity.wg.docked")).toBe(second)
+    })
+
+    it("posts a finished game while another is listed, on a device clock behind the chain clock", async () => {
+      // Given
+      const finished = nowSeconds() + 300
+      const later = finished + 3 * 3600
+      await withChain(
+        chainRead({ running: running({ gamePlayTime: finished }), upcoming: [scheduled(later)] }),
+        chainRead({ running: reportingAt(finished), upcoming: [scheduled(later)], clockOffsetMs: 600_000 }),
+      )
+      const host = welcomedHost()
+      const tick = await started(host)
+
+      // When
+      await poll(tick, host)
+
+      // Then
+      expect(fedCards(host)).toEqual([finished])
+      expect(footers(host).at(-1)).toEqual(docked(later))
+    })
+
+    it("keeps the card of a docked game the chain moves out of the feed", async () => {
+      // Given
+      const before = nowSeconds() + 3 * 3600
+      const after = before + 3600
+      await withChain(nextGameAt(before), nextGameAt(after), nextGameAt(after))
+      const host = welcomedHost()
+      const tick = await started(host)
+
+      // When
+      await poll(tick, host)
+      await poll(tick, host)
+
+      // Then
+      expect(footers(host)).toEqual(["Empty", docked(before), docked(after)])
+      expect(fedCards(host)).toEqual([])
+    })
+
     it("keeps a card the feed already has out of the footer", async () => {
       // Given
       await withChain(nextGameAt(5_000), nextGameAt(5_000))
@@ -917,6 +1039,40 @@ describe("the boot sequence works", () => {
 
       // Then
       expect(footers(host)).toEqual(["Empty", "Empty"])
+      expect(fedCards(host)).toEqual([])
+    })
+
+    it("keeps a stored game out of the footer at boot while the feed has a sooner one still to come", async () => {
+      // Given
+      const sooner = nowSeconds() + 3 * 3600
+      const later = sooner + 3 * 3600
+      await withChain(onlyScheduled(sooner, later))
+      const host = welcomedHost()
+      host.store.set("jollity.wg.docked", later)
+      host.store.set("jollity.wg.announced", [sooner])
+
+      // When
+      await started(host)
+
+      // Then
+      expect(footers(host)).toEqual(["Empty", "Empty"])
+      expect(fedCards(host)).toEqual([])
+    })
+
+    it("docks a stored game at boot though the feed has a game played before it and one after it", async () => {
+      // Given
+      const stored = nowSeconds() + 3 * 3600
+      const later = stored + 3 * 3600
+      await withChain(onlyScheduled(stored, later))
+      const host = welcomedHost()
+      host.store.set("jollity.wg.docked", stored)
+      host.store.set("jollity.wg.announced", [5_000, later])
+
+      // When
+      await started(host)
+
+      // Then
+      expect(footers(host)).toEqual([docked(stored)])
       expect(fedCards(host)).toEqual([])
     })
   })
@@ -990,9 +1146,10 @@ describe("the boot sequence works", () => {
 })
 
 describe("the boot sequence fails", () => {
-  it("still polls the chain when the host refuses the room", async () => {
+  it("still polls the chain and docks the live card when the host refuses the room", async () => {
     // Given
-    const chain = await withChain(chainRead())
+    const game = running()
+    const chain = await withChain(chainRead({ running: game }))
     const host = fakeHost({ chat: { ...fakeHost().chat, registerRoom: vi.fn().mockRejectedValue(new Error("refused")) } })
     const { main } = await import("./index")
 
@@ -1002,7 +1159,8 @@ describe("the boot sequence fails", () => {
 
     // Then
     expect(chain.readGame).toHaveBeenCalled()
-    expect(host.chat.setRoomFooter).not.toHaveBeenCalled()
+    expect(footers(host)).toEqual([docked(game.gamePlayTime)])
+    expect(fedCards(host)).toEqual([])
     expect(host.store.get("jollity.wg.migrations")).toBe(1)
   })
 
@@ -1147,6 +1305,223 @@ describe("the boot sequence fails", () => {
       expect(host.store.get("jollity.wg.docked")).toBeNull()
     })
 
+    it("keeps the live card out of the feed while the footer that held a card is silent for two polls, docks it once the host answers, and waits as long the next time", async () => {
+      // Given
+      await withChain(nextGameAt(5_000), ...Array.from({ length: 3 }, () => nextGameAt(6_000)), ...Array.from({ length: 2 }, () => nextGameAt(7_000)))
+      let answers = true
+      const host = footerHost(vi.fn<WorkerHost["chat"]["setRoomFooter"]>(() => (answers ? Promise.resolve("set") : new Promise(() => {}))))
+      const tick = await started(host)
+
+      // When
+      answers = false
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
+      let recovered: { fed: number[]; footer: unknown; docked: unknown }
+      try {
+        await silentPoll(tick, host)
+        await silentPoll(tick, host)
+        answers = true
+        await tick(host)
+        recovered = { fed: fedCards(host), footer: footers(host).at(-1), docked: host.store.get("jollity.wg.docked") }
+        answers = false
+        await silentPoll(tick, host)
+        await silentPoll(tick, host)
+      } finally {
+        vi.useRealTimers()
+      }
+
+      // Then
+      expect(recovered).toEqual({ fed: [5_000], footer: docked(6_000), docked: 6_000 })
+      expect(fedCards(host)).toEqual([5_000, 6_000])
+    })
+
+    it("posts the live card after three silent polls, and empties the footer once the host answers again", async () => {
+      // Given
+      await withChain(nextGameAt(5_000), ...Array.from({ length: 6 }, () => nextGameAt(6_000)))
+      let answers = true
+      const host = footerHost(vi.fn<WorkerHost["chat"]["setRoomFooter"]>(() => (answers ? Promise.resolve("set") : new Promise(() => {}))))
+      const tick = await started(host)
+
+      // When
+      answers = false
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
+      let silent: { fed: number[]; docked: unknown; calls: number }
+      let callsWithOneInFlight: number
+      try {
+        for (let polls = 0; polls < 3; polls++) await silentPoll(tick, host)
+        silent = { fed: fedCards(host), docked: host.store.get("jollity.wg.docked"), calls: footers(host).length }
+        const polled = tick(host)
+        await vi.advanceTimersByTimeAsync(0)
+        callsWithOneInFlight = footers(host).length
+        await vi.advanceTimersByTimeAsync(45_000)
+        await polled
+        answers = true
+        await tick(host)
+        await vi.advanceTimersByTimeAsync(0)
+        await tick(host)
+      } finally {
+        vi.useRealTimers()
+      }
+
+      // Then
+      expect(silent).toMatchObject({ fed: [5_000, 6_000], docked: 5_000 })
+      expect(callsWithOneInFlight).toBe(silent.calls)
+      expect(footers(host).slice(silent.calls)).toEqual(["Empty"])
+      expect(fedCards(host)).toEqual([5_000, 6_000])
+      expect(host.store.get("jollity.wg.docked")).toBeNull()
+    })
+
+    it("posts the live card and logs one failed Empty call when the footer that held a card fails every call", async () => {
+      // Given
+      await withChain(nextGameAt(5_000), ...Array.from({ length: 8 }, () => nextGameAt(6_000)))
+      const host = footerHost(vi.fn<WorkerHost["chat"]["setRoomFooter"]>().mockResolvedValueOnce("set").mockResolvedValueOnce("set").mockResolvedValue("failed"))
+      const tick = await started(host)
+
+      // When
+      for (let polls = 0; polls < 4; polls++) await poll(tick, host)
+      const fedBeforeTheLimit = fedCards(host)
+      for (let polls = 0; polls < 4; polls++) await poll(tick, host)
+
+      // Then
+      expect(fedBeforeTheLimit).toEqual([5_000])
+      expect(fedCards(host)).toEqual([5_000, 6_000])
+      expect(footers(host).slice(-3)).toEqual(["Empty", "Empty", "Empty"])
+      expect(workerLogTexts(host).filter((line) => line.startsWith("Emptying the footer for the feed"))).toEqual(["Emptying the footer for the feed answered failed."])
+    })
+
+    it("keeps the live card in the footer alone when an empty footer answers after a later dock", async () => {
+      // Given
+      await withChain(nextGameAt(5_000), nextGameAt(6_000), nextGameAt(6_000), nextGameAt(6_000))
+      const { host, answerEmpty } = lateEmptyHost()
+      const tick = await started(host)
+      await poll(tick, host)
+      await poll(tick, host)
+
+      // When
+      answerEmpty()
+      await flush()
+      await poll(tick, host)
+
+      // Then
+      expect(footers(host)).toEqual(["Empty", docked(5_000), docked(6_000), "Empty", docked(6_000)])
+      expect(fedCards(host)).toEqual([5_000])
+      expect(host.store.get("jollity.wg.docked")).toBe(6_000)
+    })
+
+    it("sends no later dock when an empty footer answers while the next poll reads the record", async () => {
+      // Given
+      await withChain(nextGameAt(5_000), nextGameAt(6_000), nextGameAt(6_000))
+      const { host, answerEmpty } = lateEmptyHost()
+      const tick = await started(host)
+      await poll(tick, host)
+      const read = host.storage.readJSON
+      let release!: () => void
+      const held = new Promise<void>((resolve) => (release = resolve))
+      host.storage.readJSON = vi.fn(async (key: string) => {
+        const value = await read(key)
+        if (key === "jollity.wg.docked") await held
+        return value
+      }) as WorkerHost["storage"]["readJSON"]
+
+      // When
+      const polled = tick(host)
+      await vi.waitFor(() => expect(host.storage.readJSON).toHaveBeenCalledWith("jollity.wg.docked"))
+      answerEmpty()
+      await flush()
+      release()
+      await polled
+
+      // Then
+      expect(footers(host)).toEqual(["Empty", docked(5_000), docked(6_000), "Empty"])
+      expect(fedCards(host)).toEqual([5_000, 6_000])
+      expect(host.store.get("jollity.wg.docked")).toBeNull()
+    })
+
+    it("records both games when an empty footer answers while the finished card is being posted", async () => {
+      // Given
+      const sooner = nowSeconds() + 3 * 3600
+      const later = sooner + 3 * 3600
+      const without = onlyScheduled(sooner)
+      await withChain(onlyScheduled(later), onlyScheduled(sooner, later), without, without)
+      const { host, answerEmpty } = lateEmptyHost()
+      const tick = await started(host)
+      await poll(tick, host)
+      await poll(tick, host)
+      let release!: () => void
+      vi.mocked(host.chat.postMessage).mockReturnValueOnce(new Promise((resolve) => (release = () => resolve(undefined))))
+
+      // When
+      const polled = tick(host)
+      await vi.waitFor(() => expect(fedCards(host)).toEqual([later]))
+      answerEmpty()
+      await flush()
+      release()
+      await polled
+
+      // Then
+      expect(fedCards(host)).toEqual([later, sooner])
+      expect(host.store.get("jollity.wg.announced")).toEqual([later, sooner])
+    })
+
+    it("posts the live card to the feed on a host that knows no such room", async () => {
+      // Given
+      await withChain(nextGameAt(5_000))
+      const host = footerHost(cardFooterAnswers("unknown-room"))
+
+      // When
+      await started(host)
+
+      // Then
+      expect(fedCards(host)).toEqual([5_000])
+    })
+
+    it("draws nothing in the footer once the live card is in the feed", async () => {
+      // Given
+      await withChain(nextGameAt(5_000))
+      const host = footerHost(cardFooterAnswers("unsupported"))
+      await started(host)
+
+      // When
+      const frames = await framesOf(host, footerMessageId("jollity"), 5_000)
+
+      // Then
+      expect(frames).toEqual([blank])
+    })
+
+    it("draws nothing for a posted card of a later game once the chain lists a sooner one", async () => {
+      // Given
+      const sooner = nowSeconds() + 3 * 3600
+      const later = sooner + 3 * 3600
+      await withChain(onlyScheduled(later), onlyScheduled(sooner, later))
+      const host = footerHost(cardFooterAnswers("unsupported"))
+      const tick = await started(host)
+      await poll(tick, host)
+
+      // When
+      const soonerFrames = await framesOf(host, "m1", sooner)
+      const laterFrames = await framesOf(host, "m2", later)
+
+      // Then
+      expect(JSON.stringify(soonerFrames.at(-1))).toContain("Opening soon")
+      expect(laterFrames.at(-1)).toEqual(blank)
+    })
+
+    it("still draws the cancelled card of a later game while the chain lists a sooner one", async () => {
+      // Given
+      const sooner = nowSeconds() + 3 * 3600
+      const later = sooner + 3 * 3600
+      await withChain(onlyScheduled(sooner, later), onlyScheduled(sooner), onlyScheduled(sooner))
+      const host = footerHost(cardFooterAnswers("unsupported"))
+      const tick = await started(host)
+      await poll(tick, host)
+      await poll(tick, host)
+
+      // When
+      const frames = await framesOf(host, "m1", later)
+
+      // Then
+      expect(JSON.stringify(frames.at(-1))).toContain("Game cancelled")
+    })
+
     it("posts the live card to the feed and empties the footer after one card call that never answers", async () => {
       // Given
       await withChain(noGameLeft(), nextGameAt(5_000))
@@ -1157,9 +1532,7 @@ describe("the boot sequence fails", () => {
       // When
       vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
       try {
-        const polled = tick(host)
-        await vi.advanceTimersByTimeAsync(45_000)
-        await polled
+        await silentPoll(tick, host)
       } finally {
         vi.useRealTimers()
       }
@@ -1371,7 +1744,7 @@ describe("the chain poll works", () => {
     const game = running()
     await withChain(chainRead({ running: game }), chainRead({ running: game }))
     const { tick } = await import("./index")
-    const host = fakeHost()
+    const host = feedHost()
 
     // When
     await tick(host)
@@ -1670,7 +2043,7 @@ describe("the chain poll works", () => {
     const game = running()
     await withChain(...Array.from({ length: 4 }, () => chainRead({ running: game })))
     const { tick } = await import("./index")
-    const host = fakeHost()
+    const host = feedHost()
     const write = host.storage.writeJSON
     let refuse = true
     host.storage.writeJSON = vi.fn(async (key: string, value: unknown) => {
@@ -1697,7 +2070,7 @@ describe("the chain poll works", () => {
       const game = running()
       await withChain(chainRead({ running: game }), chainRead({ running: game }))
       const { tick } = await import("./index")
-      const host = fakeHost()
+      const host = feedHost()
       const write = host.storage.writeJSON
       let lateOnce = true
       host.storage.writeJSON = vi.fn(async (key: string, value: unknown) => {
@@ -1727,7 +2100,7 @@ describe("the chain poll works", () => {
     await withChain(chainRead({ running: game }), chainRead({ running: game }))
     const { tick } = await import("./index")
     const { CallDeadlineError } = await import("./state")
-    const host = fakeHost()
+    const host = feedHost()
     vi.mocked(host.chat.postMessage).mockRejectedValueOnce(new CallDeadlineError("No answer within 45000ms."))
 
     // When
@@ -1743,7 +2116,7 @@ describe("the chain poll works", () => {
     const game = running()
     await withChain(chainRead({ running: game }), chainRead({ running: game }), chainRead({ running: game }))
     const { tick } = await import("./index")
-    const host = fakeHost()
+    const host = feedHost()
     vi.mocked(host.chat.postMessage).mockRejectedValueOnce(new Error("refused"))
 
     // When
@@ -1761,7 +2134,7 @@ describe("the chain poll works", () => {
     const b = running({ index: 8, gamePlayTime: a.gamePlayTime + 86_400 })
     await withChain(chainRead({ running: a }), chainRead({ running: b }), chainRead({ running: a }))
     const { tick } = await import("./index")
-    const host = fakeHost()
+    const host = feedHost()
 
     // When
     await tick(host)
@@ -1797,7 +2170,7 @@ describe("the chain poll works", () => {
       }),
     )
     const { tick } = await import("./index")
-    const host = fakeHost()
+    const host = feedHost()
 
     // When
     await tick(host)
@@ -8711,7 +9084,7 @@ describe("a claim the storage refuses is kept in memory", () => {
     const game = running()
     await withChain(...Array.from({ length: 3 }, () => chainRead({ running: game })))
     const { tick } = await import("./index")
-    const host = fakeHost()
+    const host = feedHost()
     refusing(host, "jollity.wg.announced")
 
     // When

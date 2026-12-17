@@ -4,7 +4,6 @@
 import { useMemo } from "react";
 import type { GameRegistration } from "@individuality/shared-records";
 import { skipToken, useQuery } from "@tanstack/react-query";
-import { Enum } from "polkadot-api";
 
 import { useGameRegistration } from "@features/card/hooks/use-game-registration.ts";
 import {
@@ -19,6 +18,7 @@ import {
 import type { HumanityCardResult } from "@humanity/shared/card/read-humanity-card.ts";
 import { CHAIN_READ_TIMEOUT_MS } from "@humanity/shared/chain/bounded-read.ts";
 import { getPeopleClient } from "@humanity/shared/chain/client.ts";
+import { readParticipant } from "@humanity/shared/chain/runtime-records.ts";
 import { withTimeout } from "@humanity/shared/utils/with-timeout.ts";
 
 /** One People Chain block, while nothing says a sign-up is on its way. */
@@ -46,13 +46,13 @@ const FRESH_PARTICIPANT: RawParticipant = {
 async function readParticipantAtBest(
   gameAccount: string,
 ): Promise<RawParticipant | null> {
-  const { api } = await getPeopleClient();
+  const { client } = await getPeopleClient();
   const raw = await withTimeout(
-    api.query.Score.Participants.getValue(Enum("Account", gameAccount), { at: "best" }),
+    readParticipant(client, { kind: "account", address: gameAccount }, { at: "best" }),
     CHAIN_READ_TIMEOUT_MS,
     "Timed out reading the best block.",
   );
-  return (raw as RawParticipant | undefined) ?? null;
+  return raw ?? null;
 }
 
 /**

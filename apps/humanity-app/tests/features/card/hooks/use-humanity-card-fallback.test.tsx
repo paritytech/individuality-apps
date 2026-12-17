@@ -127,34 +127,35 @@ function latestCardQuery(): CardQuery {
 }
 
 function chainApi() {
-  return {
-    client: { getFinalizedBlock: vi.fn().mockResolvedValue({ hash: "0xblock" }) },
-    api: {
-      query: {
-        Resources: {
-          UsernameOwnerOf: { getValue: vi.fn().mockResolvedValue("5Alice") },
-          Consumers: { getValue: vi.fn().mockResolvedValue(undefined) },
-        },
-        Score: {
-          Participants: { getValue: vi.fn().mockResolvedValue(null) },
-          PersonhoodThreshold: { getValue: vi.fn().mockResolvedValue(7) },
-          AbsenceGraceRatio: { getValue: vi.fn().mockResolvedValue("0x0506") },
-        },
-        PeopleLite: { LitePeople: { getValue: vi.fn().mockResolvedValue(null) } },
-        // Neither account has a personal id or an alias bound, so the
-        // Membership-ring read stops at the first lookup and the participant
-        // key never leaves the account road — the common case.
-        People: {
-          AccountToAlias: { getValue: vi.fn().mockResolvedValue(undefined) },
-          AccountToPersonalId: { getValue: vi.fn().mockResolvedValue(undefined) },
-          People: { getValue: vi.fn().mockResolvedValue(undefined) },
-        },
-        Members: { Members: { getValue: vi.fn().mockResolvedValue(undefined) } },
+  const api = {
+    query: {
+      Resources: {
+        UsernameOwnerOf: { getValue: vi.fn().mockResolvedValue("5Alice") },
+        Consumers: { getValue: vi.fn().mockResolvedValue(undefined) },
       },
-      constants: {
-        Score: { score_context: vi.fn().mockResolvedValue(`0x${"5c".repeat(32)}`) },
+      Score: {
+        Participants: { getValue: vi.fn().mockResolvedValue(null) },
+        PersonhoodThreshold: { getValue: vi.fn().mockResolvedValue(7) },
+        AbsenceGraceRatio: { getValue: vi.fn().mockResolvedValue("0x0506") },
       },
+      PeopleLite: { LitePeople: { getValue: vi.fn().mockResolvedValue(null) } },
+      // Neither account has a personal id or an alias bound, so the
+      // Membership-ring read stops at the first lookup and the participant
+      // key never leaves the account road — the common case.
+      People: {
+        AccountToAlias: { getValue: vi.fn().mockResolvedValue(undefined) },
+        AccountToPersonalId: { getValue: vi.fn().mockResolvedValue(undefined) },
+        People: { getValue: vi.fn().mockResolvedValue(undefined) },
+      },
+      Members: { Members: { getValue: vi.fn().mockResolvedValue(undefined) } },
     },
+    constants: {
+      Score: { score_context: vi.fn().mockResolvedValue(`0x${"5c".repeat(32)}`) },
+    },
+  };
+  return {
+    client: { getFinalizedBlock: vi.fn().mockResolvedValue({ hash: "0xblock" }), getUnsafeApi: () => api },
+    api,
   };
 }
 
