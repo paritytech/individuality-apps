@@ -35,6 +35,7 @@ import {
 import type { HumanityCardState } from "@humanity/shared/card/humanity-card-state.ts";
 import type { CurrentGameResult } from "@features/card/domain/current-game.ts";
 import { formatGameTime } from "@features/card/domain/game-schedule.ts";
+import { ILL_BE_THERE, SEE_YOU_SOON } from "@features/card/domain/weekly-game-words.ts";
 
 const now = 1_800_000_000;
 const DAY = 86_400;
@@ -107,7 +108,7 @@ describe("MemberHomeScreen, the story ladder", () => {
     expect(html).toContain("How membership works");
     expect(html).toContain('aria-current="step"');
     expect(html).toContain("You&#x27;re here");
-    expect(html).toContain("Register");
+    expect(html).toContain(ILL_BE_THERE);
     expect(html).toContain("A name without numbers, and a daily chance to win a dollar.");
     expect(html).not.toContain("marlow instead of marlow.42");
     expect(html).not.toContain("Attendance");
@@ -116,7 +117,7 @@ describe("MemberHomeScreen, the story ladder", () => {
 
   it("promises the change under a person's saved seat", () => {
     const html = render({ kind: "devicehood" });
-    expect(html).toContain("Registered");
+    expect(html).toContain(SEE_YOU_SOON);
     expect(html).toContain("Your card updates after you play.");
   });
 
@@ -200,7 +201,8 @@ describe("MemberHomeScreen, caution and suspended", () => {
     // The fixture game sits far out from the real clock, so the line dates it.
     expect(html).toMatch(/Play (this|on) [^<]+ to keep it\./);
     expect(html).toContain("game-block is-caution");
-    expect(html).toMatch(/\d+ days left/);
+    // the block names the game's date, as the chat card does, with no chip
+    expect(html).not.toContain('class="chip');
     expect(html).toContain("One game keeps your membership.");
     expect(html).toContain("Missed the last game");
     expect(html).toContain("Win a dollar today");
@@ -209,7 +211,7 @@ describe("MemberHomeScreen, caution and suspended", () => {
   it("offers a suspended member the way back", () => {
     const html = render({ kind: "suspended", reason: "attendance", tenureGames: 0 }, { game: game(false) });
     expect(html).toContain("Membership paused");
-    expect(html).toContain("Register");
+    expect(html).toContain(ILL_BE_THERE);
     expect(html).not.toContain("Attendance");
     expect(html).not.toContain("Win a dollar today");
   });
@@ -315,36 +317,24 @@ describe("MemberHomeScreen, registering from here", () => {
     const signUp = { register: () => undefined, registering: false, registeringLabel: null, error: null };
     const html = render({ kind: "devicehood" }, { game: game(false), signUp });
     expect(html).not.toContain("when you open Humanity");
-    expect(html).toContain("Register");
+    expect(html).toContain(ILL_BE_THERE);
     expect(html).toContain('data-hint="register"');
     expect(html).not.toMatch(/Reserve|seat/i);
   });
 
-  it("holds Register while the sign-up is in flight", () => {
-    const signUp = {
-      register: () => undefined,
-      registering: true,
-      registeringLabel: null,
-      error: null,
-    };
-    const html = render({ kind: "devicehood" }, { game: game(false), signUp });
-    expect(html).toContain("Registering…");
-    expect(html).toMatch(/<button[^>]*disabled/);
+  it("shows the chat card's busy face while the sign-up is in flight, whatever step it is on", () => {
+    for (const registeringLabel of [null, "Getting your seat ready…"]) {
+      const signUp = { register: () => undefined, registering: true, registeringLabel, error: null };
+      const html = render({ kind: "devicehood" }, { game: game(false), signUp });
+      const block = html.slice(html.indexOf('class="card-block game-block'));
+      expect(block).toContain(SEE_YOU_SOON);
+      expect(block).not.toContain("Registering…");
+      expect(block).not.toContain("Getting your seat ready…");
+      expect(block.slice(0, block.indexOf("</section>"))).not.toContain("<button");
+    }
   });
 
-  it("says the seat is getting ready while the bind and the name link land", () => {
-    const signUp = {
-      register: () => undefined,
-      registering: true,
-      registeringLabel: "Getting your seat ready…",
-      error: null,
-    };
-    const html = render({ kind: "devicehood" }, { game: game(false), signUp });
-    expect(html).toContain("Getting your seat ready…");
-    expect(html).toMatch(/<button[^>]*disabled/);
-  });
-
-  it("shows a failed sign-up under Register", () => {
+  it("shows a failed sign-up under I'll be there", () => {
     const signUp = {
       register: () => undefined,
       registering: false,
@@ -379,11 +369,10 @@ describe("MemberHomeScreen, the caution deadline in calendar days", () => {
     }
   }
 
-  it("counts whole days to the game on the block's chip", () => {
+  it("names the game's day by the calendar", () => {
     const saturday = new Date(2026, 8, 19, 19).getTime() / 1000;
     const weekday = new Date(saturday * 1000).toLocaleDateString(undefined, { weekday: "long" });
     const later = renderAt(caution, saturday);
-    expect(later).toContain("2 days left");
     expect(later).toContain(`Play this ${weekday} to keep it.`);
     // Tomorrow evening is 33 hours out, and still reads as tomorrow.
     const tomorrow = renderAt(caution, new Date(2026, 8, 18, 19).getTime() / 1000);
@@ -421,7 +410,6 @@ describe("MemberHomeScreen, the caution deadline in calendar days", () => {
   it("dates a game a week out rather than naming this week's weekday", () => {
     const nextThursday = new Date(2026, 8, 24, 19).getTime() / 1000;
     const html = renderAt(caution, nextThursday);
-    expect(html).toContain("7 days left");
     expect(html).not.toMatch(/Play this /);
     expect(html).toMatch(/Play on [^<]+ to keep it\./);
   });

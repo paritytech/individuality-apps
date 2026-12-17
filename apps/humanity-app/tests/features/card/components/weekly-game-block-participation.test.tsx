@@ -3,12 +3,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 /** The weekly-game block by where the player stands with the weekly games
- *  (`participation` in `@individuality/shared-records`): a player who takes
- *  part sees no Register or Registered, and no opt-out in the block either
+ *  (`participation` in `@individuality/shared-records`), as the chat's card
+ *  draws it: I'll be there whenever sign-up is open and the player is not on
+ *  the game, a player the chat signs up included, and no opt-out in the block
  *  (the home draws it beneath, `take-a-break.test.tsx`); a player who opted
- *  out keeps Register with Opt back in, and one still on the list of a game
- *  reads only that they opted out, and may opt back in. No line says how the
- *  player got on a game. */
+ *  out or skips reads only that where the date was, with Opt back in or Play
+ *  after all, before and during sign-up and while still on the list of a game.
+ *  No line says how the player got on a game. */
 import { createElement } from "react";
 import { cleanup, fireEvent, render } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -19,7 +20,17 @@ vi.mock("@humanity/shared/chain/host-api.ts", () => ({
 }));
 vi.mock("@features/card/chain/participation-read.ts", () => ({ readParticipationRecords: vi.fn(), writeParticipationAct: vi.fn() }));
 
-import { OPTED_OUT, OPT_BACK_IN, PLAY_AFTER_ALL, SKIPPING, WeeklyGameBlock } from "@features/card/components/WeeklyGameBlock.tsx";
+import { WeeklyGameBlock } from "@features/card/components/WeeklyGameBlock.tsx";
+import {
+  ILL_BE_THERE,
+  OPENING_SOON,
+  OPTED_OUT,
+  OPT_BACK_IN,
+  PLAY_AFTER_ALL,
+  SEE_YOU_SOON,
+  SKIPPING,
+  START_PLAYING,
+} from "@features/card/domain/weekly-game-words.ts";
 import { OPT_OUT } from "@features/card/domain/take-a-break.ts";
 import type { CurrentGameResult } from "@features/card/domain/current-game.ts";
 import { PARTICIPATION_SAVE_FAILED, type ParticipationControl } from "@features/card/hooks/use-participation.ts";
@@ -72,21 +83,22 @@ afterEach(cleanup);
 
 describe("WeeklyGameBlock by where the player stands", () => {
   it.each<[string, CurrentGameResult, Participation | undefined, string[], string[], string[]]>([
-    ["a new player, while sign-up is open", OPEN, { state: "new" }, [], ["Register"], [OPT_OUT, OPT_BACK_IN]],
-    ["a player whose standing is not read yet", OPEN, { state: "unknown" }, [], ["Register"], [OPT_OUT, OPT_BACK_IN]],
-    ["a fixture with no standing", REGISTERED, undefined, [], ["Registered"], [OPT_OUT]],
-    ["a player who takes part, while the chat signs them up", OPEN, { state: "taking-part", game: "signing" }, [], [], ["Register", OPT_OUT]],
-    ["a player who takes part, on the list", REGISTERED, { state: "taking-part", game: "signed-up-automatically" }, [], [], ["Registered", OPT_OUT]],
-    ["a player who takes part, before sign-up opens", UPCOMING, { state: "taking-part", game: "none" }, [], [], [OPT_OUT]],
-    ["a player who takes part, whose game the chat gave up on", OPEN, { state: "taking-part", game: "gave-up" }, [], ["Register"], [OPT_OUT]],
-    ["a player who opted out", OPEN, { state: "opted-out" }, [OPTED_OUT], ["Register", OPT_BACK_IN], [OPT_OUT]],
-    ["a player who opted out, before sign-up opens", UPCOMING, { state: "opted-out" }, [OPTED_OUT], [OPT_BACK_IN], []],
-    ["a player who opted out while on the list", REGISTERED, { state: "opted-out-held" }, [OPTED_OUT], [OPT_BACK_IN], ["Registered", OPT_OUT]],
-    ["a player who opted out while on the list, as the game plays", PLAYING, { state: "opted-out-held" }, [OPTED_OUT], [OPT_BACK_IN], ["Play now", OPT_OUT]],
-    ["a player who skips the next game", OPEN, { state: "skipping" }, [SKIPPING], ["Register", PLAY_AFTER_ALL], [OPT_OUT, OPT_BACK_IN]],
-    ["a player who skips the next game, before sign-up opens", UPCOMING, { state: "skipping" }, [SKIPPING], [PLAY_AFTER_ALL], []],
-    ["a player who skips the next game while on the list", REGISTERED, { state: "skipping-held" }, [SKIPPING], [PLAY_AFTER_ALL], ["Registered", OPT_OUT]],
-    ["a player who skips the next game while on the list, as the game plays", PLAYING, { state: "skipping-held" }, [SKIPPING], [PLAY_AFTER_ALL], ["Play now", OPT_OUT]],
+    ["a new player, while sign-up is open", OPEN, { state: "new" }, [], [ILL_BE_THERE], [OPT_OUT, OPT_BACK_IN]],
+    ["a player whose standing is not read yet", OPEN, { state: "unknown" }, [], [ILL_BE_THERE], [OPT_OUT, OPT_BACK_IN]],
+    ["a fixture with no standing, on the game", REGISTERED, undefined, [SEE_YOU_SOON], [], [OPT_OUT]],
+    ["a player who takes part, before the chat signs them up", OPEN, { state: "taking-part", game: "signing" }, [], [ILL_BE_THERE], [OPT_OUT]],
+    ["a player who takes part, on the list", REGISTERED, { state: "taking-part", game: "signed-up-automatically" }, [SEE_YOU_SOON], [], [ILL_BE_THERE, OPT_OUT]],
+    ["a player who takes part, before sign-up opens", UPCOMING, { state: "taking-part", game: "none" }, [], [OPENING_SOON], [OPT_OUT]],
+    ["a player who takes part, whose game the chat gave up on", OPEN, { state: "taking-part", game: "gave-up" }, [], [ILL_BE_THERE], [OPT_OUT]],
+    ["a player who takes part, as the game plays", PLAYING, { state: "taking-part", game: "registered" }, [], [START_PLAYING], [OPT_OUT]],
+    ["a player who opted out", OPEN, { state: "opted-out" }, [OPTED_OUT], [OPT_BACK_IN], [ILL_BE_THERE, OPT_OUT]],
+    ["a player who opted out, before sign-up opens", UPCOMING, { state: "opted-out" }, [OPTED_OUT], [OPT_BACK_IN], [OPENING_SOON]],
+    ["a player who opted out while on the list", REGISTERED, { state: "opted-out-held" }, [OPTED_OUT], [OPT_BACK_IN], [OPT_OUT]],
+    ["a player who opted out while on the list, as the game plays", PLAYING, { state: "opted-out-held" }, [OPTED_OUT], [OPT_BACK_IN], [START_PLAYING, OPT_OUT]],
+    ["a player who skips the next game", OPEN, { state: "skipping" }, [SKIPPING], [PLAY_AFTER_ALL], [ILL_BE_THERE, OPT_OUT, OPT_BACK_IN]],
+    ["a player who skips the next game, before sign-up opens", UPCOMING, { state: "skipping" }, [SKIPPING], [PLAY_AFTER_ALL], [OPENING_SOON]],
+    ["a player who skips the next game while on the list", REGISTERED, { state: "skipping-held" }, [SKIPPING], [PLAY_AFTER_ALL], [OPT_OUT]],
+    ["a player who skips the next game while on the list, as the game plays", PLAYING, { state: "skipping-held" }, [SKIPPING], [PLAY_AFTER_ALL], [START_PLAYING, OPT_OUT]],
   ])("draws %s", (_case, result, standing, lines, shown, hidden) => {
     const view = block(result, standing && control(standing));
     for (const line of lines) expect(view.container.textContent).toContain(line);
@@ -104,6 +116,15 @@ describe("WeeklyGameBlock by where the player stands", () => {
     const drawn = view.container.innerHTML;
     cleanup();
     expect(block(result, control({ state: "taking-part", game: "registered" })).container.innerHTML).toBe(drawn);
+  });
+
+  it("signs up from I'll be there for a player the chat signs up, as a way in should it not have yet", () => {
+    const participation = control({ state: "taking-part", game: "signing" });
+    const onRegister = vi.fn();
+    const view = block(OPEN, participation, { onRegister });
+    fireEvent.click(view.getByRole("button", { name: ILL_BE_THERE }));
+    expect(onRegister).toHaveBeenCalledOnce();
+    expect(participation.act).not.toHaveBeenCalled();
   });
 
   it("draws no opt-out inside the block: it is the home's line beneath it", () => {

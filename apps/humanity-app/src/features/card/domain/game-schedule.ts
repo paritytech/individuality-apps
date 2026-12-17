@@ -4,7 +4,7 @@
 /** Presentation helpers for the live weekly game block.
  *  Every value here is derived from chain-provided Unix seconds — the module
  *  invents no dates, no durations, and no schedule. */
-import { hostPillUp, JOIN_LEAD_S } from "@individuality/sign-up/reminder";
+import { JOIN_LEAD_S } from "@individuality/sign-up/reminder";
 
 const MINUTE = 60;
 const HOUR = 3600;
@@ -23,31 +23,6 @@ const twoDigits = (n: number) => String(n).padStart(2, "0");
 export function calendarDaysBetween(nowSeconds: number, thenSeconds: number): number {
   const startOfDay = (seconds: number) => new Date(seconds * 1000).setHours(0, 0, 0, 0);
   return Math.round((startOfDay(thenSeconds) - startOfDay(nowSeconds)) / DAY_MS);
-}
-
-/** The game date, in the viewer's own locale. A game on the same local day
- *  reads "Today", one on the next "Tomorrow", both with the clock time; the
- *  weekday joins in once the day word alone would mislead, and the calendar
- *  date once "Saturday" alone would be ambiguous. `dayWord` lowercases the
- *  day word where the date sits inside a sentence ("The game starts
- *  today 17:00."); the locale weekday rendering keeps its own casing. */
-export function formatGameDate(
-  gameDateSeconds: number,
-  nowSeconds: number,
-  dayWord: "capital" | "lower" = "capital",
-): string {
-  const daysLeft = calendarDaysBetween(nowSeconds, gameDateSeconds);
-  const today = dayWord === "capital" ? "Today" : "today";
-  const tomorrow = dayWord === "capital" ? "Tomorrow" : "tomorrow";
-  if (daysLeft === 0) return `${today} ${formatGameTime(gameDateSeconds)}`;
-  if (daysLeft === 1) return `${tomorrow} ${formatGameTime(gameDateSeconds)}`;
-  const farOut = gameDateSeconds - nowSeconds > 6 * DAY;
-  return new Date(gameDateSeconds * 1000).toLocaleString(undefined, {
-    weekday: farOut ? "short" : "long",
-    ...(farOut ? { month: "short" as const, day: "numeric" as const } : {}),
-    hour: "numeric",
-    minute: "2-digit",
-  });
 }
 
 /** The game's weekday alone, in the viewer's locale: the word copy leans on
@@ -95,37 +70,6 @@ export function formatRemaining(secondsRemaining: number): string | null {
       : plural(hours, "hr", "hrs");
   }
   return plural(Math.max(1, minutes), "min", "min");
-}
-
-/** Countdown chip copy for the next game. Coarse ("in 2 days 4 hrs") an hour
- *  or more out; minute/second precision as the deadline approaches. Seconds
- *  are always two digits ("in 1 min 05 sec"), so the chip keeps its width as
- *  it ticks. The precise countdown runs to the join, a minute ahead of the
- *  start, which is where the pill of the host and the chat card count to. */
-export function formatCountdown(gameDateSeconds: number, nowSeconds: number): string {
-  const untilStart = gameDateSeconds - nowSeconds;
-  if (untilStart < HOUR) {
-    const remaining = untilStart - JOIN_LEAD_S;
-    if (remaining <= 0) return "under way";
-    const minutes = Math.floor(remaining / MINUTE);
-    const seconds = Math.floor(remaining % MINUTE);
-    return minutes > 0
-      ? `in ${minutes} min ${twoDigits(seconds)} sec`
-      : `in ${twoDigits(Math.max(1, seconds))} sec`;
-  }
-  return `in ${formatRemaining(untilStart)}`;
-}
-
-/** The chip of a registered player's game while the pill of the host counts
- *  down the last five minutes to the join. */
-const STARTING_SOON = "game starting soon";
-
-/** The chip of a game the player is registered for: the countdown, except
- *  under the pill of the host, which is then the only countdown on screen. */
-export function formatRegisteredCountdown(gameDateSeconds: number, nowSeconds: number): string {
-  return hostPillUp(gameDateSeconds, nowSeconds)
-    ? STARTING_SOON
-    : formatCountdown(gameDateSeconds, nowSeconds);
 }
 
 // The game block writes its dates and countdowns as the Jollity chat's card

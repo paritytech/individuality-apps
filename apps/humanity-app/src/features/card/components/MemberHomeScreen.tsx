@@ -49,7 +49,7 @@ import type { OnboardingHintId } from "@features/card/storage/onboarding-hints-s
 import { onboardingHintCopy } from "@features/card/domain/onboarding-hints.ts";
 import { resolveWeeklyGameView } from "@features/card/domain/weekly-game-view.ts";
 import { gamesToSuspension, offersBreak } from "@features/card/domain/take-a-break.ts";
-import { cautionChip, cautionDeadline } from "@features/card/domain/caution-deadline.ts";
+import { cautionDeadline } from "@features/card/domain/caution-deadline.ts";
 import {
   formatGameDay,
   formatGameTime,
@@ -253,13 +253,7 @@ export function MemberHomeScreen({
 
   const early = kind === "not-enrolled" || kind === "devicehood" || kind === "candidate";
   const showName = usernameClaim != null && kind === "member";
-  const gameView = resolveWeeklyGameView(
-    shownGame,
-    gamePending,
-    gameUnavailable,
-    now,
-    kind === "devicehood",
-  );
+  const gameView = resolveWeeklyGameView(shownGame, gamePending, gameUnavailable, now);
   const register = () => {
     if (gameView.mode === "registration-open") signUp?.register();
     else openGame();
@@ -328,7 +322,7 @@ export function MemberHomeScreen({
     kind === "caution"
       ? cautionDeadline(shownGame, gamePending, gameUnavailable, now)
       : null;
-  // The day the caution line names, by the same calendar as the chip. No
+  // The day the caution line names, by the same calendar as the sheet. No
   // game the person can still act on names no day at all; a week or more
   // out, the weekday alone would read as this week's, so it carries a date.
   const cautionWhen =
@@ -402,15 +396,12 @@ export function MemberHomeScreen({
             pending={gamePending}
             unavailable={gameUnavailable}
             nowSeconds={now}
-            firstGame={kind === "devicehood"}
             confirmedNote={kind === "devicehood" ? firstGameConfirmedNote() : undefined}
             tone={kind === "caution" ? "caution" : undefined}
-            chip={caution == null ? undefined : cautionChip(caution)}
             note={kind === "caution" ? CAUTION_GAME_NOTE : undefined}
             onOpenGame={() => hint.retireId("register")}
             onRegister={register}
             registering={signUp?.registering}
-            registeringLabel={signUp?.registeringLabel}
             registerError={signUp?.error}
             participation={participation}
             bringIntoView={gamesAsked}

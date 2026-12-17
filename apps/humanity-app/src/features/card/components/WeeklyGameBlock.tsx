@@ -1,39 +1,33 @@
 // Copyright 2026 Parity Technologies (UK) Ltd.
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-/** The live weekly-game block. Everything shown comes from the chain read:
- * the game date, countdown, phase and whether this account is registered.
- * "Register" signs the game account up from here (`useRegisterForGame`);
- * playing happens in DIM2, the game's own product, which "Registered" and
- * "Play now" hand off to. Rendering is otherwise driven by
- * `resolveWeeklyGameView`, which owns the deadline/cancellation/unknown
- * rules so they remain unit-testable. The home may colour the block for a
- * caution deadline, swap the chip for the days left, and add a line under
- * the action; the rules above never change.
+/** The live weekly-game block, drawn as the Jollity chat's next-game card
+ * draws the same game, so a player who sees both knows it is one thing: a
+ * small label, the main line under it (the date, the time, a countdown or a
+ * sentence), and at most one button, full width. Everything shown comes from
+ * the chain read; which face it is comes from `weeklyGameFace`, and its words
+ * from `weekly-game-words.ts`, the chat's own.
  *
- * Where the player stands with the weekly games (`participation`) changes the
- * action. A player who takes part, whom Jollity's chat signs up for every
- * game, sees no Register or Registered: the block names the game and nothing
- * to do, and the home draws Opt out of Polkadot membership beneath it, one
- * quiet line outside the block (`TakeABreak`). One who opted out keeps
- * Register, with Opt back in; one who skips the next game too, with Play
- * after all. One who opted out or skips while on the list of a game reads
- * only that, with the same way back: the list is the chain's detail, not
- * theirs to mind. No line says how the player got on a game. A new player,
- * or one whose standing is not read yet, sees the block as before. */
+ * The button does one of four things. I'll be there signs the game account
+ * up from here (`useRegisterForGame`, through `onRegister`); Start playing
+ * hands off to DIM2, the game's own product, where playing happens; Play
+ * after all and Opt back in record that the player takes part again, and sign
+ * nothing. Opening soon takes no tap. The game's actions are the game's amber;
+ * nothing else on the home is.
+ *
+ * Where the player stands with the weekly games (`participation`) picks the
+ * face of one who skips or opted out. A player who takes part, whom Jollity's
+ * chat signs up for every game, still sees I'll be there while they are not
+ * on the game, in case the chat has not signed them up yet; the home draws
+ * Opt out of Polkadot membership beneath the block, one quiet line outside it
+ * (`TakeABreak`). No line says how the player got on a game. The home may
+ * colour the block's edge for a caution deadline and add a line under it. */
 import type { ReactNode, Ref } from "react";
-import type { ParticipationAct } from "@individuality/shared-records";
 
-import { Icon } from "@shared/components/icons.tsx";
-import type { CurrentGameResult } from "@features/card/domain/current-game.ts";
 import { openGame } from "@features/card/domain/game-link.ts";
-import { resolveWeeklyGameView } from "@features/card/domain/weekly-game-view.ts";
+import { resolveWeeklyGameView, weeklyGameFace, type GameFace } from "@features/card/domain/weekly-game-view.ts";
+import type { CurrentGameResult } from "@features/card/domain/current-game.ts";
 import type { ParticipationControl } from "@features/card/hooks/use-participation.ts";
-
-export const OPTED_OUT = "You’ve opted out.";
-export const OPT_BACK_IN = "Opt back in";
-export const PLAY_AFTER_ALL = "Play after all";
-export const SKIPPING = "You’re skipping the next game.";
 
 export interface WeeklyGameBlockProps {
   game: CurrentGameResult | null;
@@ -41,25 +35,18 @@ export interface WeeklyGameBlockProps {
   unavailable: boolean;
   /** The home's single wall-clock sample, in Unix seconds. */
   nowSeconds: number;
-  /** True when this account has never played a game; only changes copy. */
-  firstGame?: boolean;
-  /** A line under a confirmed seat, for the states that promise something. */
+  /** A line under the block once the player is in, for the states that promise something. */
   confirmedNote?: string;
-  /** Caution colours the block's edge and chip: a deadline, not a date. */
+  /** Caution colours the block's edge: a deadline, not a date. */
   tone?: "caution";
-  /** Replaces the countdown chip, e.g. with the days left in a grace window. */
-  chip?: string;
-  /** A line under the action in every interactive mode. */
+  /** A line under the block in every state that names a game. */
   note?: string;
   /** Called whenever an action hands the person to the game. */
   onOpenGame?: () => void;
-  /** Sign up from here. Called by "Register". */
+  /** Sign up from here. Called by I'll be there. */
   onRegister?: () => void;
   /** True while the sign-up is being signed and lands. */
   registering?: boolean;
-  /** The held button's label when it is not "Registering…", such as while
-   *  the seat is being prepared; null for "Registering…". */
-  registeringLabel?: string | null;
   /** The safe error from a failed sign-up, shown under the button, which
    *  stays available to try again. `null` means nothing to show. */
   registerError?: string | null;
@@ -80,57 +67,24 @@ function Shell({ children, tone, focus }: { children: ReactNode; tone?: "caution
   );
 }
 
-/** A line of where the player stands, with the one act that changes it, and what went wrong saving the last. */
-function Standing({ line, label, act, control }: { line: string; label: string; act: ParticipationAct; control: ParticipationControl }) {
+/** The label over the main line. */
+function Head({ face }: { face: GameFace }) {
+  const labelClass =
+    face.labelTone === "success" ? "card-label is-success" : face.labelTone === "live" ? "card-label is-live" : "card-label";
   return (
-    <>
-      <div className="block-row block-participation">
-        <span className="block-note">{line}</span>
-        <button type="button" className="cta-ghost" disabled={control.acting} onClick={() => control.act(act)}>
-          {label}
-        </button>
-      </div>
-      <Note text={control.error ?? undefined} />
-    </>
-  );
-}
-
-/** For a player who opted out or skips while on the list of this game: no way into it, only back into the weekly games. */
-function SittingOutHeld({ line, label, control }: { line: string; label: string; control: ParticipationControl }) {
-  return (
-    <>
-      <div className="block-note">{line}</div>
-      <button type="button" className="cta-pill" disabled={control.acting} onClick={() => control.act("take-part")}>
-        {label}
-      </button>
-      <Note text={control.error ?? undefined} />
-    </>
-  );
-}
-
-function Head({
-  value,
-  chip,
-  warn,
-  label = "Next game",
-}: {
-  value: string;
-  chip: string;
-  warn?: boolean;
-  label?: string;
-}) {
-  return (
-    <div className="block-row">
-      <div>
-        <div className="card-label">{label}</div>
-        <div className="card-value">{value}</div>
-      </div>
-      <span className={warn === true ? "chip is-warning" : "chip"}>{chip}</span>
+    <div className="game-head">
+      {face.label != null && (
+        <div className={labelClass}>
+          {face.labelTone === "live" && <span className="live-dot" aria-hidden="true" />}
+          {face.label}
+        </div>
+      )}
+      <div className={face.mainTone === "game" ? "card-value is-game" : "card-value"}>{face.main}</div>
     </div>
   );
 }
 
-function Note({ text }: { text: string | undefined }) {
+function Note({ text }: { text: string | null | undefined }) {
   return text == null ? null : <div className="block-note">{text}</div>;
 }
 
@@ -139,27 +93,19 @@ export function WeeklyGameBlock({
   pending,
   unavailable,
   nowSeconds,
-  firstGame = false,
   confirmedNote,
   tone,
-  chip,
   note,
   onOpenGame,
   onRegister,
   registering = false,
-  registeringLabel = null,
   registerError = null,
   participation,
   bringIntoView = false,
   onBroughtIntoView,
 }: WeeklyGameBlockProps) {
-  const view = resolveWeeklyGameView(game, pending, unavailable, nowSeconds, firstGame);
-  const warnChip = tone === "caution";
-  const open = () => {
-    onOpenGame?.();
-    openGame();
-  };
-  const standing = participation?.standing;
+  const view = resolveWeeklyGameView(game, pending, unavailable, nowSeconds);
+  const face = weeklyGameFace(view, nowSeconds, { standing: participation?.standing.state, registering });
   const focus = bringIntoView
     ? (node: HTMLElement | null) => {
         if (node == null) return;
@@ -167,168 +113,76 @@ export function WeeklyGameBlock({
         onBroughtIntoView?.();
       }
     : undefined;
-  // The line of a player who opted out or skips, with what changes it. A
-  // player who takes part has none in the block: their opt-out is the
-  // home's quiet line beneath it.
-  const standingRow =
-    participation == null
-      ? null
-      : standing?.state === "opted-out"
-        ? <Standing line={OPTED_OUT} label={OPT_BACK_IN} act="take-part" control={participation} />
-        : standing?.state === "skipping"
-          ? <Standing line={SKIPPING} label={PLAY_AFTER_ALL} act="take-part" control={participation} />
-          : null;
-  // A player who opted out or skips while on the list of this game.
-  const held =
-    standing?.state === "opted-out-held"
-      ? { line: OPTED_OUT, label: OPT_BACK_IN }
-      : standing?.state === "skipping-held"
-        ? { line: SKIPPING, label: PLAY_AFTER_ALL }
-        : null;
-  const takingPart = standing?.state === "taking-part";
-  const gaveUp = standing?.state === "taking-part" && standing.game === "gave-up";
+  // Nothing until the game is read: the block rises in when it lands.
+  if (face == null) return null;
 
-  switch (view.mode) {
-    // Nothing until the game is read: the block rises in when it lands.
-    case "loading":
-    case "unavailable":
-      return null;
-
-    case "no-game":
-      return (
-        <Shell tone={tone} focus={focus}>
-          <Head value="Not scheduled yet" chip="no date" />
-          {standingRow}
-          <Note text={note} />
-        </Shell>
+  const action = face.action;
+  let button: ReactNode = null;
+  let error: string | null = null;
+  switch (action?.kind) {
+    case "opening-soon":
+      button = (
+        <button type="button" className="cta-pill is-off" disabled>
+          {action.label}
+        </button>
       );
-
-    case "confirmed":
-      if (held != null && participation) {
-        return (
-          <Shell tone={tone} focus={focus}>
-            <Head value={view.value} chip={chip ?? view.chip} warn={warnChip} />
-            <SittingOutHeld line={held.line} label={held.label} control={participation} />
-            <Note text={note} />
-          </Shell>
-        );
-      }
-      if (takingPart) {
-        return (
-          <Shell tone={tone} focus={focus}>
-            <Head value={view.value} chip={chip ?? view.chip} warn={warnChip} />
-            <Note text={confirmedNote ?? note} />
-          </Shell>
-        );
-      }
-      return (
-        <Shell tone={tone} focus={focus}>
-          <Head value={view.value} chip={chip ?? view.chip} warn={warnChip} />
+      break;
+    case "register":
+      button = (
+        <button type="button" className="cta-pill is-game" onClick={onRegister} data-hint="register">
+          {action.label}
+        </button>
+      );
+      error = registerError;
+      break;
+    case "start-playing":
+      button = (
+        <button
+          type="button"
+          className="cta-pill is-game"
+          onClick={() => {
+            onOpenGame?.();
+            openGame();
+          }}
+          aria-label={`${action.label}, open the game`}
+        >
+          {action.label}
+        </button>
+      );
+      break;
+    case "take-part":
+      if (participation != null) {
+        button = (
           <button
             type="button"
-            className="cta-confirmed"
-            onClick={open}
-            aria-label="Registered, open the game"
+            className="cta-pill is-game"
+            disabled={participation.acting}
+            onClick={() => participation.act("take-part")}
           >
-            <Icon name="check" size={17} />
-            Registered
+            {action.label}
           </button>
-          <Note text={confirmedNote ?? note} />
-        </Shell>
-      );
-
-    case "registration-open": {
-      const label = view.cta;
-      // The chat signs a player who takes part up by itself; Register stays
-      // for one it gave up on, and for one who opted out.
-      if (takingPart && !gaveUp) {
-        return (
-          <Shell tone={tone} focus={focus}>
-            <Head value={view.value} chip={chip ?? view.chip} warn={warnChip} label={view.eyebrow} />
-            <Note text={note} />
-          </Shell>
         );
+        error = participation.error;
       }
-      return (
-        <Shell tone={tone} focus={focus}>
-          <Head value={view.value} chip={chip ?? view.chip} warn={warnChip} label={view.eyebrow} />
-          <button
-            type="button"
-            className="cta-pill"
-            disabled={registering}
-            onClick={onRegister}
-            data-hint="register"
-            aria-label={registering ? undefined : label}
-          >
-            {registering ? (registeringLabel ?? "Registering…") : label}
-          </button>
-          <Note text={registerError ?? undefined} />
-          {standingRow}
-          <Note text={note} />
-        </Shell>
-      );
-    }
-
-    case "play-now":
-      if (held != null && participation) {
-        return (
-          <Shell tone={tone} focus={focus}>
-            <Head value={view.value} chip={chip ?? view.chip} warn={warnChip} />
-            <SittingOutHeld line={held.line} label={held.label} control={participation} />
-            <Note text={note} />
-          </Shell>
-        );
-      }
-      return (
-        <Shell tone={tone} focus={focus}>
-          <Head value={view.value} chip={chip ?? view.chip} warn={warnChip} />
-          <button
-            type="button"
-            className="cta-pill"
-            onClick={open}
-            aria-label={`${view.cta}, open the game`}
-          >
-            {view.cta}
-          </button>
-          <Note text={note} />
-        </Shell>
-      );
-
-    case "results-pending":
-      return (
-        <Shell tone={tone} focus={focus}>
-          <Head value={view.value} chip={chip ?? view.chip} warn={warnChip} />
-          <button type="button" className="cta-pill" disabled aria-label={view.cta}>
-            {view.cta}
-          </button>
-          <Note text={note ?? view.note} />
-        </Shell>
-      );
-
-    case "upcoming":
-      return (
-        <Shell tone={tone} focus={focus}>
-          <Head value={view.value} chip={chip ?? view.chip} warn={warnChip} />
-          {standingRow}
-          <Note text={note} />
-        </Shell>
-      );
-
-    case "closed":
-    case "cancelled":
-      return (
-        <Shell tone={tone} focus={focus}>
-          <Head value={view.value} chip={view.chip} warn={view.warn} />
-          <div className="block-note">{view.note}</div>
-        </Shell>
-      );
-
-    case "unknown":
-      return (
-        <Shell tone={tone} focus={focus}>
-          <Head value={view.value} chip={chip ?? view.chip} warn={warnChip} />
-          <Note text={note} />
-        </Shell>
-      );
+      break;
   }
+  // The home's own lines, where they were before: the confirmed one on a
+  // game the player is in while its sign-up is open, the other under every
+  // game the player can still act on.
+  const homeNote =
+    view.mode === "closed" || view.mode === "cancelled"
+      ? null
+      : view.mode === "confirmed" && action?.kind !== "take-part"
+        ? (confirmedNote ?? note)
+        : note;
+
+  return (
+    <Shell tone={tone} focus={focus}>
+      <Head face={face} />
+      {button}
+      <Note text={error} />
+      <Note text={face.notice} />
+      <Note text={homeNote} />
+    </Shell>
+  );
 }
