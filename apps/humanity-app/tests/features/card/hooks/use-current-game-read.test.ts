@@ -32,7 +32,9 @@ const mocks = vi.hoisted(() => ({
       liteMemberKey?: Uint8Array;
     }) => null,
   ),
-  toCurrentGameResult: vi.fn(() => ({ kind: "game" })),
+  toCurrentGameResult: vi.fn((..._args: unknown[]): unknown => ({ kind: "game" })),
+  /** What the query cache holds for the query: the read before this one. */
+  cached: undefined as unknown,
 }));
 
 vi.mock("@tanstack/react-query", () => ({
@@ -40,6 +42,7 @@ vi.mock("@tanstack/react-query", () => ({
     mocks.queries.push(query);
     return { data: undefined, error: null, isPending: false };
   },
+  useQueryClient: () => ({ getQueryData: () => mocks.cached }),
 }));
 vi.mock("@humanity/shared/chain/bounded-read.ts", () => ({
   runBoundedChainRead: (
@@ -152,6 +155,7 @@ function seatReadOptions(): { liteMemberKey?: Uint8Array } {
 
 afterEach(() => {
   mocks.queries.length = 0;
+  mocks.cached = undefined;
   vi.clearAllMocks();
   mocks.fromPapi.mockImplementation((client: BlockSource, api: unknown) => ({
     client,
@@ -251,6 +255,43 @@ describe("useCurrentGame chain read", () => {
     // Without the key in the query key, a verdict read from before the record
     // existed stays cached and keeps answering with the gate switched off.
     expect(latestQuery().queryKey).not.toEqual(withoutKey);
+  });
+});
+
+describe("useCurrentGame's count of players", () => {
+  it("takes the record the SDK read of Game.Game, with no read of its own", async () => {
+    const record = { index: 490, state: { type: "Registration", value: { next_player_index: 599 } } };
+    const getValue = vi.fn(async () => record);
+    mocks.fromPapi.mockImplementation((client: BlockSource, api: unknown) => ({
+      client,
+      api,
+      individuality: { query: { Game: { Game: { getValue } } } },
+    }) as never);
+    mocks.getPeopleClient.mockResolvedValue(PEOPLE);
+    mocks.readCurrentGame.mockImplementation(async (chain: { individuality: { query: { Game: { Game: { getValue: () => Promise<unknown> } } } } }) => {
+      await chain.individuality.query.Game.Game.getValue();
+      return betweenGames();
+    });
+
+    await runRead();
+
+    expect(getValue).toHaveBeenCalledTimes(1);
+    expect(mocks.toCurrentGameResult.mock.calls[0]?.[3]).toBe(record);
+  });
+
+  it("keeps the count of the same game through a read without one, and only of the same game", async () => {
+    mocks.getPeopleClient.mockResolvedValue(PEOPLE);
+    mocks.readCurrentGame.mockResolvedValue(betweenGames());
+    mocks.cached = { kind: "game", gameIndex: 490, players: 599 };
+
+    mocks.toCurrentGameResult.mockReturnValue({ kind: "game", gameIndex: 490, players: null });
+    await expect(runRead()).resolves.toMatchObject({ players: 599 });
+
+    mocks.toCurrentGameResult.mockReturnValue({ kind: "game", gameIndex: 490, players: 601 });
+    await expect(runRead()).resolves.toMatchObject({ players: 601 });
+
+    mocks.toCurrentGameResult.mockReturnValue({ kind: "game", gameIndex: 491, players: null });
+    await expect(runRead()).resolves.toMatchObject({ players: null });
   });
 });
 

@@ -137,3 +137,80 @@ function storageKey(key: ParticipantKey) {
     ? Enum("Account", key.address)
     : Enum("Person", key.alias);
 }
+
+/**
+ * How many players a `Game.Game` record says are in the game, or null for a
+ * shape it does not know. The record is the one the SDK already reads for
+ * the current game (see `tapGameRecord`); these are the shapes read on
+ * Previewnet (runtime 3_007_000) and paseo-next-v2 (3_006_000):
+ *
+ *     Registration   { next_player_index }               the sign-ups so far
+ *     Shuffle        { step: { type, value: {} } }       none
+ *     Reporting      { player_count }                    the players
+ *     PlayerProcess  { step: { value: { player_count } } }
+ *
+ * The SDK keeps only `player_count`, so the sign-ups of an open game are read
+ * here. `Game.GameParticipantCount` is not it: it holds nothing until the game
+ * is over, and the index a shuffle step carries is not the count either. The
+ * Jollity chat card reads the same (`playerCountOf` in
+ * apps/jollity-worker/src/game-record.ts), and the Humanity app's
+ * `tests/features/card/chain/game-player-count.test.ts` holds the two to each
+ * other.
+ */
+export function gamePlayerCount(record: unknown): number | null {
+  const state = field(record, "state");
+  const type = field(state, "type");
+  const value = field(state, "value");
+  const count =
+    type === "Registration"
+      ? field(value, "next_player_index")
+      : type === "Reporting"
+        ? field(value, "player_count")
+        : type === "PlayerProcess"
+          ? field(field(field(value, "step"), "value"), "player_count")
+          : undefined;
+  return typeof count === "number" && Number.isInteger(count) && count >= 0 ? count : null;
+}
+
+/**
+ * The chain the SDK reads the current game through, with what it reads of
+ * `Game.Game` kept, so the count of players comes with no read of its own.
+ * It wraps `individuality.query.Game.Game.getValue`, which `readCurrentGame`
+ * calls; should a release read the record otherwise, `record()` stays
+ * undefined and the block shows no count.
+ */
+export function tapGameRecord<C>(chain: C): { chain: C; record(): unknown } {
+  let record: unknown;
+  const api = field(chain, "individuality");
+  if (typeof api !== "object" || api === null) return { chain, record: () => undefined };
+  const entry = (game: object) =>
+    new Proxy(game, {
+      get(target, key) {
+        const value: unknown = Reflect.get(target, key);
+        if (key !== "getValue" || typeof value !== "function") return value;
+        return (...args: unknown[]) =>
+          Promise.resolve((value as (...args: unknown[]) => unknown).apply(target, args)).then((read) => {
+            record = read;
+            return read;
+          });
+      },
+    });
+  const individuality = through(api, "query", (query) =>
+    through(query, "Game", (pallet) => through(pallet, "Game", entry)),
+  );
+  return { chain: { ...(chain as object), individuality } as C, record: () => record };
+}
+
+function field(value: unknown, key: string): unknown {
+  return typeof value === "object" && value !== null ? (value as Record<string, unknown>)[key] : undefined;
+}
+
+/** `target` with `key` handed through `wrap` as it is read. */
+function through(target: object, key: string, wrap: (value: object) => object): object {
+  return new Proxy(target, {
+    get(inner, name) {
+      const value: unknown = Reflect.get(inner, name);
+      return name === key && typeof value === "object" && value !== null ? wrap(value) : value;
+    },
+  });
+}

@@ -3,6 +3,7 @@
 
 import { playEndsSeconds, registrationOpensSeconds } from "@individuality/shared-records";
 import { toGamePhaseView } from "@humanity/shared/chain/game-phase.ts";
+import { gamePlayerCount } from "@humanity/shared/chain/runtime-records.ts";
 import type {
   CurrentGame,
   PlayerRegistration,
@@ -50,6 +51,7 @@ export function toGameResult(
   nowSeconds: number,
   liteSignUp: LiteSignUpVerdict | null = null,
   nextGame: NextGame | null = null,
+  players: number | null = game.playerCount,
 ): ResolvedGame {
   return {
     kind: "game",
@@ -62,13 +64,21 @@ export function toGameResult(
     registered: toRegistered(registration),
     liteSignUp,
     nextGame,
+    players,
   };
 }
 
+/**
+ * `record` is the `Game.Game` value the SDK read for `read`
+ * (`tapGameRecord`), which carries the sign-ups of an open game the SDK does
+ * not keep. Without it the count is the SDK's own, which has none while the
+ * sign-up is open.
+ */
 export function toCurrentGameResult(
   read: SdkCurrentGameResult,
   nowSeconds: number,
   liteSignUp: LiteSignUpVerdict | null = null,
+  record?: unknown,
 ): ResolvedGame {
   switch (read.tag) {
     case "BetweenGames":
@@ -81,6 +91,7 @@ export function toCurrentGameResult(
         nowSeconds,
         liteSignUp,
         toNextGame(read.upcoming, read.game.phase === "Cancelling" ? null : read.game.reportingEnds),
+        record === undefined ? read.game.playerCount : gamePlayerCount(record),
       );
   }
 }
