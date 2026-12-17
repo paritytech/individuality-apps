@@ -899,7 +899,6 @@ describe("the weekly sign-up on the card", () => {
     expect(cardCopy.AUTO_SIGNUP_OFF).toBe("Automatic sign-up is off.")
     expect(cardCopy.SIGNED_UP_AUTOMATICALLY).toBe("Signed up automatically.")
     expect(cardCopy.OPTED_OUT).toBe("You opted out")
-    expect(cardCopy.STILL_ON_THE_LIST).toBe("You're still on the list for this game, since a sign-up can't be taken back.")
     expect(cardCopy.TAKE_PART_AGAIN).toBe("Take part again")
   })
 
@@ -977,10 +976,11 @@ describe("the weekly sign-up on the card", () => {
     expect(strings(gameCardNode(open, { ...IDLE_UI, participation: OUT }, PLAY - 86_400))).not.toContain(cardCopy.AUTO_SIGNUP_STOPPED)
   })
 
-  it("shows a player who opted out while on the list that they are, with no See you soon, no countdown and no way in but Take part again", () => {
+  it("shows a player who opted out while on the list only that they opted out, with no See you soon, no countdown and no way in but Take part again", () => {
     for (const [slot, now] of [[registered, PLAY - 86_400], [starting, PLAY - 30], [starting, PLAY + 10]] as const) {
       const node = gameCardNode(slot, { ...IDLE_UI, participation: HELD }, now)
-      expect(strings(node)).toEqual(expect.arrayContaining([cardCopy.OPTED_OUT, cardCopy.STILL_ON_THE_LIST, cardCopy.TAKE_PART_AGAIN]))
+      expect(strings(node)).toEqual(expect.arrayContaining([cardCopy.OPTED_OUT, cardCopy.TAKE_PART_AGAIN]))
+      expect(strings(node).join(" ")).not.toMatch(/still on the list|taken back/i)
       expect(strings(node)).not.toContain(cardCopy.SEE_YOU_SOON)
       expect(strings(node)).not.toContain(cardCopy.START_PLAYING)
       expect(strings(node).join(" ")).not.toMatch(/\d+:\d+/)

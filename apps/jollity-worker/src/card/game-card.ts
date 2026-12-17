@@ -88,7 +88,7 @@ export interface CardUi {
   /**
    * Where the player stands with the weekly games, for this card's game
    * (@individuality/shared-records): the line of the weekly sign-up in the
-   * foot, and the face of a player who opted out and is still on the list.
+   * foot, and the face of a player who opted out while the chain holds them.
    * The standing says whether the worker signed them up for this game, or gave
    * up on it, from what host storage keeps, so it holds after a restart.
    */
@@ -863,17 +863,15 @@ function participationFoot(ui: CardUi, stopped?: RenderNode): RenderNode[] | und
 }
 /**
  * The face of a player who opted out while the chain holds them for this
- * game, in place of See you soon and the countdown: a sign-up cannot be taken
- * back, so they are on the list all the same, and treated as not coming. No
- * time and no way in, only Take part again, which signs nothing.
+ * game, in place of See you soon and the countdown: they are treated as not
+ * coming, and the card says only that they opted out. No time and no way in,
+ * only Take part again, which signs nothing.
  */
 function stillOnTheList(slot: { gamesToMembership?: number | null; counting?: true }, ui: CardUi): RenderNode {
   return withNotice(
     partyClock(
       [
         ...heading(copy.NEXT_GAME, copy.OPTED_OUT),
-        spacer(8),
-        text(copy.STILL_ON_THE_LIST, { style: "body.medium.regular", color: "fg.secondary" }),
         spacer(12),
         actionPill(copy.TAKE_PART_AGAIN, "fg.warning", "bg.surface.main", ACTION_TAKE_PART),
       ],

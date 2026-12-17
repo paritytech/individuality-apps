@@ -10271,9 +10271,8 @@ describe("the weekly sign-up signs the player up from the poll", () => {
       vi.setSystemTime(outAt + 6_000)
       const back = await gameCard(host, game.gamePlayTime)
 
-      // Then: the card says they opted out and are still on the list, with no See you soon
-      await vi.waitFor(() => expect(back.card()).toContain(cardCopy.STILL_ON_THE_LIST))
-      expect(back.card()).toContain(cardCopy.OPTED_OUT)
+      // Then: the card says they opted out, with no See you soon
+      await vi.waitFor(() => expect(back.card()).toContain(cardCopy.OPTED_OUT))
       expect(back.card()).not.toContain(cardCopy.SEE_YOU_SOON)
 
       // When: Take part again

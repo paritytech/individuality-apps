@@ -36,8 +36,6 @@ export const AUTO_SIGNUP_STOPPED = "You weren't signed up automatically for this
 export const SIGNED_UP_AUTOMATICALLY = "Signed up automatically."
 /** Where the date was, for a player who opted out while the chain holds them for this game. */
 export const OPTED_OUT = "You opted out"
-/** Under it: why they are on the list all the same. */
-export const STILL_ON_THE_LIST = "You're still on the list for this game, since a sign-up can't be taken back."
 /** The way back in for them, which signs nothing. */
 export const TAKE_PART_AGAIN = "Take part again"
 export const REGISTERED = "Registered"
