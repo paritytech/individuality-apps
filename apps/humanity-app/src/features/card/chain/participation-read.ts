@@ -6,7 +6,7 @@
  * (`@individuality/shared-records`, participation.ts): Jollity's, which its
  * chat worker writes when the player takes part from Jollity and this product
  * only reads, and this product's own, which only this product writes: the
- * player's opt-out, and their way back in.
+ * player's opt-out, their skip of one game, and their way back in.
  *
  * A read the host refused (Jollity's manifest grants no storage) is no
  * record. A read that failed, timed out or found a record this build cannot
@@ -73,7 +73,7 @@ export async function readParticipationRecords(): Promise<ParticipationRecords> 
 }
 
 /**
- * Records the player's opt-out or their way back in, stamped
+ * Records the player's opt-out, their skip of one game, or their way back in, stamped
  * after the newest act either record holds, so it wins over them. Refuses
  * while either record is unknown, and rejects when storage did not take it,
  * so the home never shows a choice that was not saved.

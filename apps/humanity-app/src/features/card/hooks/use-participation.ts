@@ -5,6 +5,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { participation, type Participation, type ParticipationAct, type ParticipationGame } from "@individuality/shared-records";
 
 import type { CurrentGameResult } from "@features/card/domain/current-game.ts";
+import { participationIndex } from "@features/card/domain/weekly-game-view.ts";
 import { readParticipationRecords, writeParticipationAct, type ParticipationRecords } from "@features/card/chain/participation-read.ts";
 
 /**
@@ -22,7 +23,7 @@ export const PARTICIPATION_SAVE_FAILED = "We couldn’t save that. Try again.";
 export interface ParticipationControl {
   /** Where the player stands with the weekly games: unknown until both records are read. */
   standing: Participation;
-  /** Records an opt-out or a way back in. */
+  /** Records an opt-out, a skip of one game, or a way back in. */
   act: (act: ParticipationAct) => void;
   /** True while the choice is being saved. */
   acting: boolean;
@@ -67,10 +68,12 @@ export function useParticipation(enabled: boolean, game: CurrentGameResult | nul
     },
   });
   const records = query.data;
+  const nowSeconds = Math.floor(Date.now() / 1000);
   const standing = participation({
     jollity: records?.jollity,
     humanity: records?.humanity,
-    game: participationGame(game, Math.floor(Date.now() / 1000)),
+    game: participationGame(game, nowSeconds),
+    runningIndex: participationIndex(game, nowSeconds),
   });
   return {
     standing,

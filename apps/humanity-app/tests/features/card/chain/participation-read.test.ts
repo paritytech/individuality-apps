@@ -78,6 +78,12 @@ describe("writeParticipationAct", () => {
     expect(mocks.own.writeJSON).toHaveBeenCalledWith(HUMANITY_PARTICIPATION_KEY, { choice: "out", at: future + 1 });
   });
 
+  it("writes a skip of one game, with the game it sits out", async () => {
+    await expect(writeParticipationAct({ skip: 7 }, { jollity: { tookPartAt: 3 }, humanity: null })).resolves.toEqual({ choice: "skip", at: expect.any(Number), game: 7 });
+    expect(mocks.own.writeJSON).toHaveBeenCalledWith(HUMANITY_PARTICIPATION_KEY, { choice: "skip", at: expect.any(Number), game: 7 });
+    expect((mocks.own.writeJSON.mock.calls[0]![1] as { at: number }).at).toBeGreaterThan(3);
+  });
+
   it("writes the way back in", async () => {
     const next = await writeParticipationAct("take-part", { jollity: null, humanity: { choice: "out", at: 3 } });
     expect(next.choice).toBe("in");

@@ -9,7 +9,7 @@ import {
   formatGameTime,
   formatRegisteredCountdown,
 } from "@features/card/domain/game-schedule.ts";
-import { resolveWeeklyGameView } from "@features/card/domain/weekly-game-view.ts";
+import { participationIndex, resolveWeeklyGameView, skipGameIndex } from "@features/card/domain/weekly-game-view.ts";
 import type { GamePhaseView } from "@humanity/shared/chain/game-phase.ts";
 import { offersRegister, type CurrentGameResult, type NextGame } from "@features/card/domain/current-game.ts";
 
@@ -441,5 +441,31 @@ describe("offersRegister", () => {
     expect(offersRegister(game({ registered: null }))).toBe(true);
     expect(offersRegister({ kind: "no-game", gameIndex: 1, nextGame: null })).toBe(false);
     expect(offersRegister(undefined)).toBe(false);
+  });
+});
+
+describe("the game a skip names", () => {
+  const next: NextGame = { gameDateSeconds: now + 7 * DAY, registrationStartsSeconds: now + 5 * DAY };
+  const played = game({ gameDateSeconds: now - HOUR, registrationEndsSeconds: now - 2 * HOUR, phase: phase("processing"), nextGame: next });
+
+  it("is the game the chain runs while its play time is ahead, otherwise the one after it", () => {
+    expect(skipGameIndex(game(), now)).toBe(7);
+    expect(skipGameIndex(game({ registrationEndsSeconds: now - HOUR, phase: phase("shuffle") }), now)).toBe(7);
+    expect(skipGameIndex(played, now)).toBe(8);
+    expect(skipGameIndex(game({ phase: phase("cancelling") }), now)).toBe(8);
+    expect(skipGameIndex({ kind: "no-game", gameIndex: 6, nextGame: next }, now)).toBe(7);
+  });
+
+  it("is none while the game is unread, so Skip is not offered", () => {
+    expect(skipGameIndex(null, now)).toBeUndefined();
+    expect(skipGameIndex(undefined, now)).toBeUndefined();
+    expect(skipGameIndex({ kind: "account-unavailable" }, now)).toBeUndefined();
+  });
+
+  it("is read against the game the block shows: the running one, or the one after it in its place", () => {
+    expect(participationIndex(game(), now)).toBe(7);
+    expect(participationIndex(played, now)).toBe(8);
+    expect(participationIndex({ kind: "no-game", gameIndex: 6, nextGame: next }, now)).toBeUndefined();
+    expect(participationIndex(null, now)).toBeUndefined();
   });
 });

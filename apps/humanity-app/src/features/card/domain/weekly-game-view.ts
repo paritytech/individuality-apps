@@ -215,3 +215,26 @@ export function resolveWeeklyGameView(
     warn: true,
   };
 }
+
+/**
+ * The game index a skip is read against: the game the chain runs, or the one
+ * after it while the block shows that one in its place. Undefined while the
+ * game is unread or the chain runs none, which keeps a skip on, as the chat
+ * does.
+ */
+export function participationIndex(game: CurrentGameResult | null | undefined, nowSeconds: number): number | undefined {
+  if (game?.kind !== "game") return undefined;
+  return resolveWeeklyGameView(game, false, false, nowSeconds).mode === "upcoming" ? game.gameIndex + 1 : game.gameIndex;
+}
+
+/**
+ * The game Skip the next game sits out, picked at the tap: the game the chain
+ * runs while its play time is ahead, otherwise the one after it (indices are
+ * sequential). Undefined while the game is unread, when there is no skip to
+ * offer.
+ */
+export function skipGameIndex(game: CurrentGameResult | null | undefined, nowSeconds: number): number | undefined {
+  if (game?.kind === "no-game") return game.gameIndex + 1;
+  if (game?.kind !== "game") return undefined;
+  return game.phase.label !== "cancelling" && nowSeconds < game.gameDateSeconds ? game.gameIndex : game.gameIndex + 1;
+}

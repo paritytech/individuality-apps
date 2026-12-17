@@ -87,6 +87,22 @@ describe("useParticipation", () => {
   });
 });
 
+describe("a skip", () => {
+  it("shows once it is saved, and ends without a write once the chain runs the game after it", async () => {
+    mocks.write.mockImplementation(async () => {
+      mocks.read.mockResolvedValue({ jollity: { tookPartAt: 5 }, humanity: { choice: "skip", at: 6, game: 7 } });
+      return { choice: "skip", at: 6, game: 7 };
+    });
+    const hook = setup();
+    await waitFor(() => expect(hook.result.current.standing.state).toBe("taking-part"));
+    act(() => hook.result.current.act({ skip: 7 }));
+    await waitFor(() => expect(hook.result.current.standing).toEqual({ state: "skipping-held" }));
+    expect(mocks.write).toHaveBeenCalledWith({ skip: 7 }, { jollity: { tookPartAt: 5 }, humanity: null });
+    const after = setup({ ...REGISTERED, gameIndex: 8, registered: false } as CurrentGameResult);
+    await waitFor(() => expect(after.result.current.standing).toEqual({ state: "taking-part", game: "signing" }));
+  });
+});
+
 describe("participationGame", () => {
   it("reads the running game from its registration until its play ends", () => {
     expect(participationGame(REGISTERED, NOW_S)).toEqual({ index: 7, registered: true, open: true });
