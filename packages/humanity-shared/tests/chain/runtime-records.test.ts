@@ -26,12 +26,24 @@ const PARTICIPANT_3007 = {
 };
 
 describe("toRawParticipant", () => {
-  it("reads a recognised person the same on both runtimes", () => {
-    expect(toRawParticipant(PARTICIPANT_3007)).toEqual(PARTICIPANT_3006);
+  it("hands both runtimes' records on as stored", () => {
     expect(toRawParticipant(PARTICIPANT_3006)).toEqual(PARTICIPANT_3006);
+    expect(toRawParticipant(PARTICIPANT_3007)).toEqual(PARTICIPANT_3007);
+  });
+
+  it("reads a recognised person the same on both runtimes", () => {
     expect(toHumanityCardParticipant(toRawParticipant(PARTICIPANT_3007))).toEqual(
-      toHumanityCardParticipant(PARTICIPANT_3006),
+      toHumanityCardParticipant(toRawParticipant(PARTICIPANT_3006)),
     );
+  });
+
+  it("keeps 3_007_000's newly_recognized for the SDK to read", () => {
+    const fresh = {
+      ...COMMON,
+      recognition: { type: "Recognized", value: { id: 11n, newly_recognized: true } },
+    };
+    expect(toHumanityCardParticipant(toRawParticipant(fresh)).newlyRecognized).toBe(true);
+    expect(toHumanityCardParticipant(toRawParticipant(PARTICIPANT_3006)).newlyRecognized).toBe(false);
   });
 
   it("passes the other recognition variants through", () => {
@@ -47,9 +59,10 @@ describe("toRawParticipant", () => {
   it("fails loudly on a shape neither runtime has", () => {
     expect(() => toRawParticipant(null)).toThrow(/not a participant/);
     expect(() => toRawParticipant({ ...COMMON })).toThrow(/not a participant/);
+    expect(() => toRawParticipant({ ...COMMON, recognition: 11n })).toThrow(/not an enum/);
     expect(() =>
-      toRawParticipant({ ...COMMON, recognition: { type: "Recognized", value: { newly_recognized: true } } }),
-    ).toThrow(/no personal id/);
+      toHumanityCardParticipant(toRawParticipant({ ...COMMON, recognition: { type: "Probation" } })),
+    ).toThrow();
   });
 });
 
@@ -67,6 +80,7 @@ describe("isRegisteredPlayer", () => {
 
   it("fails loudly on a shape neither runtime has", () => {
     expect(() => isRegisteredPlayer({ first_game: 1 })).toThrow(/no registration/);
-    expect(() => isRegisteredPlayer({ registration: { type: "Waitlisted" } })).toThrow(/unknown registration/);
+    expect(() => isRegisteredPlayer({ registration: "Registered" })).toThrow(/not an enum/);
+    expect(() => isRegisteredPlayer({ registration: { type: "Waitlisted" } })).toThrow(/unknown player registration/);
   });
 });

@@ -16,15 +16,20 @@
  * - `Game.Players`: `registered: bool` became
  *   `registration: NotRegistered | Registered | Unregistered`.
  *
- * So they are read untyped here, and each shape is mapped to the one the rest
- * of the app already handles. A shape neither runtime has fails loudly, as the
- * typed read did. When a runtime changes another record the app reads, find it
- * with `npm run humanity:chain:compat`, and add it here the same way.
+ * So they are read untyped here and handed on as the chain stored them: the
+ * SDK's decoders (`toPersonhoodParticipant`, `toPlayerRegistrationState`) take
+ * both shapes, keep `newly_recognized`, and reject a variant neither runtime
+ * has. When a runtime changes another record the app reads, find it with
+ * `npm run humanity:chain:compat`, and read it here the same way.
  */
 
 import { Enum, type PolkadotClient } from "polkadot-api";
 
 import type { RawParticipant } from "@humanity/shared/card/humanity-card-data.ts";
+import {
+  toPlayerRegistrationState,
+  type RawPlayer,
+} from "@humanity/shared/chain/individuality.ts";
 import type { ReadOptions } from "@humanity/shared/chain/ring-membership.ts";
 
 /** The key `Score.Participants` and `Game.Players` are stored under. */
@@ -33,8 +38,8 @@ export type ParticipantKey =
   | { kind: "person"; alias: string };
 
 /**
- * `Score.Participants` under `key`, in the shape runtimes before 3_007_000
- * stored it, or `undefined` when there is no record.
+ * `Score.Participants` under `key` as the chain stored it, in either
+ * runtime's shape, or `undefined` when there is no record.
  */
 export async function readParticipant(
   client: PolkadotClient,
@@ -62,67 +67,47 @@ export async function readPlayerRegistered(
 }
 
 /**
- * A `Score.Participants` value from either runtime, as the older runtime
- * stored it. Only `recognition` differs; the rest passes through for the
- * SDK's decoder to check, as before.
+ * A `Score.Participants` value from either runtime, checked only as far as
+ * the untyped read needs: a record with a `recognition` enum. The value is
+ * returned as stored, `Recognized`'s `{ id, newly_recognized }` included, for
+ * the SDK's decoder to check the rest.
  */
 export function toRawParticipant(raw: unknown): RawParticipant {
   if (typeof raw !== "object" || raw === null || !("recognition" in raw)) {
     throw new Error("Score.Participants: not a participant record");
   }
-  const record = raw as RawParticipant & { recognition: unknown };
-  return { ...record, recognition: toRecognition(record.recognition) };
-}
-
-/**
- * `Recognized(id)` before 3_007_000, `Recognized { id, newly_recognized }`
- * from it on: the personal id is what both carry, so the new shape maps to
- * the old. Every other variant passes through unchanged.
- */
-function toRecognition(raw: unknown): RawParticipant["recognition"] {
-  if (typeof raw !== "object" || raw === null || !("type" in raw)) {
+  const recognition: unknown = (raw as { recognition: unknown }).recognition;
+  if (
+    typeof recognition !== "object" ||
+    recognition === null ||
+    typeof (recognition as { type?: unknown }).type !== "string"
+  ) {
     throw new Error("Score.Participants: recognition is not an enum");
   }
-  const { type, value } = raw as { type: unknown; value?: unknown };
-  if (typeof type !== "string") {
-    throw new Error("Score.Participants: recognition is not an enum");
-  }
-  if (type === "Recognized" && typeof value === "object" && value !== null) {
-    const id: unknown = (value as { id?: unknown }).id;
-    if (typeof id !== "bigint") {
-      throw new Error("Score.Participants: Recognized carries no personal id");
-    }
-    return { type, value: id };
-  }
-  return { type, value: value as bigint | undefined };
+  return raw as RawParticipant;
 }
 
 /**
  * Whether a `Game.Players` value is signed up: `registered: true` before
  * 3_007_000, `registration: Registered` from it on. `Unregistered` (opted
- * out of this game) is not signed up.
+ * out of this game) is not signed up. The SDK decodes the variant and throws
+ * on one it does not know.
  */
 export function isRegisteredPlayer(raw: unknown): boolean {
   if (typeof raw !== "object" || raw === null) {
     throw new Error("Game.Players: not a player record");
   }
-  if ("registered" in raw) return (raw as { registered: unknown }).registered === true;
-  if ("registration" in raw) {
-    const registration: unknown = (raw as { registration: unknown }).registration;
-    const type =
-      typeof registration === "object" && registration !== null && "type" in registration
-        ? (registration as { type: unknown }).type
-        : undefined;
-    switch (type) {
-      case "Registered":
-        return true;
-      case "NotRegistered":
-      case "Unregistered":
-        return false;
-    }
-    throw new Error(`Game.Players: unknown registration ${String(type)}`);
+  if (!("registered" in raw) && !("registration" in raw)) {
+    throw new Error("Game.Players: no registration field");
   }
-  throw new Error("Game.Players: no registration field");
+  const registration: unknown = (raw as { registration?: unknown }).registration;
+  if (
+    !("registered" in raw) &&
+    (typeof registration !== "object" || registration === null || !("type" in registration))
+  ) {
+    throw new Error("Game.Players: registration is not an enum");
+  }
+  return toPlayerRegistrationState(raw as RawPlayer) === "Registered";
 }
 
 /** A storage entry through the untyped API, which checks no shape. */
