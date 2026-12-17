@@ -1325,7 +1325,7 @@ export async function tick(host: WorkerHost, autoClaim?: AutoClaim): Promise<voi
     latestObservation = ++readObservation
     // Before the cards and the reminders, which both go by where the player stands.
     stage = "participation"
-    await keepParticipation(host, latest)
+    const byHand = await keepParticipation(host, latest)
     stage = "settle"
     firstPollDone = true
 
@@ -1348,7 +1348,7 @@ export async function tick(host: WorkerHost, autoClaim?: AutoClaim): Promise<voi
       const signUp = await signUpView(host, current, joiningGame !== null && current.running?.index === joiningGame)
       const { view, sentPastItsLifetime } = signUp
       records = signUp.records
-      const reminders = remindersOf(current)
+      const reminders = remindersOf(current, byHand)
       // A standing that is not known books nothing and cancels nothing.
       if (reminders === "hold") return
       const optedOut = reminders === "none"
@@ -2834,13 +2834,16 @@ export function participationGame(read: ChainRead | null, gamePlayTime?: number,
 
 /**
  * The reminders the standing allows. An opted-out player gets none, except
- * while a sign-up they tapped in the chat is on its way: its gate asked the
- * host for the reminder, and the sign-up takes part again once it lands.
+ * while a sign-up of their own for the game is on its way or has landed: one
+ * they tapped in the chat, or one of the app's or Humanity's newer than the
+ * opt-out (`byHandGame`, from `keepParticipation`). Its gate asked the host
+ * for the reminder, and the sign-up takes part again once it lands.
  */
-function remindersOf(read: ChainRead): ParticipationEffects["reminders"] {
+function remindersOf(read: ChainRead, byHandGame: number | null): ParticipationEffects["reminders"] {
   const reminders = participationEffects(participationOf(read)).reminders
-  const tapJoining = joiningGame !== null && !autoTryRunning && read.running?.index === joiningGame
-  return reminders === "none" && tapJoining ? "follow-chain" : reminders
+  const index = read.running?.index
+  const tapJoining = joiningGame !== null && !autoTryRunning && index === joiningGame
+  return reminders === "none" && (tapJoining || (byHandGame !== null && index === byHandGame)) ? "follow-chain" : reminders
 }
 
 /** Humanity's card with its weekly games in view, where the player opts out and back in. */
@@ -2886,8 +2889,12 @@ function refreshHumanityChoice(host: WorkerHost, maxAgeMs: number): Promise<{ an
  * the first poll, then once a minute for a player Jollity or Humanity has a
  * word of; a new player has nothing there to change), and a sign-up of the
  * player's own that the chain shows (`tookPartSeen`), recorded as taking part.
+ *
+ * Resolves the game a sign-up of the app's or Humanity's is on its way for, or
+ * has landed for, after an opt-out the standing still shows (`byHandGame`),
+ * for the reminders to follow; null for none.
  */
-async function keepParticipation(host: WorkerHost, read: ChainRead): Promise<void> {
+async function keepParticipation(host: WorkerHost, read: ChainRead): Promise<number | null> {
   await loadAutoChoice(host)
   const noWord = autoChoice === null && humanityChoice === null
   await refreshHumanityChoice(host, noWord ? Infinity : HUMANITY_CHOICE_POLL_MS)
@@ -2895,7 +2902,32 @@ async function keepParticipation(host: WorkerHost, read: ChainRead): Promise<voi
   const running = read.running
   if (standing.state === "opted-out" && running?.registered === false) outOfGame = running.index
   else if (standing.state !== "opted-out-held") outOfGame = null
-  if (autoChoice !== undefined && tookPartSeen(standing, read, outOfGame, autoChoice)) await recordTookPart(host, "sign-up-seen")
+  const byHand = await byHandGame(host, read, standing)
+  // While Humanity's choice is unread a sign-up the chain holds proves nothing:
+  // the player may have made it in Humanity, then opted out there. A host that
+  // refuses the read reads as no record (null), not as unread, since on it the
+  // read never succeeds and the weekly sign-up would never turn on.
+  if (autoChoice === undefined || humanityChoice === undefined) return byHand
+  if (tookPartSeen(standing, read, outOfGame, autoChoice, byHand !== null && byHand === running?.index)) await recordTookPart(host, "sign-up-seen")
+  return byHand
+}
+
+/**
+ * The game the chain runs when a sign-up for it from the Jollity app or
+ * Humanity, on its way or landed and newer than the player's opt-out, is in
+ * the shared registration records: an act of the player's own. Read only for
+ * an opted-out player; null for none, or for a record that could not be read.
+ * The chat's own record is no such act: a tap of the chat is `joiningGame`,
+ * and the rest are the worker's.
+ */
+async function byHandGame(host: WorkerHost, read: ChainRead, standing: Participation): Promise<number | null> {
+  const running = read.running
+  if ((standing.state !== "opted-out" && standing.state !== "opted-out-held") || !isUpcoming(running)) return null
+  const [stored, humanity] = await Promise.all([readJSON<unknown>(host, GAME_REGISTRATION_KEY), humanityRegistration(host)])
+  const outAt = humanityChoice?.at ?? Infinity
+  const byHand = (record: GameRegistration | null) =>
+    record !== null && record.gameIndex === running.index && record.phase !== "failed" && record.surface !== "chat" && record.at > outAt
+  return byHand(stored === undefined ? null : liveGameRegistration(stored, Date.now())) || byHand(humanity) ? running.index : null
 }
 
 /**

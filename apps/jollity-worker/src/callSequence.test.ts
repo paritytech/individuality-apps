@@ -9782,6 +9782,135 @@ describe("the weekly sign-up signs the player up from the poll", () => {
     await vi.waitFor(() => expect(host.store.get(GAME_REGISTRATION_KEY)).toMatchObject({ phase: "registered" }))
   })
 
+  describe("an opted-out player's own sign-up from the Jollity app", () => {
+    /** A player who opted out, the host holding the alarm the app's gate asked for, and the app's record of its sign-up for the game. */
+    async function signedUpInTheApp(registered: boolean, phase: "registering" | "registered") {
+      const game = running({ registered })
+      const chain = await withChain()
+      vi.mocked(chain.readGame).mockResolvedValue(chainRead({ running: game }))
+      const host = signingHost()
+      host.store.set(AUTO_KEY, ON)
+      humanityStorage(host).set(HUMANITY_KEY, { choice: "out", at: 2 })
+      holdReminder(host, game.gamePlayTime)
+      host.store.set(GAME_REGISTRATION_KEY, { gameIndex: game.index, phase, surface: "app", at: Date.now(), attempt: Date.now() })
+      vi.mocked(host.game.remindNextGame).mockResolvedValue("held")
+      vi.mocked(host.game.cancelNextGame).mockResolvedValue("dropped")
+      return { chain, game, host }
+    }
+
+    it("keeps the alarm the app's gate asked for while its sign-up is on its way, and takes them back in once it lands", async () => {
+      // Given: the app's sign-up is at its signer when the worker starts
+      const { chain, game, host } = await signedUpInTheApp(false, "registering")
+
+      // When: polls run while it is on its way
+      const tick = await started(host)
+      await poll(tick, host)
+
+      // Then: the alarm stands, and nothing asks for it again
+      expect(host.game.cancelNextGame).not.toHaveBeenCalled()
+      expect(host.game.remindNextGame).not.toHaveBeenCalled()
+
+      // When: it lands
+      vi.mocked(chain.readGame).mockResolvedValue(chainRead({ running: { ...game, registered: true } }))
+      host.store.set(GAME_REGISTRATION_KEY, { gameIndex: game.index, phase: "registered", surface: "app", at: Date.now(), attempt: 1 })
+      await poll(tick, host)
+      await poll(tick, host)
+
+      // Then: taking part from after the opt-out, the alarm never cancelled
+      expect((host.store.get(AUTO_KEY) as { tookPartAt: number }).tookPartAt).toBeGreaterThan(2)
+      expect(host.game.cancelNextGame).not.toHaveBeenCalled()
+    })
+
+    it("takes them back in when the sign-up landed before this run's first poll, and keeps its alarm", async () => {
+      // Given: the chain holds the player from the app's sign-up when the worker starts
+      const { host } = await signedUpInTheApp(true, "registered")
+
+      // When
+      const tick = await started(host)
+      await poll(tick, host)
+
+      // Then
+      expect((host.store.get(AUTO_KEY) as { tookPartAt: number }).tookPartAt).toBeGreaterThan(2)
+      expect(host.game.cancelNextGame).not.toHaveBeenCalled()
+    })
+
+    it("leaves a player who signed up in the app and opted out after it opted out", async () => {
+      // Given: the app's sign-up landed, then the player opted out
+      const { host } = await signedUpInTheApp(true, "registered")
+      host.store.set(GAME_REGISTRATION_KEY, { gameIndex: (host.store.get(GAME_REGISTRATION_KEY) as GameRegistration).gameIndex, phase: "registered", surface: "app", at: Date.now() - 1000, attempt: 1 })
+      humanityStorage(host).set(HUMANITY_KEY, { choice: "out", at: Date.now() })
+
+      // When
+      const tick = await started(host)
+      await poll(tick, host)
+
+      // Then: still opted out, and the alarm goes
+      expect(host.store.get(AUTO_KEY)).toMatchObject(ON)
+      expect(host.game.cancelNextGame).toHaveBeenCalledTimes(1)
+    })
+  })
+
+  describe("a sign-up the chain holds while Humanity's choice is unread", () => {
+    it("records nothing, so an opt-out it could not read is not overridden, and signs nothing for the next game", async () => {
+      // Given: the player signed up for game 7 in Humanity, then opted out
+      // there; the worker restarts and Humanity's storage gives no answer
+      const landed = running({ registered: true })
+      const next = running({ index: 8, gamePlayTime: landed.gamePlayTime + 7 * 86_400, registrationEnds: landed.gamePlayTime + 7 * 86_400 - 90 })
+      const chain = await withChain()
+      vi.mocked(chain.readGame).mockResolvedValue(chainRead({ running: landed }))
+      const engine = await signupEngineWith(async () => ({ ok: true }), 8)
+      const host = signingHost()
+      host.store.set(AUTO_KEY, { hostHeld: true })
+      const humanity = humanityStorage(host)
+      humanity.set(HUMANITY_KEY, { choice: "out", at: 2 })
+      const answer = vi.mocked(host.storage.readProductJSON).getMockImplementation()!
+      vi.mocked(host.storage.readProductJSON).mockRejectedValue(new Error("no answer"))
+      vi.useFakeTimers({ toFake: ["Date"] })
+      try {
+        const tick = await started(host)
+        await poll(tick, host)
+
+        // Then: no act of taking part is recorded
+        expect(host.store.get(AUTO_KEY)).toEqual({ hostHeld: true })
+
+        // When: Humanity answers again, and game 8 opens
+        vi.mocked(host.storage.readProductJSON).mockImplementation(answer)
+        vi.setSystemTime(Date.now() + 61_000)
+        vi.mocked(chain.readGame).mockResolvedValue(chainRead({ running: next }))
+        await poll(tick, host)
+        await poll(tick, host)
+
+        // Then: still opted out, and nothing signed
+        expect(host.store.get(AUTO_KEY)).not.toHaveProperty("tookPartAt")
+        expect(engine.register).not.toHaveBeenCalled()
+      } finally {
+        vi.useRealTimers()
+      }
+    })
+
+    it("still turns the weekly sign-up on for a host that refuses the read, which is no record", async () => {
+      // Given: a new player on the list of game 7, on a host that refuses every read of Humanity's storage
+      const landed = running({ registered: true })
+      const next = running({ index: 8, gamePlayTime: landed.gamePlayTime + 7 * 86_400, registrationEnds: landed.gamePlayTime + 7 * 86_400 - 90 })
+      await withChain(chainRead({ running: landed }), chainRead({ running: next }), ...Array.from({ length: 4 }, () => chainRead({ running: { ...next, registered: true } })))
+      const engine = await signupEngineWith(async () => ({ ok: true }), 8)
+      const host = signingHost()
+      vi.mocked(host.storage.readProductJSON).mockRejectedValue(new ProductStorageRefused("AccessNotGranted"))
+
+      // When
+      const tick = await started(host)
+
+      // Then: taking part
+      expect(host.store.get(AUTO_KEY)).toEqual({ tookPartAt: expect.any(Number) })
+
+      // When: game 8 opens
+      await poll(tick, host)
+
+      // Then: signed up by itself
+      await vi.waitFor(() => expect(engine.register).toHaveBeenCalledTimes(1))
+    })
+  })
+
   it.each<[string, () => ChainRead]>([
     ["no game is scheduled", () => chainRead({ running: null })],
     ["the game is not created yet, so its window is not open", () => chainRead({ running: null, upcoming: [{ gamePlayTime: nowSeconds() + 86_400, registrationStarts: nowSeconds() + 3600, registrationEnds: nowSeconds() + 86_000, reportingEnds: nowSeconds() + 87_000 }] })],

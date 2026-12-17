@@ -167,18 +167,27 @@ export function ownTryMayHaveGoneOut(game: AutoSignupGame | undefined, gameIndex
  * - An opted-out player the chain now holds (`opted-out-held`) signed up by
  *   hand only if this run saw the chain not hold them for the same game while
  *   they were opted out (`outOfGame`): automatic sign-ups stop with the
- *   opt-out, so the sign-up came after it, from Jollity's app say. A player
- *   the chain held before the opt-out stays held. A worker restarted between
- *   the two reads has not seen it, and leaves them held: the chat's Take part
+ *   opt-out, so the sign-up came after it, from Jollity's app say. Or when
+ *   the record of a sign-up of the app's or Humanity's for that game, newer
+ *   than the opt-out, is live (`byHand`), which a worker that never saw them
+ *   off the list (restarted, or its read unanswered) still finds. A player
+ *   the chain held before the opt-out stays held. Past the record's life a
+ *   restarted worker has neither, and leaves them held: the chat's Take part
  *   again, or Humanity, takes them back.
  *
  * An unread registration (`null`) is no sign-up.
  */
-export function tookPartSeen(standing: Participation, read: ChainRead | null, outOfGame: number | null, record: AutoSignupRecord | null | undefined): boolean {
+export function tookPartSeen(
+  standing: Participation,
+  read: ChainRead | null,
+  outOfGame: number | null,
+  record: AutoSignupRecord | null | undefined,
+  byHand = false,
+): boolean {
   const running = read?.running
   if (!running || running.registered !== true || ownTryMayHaveGoneOut(record?.game, running.index)) return false
   if (standing.state === "new") return true
-  return standing.state === "opted-out-held" && outOfGame === running.index
+  return standing.state === "opted-out-held" && (outOfGame === running.index || byHand)
 }
 
 /** Why the poll leaves the game alone this time. */
