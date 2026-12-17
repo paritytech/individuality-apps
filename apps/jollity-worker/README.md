@@ -31,7 +31,8 @@ worker says so in plain text instead of faking it.
 
 Once a player has signed up for a game of their own accord, the poll signs
 them up for every game after it, with no tap and with neither Jollity nor
-Humanity open, until they opt out in Humanity. The rules are the pure
+Humanity open, until they opt out in Humanity, or for one game they skip
+there. The rules are the pure
 `autoSignupDecision` in `src/auto-signup.ts`; `keepAutoSignup` in
 `src/index.ts` runs them on every poll.
 
@@ -50,12 +51,15 @@ reads two records and the chain:
   player last took part from Jollity (`tookPartAt`), the tries for the running
   game, and `hostHeld`. Written only by this worker.
 - **Humanity's** `humanity.participation`, which only Humanity writes: the
-  player's last word, `out` or `in`, and when. The worker reads it with
-  `readProductJSON`.
-- **The chain**: whether the player is on the list of the game it runs.
+  player's last word, `out`, `in`, or `skip` with the index of the game sat
+  out, and when. The worker reads it with `readProductJSON`.
+- **The chain**: the index of the game it runs, and whether the player is on
+  its list.
 
-The newest act wins; an opt-out and a take-part stamped the same millisecond
-is an opt-out. Every act is stamped after the newest one either record holds
+The newest act wins; an opt-out or a skip and a take-part stamped the same
+millisecond is the opt-out or the skip. A skip holds while the chain runs the
+skipped game or an earlier one, or while there is no read; once the chain runs
+a later game it is over and the player takes part, with no write. Every act is stamped after the newest one either record holds
 (`actAt`), so a clock set back never leaves a new act behind an old one.
 
 | Standing | From | Chat card | Auto sign-up | Reminders |
@@ -63,7 +67,9 @@ is an opt-out. Every act is stamped after the newest one either record holds
 | New | no act in either record | as before, no line | no | as the chain says |
 | Taking part | the newest act is a take-part | "You're signed up for every game automatically." with Opt out | yes | as the chain says |
 | Opted out | the newest act is Humanity's opt-out, not on the list | I'll be there, with "Automatic sign-up is off." | no | none |
-| Opted out, still on the list | as above, the chain holds them | "You opted out", "You're still on the list for this game, since a sign-up can't be taken back.", Take part again | no | none |
+| Opted out, still on the list | as above, the chain holds them | "You opted out" where the date was, Take part again | no | none |
+| Skipping | the newest act is Humanity's skip of this game or a later one, not on the list | "You're skipping this game." with Take part again | no | none |
+| Skipping, still on the list | as above, the chain holds them | "You're skipping this game." where the date was, Take part again | no | none |
 | Unknown | Jollity's record unread or unreadable, or Humanity's when Jollity saw them take part | as New | no | held as they are: nothing booked, and nothing cancelled but the alarm of a game called off or over |
 
 What changes the standing:
@@ -76,19 +82,22 @@ What changes the standing:
   Humanity before opting out there, and recording it would stamp a take-part
   newer than that opt-out. A read the host refused is no record, not unread,
   so on such a host the player still turns the weekly sign-up on.
-- **Taking part to opted out**: Opt out on the card opens the Humanity card at
-  its weekly games (`polkadotapp://pocket/open?product=…&card=humanity&open=games`)
-  and writes nothing; Humanity records the opt-out.
-- **Opted out to taking part**: Humanity's opt back in or its own Register
-  (it records `in`); the chat's Register, once its sign-up goes out; Take part
-  again on the card of a player still on the list, which signs nothing; or a
+- **Taking part to opted out or skipping**: Opt out on the card opens the
+  Humanity card at its weekly games
+  (`polkadotapp://pocket/open?product=…&card=humanity&open=games`) and writes
+  nothing; Humanity asks, and records the opt-out or the skip.
+- **Skipping to taking part, by itself**: the chain runs a game after the
+  skipped one. The worker signs that game up as for any player who takes part.
+- **Opted out or skipping to taking part**: Humanity's opt back in or its own
+  Register (it records `in`); the chat's Register, once its sign-up goes out;
+  Take part again on the card, which signs nothing; or a
   sign-up from the app for a game the poll saw them off the list of; or a
   sign-up of the app's or Humanity's for the game the chain runs, newer than
   the opt-out, whose shared registration record is still live (on its way,
   or landed within its lifetime). That record also finds the sign-up for a
   worker that never saw them off the list (it just started, or the read in
-  between got no answer). For an opted-out player each poll reads the two
-  registration records for it.
+  between got no answer). For a player who opted out or skips the game each
+  poll reads the two registration records for it.
 
 **Reading Humanity's record** costs one read on the worker's first poll, then
 one a minute for a player either record has a word of, none for a new one. A
@@ -106,10 +115,11 @@ unknown for the run, and nothing writes over it. A Jollity record that parses
 keeps the fields this build does not know, so its next write leaves a newer
 build's word in place.
 
-**Reminders follow the standing.** Opting out cancels the host's reminder of
-the running game (`cancelNextGame`, counted as `chat.reminder.cancel` with
-`why: opted-out`) and every notification of the worker's booked for it, and
-none is booked while the player is out: the opening of sign-up, the closing
+**Reminders follow the standing.** Opting out, or skipping the running game,
+cancels the host's reminder of it (`cancelNextGame`, counted as
+`chat.reminder.cancel` with `why: opted-out` for both) and every notification
+of the worker's booked for it, and none is booked while the player is out or
+skips it: the opening of sign-up, the closing
 notices and the start notices. Taking part again books them as the chain says.
 A sign-up of the player's own for the game is the one exception: the tap of
 the chat's Register while its sign-up is on its way, or a sign-up of the

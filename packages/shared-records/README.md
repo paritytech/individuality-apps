@@ -26,11 +26,16 @@ host SDK; each product hands the store its own storage handle.
   `parseCommunicationKey`, `matchCommunicationKey`, `communicationKeyStore`,
   `toHex`, `fromHex`).
 - `participation.ts`: where a player stands with the weekly games (new,
-  taking part, opted out, opted out but still on the list, unknown), derived
-  from Jollity's record (`JOLLITY_PARTICIPATION_KEY`), Humanity's
-  (`HUMANITY_PARTICIPATION_KEY`) and the chain, and what each state does:
-  `participation`, `participationEffects`, `actAt`, `humanityAct`,
-  `parseJollityParticipation`, `parseHumanityParticipation`. Its header holds
+  taking part, opted out, skipping one game, each of those two with the chain
+  still holding them for the game, unknown), derived from Jollity's record
+  (`JOLLITY_PARTICIPATION_KEY`), Humanity's (`HUMANITY_PARTICIPATION_KEY`: out,
+  in, or skip with the game's index) and the chain (the index of the game it
+  runs, and whether it holds the player), and what each state does:
+  `participation`, `participationEffects`, `sittingOut`, `actAt`,
+  `humanityAct`, `parseJollityParticipation`, `parseHumanityParticipation`. A
+  skip holds while the chain runs the skipped game or an earlier one, and ends
+  with no write once it runs a later one. A choice this build does not know
+  does not parse, so it is unknown and signs nothing. Its header holds
   the state table and the transitions; both products show and do what it
   says, and neither works the standing out on its own.
 
