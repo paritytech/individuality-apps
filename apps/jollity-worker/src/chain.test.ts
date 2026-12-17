@@ -375,13 +375,19 @@ describe("the count of players reading works", () => {
   // Read from Previewnet (runtime 3_007_000) and paseo-next-v2 (3_006_000).
   const registration = (count: number) => ({ index: 489, state: { type: "Registration", value: { next_player_index: count } } })
   const shuffle = { index: 489, state: { type: "Shuffle", value: { step: { type: "Step1Insert", value: {} } } } }
+  // the index it walks the players with, 485 of the 599 signed up: not the count
+  const retrieving = { index: 490, state: { type: "Shuffle", value: { step: { type: "Step2Retrieve", value: { next_player_index: 485, phase: { type: "Recognized" } } } } } }
   const reporting = { index: 489, state: { type: "Reporting", value: { player_count: 562 } } }
-  const processing = { index: 489, state: { type: "PlayerProcess", value: { step: { type: "Attendance", value: { player_count: 525 } } } } }
+  const processing = {
+    index: 489,
+    state: { type: "PlayerProcess", value: { step: { type: "Step1ProcessPlayers", value: { last_iteration: { type: "Account", value: "5Eby" }, player_count: 525 } } } },
+  }
 
   it.each<[string, unknown, number | null]>([
     ["sign-up as it opens", registration(0), 0],
     ["sign-up, three in", registration(3), 3],
     ["the shuffle, which carries none", shuffle, null],
+    ["the shuffle that retrieves, whose index is not the count", retrieving, null],
     ["reporting", reporting, 562],
     ["processing", processing, 525],
     ["a cancelled game", { state: { type: "Cancelling", value: { player_count: 4 } } }, null],
