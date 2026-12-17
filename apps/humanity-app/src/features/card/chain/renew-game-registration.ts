@@ -13,14 +13,12 @@ import { describeError } from "@humanity/shared/chain/error-detail.ts";
 import { recordMutation } from "@features/debug/debug-mutation-journal.ts";
 import { loggerFor } from "@humanity/shared/logging/logger.ts";
 import type { FlowRun } from "@humanity/shared/telemetry/flow.ts";
-import { guardedAccountSigner, untilSubmissionStops, withGameAccountSubmission } from "./game-account-submission.ts";
+import { SIGNING_MARGIN_MS, guardedAccountSigner, untilSubmissionStops, withGameAccountSubmission } from "./game-account-submission.ts";
 import { weeklyTicketProver } from "./weekly-ticket-proof.ts";
 import { signedAccountNonce } from "./promotion-nonce.ts";
 import { readPersonhoodRegistration } from "../storage/personhood-registration-store.ts";
 import { readBlockingGameRegistration } from "./game-registration-read.ts";
 
-// Leave time for approval and submission. Manual sign-up also has a 90s pre-broadcast timer.
-const SIGNING_MARGIN_MS = 30_000;
 const TICKET_WAIT_MS = 45_000;
 
 const logger = loggerFor("card", "weekly-registration");
