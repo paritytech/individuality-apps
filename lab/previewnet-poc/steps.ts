@@ -14,7 +14,7 @@ import type { BrowserPage } from '@parity/product-lab/ports/browser';
 import { registerWhenReady, sentRegistrationClick } from '../shared/registration.ts';
 import { jsonEvidence, nextGame } from '../shared/observations.ts';
 import type { ScenarioChain } from '../shared/chain.ts';
-import { assertRegistrationTable, readRegistrationRoute } from '../../apps/jollity-app/lab/scenarios/registration.ts';
+import { assertRegistrationTable, readFreeRouteReserve, readRegistrationRoute } from '../../apps/jollity-app/lab/scenarios/registration.ts';
 import { awaitRegisteredHome, observeHome } from '../../apps/jollity-app/lab/scenarios/home.ts';
 import { assertOpening, observeOpening } from '../../apps/humanity-app/lab/opening/steps.ts';
 import { standingLabel, type Participant } from './rules.ts';
@@ -192,14 +192,7 @@ step("{actor}'s DIM2 registration on chain is:", async ({ lab }, name, table) =>
 step("{actor}'s sign-up took the free seat", async ({ lab }, name) => {
   const state = world(), who = playerOf(lab.actor(String(name))), account = await who.account(), route = routes.get(who.id);
   if (!route) throw Error('No finalized free-route sign-up was read in this scenario');
-  const parent = await state.people.blockAt(route.block.number - 1); if (!parent) throw Error('Missing the parent of the sign-up block');
-  const [before, after, deposit] = await Promise.all([
-    read(state.people, 'System', 'Account', [account], parent.hash) as Promise<Account>,
-    read(state.people, 'System', 'Account', [account], route.block.hash) as Promise<Account>,
-    read(state.people, 'Game', 'PlayDepositAmount', [], parent.hash) as Promise<bigint>,
-  ]);
-  const was = held(before), now = held(after);
-  if (BigInt(deposit) <= 0n) throw Error('The chain names no play deposit');
-  if (now.reserved - was.reserved >= BigInt(deposit)) fail('not-on-chain', 'The sign-up reserved the play deposit: it did not take the free seat');
-  await lab.attach(jsonEvidence({ block: route.block, deposit, before: was, after: now }));
+  // Runtime 3_007_000 dropped the play deposit; the shared check reads it only where the runtime still has it.
+  const reserve = await readFreeRouteReserve({ people: { access: state.people } } as unknown as ScenarioChain, account, route.block);
+  await lab.attach(jsonEvidence({ block: route.block, ...reserve }));
 }, { timeoutMs: 120_000 });

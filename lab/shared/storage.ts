@@ -2,8 +2,24 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import type { PapiChainAccess } from '@parity/product-lab/chain-papi';
+import { decAnyMetadata, unifyMetadata } from '@polkadot-api/substrate-bindings';
 
 type HistoricalReads = Pick<PapiChainAccess, 'historicalStorage'>;
+type MetadataReads = Pick<PapiChainAccess, 'metadata'>;
+type DeclaredPallets = { pallets: ReadonlyArray<{ name: string; storage?: { items: ReadonlyArray<{ name: string }> } }> };
+
+/** Whether a runtime's metadata declares `pallet.item` as storage. */
+export function declaresStorage(metadata: DeclaredPallets, pallet: string, item: string) {
+  return metadata.pallets.some(p => p.name === pallet && (p.storage?.items ?? []).some(i => i.name === item));
+}
+
+/**
+ * Whether the runtime at `at` declares `pallet.item`. An upgrade can drop an entry (3_007_000 dropped
+ * `Game.PlayDepositAmount`), and an untyped read of a dropped one throws a bare TypeError from PAPI's storage builder.
+ */
+export async function hasStorage(access: MetadataReads, pallet: string, item: string, at: string) {
+  return declaresStorage(unifyMetadata(decAnyMetadata(await access.metadata(at))), pallet, item);
+}
 
 /** Successful absence is evidence; transport, metadata and decoding errors propagate. */
 export async function zeroPasAccount(access: HistoricalReads, address: string, at: string, label: string) {
