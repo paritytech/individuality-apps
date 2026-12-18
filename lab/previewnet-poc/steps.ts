@@ -184,7 +184,7 @@ step("{actor}'s DIM2 registration on chain is:", async ({ lab }, name, table) =>
   const row = await read(state.people, 'Game', 'Players', player(account), head.hash);
   if (!signedUp(row)) fail('not-on-chain', 'The sign-up is not finalized');
   // The helper reads through the chain's access only; it sends nothing.
-  const route = await readRegistrationRoute({ people: { access: state.people } } as unknown as ScenarioChain, account, 'free', signUp.from);
+  const route = await readRegistrationRoute({ people: { access: state.people } } as unknown as ScenarioChain, account, signUp.from);
   routes.set(who.id, route);
   await lab.attach(jsonEvidence({ at: head, row, route }));
 }, { timeoutMs: 300_000 });

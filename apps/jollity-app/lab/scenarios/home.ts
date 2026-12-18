@@ -19,7 +19,6 @@ export async function observeHome(page: BrowserPage): Promise<HomeObservation | 
 const states: Record<string, { phases: string[]; copy: string; registered: boolean }> = {
   'no-game': { phases: ['none'], copy: 'No game scheduled', registered: false },
   register: { phases: ['registration'], copy: 'Next game', registered: false },
-  unfunded: { phases: ['registration'], copy: 'Top up to play', registered: false },
   registered: { phases: ['registration', 'starting'], copy: "You're in", registered: true },
   missed: { phases: ['starting', 'live'], copy: 'You missed this one', registered: false },
   'wrapping-up': { phases: ['processing'], copy: 'Wrapping up', registered: false },
@@ -29,16 +28,13 @@ export function assertHome(seen: HomeObservation | null, account: string, expect
   if (!seen?.visible || seen.source !== 'host' || seen.account !== account || !rule.phases.includes(seen.phase ?? '') ||
     seen.registered !== String(rule.registered) || !seen.copy.includes(rule.copy)) fail('screen-mismatch', `DIM2 home does not show ${expected} for its host account`);
 }
-export function assertHomeChain(expected: string, game: unknown, player: unknown, schedules: unknown, balance: unknown, deposit: unknown) {
+export function assertHomeChain(expected: string, game: unknown, player: unknown, schedules: unknown) {
   const g = game as { state: { type: string } } | undefined, registered = signedUp(player);
-  const free = (balance as { data: { free: bigint } }).data.free;
   const matches = expected === 'no-game' ? !g && Array.isArray(schedules) && !schedules.length
     : expected === 'wrapping-up' ? g?.state.type === 'PlayerProcess'
     : expected === 'missed' ? ['Shuffle', 'Reporting'].includes(g?.state.type ?? '') && !registered
-    // A registered player has paid or holds its deposit, so its free balance says nothing about the seat.
     : expected === 'registered' ? g?.state.type === 'Registration' && registered
-    : g?.state.type === 'Registration' && !registered &&
-      (expected === 'unfunded' ? free < BigInt(deposit as bigint) : free >= BigInt(deposit as bigint));
+    : expected === 'register' && g?.state.type === 'Registration' && !registered;
   if (!matches) fail('not-on-chain', `Finalized DIM2 setup does not back ${expected}`);
 }
 /** The home after a successful sign-up: "You're in" for the host account, registered, with no Register screen copy.

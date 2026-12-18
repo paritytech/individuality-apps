@@ -2,17 +2,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { expect, it } from 'vitest';
-import { getTypedCodecs } from 'polkadot-api';
-import { people } from '../../../../lab/shared/upstream/lab/chain/descriptors.ts';
-import { homeSetup, blockedAlias, blockFreeSeat } from '../../lab/scenarios/setup.ts';
+import { homeSetup } from '../../lab/scenarios/setup.ts';
 import { assertHome, assertHomeChain, observeHome, type HomeObservation } from '../../lab/scenarios/home.ts';
 import { requireNavigation, precompileRoutes, precompiledPaths } from '../../lab/scenarios/session.ts';
-import type { ScenarioChain } from '../../../../lab/shared/chain.ts';
 import type { BrowserPage } from '@parity/product-lab/ports/browser';
 import { runInNewContext } from 'node:vm';
 const cases = [
   ['no-game', 'none', 'No game scheduled', false], ['register', 'registration', 'Next game', false],
-  ['unfunded', 'registration', 'Top up to play', false], ['registered', 'registration', "You're in", true],
+  ['registered', 'registration', "You're in", true],
   ['missed', 'starting', 'You missed this one', false], ['wrapping-up', 'processing', 'Wrapping up', false],
 ] as const;
 it.each(cases)('checks %s with host identity, phase, registration and visible copy', (expected, phase, copy, registered) => {
@@ -25,34 +22,25 @@ it.each(cases)('checks %s with host identity, phase, registration and visible co
 it('negative control rejects another registration screen under the same chain status', () => {
   expect(() => assertHome({ visible: true, source: 'host', account: 'Ada', phase: 'registration', registered: 'false', copy: ['Top up to play'] }, 'Ada', 'register')).toThrow('DIM2 home does not show register');
 });
-it('pins the six setup rows and refuses an unknown setup', () => {
+it('pins the five setup rows and refuses an unknown setup', () => {
   expect(homeSetup('game in PlayerProcess')).toBe('wrapping-up');
+  expect(homeSetup('registration open')).toBe('register');
+  expect(() => homeSetup('registration open, Ada unfunded')).toThrow('Unknown DIM2');
   expect(() => homeSetup('invented')).toThrow('Unknown DIM2');
 });
-it('requires finalized chain state, including an idle schedule and the funding difference', () => {
-  const rich = { data: { free: 100n } }, poor = { data: { free: 0n } }, game = { state: { type: 'Registration' } };
-  expect(() => assertHomeChain('no-game', undefined, undefined, [], poor, 5n)).not.toThrow();
-  expect(() => assertHomeChain('no-game', undefined, undefined, [1], poor, 5n)).toThrow('does not back');
-  expect(() => assertHomeChain('register', game, undefined, [], rich, 5n)).not.toThrow();
-  expect(() => assertHomeChain('unfunded', game, undefined, [], poor, 5n)).not.toThrow();
-  for (const [expected, balance, player] of [['register', poor, undefined], ['unfunded', rich, undefined], ['registered', rich, undefined], ['register', rich, { registration: { type: 'Registered' } }]] as const)
-    expect(() => assertHomeChain(expected, game, player, [], balance, 5n)).toThrow('does not back');
-  // The deposit route holds the deposit out of a deposit-plus-headroom account: registered stands below the deposit.
-  expect(() => assertHomeChain('registered', game, { registration: { type: 'Registered' } }, [], poor, 5n)).not.toThrow();
-  expect(() => assertHomeChain('registered', game, { registration: { type: 'Registered' } }, [], rich, 5n)).not.toThrow();
-  expect(() => assertHomeChain('registered', game, { registration: { type: 'NotRegistered' } }, [], poor, 5n)).toThrow('does not back registered');
-  expect(() => assertHomeChain('registered', { state: { type: 'Shuffle' } }, { registration: { type: 'Registered' } }, [], poor, 5n)).toThrow('does not back registered');
-  expect(() => assertHomeChain('missed', { state: { type: 'Reporting' } }, undefined, [], rich, 5n)).not.toThrow();
-  expect(() => assertHomeChain('missed', game, undefined, [], rich, 5n)).toThrow('does not back');
-});
-it('encodes the deposit blocker against the committed People metadata', async () => {
-  const codecs = await getTypedCodecs(people);
-  expect(codecs.query.PeopleLite.AccountToAlias.value.dec(codecs.query.PeopleLite.AccountToAlias.value.enc(blockedAlias()))).toEqual(blockedAlias());
-});
-it('negative control rejects a swallowed or changed blocker setup', async () => {
-  const chain = { people: { api: { query: { PeopleLite: { AccountToAlias: { getKey: async () => '0x00' } } } } }, batch: async () => undefined,
-    read: async () => ({ value: undefined }) } as unknown as ScenarioChain;
-  await expect(blockFreeSeat(chain, 'Ada')).rejects.toThrow('did not finalize');
+it('requires finalized chain state, including an idle schedule', () => {
+  const game = { state: { type: 'Registration' } }, yes = { registration: { type: 'Registered' } }, no = { registration: { type: 'NotRegistered' } };
+  expect(() => assertHomeChain('no-game', undefined, undefined, [])).not.toThrow();
+  expect(() => assertHomeChain('no-game', undefined, undefined, [1])).toThrow('does not back');
+  expect(() => assertHomeChain('register', game, undefined, [])).not.toThrow();
+  expect(() => assertHomeChain('register', game, no, [])).not.toThrow();
+  expect(() => assertHomeChain('register', game, yes, [])).toThrow('does not back register');
+  expect(() => assertHomeChain('registered', game, yes, [])).not.toThrow();
+  expect(() => assertHomeChain('registered', game, no, [])).toThrow('does not back registered');
+  expect(() => assertHomeChain('registered', { state: { type: 'Shuffle' } }, yes, [])).toThrow('does not back registered');
+  expect(() => assertHomeChain('missed', { state: { type: 'Reporting' } }, undefined, [])).not.toThrow();
+  expect(() => assertHomeChain('missed', game, undefined, [])).toThrow('does not back');
+  expect(() => assertHomeChain('unfunded', game, undefined, [])).toThrow('does not back unfunded');
 });
 it('serves only Jollity navigation and refuses a Humanity route, a URL or traversal', () => {
   for (const path of ['/', '/chest?game=3', '/prize-draw']) expect(() => requireNavigation('dim2', path)).not.toThrow();

@@ -6,21 +6,21 @@ import { fail } from '@parity/product-lab';
 import type { FinalizedExtrinsic, DispatchOutcome } from '@parity/product-lab/ports/chain';
 import type { ScenarioChain } from '../../../../lab/shared/chain.ts';
 import { flowStorage } from '../../../../lab/shared/storage.ts';
-export function seatRoute(value: string): 'free' | 'deposit' { if (value !== 'free' && value !== 'deposit') throw Error('Unknown Jollity seat route'); return value; }
+/** Runtime 3_007_000 seats a new person on the free seat only: `sign_up_with_account` takes active players. */
+export function seatRoute(value: string): 'free' { if (value !== 'free') throw Error('Unknown Jollity seat route'); return value; }
 export function assertRegistrationTable(rows: readonly (readonly string[])[]) {
   if (rows.length !== 1 || rows[0]?.length !== 2 || rows[0][0] !== 'registered' || rows[0][1] !== 'true') throw Error('Expected exactly registered | true');
 }
-/** The successful finalized extrinsic must contain the selected call, for this actor.
+/** The successful finalized extrinsic must contain the free seat's call, `sign_up_with_account_lite_invite`, for this actor.
  * Utility batches are decoded recursively; an undeclared wrapper cannot prove registration.
  */
-export function registrationCall(entry: FinalizedExtrinsic, account: string, route: 'free' | 'deposit') {
+export function registrationCall(entry: FinalizedExtrinsic, account: string) {
   if (entry.decoded !== 'complete' || !entry.call) return false;
-  const expected = route === 'free' ? 'sign_up_with_account_lite_invite' : 'sign_up_with_account';
   const actor = entry.signer && addressesEqual(entry.signer, account);
   const contains = (pallet: string, name: string, args: unknown): boolean => {
-    if (pallet === 'Game' && name === expected) {
+    if (pallet === 'Game' && name === 'sign_up_with_account_lite_invite') {
       const value = args as { account?: string } | undefined;
-      return route === 'deposit' ? Boolean(actor) : Boolean((!entry.signer || actor) && value?.account && addressesEqual(value.account, account));
+      return Boolean((!entry.signer || actor) && value?.account && addressesEqual(value.account, account));
     }
     const batch = args as { calls?: Array<{ type: string; value: { type: string; value?: unknown } }> } | undefined;
     return pallet === 'Utility' && ['batch_all', 'batch'].includes(name) && Array.isArray(batch?.calls) &&
@@ -55,15 +55,15 @@ export async function readFreeRouteReserve(chain: ScenarioChain, account: string
   ]);
   return assertNothingReserved(before as AccountData, after as AccountData);
 }
-export async function readRegistrationRoute(chain: ScenarioChain, account: string, route: 'free' | 'deposit', from: number) {
+export async function readRegistrationRoute(chain: ScenarioChain, account: string, from: number) {
   const head = await chain.people.access.finalizedHead();
   for (let number = head.number; number >= from; number--) {
     const block = await chain.people.access.blockAt(number); if (!block) throw Error('Missing finalized registration block');
     const entries = await chain.people.access.extrinsics(block.hash, { includeCallArguments: true });
-    for (const entry of entries ?? []) if (registrationCall(entry, account, route)) {
+    for (const entry of entries ?? []) if (registrationCall(entry, account)) {
       const dispatch = await chain.people.access.dispatchOutcome(block.hash, entry.index);
       if (registrationDispatch(dispatch, account)) return { block, extrinsic: entry, dispatch };
     }
   }
-  fail('not-on-chain', `No successful finalized ${route} registration by this actor`);
+  fail('not-on-chain', 'No successful finalized free-seat registration by this actor');
 }

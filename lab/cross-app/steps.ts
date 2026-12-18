@@ -12,6 +12,7 @@ import { scenario } from '../shared/session.ts';
 import { nextGame, jsonEvidence } from '../shared/observations.ts';
 import { readRegistrationView } from '../shared/registration.ts';
 import { readWatchedText } from '../shared/watched-text.ts';
+import { fundingHeadroom } from '../shared/chain-plan.ts';
 import { RegistrationWatch, FrameProbe } from './chain-watch.ts';
 import { handoffIsUnregistered, confirmsRegistrationHandoff } from './handoff.ts';
 import { breakdown, assertAddsUp, assertFiniteNumbers, commentSection, type Breakdown, type Reader } from './timing.ts';
@@ -106,12 +107,13 @@ step("the lab waits for Humanity to see Ada's finalized funding", async ({ lab }
   await state.chain.checkpoint('before observing Ada funding in Humanity');
   try {
     const proof = await state.chain.until('Humanity sees finalized Ada funding and a ready name link', async () => {
-      const [balance, deposit] = await Promise.all([state.chain.read('System', 'Account', [account]), state.chain.read('Game', 'PlayDepositAmount')]);
+      const balance = await state.chain.read('System', 'Account', [account]);
       const free = (balance.value as { data?: { free?: bigint } } | undefined)?.data?.free ?? 0n;
       // Only Humanity's own successful gate proves its Asset Hub client has caught up. Keep all earlier
       // unfunded outcomes in startupLog; a finalized People transfer alone cannot prove the other chain's read.
       const ready = [...state.crossAppLog].reverse().find(m => new URL(m.url).origin === origin && /name ["']?(?:already-)?linked["']?: Register may go/i.test(m.text));
-      return free >= BigInt(deposit.value as bigint) && ready ? { balance, deposit, humanityReady: ready } : undefined;
+      // Fee headroom is all the funding a seat needs: runtime 3_007_000 has no play deposit.
+      return free >= fundingHeadroom && ready ? { balance, humanityReady: ready } : undefined;
     }, 180_000);
     await lab.attach({ fundingReadiness: proof });
   } finally {

@@ -105,11 +105,10 @@ export class GameRepository implements GameOperations {
     if (accounts.length !== 3 || new Set(accounts.map((account) => account.address)).size !== 3)
       throw new Error("The visible DIM2 game requires exactly three distinct host product accounts");
     const api = this.chain.api;
-    const deposit = await api.query.Game.PlayDepositAmount.getValue();
-    // A new account needs the play deposit and fee headroom before DIM2 offers
-    // its deposit-route Register button. The local authority funds only the
-    // scenario's three real product accounts, and only up to this minimum.
-    const minimum = deposit + 10_000_000_000n;
+    // Fee headroom only: runtime 3_007_000 has no play deposit. The local
+    // authority funds only the scenario's three real product accounts, and
+    // only up to this minimum.
+    const minimum = 10_000_000_000n;
     const head = await this.chain.access.finalizedHead();
     const balances = await Promise.all(accounts.map(async (account) => ({
       account,

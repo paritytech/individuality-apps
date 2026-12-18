@@ -12,8 +12,8 @@ const pendingRows: Record<string, { step: string; reason: string }> = {
   'Refusing access shows Try again, and allowing it reaches home': { step: 'Ada opens dim2 at / and refuses access once', reason: permissionRefusalReason },
 };
 export const scenarioNames = [
-  ...['no-game', 'register', 'unfunded', 'registered', 'missed', 'wrapping-up'].map(state => `DIM2's home shows ${state} for the chain state the lab set`),
-  ...['free', 'deposit'].map(route => `Ada registers in DIM2 on the ${route} route`),
+  ...['no-game', 'register', 'registered', 'missed', 'wrapping-up'].map(state => `DIM2's home shows ${state} for the chain state the lab set`),
+  'Ada registers in DIM2 on the free seat',
   'Three players play one DIM2 game and their reports are finalized',
   'After the game DIM2 shows results and Ada keeps her credits',
   'A recognized player claims the game airdrop in DIM2',

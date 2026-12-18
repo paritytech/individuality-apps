@@ -152,12 +152,11 @@ export class ScenarioChain {
     const outcome = { removed: Math.max(0, calls.length - 1), cancelled: imported?.index ?? null, finalized: idle, batched: true, checkpoint };
     this.record({ kind: 'imported-games-cleared', ...outcome }); return outcome;
   }
-  /** Fast mode: root transfers topping each account up to the play deposit plus fee headroom, for a schedule's batch. */
+  /** Fast mode: root transfers topping each account up to fee headroom, for a schedule's batch. */
   async fundingCalls(accounts: ReadonlyArray<{ address: string }>) {
-    const deposit = BigInt((await this.setupRead('Game', 'PlayDepositAmount')).value as bigint);
     const balances = await Promise.all(accounts.map(async a => ({ address: a.address,
       free: ((await this.setupRead('System', 'Account', [a.address])).value as { data?: { free?: bigint } } | undefined)?.data?.free ?? 0n })));
-    return fundingPlan(this.authority.address, deposit, balances);
+    return fundingPlan(this.authority.address, balances);
   }
   /** `fund` (fast mode only) folds those accounts' funding into the schedule's batch; `extra` adds root calls to it. */
   async schedule(playsIn: number, future = false, fund: readonly GameParticipant[] = [], extra: Call[] = []) {
@@ -188,8 +187,7 @@ export class ScenarioChain {
     if (!this.current) throw Error('No scenario game');
     // The deposit route is deliberate. Lab minting of attendance never stands in for A3 gameplay.
     if (this.fast) {
-      // Normally folded into the schedule's batch already; an account still short gets one more root batch. A player
-      // who already signed up holds the deposit and sits below deposit plus headroom, so it is never topped up again.
+      // Normally folded into the schedule's batch already; an account still short gets one more root batch.
       const calls = await this.fundingCalls(players);
       if (calls.length) await this.batch('Fund the scenario game accounts', calls);
     } else await retryUnpinned(() => this.games.fundLocalGameAccounts(funding.map(p => ({ name: p.name, address: p.address }))), { signal: this.people.signal });

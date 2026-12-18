@@ -11,8 +11,7 @@ Feature: Jollity home follows the state set on the owned chain (B1)
     Examples:
       | setup                              | state       |
       | no game scheduled                  | no-game     |
-      | registration open, Ada funded      | register    |
-      | registration open, Ada unfunded    | unfunded    |
+      | registration open                  | register    |
       | Ada registered by transaction      | registered  |
       | registration closed, Ada not in it | missed      |
       | game in PlayerProcess              | wrapping-up |

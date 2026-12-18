@@ -141,14 +141,13 @@ export function thresholdPlan(threshold = 3) {
   return call('Score', 'set_personhood_threshold_schedule', { schedule: [{ population_size_threshold: 0xffff_ffff, score_threshold: threshold }] });
 }
 
-/** The play deposit plus fee headroom, as GameRepository.fundLocalGameAccounts funds a game account. */
+/** Fee headroom, as GameRepository.fundLocalGameAccounts funds a game account. Runtime 3_007_000 has no play deposit. */
 export const fundingHeadroom = 10_000_000_000n;
 /** Fast setup: the authority's transfers to accounts short of the minimum, as root calls for the schedule's batch. */
-export function fundingPlan(authority: string, deposit: bigint, accounts: ReadonlyArray<{ address: string; free: bigint }>) {
-  if (deposit < 0n || new Set(accounts.map(a => a.address)).size !== accounts.length) throw Error('Invalid game account funding');
-  const minimum = deposit + fundingHeadroom;
-  return accounts.filter(a => a.free < minimum).map(a => call('Balances', 'force_transfer', {
-    source: { type: 'Id', value: authority }, dest: { type: 'Id', value: a.address }, value: minimum - a.free }));
+export function fundingPlan(authority: string, accounts: ReadonlyArray<{ address: string; free: bigint }>) {
+  if (new Set(accounts.map(a => a.address)).size !== accounts.length) throw Error('Invalid game account funding');
+  return accounts.filter(a => a.free < fundingHeadroom).map(a => call('Balances', 'force_transfer', {
+    source: { type: 'Id', value: authority }, dest: { type: 'Id', value: a.address }, value: fundingHeadroom - a.free }));
 }
 /**
  * Fast setup: the imported-game drain as one root batch, removals before the cancellation as the sequential drain

@@ -12,7 +12,7 @@ const root = resolve(import.meta.dirname, '../../../..');
 const workflow = parse(readFileSync(resolve(root, '.github/workflows/jollity-lab.yml'), 'utf8'));
 const step = (name: string, status = 'passed', extra = {}) => ({ name, result: { status }, ...extra });
 function report(pending = false) {
-  const name = pending ? 'Three players play one DIM2 game and their reports are finalized' : 'Ada registers in DIM2 on the free route';
+  const name = pending ? 'Three players play one DIM2 game and their reports are finalized' : 'Ada registers in DIM2 on the free seat';
   return [{ elements: [{ type: 'scenario', name, steps: [step('Before', 'passed', { hidden: true }), step('Ada is a new actor'),
     ...pending ? [step('Alice, Bob and Carol are new actors registered for the game by transaction', 'pending', { embeddings: [{ mime_type: 'application/json', data: Buffer.from(JSON.stringify({ pending: playReason })).toString('base64') }] }), step('play', 'skipped')] : [step('register')],
     step('After', 'passed', { hidden: true })] }] }];

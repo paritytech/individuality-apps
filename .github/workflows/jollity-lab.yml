@@ -342,10 +342,10 @@ jobs:
         run: |
           node <<'NODE'
           const fs = require('node:fs');
-          const home = ['no-game', 'register', 'unfunded', 'registered', 'missed', 'wrapping-up'].map(state => `DIM2's home shows ${state} for the chain state the lab set`);
+          const home = ['no-game', 'register', 'registered', 'missed', 'wrapping-up'].map(state => `DIM2's home shows ${state} for the chain state the lab set`);
           const legs = [
             { id: 'home', name: 'Home states from chain transactions (B1)', tags: '@jollity-home', scenarios: home },
-            { id: 'registration', name: 'Register through free and deposit seats (B2)', tags: '@jollity-registration', scenarios: ['Ada registers in DIM2 on the free route', 'Ada registers in DIM2 on the deposit route'] },
+            { id: 'registration', name: 'Register a new person on the free seat (B2)', tags: '@jollity-registration', scenarios: ['Ada registers in DIM2 on the free seat'] },
             { id: 'results', name: 'Results, credits and chest (B4)', tags: '@jollity-results', scenarios: ['After the game DIM2 shows results and Ada keeps her credits'] },
             { id: 'pending', name: 'Play, prize and permission capability checks (B3, B5, B6)', tags: '@jollity-play or @jollity-prize or @jollity-permissions', scenarios: ['Three players play one DIM2 game and their reports are finalized', 'A recognized player claims the game airdrop in DIM2', 'Refusing access shows Try again, and allowing it reaches home'] },
           ];

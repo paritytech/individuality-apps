@@ -5,7 +5,7 @@ import { pendingWrapper, markPending, resetPending, permissionRefusalReason, pla
 import { Before, After, setDefinitionFunctionWrapper } from '@cucumber/cucumber';
 import { step } from '@parity/product-lab/steps';
 import { scenario } from './session.ts';
-import { homeSetup, wrappingReason, blockFreeSeat, fundGame } from './setup.ts';
+import { homeSetup, wrappingReason, fundGame } from './setup.ts';
 import { observeHome, assertHome, assertHomeChain, awaitRegisteredHome } from './home.ts';
 import { registerWhenReady, sentRegistrationClick } from '../../../../lab/shared/registration.ts';
 import { fundNameLink } from '../../../../lab/shared/name-funding.ts';
@@ -41,8 +41,7 @@ step('the lab sets the DIM2 game state to {string}', async ({ lab }, setup) => {
   const state = scenario(), actor = state.player('Ada'), expected = homeSetup(String(setup));
   if (expected === 'wrapping-up') { markPending('the lab sets the DIM2 game state to {string}'); await lab.attach({ pending: wrappingReason }); return; }
   if (expected !== 'no-game') {
-    if (expected === 'unfunded') await blockFreeSeat(state.chain, actor.game.address);
-    else await fundGame(state.chain, actor.game.address);
+    await fundGame(state.chain, actor.game.address);
     await state.chain.schedule(600);
     if (expected === 'registered') await state.chain.enroll([actor.game], [actor.game, ...state.bots.slice(0, 2)]);
     if (expected === 'missed') { await state.chain.enroll(state.bots); await state.chain.startReporting(state.chain.current!.index, state.bots); missedFixture = true; }
@@ -54,20 +53,19 @@ step('{actor} sees DIM2 home in state {string}', async ({ lab }, name, expected)
   const proof = await state.chain.until('finalized DIM2 home state', async () => {
     const g = await state.chain.read('Game', 'Game'), at = g.at.hash;
     const { flowStorage } = await import('../../../../lab/shared/storage.ts');
-    const [player, schedules, balance, deposit] = await Promise.all([
+    const [player, schedules] = await Promise.all([
       flowStorage(state.people.access, 'Game', 'Players', [{ type: 'Account', value: actor.game.address }], at),
-      flowStorage(state.people.access, 'Game', 'GameSchedules', [], at), flowStorage(state.people.access, 'System', 'Account', [actor.game.address], at),
-      flowStorage(state.people.access, 'Game', 'PlayDepositAmount', [], at),
+      flowStorage(state.people.access, 'Game', 'GameSchedules', [], at),
     ]);
-    assertHomeChain(String(expected), g.value, player, schedules, balance, deposit);
+    assertHomeChain(String(expected), g.value, player, schedules);
     const seen = await observeHome(actor.view.page);
     try { assertHome(seen, actor.game.address, String(expected)); } catch { return undefined; }
-    return { at: g.at, game: g.value, player, schedules, balance, deposit, seen };
+    return { at: g.at, game: g.value, player, schedules, seen };
   }, 120_000);
   await lab.attach(jsonEvidence(proof));
 }, timeout);
 
-const seats = new Map<string, 'free' | 'deposit'>();
+const seats = new Map<string, 'free'>();
 const registrations = new Map<string, { from: number; clicks: number }>();
 // The registered home is read as soon as the registration is final: the window closes about 270 s after scheduling,
 // after which the home becomes the waiting room and hands over to /game, so a later read would race it.
@@ -75,9 +73,8 @@ const registeredHomes = new Map<string, unknown>();
 step('the lab gives {actor} the {string} seat', async ({ lab }, name, value) => {
   const state = scenario(), player = state.player(String(name)), route = seatRoute(String(value));
   seats.set(player.actor.id, route);
-  if (route === 'deposit') await lab.attach(jsonEvidence(await blockFreeSeat(state.chain, player.game.address)));
-  // The free seat gets fee headroom only: it cannot pay the deposit, so a deposit fallback cannot register.
-  await lab.attach(jsonEvidence(await fundGame(state.chain, player.game.address, route === 'free' ? 'fees' : 'deposit')));
+  // Fee headroom only: runtime 3_007_000 has no play deposit.
+  await lab.attach(jsonEvidence(await fundGame(state.chain, player.game.address)));
   await lab.attach(jsonEvidence(await fundNameLink({ ...state, actor: () => ({ game: player.game }) }, { actor: player.actor.name, journal: 'Jollity scenarios Asset Hub funding' })));
 }, timeout);
 step('the lab schedules a game opening in {int} seconds with short phases', async ({ lab }, seconds) => {
@@ -106,8 +103,8 @@ step("{actor}'s DIM2 registration on chain is:", async ({ lab }, name, table) =>
   if (!click || click.clicks !== 1 || !route) throw Error('No recorded UI registration or selected seat route');
   const row = await state.chain.read('Game', 'Players', [{ type: 'Account', value: player.game.address }]);
   if (!signedUp(row.value)) fail('not-on-chain', 'DIM2 registration is not finalized');
-  const call = await readRegistrationRoute(state.chain, player.game.address, route, click.from);
-  const reserve = route === 'free' ? await readFreeRouteReserve(state.chain, player.game.address, call.block) : undefined;
+  const call = await readRegistrationRoute(state.chain, player.game.address, click.from);
+  const reserve = await readFreeRouteReserve(state.chain, player.game.address, call.block);
   await lab.attach(jsonEvidence({ row, route, call, reserve }));
 }, timeout);
 step('{actor} sees the registered DIM2 home', async ({ lab }, name) => {
