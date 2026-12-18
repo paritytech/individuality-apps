@@ -11,7 +11,7 @@ import { customSteps, type StepContext } from '@parity/product-lab/steps';
 const f = vi.hoisted(() => ({ state: {} as Record<string, unknown>, save: vi.fn(), output: '', clock: 1000 }));
 vi.mock('../../shared/session.ts', () => ({ scenario: () => f.state }));
 vi.mock('../steps.ts', () => ({ save: f.save, output: () => f.output, capMs: 180_000 }));
-vi.mock('../../shared/storage.ts', () => ({ flowStorage: async (_a: unknown, _p: string, item: string) => item === 'Game' ? { index: 42, game_date: 2000 } : { registered: false } }));
+vi.mock('../../shared/storage.ts', () => ({ flowStorage: async (_a: unknown, _p: string, item: string) => item === 'Game' ? { index: 42, game_date: 2000 } : { registration: { type: 'NotRegistered' } } }));
 import '../update.ts';
 
 beforeEach(() => {

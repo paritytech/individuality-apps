@@ -10,6 +10,7 @@ import { observeHome, assertHome, assertHomeChain, awaitRegisteredHome } from '.
 import { registerWhenReady, sentRegistrationClick } from '../../../../lab/shared/registration.ts';
 import { fundNameLink } from '../../../../lab/shared/name-funding.ts';
 import { seatRoute, assertRegistrationTable, readRegistrationRoute, readFreeRouteReserve } from './registration.ts';
+import { signedUp } from '../../../../lab/shared/player-record.ts';
 import { seedResults, resultsCredits, assertCredits, assertChestOpened, assertChestContinue, assertCreditsKept, readVesselOpening, awaitVesselOpening, type VesselOpening } from './results.ts';
 import { viewGameResults, readChest } from '../../../../lab/shared/post-game.ts';
 import type { CreditReading } from '../../../../lab/shared/upstream/three-apps/chain.ts';
@@ -86,13 +87,13 @@ step('the lab schedules a game opening in {int} seconds with short phases', asyn
 step('{actor} registers for the game in DIM2', async ({ lab }, name) => {
   const state = scenario(), player = state.player(String(name)), key = [{ type: 'Account', value: player.game.address }];
   const before = await state.chain.read('Game', 'Players', key);
-  if ((before.value as { registered?: boolean } | undefined)?.registered) throw Error('UI registration requires an unregistered actor');
+  if (signedUp(before.value)) throw Error('UI registration requires an unregistered actor');
   const click = { from: before.at.number, clicks: 0 }; registrations.set(player.actor.id, click);
   await registerWhenReady(player.view.page, { actor: player.actor.name, signal: state.people.signal,
     // Count clicks the page may have received; the guard also runs before an attempt the helper then withholds.
     check: () => state.chain.transactions.assertHealthy(), beforeClick: async () => {}, input: sent => { if (sentRegistrationClick(sent)) click.clicks++; },
     attach: view => lab.attach({ registration: view }),
-    registered: async () => { const row = await state.chain.read('Game', 'Players', key); return (row.value as { registered?: boolean } | undefined)?.registered ? row : undefined; },
+    registered: async () => { const row = await state.chain.read('Game', 'Players', key); return signedUp(row.value) ? row : undefined; },
   });
   if (click.clicks !== 1) throw Error('DIM2 registration needs exactly one UI click');
   const seen = await awaitRegisteredHome(() => observeHome(player.view.page), player.game.address, { signal: state.people.signal });
@@ -104,7 +105,7 @@ step("{actor}'s DIM2 registration on chain is:", async ({ lab }, name, table) =>
   const state = scenario(), player = state.player(String(name)), click = registrations.get(player.actor.id), route = seats.get(player.actor.id);
   if (!click || click.clicks !== 1 || !route) throw Error('No recorded UI registration or selected seat route');
   const row = await state.chain.read('Game', 'Players', [{ type: 'Account', value: player.game.address }]);
-  if ((row.value as { registered?: boolean } | undefined)?.registered !== true) fail('not-on-chain', 'DIM2 registration is not finalized');
+  if (!signedUp(row.value)) fail('not-on-chain', 'DIM2 registration is not finalized');
   const call = await readRegistrationRoute(state.chain, player.game.address, route, click.from);
   const reserve = route === 'free' ? await readFreeRouteReserve(state.chain, player.game.address, call.block) : undefined;
   await lab.attach(jsonEvidence({ row, route, call, reserve }));

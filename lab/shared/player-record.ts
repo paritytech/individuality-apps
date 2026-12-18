@@ -2,23 +2,19 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 /**
- * Whether a `Game.Players` row holds the player as signed up for the current game, in either runtime's shape.
+ * Whether a `Game.Players` row holds the player as signed up for the current game.
  *
- * Runtime 3_007_000 replaced `registered: bool` with `registration: NotRegistered | Registered | Unregistered`
- * (Previewnet runs it, paseo-next-v2 follows). The lab reads storage untyped, so a read of the new shape does not throw:
- * a bare `row.registered` check would quietly read every player as not signed up. `Unregistered` (opted out of this
- * game) is not signed up. No row is not signed up; a row with neither field is a shape no runtime has, and throws.
+ * Runtime 3_007_000 holds `registration: NotRegistered | Registered | Unregistered` (it replaced `registered: bool`).
+ * The lab reads storage untyped, so the shape check is ours: `Unregistered` (opted out of this game) is not signed up,
+ * no row is not signed up, and any other shape, the old `registered: bool` row included, throws.
  */
 export function signedUp(row: unknown): boolean {
   if (row === undefined || row === null) return false;
   if (typeof row !== 'object') throw Error(`Game.Players: not a player row (${typeof row})`);
-  if ('registered' in row) return (row as { registered: unknown }).registered === true;
-  if ('registration' in row) {
-    const registration = (row as { registration: unknown }).registration;
-    const type = typeof registration === 'object' && registration !== null ? (registration as { type?: unknown }).type : undefined;
-    if (type === 'Registered') return true;
-    if (type === 'NotRegistered' || type === 'Unregistered') return false;
-    throw Error(`Game.Players: unknown registration ${JSON.stringify(type)}`);
-  }
-  throw Error('Game.Players: a row with neither registered nor registration');
+  if (!('registration' in row)) throw Error('Game.Players: a row without registration');
+  const registration = (row as { registration: unknown }).registration;
+  const type = typeof registration === 'object' && registration !== null ? (registration as { type?: unknown }).type : undefined;
+  if (type === 'Registered') return true;
+  if (type === 'NotRegistered' || type === 'Unregistered') return false;
+  throw Error(`Game.Players: unknown registration ${JSON.stringify(type)}`);
 }

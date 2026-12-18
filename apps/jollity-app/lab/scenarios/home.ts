@@ -5,6 +5,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { fail } from '@parity/product-lab';
 import type { BrowserPage } from '@parity/product-lab/ports/browser';
 import { readWatchedText } from '../../../../lab/shared/watched-text.ts';
+import { signedUp } from '../../../../lab/shared/player-record.ts';
 export interface HomeObservation { visible: boolean; source: string | null; account: string | null; phase: string | null; registered: string | null; copy: string[] }
 export async function observeHome(page: BrowserPage): Promise<HomeObservation | null> {
   return readWatchedText(page, () => {
@@ -29,14 +30,14 @@ export function assertHome(seen: HomeObservation | null, account: string, expect
     seen.registered !== String(rule.registered) || !seen.copy.includes(rule.copy)) fail('screen-mismatch', `DIM2 home does not show ${expected} for its host account`);
 }
 export function assertHomeChain(expected: string, game: unknown, player: unknown, schedules: unknown, balance: unknown, deposit: unknown) {
-  const g = game as { state: { type: string } } | undefined, p = player as { registered?: boolean } | undefined;
+  const g = game as { state: { type: string } } | undefined, registered = signedUp(player);
   const free = (balance as { data: { free: bigint } }).data.free;
   const matches = expected === 'no-game' ? !g && Array.isArray(schedules) && !schedules.length
     : expected === 'wrapping-up' ? g?.state.type === 'PlayerProcess'
-    : expected === 'missed' ? ['Shuffle', 'Reporting'].includes(g?.state.type ?? '') && p?.registered !== true
+    : expected === 'missed' ? ['Shuffle', 'Reporting'].includes(g?.state.type ?? '') && !registered
     // A registered player has paid or holds its deposit, so its free balance says nothing about the seat.
-    : expected === 'registered' ? g?.state.type === 'Registration' && p?.registered === true
-    : g?.state.type === 'Registration' && p?.registered !== true &&
+    : expected === 'registered' ? g?.state.type === 'Registration' && registered
+    : g?.state.type === 'Registration' && !registered &&
       (expected === 'unfunded' ? free < BigInt(deposit as bigint) : free >= BigInt(deposit as bigint));
   if (!matches) fail('not-on-chain', `Finalized DIM2 setup does not back ${expected}`);
 }

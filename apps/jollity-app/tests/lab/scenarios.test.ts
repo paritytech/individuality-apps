@@ -35,13 +35,13 @@ it('requires finalized chain state, including an idle schedule and the funding d
   expect(() => assertHomeChain('no-game', undefined, undefined, [1], poor, 5n)).toThrow('does not back');
   expect(() => assertHomeChain('register', game, undefined, [], rich, 5n)).not.toThrow();
   expect(() => assertHomeChain('unfunded', game, undefined, [], poor, 5n)).not.toThrow();
-  for (const [expected, balance, player] of [['register', poor, undefined], ['unfunded', rich, undefined], ['registered', rich, undefined], ['register', rich, { registered: true }]] as const)
+  for (const [expected, balance, player] of [['register', poor, undefined], ['unfunded', rich, undefined], ['registered', rich, undefined], ['register', rich, { registration: { type: 'Registered' } }]] as const)
     expect(() => assertHomeChain(expected, game, player, [], balance, 5n)).toThrow('does not back');
   // The deposit route holds the deposit out of a deposit-plus-headroom account: registered stands below the deposit.
-  expect(() => assertHomeChain('registered', game, { registered: true }, [], poor, 5n)).not.toThrow();
-  expect(() => assertHomeChain('registered', game, { registered: true }, [], rich, 5n)).not.toThrow();
-  expect(() => assertHomeChain('registered', game, { registered: false }, [], poor, 5n)).toThrow('does not back registered');
-  expect(() => assertHomeChain('registered', { state: { type: 'Shuffle' } }, { registered: true }, [], poor, 5n)).toThrow('does not back registered');
+  expect(() => assertHomeChain('registered', game, { registration: { type: 'Registered' } }, [], poor, 5n)).not.toThrow();
+  expect(() => assertHomeChain('registered', game, { registration: { type: 'Registered' } }, [], rich, 5n)).not.toThrow();
+  expect(() => assertHomeChain('registered', game, { registration: { type: 'NotRegistered' } }, [], poor, 5n)).toThrow('does not back registered');
+  expect(() => assertHomeChain('registered', { state: { type: 'Shuffle' } }, { registration: { type: 'Registered' } }, [], poor, 5n)).toThrow('does not back registered');
   expect(() => assertHomeChain('missed', { state: { type: 'Reporting' } }, undefined, [], rich, 5n)).not.toThrow();
   expect(() => assertHomeChain('missed', game, undefined, [], rich, 5n)).toThrow('does not back');
 });

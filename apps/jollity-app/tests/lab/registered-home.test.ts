@@ -69,7 +69,7 @@ async function runRegisterStep() {
     getByRole: (_role: string, options: { name: string }) => ({ click: async () => { clicks.push(options.name); clicked = true; } }),
   };
   let block = 100;
-  const read = async () => ({ at: { number: ++block, hash: `0x${block.toString(16)}` }, value: { registered: clicked } });
+  const read = async () => ({ at: { number: ++block, hash: `0x${block.toString(16)}` }, value: { registration: { type: clicked ? 'Registered' : 'NotRegistered' } } });
   registry[key] = { player: () => ({ actor: { id: 'ada-1', name: 'Ada' }, game: { address: 'Ada' }, view: { page } }),
     people: { signal: new AbortController().signal }, chain: { read, transactions: { assertHealthy: () => {} } } };
   const definition = customSteps().find(step => step.pattern.text === '{actor} registers for the game in DIM2');

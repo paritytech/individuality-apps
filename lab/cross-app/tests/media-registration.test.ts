@@ -70,7 +70,7 @@ function chainFor(options: { registered: (account: string, read: number) => bool
         : Promise.resolve({ number, hash: hash(number) });
   const access = {
     bestHead: () => stall(() => head.best), finalizedHead: () => stall(() => head.finalized),
-    historicalStorage: (_pallet: string, _item: string, key: Array<{ value: string }>) => stall(() => ({ registered: options.registered(key[0]!.value, reads) })),
+    historicalStorage: (_pallet: string, _item: string, key: Array<{ value: string }>) => stall(() => ({ registration: { type: options.registered(key[0]!.value, reads) ? 'Registered' : 'NotRegistered' } })),
     blockAt: block,
     blockEvents: (blockHash: string, accounts: string[]) => stall(() => { const b = at(blockHash); return b
       ? [{ phase: 'ApplyExtrinsic', extrinsic: 2, pallet: 'Game', name: b.event ?? 'SignedUp', value: {}, accounts }, { phase: 'ApplyExtrinsic', extrinsic: 2, pallet: 'System', name: 'ExtrinsicSuccess', value: {}, accounts: [] }] : []; }),

@@ -1,19 +1,11 @@
 // Copyright 2026 Parity Technologies (UK) Ltd.
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import { beforeEach, expect, it, vi } from 'vitest';
+import { expect, it } from 'vitest';
 import { Sr25519KeyDerivation } from '@parity/product-lab/keys-sr25519';
-// Whether the runtime declares Game.PlayDepositAmount. The real check decodes the block's metadata
-// (lab/tests/storage-entries.test.ts covers its rule); the fakes here have none to decode.
-const runtime = vi.hoisted(() => ({ deposits: true, asked: [] as unknown[] }));
-vi.mock('../../../../lab/shared/storage.ts', async importOriginal => ({
-  ...await importOriginal<typeof import('../../../../lab/shared/storage.ts')>(),
-  hasStorage: async (_access: unknown, pallet: string, item: string, at: string) => { runtime.asked.push([pallet, item, at]); return runtime.deposits; },
-}));
-beforeEach(() => { runtime.deposits = true; runtime.asked = []; });
 import type { FinalizedExtrinsic } from '@parity/product-lab/ports/chain';
 import type { ScenarioChain } from '../../../../lab/shared/chain.ts';
-import { registrationCall, registrationDispatch, assertRegistrationTable, readRegistrationRoute, seatRoute, assertNoDepositReserved, readFreeRouteReserve } from '../../lab/scenarios/registration.ts';
+import { registrationCall, registrationDispatch, assertRegistrationTable, readRegistrationRoute, seatRoute, assertNothingReserved, readFreeRouteReserve } from '../../lab/scenarios/registration.ts';
 import { fundGame, fundingTarget } from '../../lab/scenarios/setup.ts';
 import { fundingHeadroom } from '../../../../lab/shared/chain-plan.ts';
 const ada = new Sr25519KeyDerivation().derive('//Alice').address;
@@ -75,33 +67,19 @@ it('funds the free seat with fee headroom only, below the deposit, and the depos
   free = deposit;
   await expect(fundGame(chain, ada, 'fees')).rejects.toThrow('already holds the play deposit');
 });
-it('negative control fails the free route when its sign-up reserved the deposit', () => {
+it('negative control fails the free seat when its sign-up reserved anything (3_007_000 has no play deposit)', () => {
   const at = (reserved: bigint) => ({ data: { reserved } });
-  expect(assertNoDepositReserved(at(0n), at(0n), deposit)).toEqual({ reservedBefore: 0n, reservedAfter: 0n, deposit, rule: 'less than the play deposit reserved' });
-  expect(() => assertNoDepositReserved(at(0n), at(deposit), deposit)).toThrow('The free route reserved the play deposit');
-  expect(() => assertNoDepositReserved(at(5n), at(5n + deposit), deposit)).toThrow('The free route reserved the play deposit');
-  expect(() => assertNoDepositReserved(undefined, at(0n), deposit)).toThrow('Missing reserved balance');
-});
-it('on a runtime with no play deposit (3_007_000), the free route reserves nothing at all', () => {
-  const at = (reserved: bigint) => ({ data: { reserved } });
-  expect(assertNoDepositReserved(at(5n), at(5n), null)).toEqual({ reservedBefore: 5n, reservedAfter: 5n, deposit: null, rule: 'no play deposit on this runtime: nothing reserved' });
-  expect(() => assertNoDepositReserved(at(0n), at(1n), null)).toThrow('reserved funds on a runtime with no play deposit');
-  expect(() => assertNoDepositReserved(undefined, at(0n), null)).toThrow('Missing reserved balance');
+  expect(assertNothingReserved(at(5n), at(5n))).toEqual({ reservedBefore: 5n, reservedAfter: 5n });
+  expect(assertNothingReserved(at(5n), at(0n))).toEqual({ reservedBefore: 5n, reservedAfter: 0n });
+  expect(() => assertNothingReserved(at(0n), at(1n))).toThrow('The free seat reserved funds across its sign-up block');
+  expect(() => assertNothingReserved(undefined, at(0n))).toThrow('Missing reserved balance');
 });
 const reserveChain = (reads: unknown[], reservedAtBlock: bigint) => ({ people: { access: { blockAt: async (number: number) => ({ number, hash: `0x0${number}` }),
   historicalStorage: async (pallet: string, item: string, _keys: unknown[], at: string) => { reads.push([pallet, item, at]);
-    return pallet === 'Game' ? deposit : { data: { reserved: at === '0x07' ? reservedAtBlock : 0n } }; } } } }) as unknown as ScenarioChain;
-it('reads the reserve at the sign-up block and its parent', async () => {
+    return { data: { reserved: at === '0x07' ? reservedAtBlock : 0n } }; } } } }) as unknown as ScenarioChain;
+it('reads the reserve at the sign-up block and its parent, and nothing else', async () => {
   const reads: unknown[] = [];
-  runtime.deposits = true;
-  await expect(readFreeRouteReserve(reserveChain(reads, deposit), ada, { number: 7, hash: '0x07' })).rejects.toThrow('reserved the play deposit');
-  expect(runtime.asked).toEqual([['Game', 'PlayDepositAmount', '0x06']]);
-  expect(reads).toEqual([['System', 'Account', '0x06'], ['System', 'Account', '0x07'], ['Game', 'PlayDepositAmount', '0x06']]);
-});
-it('never reads the play deposit where the runtime has none', async () => {
-  const reads: unknown[] = [];
-  runtime.deposits = false;
-  await expect(readFreeRouteReserve(reserveChain(reads, 0n), ada, { number: 7, hash: '0x07' })).resolves.toMatchObject({ deposit: null });
+  await expect(readFreeRouteReserve(reserveChain(reads, 0n), ada, { number: 7, hash: '0x07' })).resolves.toEqual({ reservedBefore: 0n, reservedAfter: 0n });
   expect(reads).toEqual([['System', 'Account', '0x06'], ['System', 'Account', '0x07']]);
-  await expect(readFreeRouteReserve(reserveChain([], 1n), ada, { number: 7, hash: '0x07' })).rejects.toThrow('no play deposit');
+  await expect(readFreeRouteReserve(reserveChain([], 1n), ada, { number: 7, hash: '0x07' })).rejects.toThrow('reserved funds');
 });

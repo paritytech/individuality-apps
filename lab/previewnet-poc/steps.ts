@@ -192,7 +192,7 @@ step("{actor}'s DIM2 registration on chain is:", async ({ lab }, name, table) =>
 step("{actor}'s sign-up took the free seat", async ({ lab }, name) => {
   const state = world(), who = playerOf(lab.actor(String(name))), account = await who.account(), route = routes.get(who.id);
   if (!route) throw Error('No finalized free-route sign-up was read in this scenario');
-  // Runtime 3_007_000 dropped the play deposit; the shared check reads it only where the runtime still has it.
+  // Runtime 3_007_000 has no play deposit: the free seat reserves nothing across its sign-up block.
   const reserve = await readFreeRouteReserve({ people: { access: state.people } } as unknown as ScenarioChain, account, route.block);
   await lab.attach(jsonEvidence({ block: route.block, ...reserve }));
 }, { timeoutMs: 120_000 });
