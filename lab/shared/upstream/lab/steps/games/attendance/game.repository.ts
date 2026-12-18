@@ -275,13 +275,16 @@ export class GameRepository implements GameOperations {
     return { gameIndex, from: game.game_date, to: moved.game.game_date, shiftSeconds: moved.shiftSeconds, draws, verifiedAt: { number: verified.number, hash: verified.hash } };
   }
 
+  /** Runtime 3_007_000 seats a new account through the lite invite only, so each actor's signer must sign as its
+   * lite alias (PeopleLiteAuth `AsLiteAliasWithAccount`), over a binding already on chain. */
   async enroll(actors: readonly GameParticipant[]): Promise<void> {
     // Separate accounts have independent nonces; never parallelize one actor's calls.
     await Promise.all(
       actors.map((actor) =>
         this.transactions.submitIntermediate(
           `Enroll ${actor.name}`,
-          this.chain.api.tx.Game.sign_up_with_account({
+          this.chain.api.tx.Game.sign_up_with_account_lite_invite({
+            account: actor.address,
             identifier_key: actor.identifier,
             airdrops: undefined,
           }),

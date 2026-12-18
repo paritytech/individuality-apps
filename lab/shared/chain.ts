@@ -20,6 +20,10 @@ import { toHex } from 'polkadot-api/utils';
 import { rootBatch, gamePlan, scoreRecord, forcedAttendance, assertAttendance, gracePlan, drawPlan, drawWindows, prizeSource, peopleDrawId, prizeAsset, assertPrizeClaim, assertClaimExtrinsic, fundingPlan, drainPlan, memberMarks, thresholdPlan } from './chain-plan.ts';
 import { retryUnpinned, unpinnedTolerant, type SetupMode } from './setup-mode.ts';
 import { signedUp } from './player-record.ts';
+import { getTypedCodecs } from 'polkadot-api';
+import { fromHex } from 'polkadot-api/utils';
+import { people } from './upstream/lab/chain/descriptors.ts';
+import { isLabBinding, liteAliasSigner, liteBinding, litePeopleCollection } from './lite-seat.ts';
 import type { Receipt, ReceiptValidator } from '@parity/product-lab/chain';
 
 /** The member fixture's game stays in Registration through Ada's recognition, and A4's grace step, until its real miss. */
@@ -158,6 +162,26 @@ export class ScenarioChain {
       free: ((await this.setupRead('System', 'Account', [a.address])).value as { data?: { free?: bigint } } | undefined)?.data?.free ?? 0n })));
     return fundingPlan(this.authority.address, balances);
   }
+  /**
+   * Root writes for accounts not yet bound to their lab lite alias: `PeopleLite.AccountToAlias` and its reverse, in the
+   * score context at the lite ring's current revision (see lite-seat.ts). On 3_007_000 a new account signs up only with
+   * the lite invite, under that binding; the sign-up itself stays a real transaction.
+   */
+  async liteBindingCalls(accounts: ReadonlyArray<{ address: string }>) {
+    const context = String(await this.people.api.constants.Score.score_context());
+    const root = (await this.setupRead('Members', 'Root', [litePeopleCollection, 0])).value as { revision?: number } | undefined;
+    if (typeof root?.revision !== 'number') throw Error('The lite people ring 0 has no root on this chain');
+    const wanted = accounts.map(a => ({ address: a.address, binding: liteBinding(a.address, context, 0, root.revision!) }));
+    const stored = await Promise.all(wanted.map(w => this.setupRead('PeopleLite', 'AccountToAlias', [w.address])));
+    const unbound = wanted.filter((w, i) => !isLabBinding(stored[i]!.value, w.binding));
+    if (!unbound.length) return [];
+    const codecs = await getTypedCodecs(people), q = this.people.api.query.PeopleLite;
+    const items: [Uint8Array, Uint8Array][] = [];
+    for (const { address, binding } of unbound) items.push(
+      [fromHex(await q.AccountToAlias.getKey(address)), codecs.query.PeopleLite.AccountToAlias.value.enc(binding)],
+      [fromHex(await q.AliasToAccount.getKey(binding.ca)), codecs.query.PeopleLite.AliasToAccount.value.enc(address)]);
+    return [call('System', 'set_storage', { items })];
+  }
   /** `fund` (fast mode only) folds those accounts' funding into the schedule's batch; `extra` adds root calls to it. */
   async schedule(playsIn: number, future = false, fund: readonly GameParticipant[] = [], extra: Call[] = []) {
     requireScenarioTarget(this.target);
@@ -167,7 +191,7 @@ export class ScenarioChain {
     const now = scheduleNow(Number((await this.read('Timestamp', 'Now')).value), Date.now());
     const plan = gamePlan(now, playsIn, !future);
     if ((fund.length || extra.length) && !this.fast) throw Error('Folded funding and setup calls belong to the fast setup');
-    const funding = fund.length ? await this.fundingCalls(fund) : [];
+    const funding = fund.length ? [...await this.fundingCalls(fund), ...await this.liteBindingCalls(fund)] : [];
     const receipt = await this.batch('Schedule Humanity scenario game', [...extra, ...plan.calls, ...funding]);
     // The app shows the next game from finalized state, so its time is counted from the schedule's finality.
     if (future) await this.checkpoint('next game scheduled');
@@ -185,13 +209,17 @@ export class ScenarioChain {
   /** `funding` is the full setup's funded group; the fast setup checks only the players it enrolls. */
   async enroll(players: readonly GameParticipant[], funding = players) {
     if (!this.current) throw Error('No scenario game');
-    // The deposit route is deliberate. Lab minting of attendance never stands in for A3 gameplay.
+    // Every sign-up is a real lite-invite transaction. Lab minting of attendance never stands in for A3 gameplay.
     if (this.fast) {
-      // Normally folded into the schedule's batch already; an account still short gets one more root batch.
-      const calls = await this.fundingCalls(players);
-      if (calls.length) await this.batch('Fund the scenario game accounts', calls);
-    } else await retryUnpinned(() => this.games.fundLocalGameAccounts(funding.map(p => ({ name: p.name, address: p.address }))), { signal: this.people.signal });
-    await this.games.enroll(players);
+      // Normally folded into the schedule's batch already; an account still short or unbound gets one more root batch.
+      const calls = [...await this.fundingCalls(players), ...await this.liteBindingCalls(players)];
+      if (calls.length) await this.batch('Fund and bind the scenario game accounts', calls);
+    } else {
+      await retryUnpinned(() => this.games.fundLocalGameAccounts(funding.map(p => ({ name: p.name, address: p.address }))), { signal: this.people.signal });
+      const binds = await this.liteBindingCalls(players);
+      if (binds.length) await this.batch('Bind the scenario game accounts to their lab lite aliases', binds);
+    }
+    await this.games.enroll(players.map(p => ({ ...p, signer: liteAliasSigner(p.signer) })));
     if (!this.fast) await this.transactions.finalizePending();
     for (const p of players) await this.until(`${p.name} ${this.fast ? '' : 'finalized '}Game.Players`, async () => {
       const read = await this.setupRead('Game', 'Players', [{ type: 'Account', value: p.address }]);
