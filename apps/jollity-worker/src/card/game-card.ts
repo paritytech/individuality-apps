@@ -807,7 +807,9 @@ function cameraFoot(busy: boolean): RenderNode {
 function withOptOut(node: RenderNode, ui: CardUi): RenderNode {
   const standing = ui.participation?.state
   if (standing !== "taking-part" && standing !== "skipping" && standing !== "skipping-held") return node
-  return column([node, spacer(8), quietLink(copy.OPT_OUT, ACTION_OPT_OUT, ui.busy)], [fill], { horizontalAlignment: "center" })
+  // No gap of its own: the button over the line is taller than the line, and
+  // that is the distance to the card, close enough to read as its line.
+  return column([node, quietLink(copy.OPT_OUT, ACTION_OPT_OUT, ui.busy)], [fill], { horizontalAlignment: "center" })
 }
 /**
  * A centred line in the quietest ink that takes a tap across the whole row: a

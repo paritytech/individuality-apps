@@ -15,7 +15,8 @@
    phone the gutter is always 16px and lines up with the host's card above
    the page. A 390 cap shrank the column on a 411dp Android phone. */
 .body-col {
-  flex: 1; display: flex; flex-direction: column; gap: 13px;
+  --col-gap: 13px;
+  flex: 1; display: flex; flex-direction: column; gap: var(--col-gap);
   padding: calc(20px + env(safe-area-inset-top)) 16px calc(16px + env(safe-area-inset-bottom));
   position: relative; z-index: 2;
   width: 100%; max-width: 440px; align-self: center;

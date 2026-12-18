@@ -983,8 +983,9 @@ describe("the weekly sign-up on the card", () => {
   /** The card and the line under it, when the face draws one: the line is outside the card. */
   const underCard = (node: RenderNode): { card: RenderNode; line: RenderNode } | null => {
     if (node.tag !== "Column") return null
-    const [card, , line] = node.value.children
-    if (node.value.children.length !== 3 || card === undefined || line?.tag !== "Box" || !strings(line).includes(cardCopy.OPT_OUT)) return null
+    // the line follows the card with no spacer between them, so it reads as the card's own
+    const [card, line] = node.value.children
+    if (node.value.children.length !== 2 || card === undefined || line?.tag !== "Box" || !strings(line).includes(cardCopy.OPT_OUT)) return null
     return { card, line }
   }
 

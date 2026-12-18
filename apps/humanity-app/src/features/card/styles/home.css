@@ -313,11 +313,15 @@ body.reduced .caution-sheet::backdrop { animation: none; }
    and clip-path move, beside the one expansion; reduced motion keeps the
    fades and drops the movement. */
 .take-break { --break-ease: cubic-bezier(0.23, 1, 0.32, 1); display: flex; flex-direction: column; }
+/* The line takes back the column's gap, so only its own 8px of padding parts
+   it from the block above: less than half of what parts it from the block
+   below, which says whose line it is. The open panel is a block of its own
+   and keeps the gap. */
 .opt-out-row {
-  display: grid; grid-template-rows: 1fr; opacity: 1;
-  transition: grid-template-rows 220ms var(--break-ease), opacity 160ms ease;
+  display: grid; grid-template-rows: 1fr; opacity: 1; margin-top: calc(-1 * var(--col-gap));
+  transition: grid-template-rows 220ms var(--break-ease), margin-top 220ms var(--break-ease), opacity 160ms ease;
 }
-.take-break.is-open .opt-out-row { grid-template-rows: 0fr; opacity: 0; }
+.take-break.is-open .opt-out-row { grid-template-rows: 0fr; opacity: 0; margin-top: 0; }
 /* The overflow is the collapse; the padding keeps the focus ring inside it. */
 .opt-out-row > div { overflow: hidden; min-height: 0; padding: 2px 4px; text-align: center; }
 /* Quiet as the unsubscribe line of an email: no call to action, and the
@@ -468,13 +472,13 @@ body.reduced .break-hold[data-holding] .break-hold-fill { clip-path: none; opaci
    height. The second step clears the tallest screen (caution) at 640px. */
 @media (max-height: 700px) {
   .body-col {
-    gap: 9px;
+    --col-gap: 9px;
     padding-top: calc(12px + env(safe-area-inset-top));
     padding-bottom: calc(10px + env(safe-area-inset-bottom));
   }
 }
 @media (max-height: 660px) {
-  .body-col { gap: 7px; }
+  .body-col { --col-gap: 7px; }
   /* The leaf gives up a little height, so Take a break? clears the bottom
      edge over a game ahead with a button. */
   .game-leaf-in { padding-block: 10px; }
