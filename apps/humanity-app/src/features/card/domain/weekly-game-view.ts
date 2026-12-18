@@ -152,7 +152,7 @@ export type GameFaceAction =
   /** Records the player taking part again (`take-part`), and signs nothing. */
   | { kind: "take-part"; label: string };
 
-/** Where the player stands, at the left of the foot of a game ahead. */
+/** Where the player stands, at the right of the foot of a game ahead. */
 export type AheadStatus = "going" | "live" | "skipping";
 
 /** The face of a game ahead, or on: the chat card's leaf. */

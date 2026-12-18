@@ -110,8 +110,9 @@ sign-up of their own tap here). The next-game block is drawn as the chat's
 next-game card, face for face and in its words (`weekly-game-words.ts`): Next
 game and its number, the calendar leaf (month and year on a band, the weekday
 over the day, or Today on the game’s day, and Starts at over the time), a foot
-with where the player stands (You’re going, Live now or Skipping this game)
-and how many are in (“558 going”, “558 playing” once the game is on), then
+with how many are in at the left (“558 going”, “558 playing” once the game is
+on) and where the player stands at the right (You’re going, Live now or
+Skipping this game), then
 the button, if the standing has one. A player who takes part reads You’re
 going from the start, while the worker signs them up; one the worker gave up
 on, or has not signed up by the last minute of the window, sees I’ll be there,

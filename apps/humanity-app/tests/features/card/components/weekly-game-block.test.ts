@@ -161,6 +161,13 @@ describe("WeeklyGameBlock faces", () => {
     expect(buttonsOf(live)).toEqual([words.START_PLAYING]);
   });
 
+  it("puts how many are in first and where the player stands last, so the count is at the left and the standing at the right", () => {
+    const html = render({ ...game({ registered: true }), players: 558 } as CurrentGameResult);
+    const foot = html.slice(html.indexOf('class="game-foot"'));
+    expect(foot.indexOf('class="game-players"')).toBeGreaterThan(-1);
+    expect(foot.indexOf('class="game-players"')).toBeLessThan(foot.indexOf('class="game-status"'));
+  });
+
   it("keeps the place of a count it does not know, the foot one height", () => {
     const html = render(game());
     expect(html).toContain('<span class="game-players" data-empty=""></span>');

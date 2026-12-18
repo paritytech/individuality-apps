@@ -5,7 +5,7 @@
  * draws the same game, so a player who sees both knows it is one thing. For a
  * game ahead: Next game and its number, a calendar leaf (the month and the
  * year on its band, the weekday over the day and the start under Starts at),
- * a foot with where the player stands at the left and how many are in at the
+ * a foot with how many are in at the left and where the player stands at the
  * right, then at most one button, full width. For a game that is over,
  * called off or shut: a small label over a line. Everything shown comes from
  * the chain read; which face it is comes from `weeklyGameFace`, and its words
@@ -143,16 +143,10 @@ const STATUS_WORDS: Record<AheadStatus, string> = {
   skipping: words.SKIPPING,
 };
 
-/** Where the player stands at the left, how many are in at the right; one height whatever it holds. */
+/** How many are in at the left, where the player stands at the right; one height whatever it holds. */
 function Foot({ face }: { face: AheadFace }) {
   return (
     <div className="game-foot">
-      {face.status != null && (
-        <span className="game-status">
-          <Mark status={face.status} />
-          <span>{STATUS_WORDS[face.status]}</span>
-        </span>
-      )}
       <span className="game-players" data-empty={face.players == null ? "" : undefined}>
         {face.players != null && (
           <>
@@ -161,6 +155,12 @@ function Foot({ face }: { face: AheadFace }) {
           </>
         )}
       </span>
+      {face.status != null && (
+        <span className="game-status">
+          <Mark status={face.status} />
+          <span>{STATUS_WORDS[face.status]}</span>
+        </span>
+      )}
     </div>
   );
 }

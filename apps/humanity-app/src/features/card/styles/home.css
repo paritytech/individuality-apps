@@ -83,13 +83,13 @@
   font: 400 12.5px var(--font-body); color: var(--fg-secondary);
 }
 .game-foot + .cta-pill { margin-top: 2px; }
-.game-status { display: inline-flex; align-items: center; gap: 7px; margin-right: auto; font: 600 13px var(--font-body); color: var(--fg-primary); white-space: nowrap; }
+.game-status { display: inline-flex; align-items: center; gap: 7px; font: 600 13px var(--font-body); color: var(--fg-primary); white-space: nowrap; }
 /* Bare marks, the size of the Live dot, with no disc behind them. */
 .game-mark { width: 11px; height: 11px; flex: none; }
 .game-mark path { fill: none; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 .game-mark.is-check path { stroke: var(--fg-primary); }
 .game-mark.is-dash path { stroke: var(--fg-secondary); }
-.game-players { display: inline-flex; align-items: baseline; gap: 5px; white-space: nowrap; }
+.game-players { display: inline-flex; align-items: baseline; gap: 5px; margin-right: auto; white-space: nowrap; }
 .game-players .game-count { color: var(--fg-primary); font-weight: 700; }
 
 /* Live now: the solid dot on top, and a ring that grows from behind it and

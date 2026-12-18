@@ -26,9 +26,9 @@ export const CAMERA_OFF = "Camera is off. Turn it on to play."
 export const TURN_ON = "Turn on"
 /** Under the card of a game ahead, for a player who takes part or skips a game: one quiet centred line, the whole of it a link to the weekly games on the Humanity card, where the player opts out. */
 export const OPT_OUT = "Opt out of Polkadot membership"
-/** Where a player who skips this game stands, at the left of the foot of the card of a game ahead, over Play after all. */
+/** Where a player who skips this game stands, at the right of the foot of the card of a game ahead, over Play after all. */
 export const SKIPPING = "Skipping this game"
-/** Where a player who is in, or whom the worker signs up by itself, stands, at the left of the foot of the card of a game ahead, on every day. */
+/** Where a player who is in, or whom the worker signs up by itself, stands, at the right of the foot of the card of a game ahead, on every day. */
 export const GOING = "You're going"
 /** The button of a player who opted out, on the card a player who never signed up sees, in place of I'll be there. */
 export const ILL_JOIN_AGAIN = "I'll join again"
@@ -42,7 +42,7 @@ export const GAME_STARTING_IN = "Game starting in"
 export const STARTS_AT = "Starts at"
 /** The large word of the left half of the leaf on the day of the game, under the weekday and the day. */
 export const TODAY = "Today"
-/** At the right of the foot of the card of a game ahead: how many signed up so far, "558 going", and while the game is on, "558 playing". */
+/** At the left of the foot of the card of a game ahead: how many signed up so far, "558 going", and while the game is on, "558 playing". */
 export const PLAYERS_GOING = "going"
 export const PLAYERS_PLAYING = "playing"
 /** It stands where the date was once registration has shut. */

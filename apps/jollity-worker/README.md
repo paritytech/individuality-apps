@@ -268,10 +268,10 @@ one face (`aheadCard` in `src/card/game-card.ts`):
   the year, over two halves on one baseline, the weekday over the day and
   Starts at over the time (`formatGameLeaf`). On the game's day the left half
   reads Today, under the weekday and the day.
-- **The foot**, at the left where the player stands: "You're going",
-  "Live now" or "Skipping this game", nothing for one who never signed up or
-  opted out; at the right how many are in, "558 going", or "558 playing" once
-  the game is on (from the join, a minute ahead of the start).
+- **The foot**, at the left how many are in, "558 going", or "558 playing"
+  once the game is on (from the join, a minute ahead of the start); at the
+  right where the player stands: "You're going", "Live now" or "Skipping this
+  game", nothing for one who never signed up or opted out.
 - **The button**, where the standing has one: I'll be there, I'll join again,
   Play after all or Start playing. No countdown: the pill of the host is it.
 

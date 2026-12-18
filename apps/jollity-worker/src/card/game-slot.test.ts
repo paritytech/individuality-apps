@@ -1001,7 +1001,7 @@ describe("game card before the game works", () => {
     ["the sign-ups so far", 558, false, "558"],
     ["thousands", 12_480, false, "12,480"],
     ["the players of a game that is on", 558, true, "558"],
-  ])("counts %s at the right of the foot, as going before the game and playing while it is on", (_case, players, live, written) => {
+  ])("counts %s at the left of the foot, as going before the game and playing while it is on", (_case, players, live, written) => {
     // Given
     const slot = live ? { kind: "starting" as const, startAt: START, players } : { kind: "registered" as const, startAt: START, players }
 
@@ -1048,7 +1048,14 @@ describe("game card before the game works", () => {
     expect(foot(without)).toEqual([fill, height(24)])
     expect(foot(withCount)).toEqual(foot(without))
     expect(sides(withCount)).toEqual(sides(without))
-    expect(sides(without)).toEqual([[width(14)], [width(150)], [], [width(116)], [width(14)]])
+    expect(sides(without)).toEqual([[width(14)], [width(116)], [], [width(150)], [width(14)]])
+    // the players at the left, where the player stands at the right edge, count or no count
+    for (const face of [without, withCount]) {
+      const [, players, , standing] = footRow(face).value.children
+      expect(players!.tag === "Column" && players!.value.props.horizontalAlignment).toBe("start")
+      expect(standing!.tag === "Column" && standing!.value.props.horizontalAlignment).toBe("end")
+      expect(strings(standing!)).toEqual(["You're going"])
+    }
   })
 
   it.each<[string, Parameters<typeof gameCardNode>[0], number, string, RenderNode]>([
@@ -1068,7 +1075,7 @@ describe("game card before the game works", () => {
     expect(propsOf(words!, line)).toEqual({ style: "body.medium.regular", color: "fg.primary" })
   })
 
-  it("shows only the game, with no button, nothing to tap and nothing at the left of the foot, until registration opens", () => {
+  it("shows only the game, with no button, nothing to tap and nothing at the right of the foot, until registration opens", () => {
     // Given
     const next = { kind: "next" as const, startAt: START, opensAt: START - 3600 }
 
@@ -1207,7 +1214,7 @@ describe("game card before the game works", () => {
     const started = gameCardNode(starting, IDLE_UI, START - 60)
 
     // Then
-    expect(strings(started)).toEqual([...ahead(START, START - 60), "Live now", "558", "playing", "Start playing"])
+    expect(strings(started)).toEqual([...ahead(START, START - 60), "558", "playing", "Live now", "Start playing"])
     expect(propsOf(started, "Start playing")).toEqual({ style: "title.medium.regular", color: "bg.surface.main" })
     expect(JSON.stringify(started)).toContain(JSON.stringify(background("fg.warning", 24)))
     expect(actions(started)).toEqual([ACTION_OPEN_GAME])

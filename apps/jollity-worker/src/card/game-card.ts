@@ -880,7 +880,7 @@ function fixedWidth(node: RenderNode, width: number): RenderNode {
   return { ...node, value: { ...node.value, modifiers: [...node.value.modifiers, { tag: "width", value: width }] } } as RenderNode
 }
 
-/** Where the player stands, at the left of the foot of the card of a game ahead; null says nothing there. */
+/** Where the player stands, at the right of the foot of the card of a game ahead; null says nothing there. */
 type AheadStatus = "going" | "live" | "skipping" | null
 
 /** What the card of a game ahead holds besides the game: where the player stands, the button, and the lines under it. */
@@ -943,8 +943,8 @@ function aheadSittingOut(slot: Ahead & { startAt: number }, ui: CardUi, nowSecon
 
 /**
  * The card of a game ahead, as the design has it: Next game and its number
- * on top, the calendar leaf, the foot with where the player stands at the
- * left and how many are in at the right, then the button where there is one,
+ * on top, the calendar leaf, the foot with how many are in at the left and
+ * where the player stands at the right, then the button where there is one,
  * and the lines of a notice under it. No countdown: the pill of the host is
  * the one.
  */
@@ -1032,17 +1032,18 @@ function leaf(startAt: number, nowSeconds: number): RenderNode {
 }
 
 /**
- * The foot of the card of a game ahead, of one height: where the player
- * stands at the left, how many are in at the right, each end set in to line
- * up with what the leaf holds.
+ * The foot of the card of a game ahead, of one height: how many are in at
+ * the left, where the player stands at the right, each end set in to line up
+ * with what the leaf holds. The players come first, and the player's own
+ * standing keeps to the right edge while the count is unknown.
  */
 function aheadFoot(status: AheadStatus, players: number | undefined, on: boolean): RenderNode {
   return row(
     [
       horizontalSpacer(LEAF_GAP),
-      column([standingLine(status)], [width(STATUS_WIDTH)], { horizontalAlignment: "start" }),
+      column([playersLine(players, on)], [width(PLAYERS_WIDTH)], { horizontalAlignment: "start" }),
       flexibleSpacer(),
-      column([playersLine(players, on)], [width(PLAYERS_WIDTH)], { horizontalAlignment: "end" }),
+      column([standingLine(status)], [width(STATUS_WIDTH)], { horizontalAlignment: "end" }),
       horizontalSpacer(LEAF_GAP),
     ],
     "start",
