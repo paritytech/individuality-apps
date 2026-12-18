@@ -16,7 +16,7 @@ const wf = readFileSync(join(__dirname, "../../.github/workflows/deploy.yml"), "
 const doc = parse(wf) as { on: { pull_request: { types: string[] } }; concurrency: { group: string; "cancel-in-progress": boolean }; jobs: Record<string, Job> }
 const envs = (legs: Array<{ env: string }>) => legs.map((l) => l.env)
 
-type Ctx = { env?: string; event: string; action?: string; label?: string; labels?: string[]; network?: string; fork?: boolean }
+type Ctx = { env?: string; event: string; action?: string; label?: string; labels?: string[]; network?: string; fork?: boolean; dependabot?: boolean }
 
 // deploy.yml picks its legs with GitHub expressions, evaluated server-side
 // before any runner exists. The offline test evaluates THE TEXT IN deploy.yml:
@@ -35,6 +35,7 @@ const PATHS = [
   "github.repository",
   "github.run_id",
   "inputs.network",
+  "github.actor",
 ]
 const FUNCS = ["fromJSON", "format", "contains", "always"]
 
@@ -51,6 +52,7 @@ function evaluate(expr: string, c: Ctx): unknown {
     event_name: c.event,
     repository: REPO,
     run_id: "42",
+    actor: c.dependabot ? "dependabot[bot]" : "a-maintainer",
     event: {
       action: c.action,
       label: c.label === undefined ? undefined : { name: c.label },
@@ -80,6 +82,7 @@ const CASES: Ctx[] = [
   ),
 ]
 const FORKS = CASES.filter((c) => c.event === "pull_request").map((c) => ({ ...c, fork: true }))
+const DEPENDABOT = CASES.filter((c) => c.event === "pull_request").map((c) => ({ ...c, dependabot: true }))
 const show = (c: Ctx) => JSON.stringify(c)
 const isUnrelatedLabel = (c: Ctx) => c.event === "pull_request" && c.action === "labeled" && planLegs(c).length === 0
 
@@ -155,12 +158,12 @@ describe("deploy.yml's expressions are planLegs", () => {
   it("the job runs exactly when the matrix is non-empty (an empty include fails the run)", () => {
     for (const c of CASES) expect(Boolean(evaluate(DEPLOY_IF, c)), show(c)).toBe(planLegs(c).length > 0)
   })
-  it("fork PRs are skipped", () => {
-    for (const c of FORKS) expect(Boolean(evaluate(DEPLOY_IF, c)), show(c)).toBe(false)
+  it("fork and Dependabot PRs are skipped", () => {
+    for (const c of [...FORKS, ...DEPENDABOT]) expect(Boolean(evaluate(DEPLOY_IF, c)), show(c)).toBe(false)
   })
-  it("the comment runs on every own-repo PR event but an unrelated label", () => {
-    for (const c of [...CASES, ...FORKS]) {
-      expect(Boolean(evaluate(COMMENT_IF, c)), show(c)).toBe(c.event === "pull_request" && !c.fork && !isUnrelatedLabel(c))
+  it("the comment runs on every own-repo PR event but an unrelated label or a Dependabot PR", () => {
+    for (const c of [...CASES, ...FORKS, ...DEPENDABOT]) {
+      expect(Boolean(evaluate(COMMENT_IF, c)), show(c)).toBe(c.event === "pull_request" && !c.fork && !c.dependabot && !isUnrelatedLabel(c))
     }
   })
   it("serialises every productive event in the per-PR group and isolates unrelated labels", () => {
