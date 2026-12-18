@@ -67,6 +67,7 @@ function participant(
     reachedPersonhood: false,
     hasEverReachedPersonhood: false,
     recognition: "NotRecognized",
+    newlyRecognized: false,
     lastAttendedGame: 42,
     // No game attended while recognised: a candidate has none to count.
     attendedGamesWhileRecognized: 0,

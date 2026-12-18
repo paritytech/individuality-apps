@@ -68,24 +68,22 @@ function client(
     }
     return participant
   })
-  return {
-    client: {},
-    api: {
-      query: {
-        Score: { Participants: { getValue: participants }, PersonhoodThreshold: { getValue: read(10) } },
-        People: {
-          AccountToAlias: {
-            getValue: aliasRead,
-          },
-        },
-        Game: {
-          Players: { getValue: vi.fn(async () => ({ registered: true })) },
-          Game: { getValue: vi.fn(async () => ({ index: 7, state: { type: "Registration" }, registration_ends: 900 })) },
+  const api = {
+    query: {
+      Score: { Participants: { getValue: participants }, PersonhoodThreshold: { getValue: read(10) } },
+      People: {
+        AccountToAlias: {
+          getValue: aliasRead,
         },
       },
-      constants: { Score: { score_context: scoreContext } },
+      Game: {
+        Players: { getValue: vi.fn(async () => ({ registered: true })) },
+        Game: { getValue: vi.fn(async () => ({ index: 7, state: { type: "Registration" }, registration_ends: 900 })) },
+      },
     },
-  } as unknown as PeopleClient
+    constants: { Score: { score_context: scoreContext } },
+  }
+  return { client: { getUnsafeApi: () => api }, api } as unknown as PeopleClient
 }
 
 const signVrf = vi.fn()

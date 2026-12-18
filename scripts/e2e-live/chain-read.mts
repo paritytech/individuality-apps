@@ -27,9 +27,10 @@
 import { Enum } from "polkadot-api"
 import { compact, decAnyMetadata, unifyMetadata } from "@polkadot-api/substrate-bindings"
 import { getDynamicBuilder, getLookupFn } from "@polkadot-api/metadata-builders"
-import { creditHash, groupSeats } from "@parity/product-sdk-individuality"
+import { creditHash, groupSeats, toPlayerRegistrationState } from "@parity/product-sdk-individuality"
 import { getClaims } from "@parity/product-sdk-nfts"
 import { createPeopleClient } from "@jollity/game-chain"
+import { participantRows, playerRows } from "@individuality/people-chain"
 import { scriptClaimsChain } from "../lib/claims-chain.mts"
 import { NETWORKS, networkFromEnv } from "../lib/host-slot.mjs"
 import { retryRead } from "./read-retry"
@@ -47,8 +48,8 @@ const json = (value: unknown) => JSON.stringify(value, (_, v) => (typeof v === "
 /** ChainReader over Game.Players at the finalized block. */
 export const finalizedReader = (at: string): ChainReader => ({
   async player(account) {
-    const rec = await api.query.Game.Players.getValue(accountKey(account), { at })
-    return rec ? ({ first_game: rec.first_game, registered: rec.registered, sent_report: rec.sent_report } satisfies PlayerRecord) : undefined
+    const rec = await playerRows(client).getValue(accountKey(account), { at })
+    return rec ? ({ first_game: rec.first_game, registered: toPlayerRegistrationState(rec) === "Registered", sent_report: rec.sent_report } satisfies PlayerRecord) : undefined
   },
 })
 
@@ -392,7 +393,7 @@ async function main(): Promise<unknown> {
       const out = []
       for (const address of accounts) {
         const key = accountKey(address)
-        const participant = await api.query.Score.Participants.getValue(key)
+        const participant = await participantRows(client).getValue(key)
         const read = await getClaims(chain, { claimant: { tag: "Account", address } })
         if (!read.ok) throw read.error
         // our own co-players as attesters, for an award whose game index is gone

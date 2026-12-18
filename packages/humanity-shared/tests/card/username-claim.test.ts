@@ -34,6 +34,7 @@ function card(
         reachedPersonhood: true,
         hasEverReachedPersonhood: true,
         recognition: "NotRecognized",
+        newlyRecognized: false,
         lastAttendedGame: 10,
         attendedGamesWhileRecognized: 1,
       },

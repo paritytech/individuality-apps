@@ -324,8 +324,8 @@ async function readSeat(
   const read = await chain.seat(address, { litePerson: lite !== null, bound })
   const funds: Funds = {
     free: read.funds.free,
-    deposit: read.funds.deposit,
-    required: read.required,
+    deposit: read.funds.deposit ?? 0n,
+    required: read.required ?? 0n,
     decimals: read.funds.decimals ?? 0,
     symbol: read.funds.symbol ?? "UNIT",
   }

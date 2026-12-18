@@ -99,7 +99,8 @@ export function openingGameSchedule(chainNowSeconds: number, wallNowSeconds: num
   const beforePlay = openingGamePhases.registration + openingGamePhases.shuffle + openingGamePhases.post_shuffle_margin;
   const game_play_time = now + Math.max(1800, beforePlay + 120);
   if (!Number.isSafeInteger(now) || now < 0 || game_play_time > 0xffff_ffff) throw new Error("Opening game time is outside the runtime's u32 range");
-  return { game_play_time, rounds: 1, max_group_size: 4, airdrops: [] };
+  // Runtime 3005000 added `tenure_claim_window`; the schedule does not encode without it.
+  return { game_play_time, rounds: 1, max_group_size: 4, airdrops: [], tenure_claim_window: 0 };
 }
 export async function prepareGame(context: SessionContext) {
   requireOwnedFork(context);
