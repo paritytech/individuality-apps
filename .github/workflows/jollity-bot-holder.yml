@@ -1,0 +1,136 @@
+# Copyright 2026 Parity Technologies (UK) Ltd.
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+name: Jollity bot holder
+run-name: >-
+  ${{ github.event_name == 'push' && 'Jollity bot holder: registered for dispatch'
+  || format('Jollity bot holder play_times={0} bots={1}', inputs.play_times, inputs.bots) }}
+
+# Holds a day's bot dispatches on GitHub, so that the bots for tomorrow's games are set up the evening before with
+# nothing left running on a Mac. jollity-bot.yml waits at most 330 minutes for its game and a hosted job at most six
+# hours, so a bot dispatched the evening before is refused. This run waits instead, in a chain of small jobs, and
+# dispatches jollity-bot.yml once per bot 55 minutes before each game (lab/previewnet-poc/ci/bot-holder.sh).
+#
+#   play_times  one to three games' play times, Unix seconds, comma-separated and rising, at most 5¾ hours apart
+#   bots        host:mode pairs, comma-separated
+#   bot_ref     the branch whose jollity-bot.yml runs
+#   bot_head    the commit bot_ref has to be at, or build on, when a game's bots are dispatched; else none is
+#
+# A bot that has a run for a game already, by hand or from another holder, gets no second one: a run's title names its
+# host, network, mode and game. The check job dispatches one probe run, which jollity-bot.yml refuses at once, to show
+# that this run's token may dispatch at all while there is still time to dispatch another way.
+#
+# TRIAL ONLY, on its own branch so that the bots' branch keeps the head it was given: see jollity-bot.yml.
+on:
+  workflow_dispatch:
+    inputs:
+      play_times:
+        description: "The games' play times, Unix seconds, comma-separated (one to three)"
+        type: string
+        required: true
+      bots:
+        description: "The bots, host:mode pairs, comma-separated"
+        type: string
+        default: ios:game,android:game,android:notified
+      network:
+        description: The live network
+        type: choice
+        options: [paseo-next-v2]
+        default: paseo-next-v2
+      bot_ref:
+        description: The branch whose jollity-bot.yml the bots run
+        type: string
+        default: ci/jollity-phone-bot-trial
+      bot_head:
+        description: "The full commit hash bot_ref has to be at, or build on"
+        type: string
+        required: true
+  push:
+    branches: [ci/jollity-bot-holder]
+
+permissions:
+  contents: read
+  actions: write
+
+env:
+  GH_TOKEN: ${{ github.token }}
+  REPO: ${{ github.repository }}
+  PLAY_TIMES: ${{ inputs.play_times }}
+  BOTS: ${{ inputs.bots }}
+  NETWORK: ${{ inputs.network }}
+  BOT_REF: ${{ inputs.bot_ref }}
+  BOT_HEAD: ${{ inputs.bot_head }}
+
+jobs:
+  registered:
+    name: Registered for dispatch
+    if: github.event_name == 'push'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      - run: echo "This push only makes the workflow known to this repository. Start a holder with a dispatch."
+
+  check:
+    name: Check the games, the bots' branch and the token
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with: { sparse-checkout: lab/previewnet-poc/ci/bot-holder.sh, sparse-checkout-cone-mode: false }
+      - run: bash lab/previewnet-poc/ci/bot-holder.sh check
+
+  hold-1:
+    name: Hold
+    needs: check
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with: { sparse-checkout: lab/previewnet-poc/ci/bot-holder.sh, sparse-checkout-cone-mode: false }
+      - run: bash lab/previewnet-poc/ci/bot-holder.sh hold
+
+  hold-2:
+    name: Hold
+    needs: hold-1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with: { sparse-checkout: lab/previewnet-poc/ci/bot-holder.sh, sparse-checkout-cone-mode: false }
+      - run: bash lab/previewnet-poc/ci/bot-holder.sh hold
+
+  # Each game in a job of its own, one after the other: a game's job may wait up to 345 minutes for its dispatch time.
+  # A game whose dispatch failed does not keep the next game's bots from theirs.
+  game-1:
+    name: Dispatch the first game's bots
+    needs: [check, hold-2]
+    if: ${{ !cancelled() && needs.check.result == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 355
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with: { sparse-checkout: lab/previewnet-poc/ci/bot-holder.sh, sparse-checkout-cone-mode: false }
+      - run: bash lab/previewnet-poc/ci/bot-holder.sh game 1
+
+  game-2:
+    name: Dispatch the second game's bots
+    needs: [check, game-1]
+    if: ${{ !cancelled() && needs.check.result == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 355
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with: { sparse-checkout: lab/previewnet-poc/ci/bot-holder.sh, sparse-checkout-cone-mode: false }
+      - run: bash lab/previewnet-poc/ci/bot-holder.sh game 2
+
+  game-3:
+    name: Dispatch the third game's bots
+    needs: [check, game-2]
+    if: ${{ !cancelled() && needs.check.result == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 355
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with: { sparse-checkout: lab/previewnet-poc/ci/bot-holder.sh, sparse-checkout-cone-mode: false }
+      - run: bash lab/previewnet-poc/ci/bot-holder.sh game 3
