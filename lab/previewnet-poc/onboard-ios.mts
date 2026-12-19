@@ -133,6 +133,10 @@ async function onboard(session: string) {
     if (onTabs >= 3) throw Error(`The app is already onboarded${await heldUsername().then(name => name ? ` as ${name}` : '')}: this script is for an app that has no person yet`);
     const tip = named('PopoverDismissRegion');
     if (tip) { say('tip: tapped away'); await tap(tip); await delay(1_200); continue; }
+    // The nightly offers its newer build when it starts ("Update available | A newer build is ready to install. |
+    // Update | Later", game 444, 19 Dec 2026). The run plays the build it installed, so the offer is put off.
+    const later = has('A newer build is ready to install') ? named('Later') : undefined;
+    if (later) { say('update offer: Later'); await tap(later); await delay(1_500); continue; }
     const theme = named('onboarding_theme_continue_button');
     if (theme) { say('theme: Continue'); await tap(theme); await delay(2_000); continue; }
     if (input && !typed) {
