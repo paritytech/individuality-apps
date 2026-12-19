@@ -63,8 +63,8 @@
       "source": "suites/humanity/lab/steps/dim2/live-game.ts",
       "destination": "lab/shared/upstream/lab/steps/dim2/live-game.ts",
       "sourceSha256": "25a1f87e7b24eacf731d9f951eb824bfd95ebe7a32d942986b166015aac1b9e9",
-      "sha256": "12a821d9eb4ff783c9474de2dee28cee5b34b4950de1ddcaf666176f6c5fba6d",
-      "adaptation": "Bound transient unreadable tile verdicts and disabled all-verdict Confirm states to 15 seconds of condition polling; keep vote gestures and report deadlines unchanged; end the play loop on /collectables too, the chest's route since Jollity 0.1.73"
+      "sha256": "1fb734a813e3b03a87970bf7c6950753a1a702aea495b450264dfb92fb4a6c4d",
+      "adaptation": "Bound transient unreadable tile verdicts and disabled all-verdict Confirm states to 15 seconds of condition polling; keep vote gestures and report deadlines unchanged; end the play loop on /collectables too, the chest's route since Jollity 0.1.73; read a sign-up in both runtimes' Game.Players shapes (player-record.ts signedUp), as 3_007_000 replaced `registered` with `registration`"
     },
     {
       "source": "suites/humanity/lab/steps/dim2/results.ts",
@@ -84,8 +84,8 @@
       "source": "suites/humanity/lab/steps/games/attendance/game.repository.ts",
       "destination": "lab/shared/upstream/lab/steps/games/attendance/game.repository.ts",
       "sourceSha256": "6bc5c82725bc6058021f3220132d446b3f6df5b6466976a767fd0edaeca860ff",
-      "sha256": "c7cdcdae6258cc8e972f4b18ca015ab0975c52287a4e3343d18aed715b18e1d4",
-      "adaptation": "Forward the atomic setup failure attachment callback before private run cleanup; preserve the existing successful setup record; schedule with an empty tenure_claim_window, as runtime 3_005_000 requires"
+      "sha256": "13c3f4355120c687c354487fd385bbb33f85d6199768c11a49fce82ef9402191",
+      "adaptation": "Forward the atomic setup failure attachment callback before private run cleanup; preserve the existing successful setup record; schedule with an empty tenure_claim_window, as runtime 3_005_000 requires; sign players up with Game.sign_up_with_account_lite_invite, as 3_007_000 removed the deposit and invite options (signers sign as the lab lite alias)"
     },
     {
       "source": "suites/humanity/lab/steps/games/chain.ts",
@@ -98,8 +98,8 @@
       "source": "suites/humanity/lab/steps/games/fork-setup-plan.ts",
       "destination": "lab/shared/upstream/lab/steps/games/fork-setup-plan.ts",
       "sourceSha256": "568a9354b943d7345ae4df3dd2b8f13a4e38ca64b6d360c5f7f0a107d9665e92",
-      "sha256": "3d8965137827e90c01f0fc712545af6f618feb706b2bd129fa5f1ff754138e94",
-      "adaptation": "Separate empty imported-game cleanup from provisioning; require finalized game absence before phase changes and scheduling"
+      "sha256": "2c650ef62d8858a907cdaf18450908d83a50c9d52ebeb2ef67dcc79271926e5c",
+      "adaptation": "Separate empty imported-game cleanup from provisioning; require finalized game absence before phase changes and scheduling; schedule with tenure_claim_window 0, as runtime 3_005_000 requires"
     },
     {
       "source": "suites/humanity/lab/steps/games/fork-setup.ts",
