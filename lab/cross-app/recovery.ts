@@ -63,7 +63,7 @@ step('Ada misses the registered game, {word} run {string}', async ({ lab }, mode
   const baseline = await Promise.all([marks('humanity'), marks('jollity')]);
   const nextDate = Math.floor(Date.now() / 1000) + 3600;
   const setupAt = Date.now();
-  await state.chain.batch('Schedule next game before measured no-show', [call('Game', 'schedule_games', { games_schedules: [{ game_play_time: nextDate, rounds: 1, max_group_size: 4, airdrops: [] }] })]);
+  await state.chain.batch('Schedule next game before measured no-show', [call('Game', 'schedule_games', { games_schedules: [{ game_play_time: nextDate, rounds: 1, max_group_size: 4, airdrops: [], tenure_claim_window: 0 }] })]);
   await state.chain.checkpoint('next schedule finalized');
   const setupDone = Date.now();
   const watch = new RegistrationWatch(state.people, actor.game.address, 200, async hash => {

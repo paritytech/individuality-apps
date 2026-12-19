@@ -10,11 +10,14 @@ import type { GameParticipant } from './upstream/lab/steps/games/participant.ts'
 
 export const call = (pallet: string, name: string, args: unknown = undefined): Call => ({ type: pallet, value: { type: name, value: args } });
 export const rootBatch = (calls: Call[]) => call('Sudo', 'sudo', { call: call('Utility', 'batch_all', { calls }) });
-export const shortPhases = { ...localPhases, registration: 180, shuffle: 30, reporting: 300, player_process: 30 };
+// People 3_007_000 refuses a shuffle or player_process phase under 48 s (`Game.PhaseTooShort`, found by dry runs of
+// set_game_phases as Root on live paseo-next-v2, 18 Dec 2026), and set_game_phases fails the whole setup batch with it.
+export const shortPhases = { ...localPhases, registration: 180, shuffle: 60, reporting: 300, player_process: 60 };
 export function gamePlan(now: number, playsIn: number, registration = true) {
   if (![now, playsIn].every(Number.isSafeInteger) || playsIn < 180) throw Error('Game needs at least 180 seconds of scheduling headroom');
   const phases = { ...shortPhases, registration: registration ? playsIn - 60 : shortPhases.registration };
-  const schedule = { game_play_time: now + playsIn, rounds: 1, max_group_size: 4, airdrops: [] };
+  // Runtime 3005000 added `tenure_claim_window`; without it 3_007_000 refuses the schedule and every sudo batch carrying it.
+  const schedule = { game_play_time: now + playsIn, rounds: 1, max_group_size: 4, airdrops: [], tenure_claim_window: 0 };
   return { phases, schedule, opensAt: schedule.game_play_time - phases.shuffle - phases.registration,
     calls: [call('Game', 'set_game_phases', { phases }), call('Game', 'schedule_games', { games_schedules: [schedule] })] };
 }

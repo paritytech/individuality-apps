@@ -156,7 +156,7 @@ step('Ada plays in Jollity and returns to her updated Humanity card, C4 run {str
     const scheduleStart = Date.now();
     const expectedDate = Math.floor(Date.now() / 1000) + 3600;
     // Keep the next registration window clear of the current game and its long setup registration phase.
-    const schedule = await state.chain.batch('Schedule following game before play', [call('Game', 'schedule_games', { games_schedules: [{ game_play_time: expectedDate, rounds: 1, max_group_size: 4, airdrops: [] }] })]);
+    const schedule = await state.chain.batch('Schedule following game before play', [call('Game', 'schedule_games', { games_schedules: [{ game_play_time: expectedDate, rounds: 1, max_group_size: 4, airdrops: [], tenure_claim_window: 0 }] })]);
     await state.chain.checkpoint('following game scheduled before play'); const scheduleEnd = Date.now();
     const retimed = await state.chain.games.retime(game.index, Math.max(180, earliestPlay(shortPhases))); game.playsAt = retimed.to;
     await state.chain.checkpoint('game re-timed for real play');

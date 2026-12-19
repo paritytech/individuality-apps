@@ -52,7 +52,7 @@ export function planForkSetup(state: SetupState, authority: string, source: stri
   }
   const needed = minimum > 3n ? minimum : 3n;
   if (state.sourceBalance < needed) calls.push(mint(source, needed - state.sourceBalance));
-  const schedule = { game_play_time: now + Math.max(visiblePhases.registration + visiblePhases.shuffle + 120, startsInSeconds), rounds: 1, max_group_size: 4, airdrops: [demoPrize] };
+  const schedule = { game_play_time: now + Math.max(visiblePhases.registration + visiblePhases.shuffle + 120, startsInSeconds), rounds: 1, max_group_size: 4, airdrops: [demoPrize], tenure_claim_window: 0 };
   calls.push(call("Game", "schedule_games", { games_schedules: [schedule] }));
   return { calls, schedule, call: call("Sudo", "sudo", { call: call("Utility", "batch_all", { calls }) }) };
 }
