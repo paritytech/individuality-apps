@@ -139,6 +139,28 @@ run_lab() {
 # when the device may be the thing that hangs. An empty "app process" alone does not tell a crash from a closed app:
 # read it with the "has died" lines.
 ask_device() { if command -v timeout > /dev/null; then timeout 20 adb -s "$serial" "$@"; else adb -s "$serial" "$@"; fi; }
+# After the app is opened again, its WebView takes a while to hold Jollity's page: 7 s in game 443, 14 s in game 444
+# (19 Dec 2026). A play lab that starts before then finds no page of Jollity's yet (game 444: "the page is not a secure
+# context", so no camera, and the play step failed at once). So the lab waits until the app's WebView lists a page on
+# https://<product>/, up to <seconds>, and starts anyway after that.
+wait_jollity_page() { # <product> <seconds>
+  local deadline=$(( $(date -u +%s) + $2 )) pid sockets port listed
+  while (( $(date -u +%s) < deadline )); do
+    # Read whole, not piped into grep -q: under pipefail an early grep exit fails the pipe (SIGPIPE).
+    pid=$(ask_device shell pidof "$package" 2>/dev/null | tr -d '\r' | awk '{print $1}' || true)
+    sockets=$(ask_device shell cat /proc/net/unix 2>/dev/null || true)
+    if [[ -n "$pid" && "$sockets" == *"webview_devtools_remote_$pid"* ]]; then
+      port=$(ask_device forward tcp:0 "localabstract:webview_devtools_remote_$pid" 2>/dev/null | tr -d '\r' || true)
+      if [[ -n "$port" ]]; then
+        listed=$(curl -s -m 5 "http://127.0.0.1:$port/json/list" || true)
+        ask_device forward --remove "tcp:$port" > /dev/null 2>&1 || true
+        if grep -qE "\"url\": *\"https://${1//./\\.}/" <<< "$listed"; then say "Jollity's page is up in the app again"; return 0; fi
+      fi
+    fi
+    sleep 2
+  done
+  say "Jollity's page was not up in the app $2 s after it was opened again; the play lab starts anyway"
+}
 device_state() {
   {
     echo "at $(date -u +%H:%M:%S)Z"
@@ -273,6 +295,7 @@ if [[ "$mode" == game ]]; then
             say "the tap did not take her into the game: closing the app and opening Jollity again for the play lab"
             adb -s "$serial" shell am force-stop "$package"; sleep 2
             adb -s "$serial" shell am start -W -a android.intent.action.VIEW -d 'polkadotapp://dim2.paseo' -p "$package" > /dev/null 2>&1 || true
+            wait_jollity_page dim2.paseo 45
           fi
           # The play lab opens Jollity seconds before the game, when its page goes straight into the game's room and no
           # home shows her account (Paseo games 423 and 424): product-lab takes the account the sign-up lab handed over,
