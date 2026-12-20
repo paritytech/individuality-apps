@@ -122,6 +122,29 @@ run_lab() {
   return "$result"
 }
 
+# The Scarcity lab, up to three times when its environment did not start. In Paseo games 443, 445 and 446 the lab's
+# first calls to Asset Hub Next failed after the game ("fetch failed: Request body length does not match
+# content-length header", reason environment-unreachable), on the macOS and the Linux runner alike, from 7 to 18
+# minutes after the start, while the same calls answered from elsewhere. So no Scarcity step ran. Each time, the same
+# calls are made once more with this runner's own fetch (probe-rpc.txt), and the lab runs again after one, then two
+# minutes. Each attempt's log and report are kept (lab-scarcity-try<n>.log, report-scarcity-try<n>).
+run_scarcity() {
+  local result=0 try=1 endpoint
+  while :; do
+    result=0
+    PREVIEWNET_POC_PHONE_HOST=ios LAB_CONFIG=lab/previewnet-poc/lab.paseo-stash.config.ts run_lab scarcity lab/previewnet-poc/phone-scarcity.feature || result=$?
+    (( result != 0 && try < 3 )) && grep -q "reason environment-unreachable" "$out/lab-scarcity.log" 2>/dev/null || break
+    endpoint=$(grep -aoE "endpoint wss?://[^ ]+ did not answer" "$out/lab-scarcity.log" | head -1 | cut -d' ' -f2)
+    [[ -n "$endpoint" ]] && { node --import tsx lab/previewnet-poc/ci/probe-rpc.mts "$endpoint" 2>&1 | tee -a "$out/probe-rpc.txt" || true; }
+    say "the Scarcity lab's environment did not start (${endpoint:-a chain endpoint} did not answer, attempt $try of 3): once more in $try minute(s)"
+    mv "$out/lab-scarcity.log" "$out/lab-scarcity-try$try.log"
+    rm -rf "$out/report-scarcity-try$try"; [[ -d "$out/report-scarcity" ]] && mv "$out/report-scarcity" "$out/report-scarcity-try$try"
+    sleep $(( try * 60 ))
+    try=$(( try + 1 ))
+  done
+  return "$result"
+}
+
 status=0
 # The page is read once before any wait, so that a phone that cannot be read fails now and not at game time.
 run_lab rehearsal lab/previewnet-poc/phone-permissions.feature lab/previewnet-poc/phone-rehearsal.feature || status=$?
@@ -136,7 +159,7 @@ if [[ "$mode" == game ]]; then
       # The second half of the whole flow: the same person on the same phone opens Scarcity, which lists the
       # items her book held after the game (scarcity-steps.ts). Only when the game lab wrote what the book held.
       if [[ -s "$out/pieces.json" ]]; then
-        PREVIEWNET_POC_PHONE_HOST=ios LAB_CONFIG=lab/previewnet-poc/lab.paseo-stash.config.ts run_lab scarcity lab/previewnet-poc/phone-scarcity.feature || status=$?
+        run_scarcity || status=$?
       else say "the game lab wrote no book: no Scarcity lab"; fi
     fi
   fi

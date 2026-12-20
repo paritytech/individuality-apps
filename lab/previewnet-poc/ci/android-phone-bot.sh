@@ -132,6 +132,29 @@ run_lab() {
   return "$status"
 }
 
+# The Scarcity lab, up to three times when its environment did not start. In Paseo games 443, 445 and 446 the lab's
+# first calls to Asset Hub Next failed after the game ("fetch failed: Request body length does not match
+# content-length header", reason environment-unreachable), on the macOS and the Linux runner alike, from 7 to 18
+# minutes after the start, while the same calls answered from elsewhere. So no Scarcity step ran. Each time, the same
+# calls are made once more with this runner's own fetch (probe-rpc.txt), and the lab runs again after one, then two
+# minutes. Each attempt's log and report are kept (lab-scarcity-try<n>.log, report-scarcity-try<n>).
+run_scarcity() {
+  local result=0 try=1 endpoint
+  while :; do
+    result=0
+    PREVIEWNET_POC_PHONE_HOST=android LAB_CONFIG=lab/previewnet-poc/lab.paseo-stash.config.ts run_lab scarcity lab/previewnet-poc/phone-scarcity.feature || result=$?
+    (( result != 0 && try < 3 )) && grep -q "reason environment-unreachable" "$out/lab-scarcity.log" 2>/dev/null || break
+    endpoint=$(grep -aoE "endpoint wss?://[^ ]+ did not answer" "$out/lab-scarcity.log" | head -1 | cut -d' ' -f2)
+    [[ -n "$endpoint" ]] && { node --import tsx lab/previewnet-poc/ci/probe-rpc.mts "$endpoint" 2>&1 | tee -a "$out/probe-rpc.txt" || true; }
+    say "the Scarcity lab's environment did not start (${endpoint:-a chain endpoint} did not answer, attempt $try of 3): once more in $try minute(s)"
+    mv "$out/lab-scarcity.log" "$out/lab-scarcity-try$try.log"
+    rm -rf "$out/report-scarcity-try$try"; [[ -d "$out/report-scarcity" ]] && mv "$out/report-scarcity" "$out/report-scarcity-try$try"
+    sleep $(( try * 60 ))
+    try=$(( try + 1 ))
+  done
+  return "$result"
+}
+
 # After a failed game: is the app still running, what is in front, how loaded is the device, and the device log's lines
 # about a crash, a kill, a hang or the renderer. The page's own console lines are left out (they are in the lab's
 # console file), and so are any line with a network address and the app's lines about a chat message (game 385's
@@ -142,20 +165,31 @@ ask_device() { if command -v timeout > /dev/null; then timeout 20 adb -s "$seria
 # After the app is opened again, its WebView takes a while to hold Jollity's page: 7 s in game 443, 14 s in game 444
 # (19 Dec 2026). A play lab that starts before then finds no page of Jollity's yet (game 444: "the page is not a secure
 # context", so no camera, and the play step failed at once). So the lab waits until the app's WebView lists a page on
-# https://<product>/, up to <seconds>, and starts anyway after that.
+# https://<product>/, up to <seconds>, and starts anyway after that. A listed page is not yet a loaded one, though: in
+# game 445 (20 Dec 2026) the page was listed 1 s after the WebView started, Jollity's worker loaded 7 s later, and the
+# lab still found a page that was not a secure context. So the play lab also runs once more on that failure (below),
+# and the WebView's pages are kept at both moments (webview-targets-*.json) to tell next time what the lab attached to.
+webview_targets() { # prints the app's WebView pages as /json/list gives them, or nothing
+  local pid sockets port
+  # Read whole, not piped into grep -q: under pipefail an early grep exit fails the pipe (SIGPIPE).
+  pid=$(ask_device shell pidof "$package" 2>/dev/null | tr -d '\r' | awk '{print $1}' || true)
+  sockets=$(ask_device shell cat /proc/net/unix 2>/dev/null || true)
+  [[ -n "$pid" && "$sockets" == *"webview_devtools_remote_$pid"* ]] || return 0
+  port=$(ask_device forward tcp:0 "localabstract:webview_devtools_remote_$pid" 2>/dev/null | tr -d '\r' || true)
+  [[ -n "$port" ]] || return 0
+  curl -s -m 5 "http://127.0.0.1:$port/json/list" || true
+  ask_device forward --remove "tcp:$port" > /dev/null 2>&1 || true
+}
+keep_targets() { # <label> <listed>: each page's type, address without its query or fragment, and what it says of itself
+  jq -c '[.[]? | {type, url: ((.url // "") | sub("[?#].*$"; "")), description}]' <<< "$2" > "$out/webview-targets-$1.json" 2>/dev/null \
+    || echo "unreadable" > "$out/webview-targets-$1.json"
+}
 wait_jollity_page() { # <product> <seconds>
-  local deadline=$(( $(date -u +%s) + $2 )) pid sockets port listed
+  local deadline=$(( $(date -u +%s) + $2 )) listed
   while (( $(date -u +%s) < deadline )); do
-    # Read whole, not piped into grep -q: under pipefail an early grep exit fails the pipe (SIGPIPE).
-    pid=$(ask_device shell pidof "$package" 2>/dev/null | tr -d '\r' | awk '{print $1}' || true)
-    sockets=$(ask_device shell cat /proc/net/unix 2>/dev/null || true)
-    if [[ -n "$pid" && "$sockets" == *"webview_devtools_remote_$pid"* ]]; then
-      port=$(ask_device forward tcp:0 "localabstract:webview_devtools_remote_$pid" 2>/dev/null | tr -d '\r' || true)
-      if [[ -n "$port" ]]; then
-        listed=$(curl -s -m 5 "http://127.0.0.1:$port/json/list" || true)
-        ask_device forward --remove "tcp:$port" > /dev/null 2>&1 || true
-        if grep -qE "\"url\": *\"https://${1//./\\.}/" <<< "$listed"; then say "Jollity's page is up in the app again"; return 0; fi
-      fi
+    listed=$(webview_targets)
+    if grep -qE "\"url\": *\"https://${1//./\\.}/" <<< "$listed"; then
+      keep_targets reopen "$listed"; say "Jollity's page is up in the app again"; return 0
     fi
     sleep 2
   done
@@ -301,7 +335,21 @@ if [[ "$mode" == game ]]; then
           # home shows her account (Paseo games 423 and 424): product-lab takes the account the sign-up lab handed over,
           # declared, and the phone lab's reader of the home stands down where one is handed over (phone-account.ts).
           handed=""; [[ -s "$account_file" ]] && handed=$(tr -d '[:space:]' < "$account_file")
-          PREVIEWNET_POC_ACCOUNT_IN="$account_file" PRODUCT_LAB_LIVE_ACCOUNTS="${handed:+Pat=$handed}" run_lab game lab/previewnet-poc/phone-notified-play.feature || status=$?
+          play=0
+          PREVIEWNET_POC_ACCOUNT_IN="$account_file" PRODUCT_LAB_LIVE_ACCOUNTS="${handed:+Pat=$handed}" run_lab game lab/previewnet-poc/phone-notified-play.feature || play=$?
+          # Games 444 and 445: after the reopen the lab took a page of Jollity's that was not a secure context, so the
+          # page had no camera and the play step failed in its first second, while the game had not started or had
+          # just started. Once more, then, on the page as it is by now, while there is still time to come into the
+          # game (the play step gives four minutes after the start); the first attempt's log and report are kept.
+          if (( play != 0 )) && grep -q "reading 'getUserMedia'" "$out/lab-game.log" 2>/dev/null && (( $(date -u +%s) < play_time + 90 )); then
+            keep_targets after-first-play "$(webview_targets)"
+            say "the play lab found Jollity's page without a camera (a page not yet loaded, as in games 444 and 445): once more"
+            mv "$out/lab-game.log" "$out/lab-game-first.log"
+            rm -rf "$out/report-game-first"; [[ -d "$out/report-game" ]] && mv "$out/report-game" "$out/report-game-first"
+            play=0
+            PREVIEWNET_POC_ACCOUNT_IN="$account_file" PRODUCT_LAB_LIVE_ACCOUNTS="${handed:+Pat=$handed}" run_lab game lab/previewnet-poc/phone-notified-play.feature || play=$?
+          fi
+          (( play == 0 )) || status=$play
         fi
       else
         run_lab game "${features[@]}" || status=$?
@@ -318,7 +366,7 @@ if [[ "$mode" == game ]]; then
       # The second half of the whole flow: the same person on the same phone opens Scarcity, which lists the
       # items her book held after the game (scarcity-steps.ts). Only when the game lab wrote what the book held.
       if [[ -s "$out/pieces.json" ]]; then
-        PREVIEWNET_POC_PHONE_HOST=android LAB_CONFIG=lab/previewnet-poc/lab.paseo-stash.config.ts run_lab scarcity lab/previewnet-poc/phone-scarcity.feature || status=$?
+        run_scarcity || status=$?
       else say "the game lab wrote no book: no Scarcity lab"; fi
     fi
   fi
