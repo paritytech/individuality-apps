@@ -1009,9 +1009,9 @@ function humanityRemoved(host: WorkerHost) {
  */
 async function readStandingOf(host: WorkerHost, people: People, address: string, stored: unknown): Promise<StandingRead | null> {
   const record = stored === undefined ? null : sanitizeMembershipRecord(stored)
-  const read = await readPlayerStanding(people, address, (genesis) => record && blockBefore(record, genesis))
+  const read = await readPlayerStanding(people, address, (genesis, at) => record && blockBefore(record, genesis, at))
   if (!read) return null
-  const remembered = record !== null && removedBefore(record, read.genesis, read.chain.row?.participant.recognition ?? null, read.chain.at.number)
+  const remembered = record !== null && removedBefore(record, read.genesis, read.chain.row?.participant.recognition ?? null, read.chain.at)
   const removed =
     remembered ||
     (await humanityRemoved(host)

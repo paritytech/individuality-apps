@@ -11,6 +11,8 @@ chain side beside them:
   what the next-game block shows for that standing, as decisions and no words.
 - **`restoreReadiness(standing, game, nowSeconds)`** (`restore.ts`): whether a
   suspended Membership is restored now, as data the product acts on.
+  `nowSeconds` is the timestamp of the block the standing was read at, never
+  the device clock.
 - **`/chain`**: `readChainStanding` (the score row, the seat, the ring, the
   block's time and the tier, all at one block), `readMembershipRing`,
   `readTier`, `readStandingConstants`, and `restoreMembershipTx`.
@@ -40,8 +42,9 @@ and still a member.
 - The stage, the seat and the at-risk flag, from one chain read and the choice.
 - Which game the block is about, the player's status with it, the one button
   and what it does, the tone, the line under it (`note`, a key), the game an
-  at-risk member must play, which opt-out line shows (`optOut`, a key), and
-  whether missing the game suspends. A surface that holds the moment of its
+  at-risk member must play, the running game they can now only miss
+  (`shut`, with the note `missed-game-suspends`), which opt-out line shows
+  (`optOut`, a key), and whether missing the game suspends. A surface that holds the moment of its
   game already hands it in (`nextGameAt`).
 - The guard of the restore, the one rule a surface says "Restoring" by
   (`restoring`), and its transaction.

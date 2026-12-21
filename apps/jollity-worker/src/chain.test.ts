@@ -1570,7 +1570,7 @@ describe("membership reading works", () => {
     const read = await chain.readPlayerStanding(people(1_800_000_000_000), ADDRESS, earlier)
 
     // Then
-    expect(earlier).toHaveBeenCalledWith(GENESIS)
+    expect(earlier).toHaveBeenCalledWith(GENESIS, expect.objectContaining({ number: 500 }))
     expect(read?.rules.blockTimeMs).toBe(6_000)
   })
 

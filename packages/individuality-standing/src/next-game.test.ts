@@ -27,9 +27,10 @@ const game = (overrides: Partial<Game> = {}): Game => ({
 
 const running = { index: 7, startAt: START, running: true }
 const after = { index: 8, startAt: NEXT.startAt, running: false }
+const shut = { index: 7, startAt: START }
 
 describe("which game the block is about", () => {
-  const rows: { name: string; game: GameRead | null; now?: number; mode: GameMode; shows: unknown }[] = [
+  const rows: { name: string; game: GameRead | null; now?: number; mode: GameMode; shows: unknown; shut?: unknown }[] = [
     { name: "a read that has not answered", game: null, mode: "unread", shows: null },
     { name: "no game and none listed", game: { kind: "none", lastIndex: 6, next: null }, mode: "no-game", shows: null },
     { name: "no game, the next one listed", game: { kind: "none", lastIndex: 6, next: { startAt: START } }, mode: "upcoming", shows: { index: 7, startAt: START, running: false } },
@@ -43,15 +44,19 @@ describe("which game the block is about", () => {
     { name: "reporting past the last turn, on it: the game after", game: game({ phase: "reporting", registered: true }), now: START + 600, mode: "upcoming", shows: after },
     { name: "reporting past the last turn, on it, none after", game: game({ phase: "reporting", registered: true, next: null }), now: START + 600, mode: "results-pending", shows: running },
     { name: "processing, on it, none after", game: game({ phase: "processing", registered: true, next: null }), now: START + 900, mode: "results-pending", shows: running },
-    { name: "sign-up shut, not on it: the game after at once", game: game({ phase: "shuffle" }), now: START - 100, mode: "upcoming", shows: after },
-    { name: "sign-up shut, not on it, none after", game: game({ phase: "shuffle", next: null }), now: START - 100, mode: "closed", shows: running },
+    { name: "sign-up shut, not on it: the game after at once, the running one kept as shut", game: game({ phase: "shuffle" }), now: START - 100, mode: "upcoming", shows: after, shut },
+    { name: "sign-up shut, not on it, none after", game: game({ phase: "shuffle", next: null }), now: START - 100, mode: "closed", shows: running, shut },
+    { name: "the phase still registration, the clock past its end, not on it: shut", game: game(), now: START - 300, mode: "upcoming", shows: after, shut },
+    { name: "reporting before the last turn ends, not on it: still shut", game: game({ phase: "reporting" }), now: START + 599, mode: "upcoming", shows: after, shut },
+    { name: "reporting past the last turn, not on it: played, no longer shut", game: game({ phase: "reporting" }), now: START + 600, mode: "upcoming", shows: after },
+    { name: "processing, not on it: played, no longer shut", game: game({ phase: "processing", next: null }), now: START + 300, mode: "closed", shows: running },
     { name: "sign-up shut, the registration unread, before the start", game: game({ phase: "shuffle", registered: null }), now: START - 100, mode: "unknown", shows: running },
     { name: "sign-up shut, the registration unread, past the start", game: game({ phase: "reporting", registered: null }), now: START + 1, mode: "upcoming", shows: after },
     { name: "called off before its time, whatever the registration", game: game({ phase: "cancelling", registered: true }), mode: "cancelled", shows: running },
     { name: "called off, its time behind: the game after", game: game({ phase: "cancelling", registered: true }), now: START, mode: "upcoming", shows: after },
   ]
   it.each(rows)("$name", (row) => {
-    expect(gameMoment(row.game, row.now ?? NOW)).toEqual({ mode: row.mode, game: row.shows })
+    expect(gameMoment(row.game, row.now ?? NOW)).toEqual({ mode: row.mode, game: row.shows, ...(row.shut === undefined ? {} : { shut: row.shut }) })
   })
 })
 
@@ -306,7 +311,8 @@ describe("what the standing adds to the block", () => {
     expect(note({ row: ROWS.memberAtRisk }, { state: "skipping" })).toBe("missing-suspends")
     expect(note({ row: ROWS.memberAtRisk }, { state: "opted-out" })).toBe("missing-suspends")
     for (const state of ["new", "unknown"] as const) expect(note({ row: ROWS.memberAtRisk }, { state })).toBe("play-this-game")
-    expect(note({ row: ROWS.memberAtRisk, seat: { list: "players", registration: "Unregistered" } })).toBe("play-this-game")
+    // a game they left cannot be played again: no button, and the line says what missing it does
+    expect(note({ row: ROWS.memberAtRisk, seat: { list: "players", registration: "Unregistered" } })).toBe("missing-suspends")
     // archived: how to come back, until the player is going again
     expect(note({ row: ROWS.member, seat: archived() }, { state: "new" })).toBe("out")
     expect(note({ row: ROWS.candidate, seat: archived(AT.number - rules!.kickoutDelayBlocks! - 1) }, { state: "new" })).toBe("out")
@@ -315,6 +321,36 @@ describe("what the standing adds to the block", () => {
     expect(note({ row: ROWS.member, seat: archived(AT.number - rules!.kickoutDelayBlocks! - 1) })).toBeNull()
     // only under a game ahead
     expect(note({ row: ROWS.memberAtRisk }, TAKING_PART, { kind: "none", lastIndex: 6, next: null })).toBeNull()
+  })
+
+  it("says the running game is the miss that suspends, once it shut without an at-risk member, until it has been played", () => {
+    const block = (standing: PlayerStanding, read: GameRead, now: number, choice: Participation = TAKING_PART) => nextGame(standing, read, choice, now, RULES)
+    const atRisk = standingOf({ row: ROWS.memberAtRisk }, TAKING_PART)
+    // going for the game after, and still told the running one suspends
+    expect(block(atRisk, game({ phase: "shuffle" }), START - 100)).toMatchObject({ mode: "upcoming", status: "going", note: "missed-game-suspends", shut, mustPlay: null })
+    expect(block(atRisk, game({ phase: "reporting" }), START + 599)).toMatchObject({ note: "missed-game-suspends", shut })
+    // with no game after it, under the block that names none
+    expect(block(atRisk, game({ phase: "shuffle", next: null }), START - 100)).toMatchObject({ face: "not-scheduled", note: "missed-game-suspends", shut })
+    // whatever the choice: a skip, an opt-out, or a game they left
+    for (const choice of [{ state: "skipping" }, { state: "opted-out" }] as Participation[]) {
+      expect(block(standingOf({ row: ROWS.memberAtRisk }, choice), game({ phase: "shuffle" }), START - 100, choice).note, choice.state).toBe("missed-game-suspends")
+    }
+    const left = standingOf({ row: ROWS.memberAtRisk, seat: { list: "players", registration: "Unregistered" } }, TAKING_PART)
+    expect(block(left, game({ phase: "shuffle" }), START - 100).note).toBe("missed-game-suspends")
+    // once played, the miss is the chain's to record: the block is about the game after again
+    expect(block(atRisk, game({ phase: "reporting" }), START + 600)).toMatchObject({ note: "play-this-game", shut: null })
+    expect(block(atRisk, game({ phase: "processing" }), START + 300)).toMatchObject({ note: "play-this-game", shut: null })
+    // in the game, the sign-up still open, or called off: not shut
+    expect(block(atRisk, game({ phase: "shuffle", registered: true }), START - 100)).toMatchObject({ note: "play-this-game", shut: null })
+    expect(block(atRisk, game(), NOW)).toMatchObject({ note: "play-this-game", shut: null })
+    expect(block(atRisk, game({ phase: "cancelling" }), START - 100)).toMatchObject({ shut: null })
+    // only for a member the miss suspends
+    for (const row of [ROWS.member, ROWS.candidate, ROWS.suspendedPlay]) {
+      expect(block(standingOf({ row }, TAKING_PART), game({ phase: "shuffle" }), START - 100).note).not.toBe("missed-game-suspends")
+    }
+    // the moment a surface hands in says the same
+    const moment = { mode: "upcoming" as const, game: after, shut }
+    expect(nextGameAt(atRisk, moment, TAKING_PART, START - 100, RULES)).toMatchObject({ note: "missed-game-suspends", shut })
   })
 
   it("decides the block from the choice alone while the chain standing is unread", () => {

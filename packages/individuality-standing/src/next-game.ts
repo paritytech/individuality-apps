@@ -30,7 +30,9 @@
  *  - an unknown registration keeps the game without claiming either way;
  *  - the block points forward: once the running game's play time has passed,
  *    every moment but the hand-off shows the game after it; a game the player
- *    is not in, once its sign-up has shut, gives way to the next at once.
+ *    is not in, once its sign-up has shut, gives way to the next at once, and
+ *    is kept as `shut` while it is still played: that game can only be
+ *    missed now, which for an at-risk member is the miss that suspends.
  */
 import type { Participation } from "@individuality/shared-records"
 import { holdsMembership, type PlayerStanding } from "./standing"
@@ -76,6 +78,18 @@ export interface GameMoment {
   mode: GameMode
   /** The game the block shows: the running one, or the one after it. Null for none. */
   game: { index: number | null; startAt: number; running: boolean } | null
+  /**
+   * The game the chain runs, when the player is not in it, its sign-up has
+   * shut and it has not finished playing: it can no longer be joined, only
+   * missed. The block has moved on past it. Absent otherwise.
+   */
+  shut?: ShutGame
+}
+
+/** A running game the player can only miss: see `GameMoment.shut`. */
+export interface ShutGame {
+  index: number | null
+  startAt: number
 }
 
 const upcoming = (index: number | null, startAt: number): GameMoment => ({ mode: "upcoming", game: { index, startAt, running: false } })
@@ -106,7 +120,10 @@ export function gameMoment(game: GameRead | null | undefined, nowSeconds: number
   }
   if (registrationOpen) return at("registration-open")
   // not on it, and its sign-up has shut: the next game is the one to show
-  return next ? upcoming(index + 1, next.startAt) : at("closed")
+  const moment = next ? upcoming(index + 1, next.startAt) : at("closed")
+  // until it has been played, the running game is still the one they miss
+  const playing = phase !== "processing" && nowSeconds < game.playEndsAt
+  return playing ? { ...moment, shut: { index, startAt } } : moment
 }
 
 /**
@@ -160,12 +177,25 @@ export type NextGameAction =
 /**
  * The line under the block of a game ahead, as a key each product words:
  *  - `play-this-game`: a member at risk, who keeps the Membership by playing it;
- *  - `missing-suspends`: the same member sitting it out by a skip or an opt-out;
+ *  - `missing-suspends`: the same member sitting it out by a skip or an
+ *    opt-out, or who left it (the chain takes no second sign-up);
+ *  - `missed-game-suspends`: the same member, when the game the chain runs
+ *    shut its sign-up without them and is still played (`shut`): that game
+ *    is the miss that suspends, whatever the block shows after it. The one
+ *    note also under a block that names no game ahead;
  *  - `out`, `removable`: an archived seat, until the player is going again;
  *  - `cannot-rejoin`: an archived seat with no way back on this account;
  *  - `suspended`, `ended`: the Membership is suspended, or removed.
  */
-export type NextGameNote = "play-this-game" | "missing-suspends" | "out" | "removable" | "cannot-rejoin" | "suspended" | "ended"
+export type NextGameNote =
+  | "play-this-game"
+  | "missing-suspends"
+  | "missed-game-suspends"
+  | "out"
+  | "removable"
+  | "cannot-rejoin"
+  | "suspended"
+  | "ended"
 
 /** The game an at-risk member must play to keep their Membership, while they can still act on it. */
 export interface MustPlay {
@@ -191,8 +221,10 @@ export interface NextGameBlock {
   /** The game is on: a count of players reads playing, not going. */
   playing: boolean
   tone: "at-risk" | "out" | "removable" | null
-  /** The line under the block of a game ahead; null for none. */
+  /** The line under the block of a game ahead (and `missed-game-suspends` under any); null for none. */
   note: NextGameNote | null
+  /** The running game the player can now only miss, while it is played; null for none. A surface names its day from it. */
+  shut: ShutGame | null
   mustPlay: MustPlay | null
   /**
    * Which opt-out line sits under the block, null for none: `weekly-games`
@@ -304,7 +336,14 @@ function noteOf(standing: PlayerStanding, status: NextGameBlock["status"]): Next
     return standing.seat === "removable" && holdsMembership(standing) ? "removable" : "out"
   }
   if (standing.stage !== "member" || standing.atRisk !== true) return null
-  return sitsOut(standing, "skipping", "opted-out") && !going ? "missing-suspends" : "play-this-game"
+  // a game they left cannot be played again either: no button, and the line says what missing it does
+  return sitsOut(standing, "skipping", "opted-out", "unregistered") && !going ? "missing-suspends" : "play-this-game"
+}
+
+/** The line under the block: a running game shut without an at-risk member says so under any face, the rest only under a game ahead. */
+function lineOf(standing: PlayerStanding, moment: NextGameMoment, face: NextGameBlock["face"], status: NextGameBlock["status"]): NextGameNote | null {
+  if (moment.shut !== undefined && missSuspends(standing)) return "missed-game-suspends"
+  return face === "ahead" ? noteOf(standing, status) : null
 }
 
 function mustPlayOf(standing: PlayerStanding, moment: NextGameMoment): MustPlay | null {
@@ -380,7 +419,8 @@ export function nextGameAt(
     action,
     playing: moment.game !== null && face === "ahead" && nowSeconds >= moment.game.startAt - rules.joinLeadSeconds,
     tone,
-    note: face === "ahead" ? noteOf(standing, status) : null,
+    note: lineOf(standing, moment, face, status),
+    shut: moment.shut ?? null,
     mustPlay: mustPlayOf(standing, moment),
     optOut,
     missSuspends: missSuspends(standing),

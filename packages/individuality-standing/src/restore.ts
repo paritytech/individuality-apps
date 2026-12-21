@@ -43,7 +43,12 @@ export type RestoreReadiness =
         | "seat-unread"
     }
 
-/** `game` null is a read that has not answered. */
+/**
+ * `game` null is a read that has not answered. `nowSeconds` is the chain's
+ * time, the timestamp of the block the standing and the game were read at,
+ * never a device clock: a clock running fast would read an open sign-up
+ * window as shut and send the restore into it.
+ */
 export function restoreReadiness(standing: PlayerStanding, game: GameRead | null | undefined, nowSeconds: number): RestoreReadiness {
   if (standing.stage !== "suspended") return { restore: "no", why: "not-suspended" }
   if (standing.cause !== "missed-games") return { restore: "no", why: "administrative" }

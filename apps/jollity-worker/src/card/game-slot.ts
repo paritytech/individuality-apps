@@ -307,17 +307,22 @@ const MODES = { next: "upcoming", register: "registration-open", registered: "co
  * What the card of a game ahead shows the player: `nextGame` of
  * @individuality/standing at the moment the slot already names. A closed
  * sign-up with a game after it is that game still to come, and with none it
- * is no game to show. It decides and words nothing here, and signs nothing:
- * the worker's automatic sign-up keeps its own rule.
+ * is no game to show. Either way the game whose sign-up closed is handed on
+ * as `shut`: the slot is closed only while that game is still played (once
+ * played it is the missed card), and for an at-risk member it is the miss
+ * that suspends. It decides and words nothing here, and signs nothing: the
+ * worker's automatic sign-up keeps its own rule.
  */
 export function aheadBlock(slot: AheadSlot, player: AheadPlayer, nowSeconds: number): NextGameBlock {
   const index = slot.number ?? null
+  // a closed slot with a game after it carries that game's number, one more than the shut one's
+  const shut = { index: slot.number === undefined ? null : slot.kind === "closed" && slot.nextStartAt !== undefined ? slot.number - 1 : slot.number, startAt: slot.startAt }
   const moment: NextGameMoment =
     slot.kind !== "closed"
       ? { mode: MODES[slot.kind], game: { index, startAt: slot.startAt, running: slot.kind !== "next" } }
       : slot.nextStartAt === undefined
-        ? { mode: "closed", game: { index, startAt: slot.startAt, running: true } }
-        : { mode: "upcoming", game: { index, startAt: slot.nextStartAt, running: false } }
+        ? { mode: "closed", game: { index, startAt: slot.startAt, running: true }, shut }
+        : { mode: "upcoming", game: { index, startAt: slot.nextStartAt, running: false }, shut }
   if (slot.kind === "register") Object.assign(moment, { closesAt: slot.closesAt, signingUp: player.signingUp === true })
   return nextGameAt(player.standing ?? { stage: "unknown" }, moment, player.choice ?? { state: "unknown" }, nowSeconds, NEXT_GAME_RULES)
 }

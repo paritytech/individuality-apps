@@ -647,12 +647,36 @@ describe("MemberHomeScreen, the game a member at risk must play, in calendar day
       const closed = {
         ...openOn(new Date(2026, 8, 17, 19).getTime() / 1000),
         registrationEndsSeconds: thursday - HOUR,
-        playEndsSeconds: thursday - HOUR + 300,
+        playEndsSeconds: new Date(2026, 8, 17, 19, 20).getTime() / 1000,
       } as CurrentGameResult;
       const html = render(atRisk(), { game: closed, atRiskSheet: { enabled: true, persist: false } });
       expect(html).toContain("Missing the game today suspends your Membership.");
       expect(html).not.toContain("to keep your Membership");
       expect(html).not.toContain("home-sheet");
+    } finally {
+      mocks.nowSeconds.mockImplementation(() => Math.floor(Date.now() / 1000));
+    }
+  });
+});
+
+describe("MemberHomeScreen, a game that shut without an at-risk member, once played", () => {
+  it("names the game after it again: the miss is the chain's to record, and the line no longer names a day gone by", () => {
+    const thursday = new Date(2026, 8, 17, 10).getTime() / 1000;
+    const nextThursday = new Date(2026, 8, 24, 19).getTime() / 1000;
+    mocks.nowSeconds.mockReturnValue(thursday);
+    try {
+      // played this morning, scoring still on: reporting past its last turn
+      const played = {
+        ...game(false),
+        gameDateSeconds: thursday - 2 * HOUR,
+        registrationEndsSeconds: thursday - 3 * HOUR,
+        playEndsSeconds: thursday - HOUR,
+        phase: { label: "reporting", nextDeadlineSeconds: thursday + HOUR, secondsRemaining: HOUR },
+        nextGame: { gameDateSeconds: nextThursday, registrationStartsSeconds: nextThursday - HOUR },
+      } as CurrentGameResult;
+      const html = render(atRisk(), { game: played, atRiskSheet: { enabled: true, persist: false } });
+      expect(html).not.toContain("Missing the game");
+      expect(html).toMatch(/Play on [^<]+ to keep it\./);
     } finally {
       mocks.nowSeconds.mockImplementation(() => Math.floor(Date.now() / 1000));
     }

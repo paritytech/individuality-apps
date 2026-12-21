@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { describe, expect, it, vi } from "vitest"
-import { gameSlot, payoff, type GameResults } from "./game-slot"
+import { aheadBlock, gameSlot, payoff, type GameResults } from "./game-slot"
 import { galleryLayout, gameCardNode, IDLE_UI, resultsCard } from "./game-card"
 import { formatGameDate, formatGameLeaf, isSameDay } from "./format"
 import { openFailed } from "./copy"
@@ -1719,6 +1719,10 @@ describe("a game the player never signed up for", () => {
     expect(lines(gameSlot({ ...input, member: true, standing: standingIn("member, at risk", undefined, null) }))).toEqual(["You missed the game."])
     // a removed account is offered no way to a Membership
     expect(lines(gameSlot({ ...input, standing: standingIn("removed") }))).toEqual(["You missed the game."])
+    // nor one removed since: an archived seat then is not told to sign up again
+    const removedNow = { ...IDLE_UI, standing: standingIn("removed") }
+    expect(strings(gameCardNode(gameSlot({ ...input, member: true, standing: standingIn("member, out of the games") }), removedNow, 2_000_900)).slice(2)).toEqual(["You missed the game."])
+    expect(strings(gameCardNode(gameSlot({ ...input, standing: standingIn("candidate, out of the games") }), removedNow, 2_000_900)).slice(2)).toEqual(["You missed the game or didn't pass."])
     // a suspended member who never signed up reads it too
     expect(lines(gameSlot({ ...input, registered: false, standing: standingIn("suspended, needs games") }))).toEqual(["You missed the game.", "Your Membership is suspended."])
   })
@@ -1768,6 +1772,11 @@ describe("the card of a game ahead says where the player stands", () => {
     expect(JSON.stringify(open)).toContain(ACTION_REGISTER)
   })
 
+  it("tells a member at risk who left the open game what missing it does, with nothing to tap: the chain takes no second sign-up", () => {
+    const left = { ...standingIn("member, at risk"), seat: "sitting-out" as const, why: "unregistered" as const, held: false }
+    expect(said(register, { participation: takingPart, standing: left })).toEqual(["Missing this game suspends your Membership", cardCopy.OPT_OUT])
+  })
+
   it("tells a seated player with no choice on record, or an unread one, to play, as Humanity does, with no button the chat cannot answer before the sign-up opens", () => {
     // sitting out by no act of theirs: the worker may sign them up all the same, so the line says which game counts
     for (const choice of [{ state: "new" }, { state: "unknown" }] as const) {
@@ -1776,8 +1785,39 @@ describe("the card of a game ahead says where the player stands", () => {
       expect(said(next, { participation: choice, standing })).toEqual(["Play this game to keep your Membership."])
       expect(said(register, { participation: choice, standing })).toEqual(["I'll be there", "Play this game to keep your Membership."])
     }
-    // nor on the card of a sign-up that closed with no game after it
-    expect(strings(gameCardNode({ kind: "closed", startAt: START }, { ...IDLE_UI, participation: { state: "new" }, standing: standingIn("member, at risk", { state: "new" }) }, START - 30))).toEqual(["Next game", "Not scheduled yet"])
+    // nor on the card of a sign-up that closed with no game after it: that game can only be missed now
+    expect(strings(gameCardNode({ kind: "closed", startAt: START }, { ...IDLE_UI, participation: { state: "new" }, standing: standingIn("member, at risk", { state: "new" }) }, START - 30))).toEqual([
+      "Next game",
+      "Not scheduled yet",
+      cardCopy.MISSED_TODAY_SUSPENDS,
+    ])
+  })
+
+  it("tells a member at risk that the game whose sign-up shut without them is the miss that suspends, over the game after it", () => {
+    const after = START + 7 * 86_400
+    const closed = { kind: "closed" as const, startAt: START, nextStartAt: after }
+    const ui = { participation: takingPart, standing: standingIn("member, at risk") }
+    const tail = (at: number, slot: Parameters<typeof gameCardNode>[0] = closed) => strings(gameCardNode(slot, { ...IDLE_UI, ...ui }, at)).slice(ahead(after, at).length)
+    // going for the game after, and never told to play it to keep the Membership: the running game decides
+    expect(tail(START - 30)).toEqual(["You're going", "You're not in today's game. Missing it suspends your Membership.", cardCopy.OPT_OUT])
+    expect(tail(START - 86_400)).toEqual(["You're going", "You're not in the current game. Missing it suspends your Membership.", cardCopy.OPT_OUT])
+    // whatever the choice
+    for (const choice of [{ state: "skipping" }, { state: "opted-out" }] as const) {
+      expect(strings(gameCardNode(closed, { ...IDLE_UI, participation: choice, standing: standingIn("member, at risk", choice) }, START - 30))).toContain(cardCopy.MISSED_TODAY_SUSPENDS)
+    }
+    expect(tail(START - 30)).not.toContain(cardCopy.PLAY_THIS_GAME)
+    // a member in good standing reads no such line
+    expect(strings(gameCardNode(closed, { ...IDLE_UI, participation: takingPart, standing: standingIn("member") }, START - 30))).not.toContain(cardCopy.MISSED_TODAY_SUSPENDS)
+  })
+
+  it("hands the shut game on with its own number, one less than the game after it shows", () => {
+    const standing = standingIn("member, at risk")
+    const withAfter = aheadBlock({ kind: "closed", startAt: START, nextStartAt: START + 7 * 86_400, number: 8 }, { standing, choice: takingPart }, START - 30)
+    expect(withAfter).toMatchObject({ mode: "upcoming", game: { index: 8 }, shut: { index: 7, startAt: START }, note: "missed-game-suspends" })
+    const alone = aheadBlock({ kind: "closed", startAt: START, number: 7 }, { standing, choice: takingPart }, START - 30)
+    expect(alone).toMatchObject({ mode: "closed", shut: { index: 7, startAt: START }, note: "missed-game-suspends" })
+    // an open sign-up shuts nothing
+    expect(aheadBlock(register, { standing, choice: takingPart }, now).shut).toBeNull()
   })
 
   it("tells a player who is out of the games how to come back, and offers no opt-out where no miss is recorded", () => {

@@ -250,7 +250,8 @@ function stopOf(error: unknown): Stop {
 /**
  * The game the chain runs at `best`, as the restore's guard reads it: the
  * SDK's own game read with every block it asks for pinned to that one. Null
- * when the read fails, which sends nothing.
+ * when the read fails, which sends nothing. `nowSeconds` is the chain's time
+ * at that block, which the read's own countdowns are taken from.
  */
 async function readGameAt(
   client: PolkadotClient,
@@ -258,7 +259,7 @@ async function readGameAt(
   account: string,
   best: Awaited<ReturnType<PolkadotClient["getBestBlocks"]>>[number],
   signal: AbortSignal | undefined,
-): Promise<GameRead | null> {
+): Promise<((nowSeconds: number) => GameRead | null) | null> {
   const pinned = { getFinalizedBlock: async () => best, getBestBlocks: async () => [best], getUnsafeApi: () => client.getUnsafeApi() };
   const read = await readCurrentGame(individualityChain(pinned, api), {
     signal,
@@ -268,7 +269,7 @@ async function readGameAt(
     logger.warning("the game could not be read for the restore: {detail}", { detail: describeError(read.error) });
     return null;
   }
-  return toGameRead(toCurrentGameResult(read.value, Math.floor(Date.now() / 1000)));
+  return (nowSeconds) => toGameRead(toCurrentGameResult(read.value, nowSeconds));
 }
 
 /**
@@ -278,7 +279,9 @@ async function readGameAt(
  * may be cached reads, days old on a cold start, and a restore that already
  * landed, a seat archived since, or a sign-up window that opened must send
  * nothing. So the standing and the game are both read here, at that one
- * block, and nothing the caller holds decides. A failed send spends the
+ * block, and nothing the caller holds decides. The window is judged by that
+ * block's timestamp, never the device clock: a phone running fast would read
+ * a window still open on the chain as shut. A failed send spends the
  * account's fee-free allowance, which the chat worker's sign-up shares.
  */
 export async function restoreMembership({
@@ -304,12 +307,15 @@ export async function restoreMembership({
     const [best] = await client.getBestBlocks();
     if (best === undefined) throw new Error("the chain named no best block");
     // The ring is not asked: the restore's guard is the score row, the seat and the game.
-    const [read, game] = await Promise.all([
+    const [read, gameAt] = await Promise.all([
       readChainStanding(client, { account: candidate.address, at: { hash: best.hash, number: best.number }, ring: "skip" }),
       readGameAt(client, api, candidate.address, best, signal),
     ]);
-    const standing = playerStanding(read.standing, standingRules(read.tier, null, null), CHOICE_UNREAD, Date.now());
-    const readiness = restoreReadiness(standing, game, Math.floor(Date.now() / 1000));
+    // the chain's time at the block both were read at
+    const chainNowMs = read.standing.at.timestampMs;
+    const chainNowSeconds = Math.floor(chainNowMs / 1000);
+    const standing = playerStanding(read.standing, standingRules(read.tier, null, null), CHOICE_UNREAD, chainNowMs);
+    const readiness = restoreReadiness(standing, gameAt === null ? null : gameAt(chainNowSeconds), chainNowSeconds);
     if (readiness.restore !== "send") {
       const detail =
         `participant ${candidate.address} is ${standing.stage}; restore ` +

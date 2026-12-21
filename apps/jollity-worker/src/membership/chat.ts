@@ -15,9 +15,10 @@
  * how the chat learns a Membership was removed: the worker holds no key of
  * the person, so a member whose score row is gone would read as a new player
  * (`removedBefore`). Humanity's removed record says the same where Humanity
- * saw it first. A chain that started over under the same genesis (a block
- * below the oldest the record saw) is another chain: nothing seen before it
- * says anything of the player now.
+ * saw it first. A chain that started over under the same genesis is another
+ * chain: nothing seen before it says anything of the player now. It shows as
+ * a block below the oldest the record saw, or as one below the newest that
+ * was made later than it, which on one chain cannot be.
  *
  * The first observation on a chain is a quiet baseline: what it finds already
  * so is marked without a line, except that a suspended member, and a member
@@ -84,6 +85,8 @@ export interface MembershipRecord {
   resetPending: boolean
   /** The oldest block seen on `genesis`, from which a later run measures the block time. */
   block: BlockSample | null
+  /** The newest block seen on `genesis`: a lower one made later is a chain that started over. Null on a record from before it was kept. */
+  newest: BlockSample | null
   announced: MembershipMessageKind[]
 }
 
@@ -91,7 +94,7 @@ const KINDS: readonly MembershipMessageKind[] = ["membership", "claim", "suspend
 const STAGES: readonly SeenStage[] = ["new", "candidate", "finishing", "member", "suspended", "removed"]
 
 export function emptyMembershipRecord(): MembershipRecord {
-  return { version: MEMBERSHIP_RECORD_VERSION, genesis: null, stage: null, held: false, claimable: false, restoredPending: false, resetPending: false, block: null, announced: [] }
+  return { version: MEMBERSHIP_RECORD_VERSION, genesis: null, stage: null, held: false, claimable: false, restoredPending: false, resetPending: false, block: null, newest: null, announced: [] }
 }
 
 const count = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value)
@@ -125,17 +128,23 @@ export function sanitizeMembershipRecord(raw: unknown): MembershipRecord {
     restoredPending: value.restoredPending === true && (stage === "member" || stage === "finishing"),
     resetPending: value.resetPending === true && stage === "new",
     block: stage === null ? null : blockOf(value.block),
+    newest: stage === null ? null : blockOf(value.newest),
     announced: Array.isArray(value.announced) ? KINDS.filter((kind) => (value.announced as unknown[]).includes(kind)) : [],
   }
 }
 
 /**
- * Whether a read at block `number` of `genesis` is of the chain the record
- * saw: the same genesis, and no block below the oldest it saw there, which
- * is a chain that started over.
+ * Whether a read at block `at` of `genesis` is of the chain the record saw:
+ * the same genesis, no block below the oldest it saw there, and no block
+ * below the newest it saw that was made after it. Either is a chain that
+ * started over. A lower block made earlier is the same chain read behind
+ * its tip (another node, a reorg), and stays so.
  */
-function sameChain(record: MembershipRecord, genesis: string, number: number | undefined): boolean {
-  return record.genesis === genesis && (number === undefined || record.block === null || number >= record.block.number)
+function sameChain(record: MembershipRecord, genesis: string, at: BlockSample | undefined): boolean {
+  if (record.genesis !== genesis) return false
+  if (at === undefined) return true
+  if (record.block !== null && at.number < record.block.number) return false
+  return record.newest === null || at.number >= record.newest.number || at.timestampMs < record.newest.timestampMs
 }
 
 /**
@@ -145,18 +154,22 @@ function sameChain(record: MembershipRecord, genesis: string, number: number | u
  * chain and the score row is gone now, and from then on until a row with a
  * recognition is seen again (`rowClearsRemoved`): a seat taken again as a
  * candidate does not bring the Membership back. `recognition` is the row's,
- * null for none, and `block` the number the row was read at. The answer goes
+ * null for none, and `block` the block the row was read at. The answer goes
  * into the read as `removedOnRecord`.
  */
-export function removedBefore(record: MembershipRecord, genesis: string, recognition: string | null, block?: number): boolean {
+export function removedBefore(record: MembershipRecord, genesis: string, recognition: string | null, block?: BlockSample): boolean {
   if (!sameChain(record, genesis, block)) return false
   if (record.stage === "removed") return !rowClearsRemoved(recognition)
   return record.held && recognition === null
 }
 
-/** The block a run starts its block-time measure from, on the chain it reads; null for none. */
-export function blockBefore(record: MembershipRecord, genesis: string): BlockSample | null {
-  return record.genesis === genesis ? record.block : null
+/**
+ * The block a run starts its block-time measure from, on the chain it reads
+ * at `at`; null for none, and for a chain that started over, whose blocks
+ * measure nothing against the old one's.
+ */
+export function blockBefore(record: MembershipRecord, genesis: string, at?: BlockSample): BlockSample | null {
+  return sameChain(record, genesis, at) ? record.block : null
 }
 
 type Line = { kind: MembershipMessageKind; line: MembershipLine }
@@ -247,8 +260,9 @@ function sent(record: MembershipRecord, kind: MembershipMessageKind): Membership
  * lines owed for it, already marked as said (the caller stores the record
  * before it posts, so a post that fails is not said twice).
  *
- * The first observation on a chain is a baseline: a standing member gets
- * `membership` marked without a line, so nobody hears stale news on the
+ * The first observation on a chain is a baseline: a standing member (stage
+ * `member`: a key still waiting on the ring is congratulated once it is in)
+ * gets `membership` marked without a line, so nobody hears stale news on the
  * worker's first boot (the username claim stays owed), and what it finds
  * already so is marked too (`QUIET_AT_BASELINE`). A return from suspension is
  * marked the same way, which `restored` announces instead.
@@ -261,9 +275,9 @@ export function foldMembership(record: MembershipRecord, observed: MembershipObs
   const { standing } = observed
   if (standing.stage === "unknown") return { record, owed: [] }
   const before: MembershipRecord =
-    record.genesis === null || sameChain(record, observed.genesis, observed.block?.number)
+    record.genesis === null || sameChain(record, observed.genesis, observed.block)
       ? record
-      : { ...record, stage: null, held: false, restoredPending: false, resetPending: false, block: null }
+      : { ...record, stage: null, held: false, restoredPending: false, resetPending: false, block: null, newest: null }
   const previous = before.stage
   const member = holdsMembership(standing)
   // a candidate, or one about to register, whose row is gone: kicked out, and new again
@@ -271,12 +285,14 @@ export function foldMembership(record: MembershipRecord, observed: MembershipObs
   const holds = holding(standing, resetPending)
 
   let announced = [...before.announced]
-  if (member && (previous === null || previous === "suspended")) announced = withKind(announced, "membership")
+  // at the baseline only a member is met as one: a key still waiting on the ring hears the congratulation once it is in
+  if ((previous === null && standing.stage === "member") || (member && previous === "suspended")) announced = withKind(announced, "membership")
   for (const kind of KINDS) if (holds[kind] === false) announced = announced.filter((each) => each !== kind)
   if (previous !== null && previous !== "suspended" && standing.stage === "suspended") announced = announced.filter((kind) => kind !== "restored")
   if (previous === null) for (const kind of QUIET_AT_BASELINE) if (holds[kind] === true) announced = withKind(announced, kind)
 
   const older = before.block === null || (observed.block !== undefined && observed.block.number < before.block.number) ? (observed.block ?? null) : before.block
+  const newer = before.newest === null || (observed.block !== undefined && observed.block.number > before.newest.number) ? (observed.block ?? before.newest) : before.newest
   let next: MembershipRecord = {
     version: MEMBERSHIP_RECORD_VERSION,
     genesis: observed.genesis,
@@ -291,6 +307,7 @@ export function foldMembership(record: MembershipRecord, observed: MembershipObs
     restoredPending: member && (previous === "suspended" || before.restoredPending),
     resetPending,
     block: older,
+    newest: newer,
     announced,
   }
   const owed = owedLines(next, standing, holds)

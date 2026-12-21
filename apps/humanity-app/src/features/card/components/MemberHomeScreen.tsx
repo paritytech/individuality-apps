@@ -58,7 +58,7 @@ import {
 import { useOnboardingHint } from "@features/card/hooks/use-onboarding-hint.ts";
 import type { OnboardingHintId } from "@features/card/storage/onboarding-hints-store.ts";
 import { onboardingHintCopy } from "@features/card/domain/onboarding-hints.ts";
-import { atRiskGameAt, atRiskGameShut, NEXT_GAME_RULES, playersOf, toGameRead } from "@features/card/domain/weekly-game-view.ts";
+import { atRiskGameAt, NEXT_GAME_RULES, playersOf, toGameRead } from "@features/card/domain/weekly-game-view.ts";
 import {
   calendarDaysBetween,
   formatAroundDate,
@@ -331,8 +331,9 @@ export function MemberHomeScreen({
   // more out, the weekday alone would read as this week's, so it carries a
   // date. No game ahead names no day at all.
   const mustPlay = block.mustPlay;
-  const aheadAt = atRiskGameAt(shownGame, block);
-  const aheadShut = atRiskGameShut(shownGame, block);
+  const aheadAt = atRiskGameAt(block);
+  // the game the chain runs shut without them: it can only be missed now, and `nextGame` says so
+  const aheadShut = block.note === "missed-game-suspends";
   const daysLeft = aheadAt == null ? null : Math.max(0, calendarDaysBetween(now, aheadAt));
   const when =
     aheadAt == null || daysLeft == null

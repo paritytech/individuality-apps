@@ -544,13 +544,13 @@ const gamesLeft = (state: PersonhoodState | null) => (state?.tag === "Candidate"
  * (`RingKeysStatus.included > ring_position`).
  *
  * `blockBefore` hands back a block an earlier run of the worker saw on the
- * chain of that genesis, if it kept one, so the block time is measured from
- * the first read of this run.
+ * chain of that genesis, if it kept one and the read at `at` is of that same
+ * chain, so the block time is measured from the first read of this run.
  */
 export async function readPlayerStanding(
   people: People,
   address: string,
-  blockBefore?: (genesis: string) => BlockSample | null,
+  blockBefore?: (genesis: string, at: BlockSample) => BlockSample | null,
 ): Promise<StandingRead | null> {
   try {
     const [{ standing, tier }, spec, constants] = await Promise.all([
@@ -559,7 +559,7 @@ export async function readPlayerStanding(
       // without the constant there is no removal date, and the rest still stands
       readStandingConstants(people.client, standingConstants).catch(() => null),
     ])
-    const earlier = blockBefore?.(spec.genesisHash)
+    const earlier = blockBefore?.(spec.genesisHash, standing.at)
     if (earlier) blockTime.sample(earlier)
     blockTime.sample(standing.at)
     const state = sdkState(standing.row, tier)

@@ -89,7 +89,7 @@ export interface HomeSubContext {
   when?: string | null;
   /** The day from which a seat that is out can be removed, as "12 March"; null when the chain gives no date. */
   removalDate?: string | null;
-  /** The game named by `when` has shut its sign-up without them: it can no longer be played, only missed. */
+  /** The game named by `when` has shut its sign-up without them: it can no longer be played, only missed (`nextGame`'s note `missed-game-suspends`). */
   shut?: boolean;
 }
 
@@ -164,7 +164,9 @@ export function firstGameConfirmedNote(): string {
  * missing it does. Which game keeps the Membership is the subtitle's to say
  * on this home ("Play today to keep it."), and the other notes (out of the
  * games, suspended, ended) the title's and the subtitle's, so they draw no
- * second line.
+ * second line. A game the chain runs that shut without an at-risk member
+ * (`missed-game-suspends`) is the subtitle's too ("Missing the game today
+ * suspends your Membership.").
  */
 export function gameNote(note: NextGameNote): string | null {
   return note === "missing-suspends" ? "Missing this game suspends your Membership" : null;

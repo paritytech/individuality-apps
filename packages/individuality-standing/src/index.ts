@@ -40,6 +40,7 @@ export {
   type NextGameMoment,
   type NextGameNote,
   type NextGameRules,
+  type ShutGame,
 } from "./next-game"
 export { restoreReadiness, restoring, type RestoreReadiness } from "./restore"
 export {

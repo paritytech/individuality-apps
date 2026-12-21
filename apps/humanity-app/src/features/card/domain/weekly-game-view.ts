@@ -191,21 +191,13 @@ export function skipGameIndex(game: CurrentGameResult | null | undefined, nowSec
 
 /**
  * When the game an at-risk member's Membership rides on is played: the one
- * the block shows, unless the chain runs a game they are not in whose sign-up
- * has shut. That game is the miss that suspends, though the block has moved
- * on to the one after it, so the line under the card names its day and not
- * the next game's. Null when no game is ahead.
+ * the block shows, unless `nextGame` says the game the chain runs shut its
+ * sign-up without them and is still played (`missed-game-suspends`). That
+ * game is the miss that suspends, though the block has moved on to the one
+ * after it, so the line under the card names its day and not the next
+ * game's. Null when no game is ahead.
  */
-export function atRiskGameAt(game: CurrentGameResult | null | undefined, block: Pick<NextGameBlock, "face" | "game" | "mode">): number | null {
-  if (atRiskGameShut(game, block)) return (game as Extract<CurrentGameResult, { kind: "game" }>).gameDateSeconds;
+export function atRiskGameAt(block: Pick<NextGameBlock, "face" | "game" | "note" | "shut">): number | null {
+  if (block.note === "missed-game-suspends" && block.shut !== null) return block.shut.startAt;
   return block.face === "ahead" && block.game != null ? block.game.startAt : null;
-}
-
-/**
- * Whether the game an at-risk member's Membership rides on is one they can no
- * longer join: the chain runs it without them and its sign-up has shut. The
- * line then says what that game does instead of asking them to play it.
- */
-export function atRiskGameShut(game: CurrentGameResult | null | undefined, block: Pick<NextGameBlock, "mode">): boolean {
-  return game?.kind === "game" && game.registered === false && game.phase.label !== "cancelling" && block.mode !== "registration-open";
 }

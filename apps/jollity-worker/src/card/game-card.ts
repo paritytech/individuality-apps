@@ -300,7 +300,7 @@ export function gameCardNode(slot: GameSlot, ui: CardUi, nowSeconds: number, opt
           verticalArrangement: "spaceBetween",
         })
       }
-      const [verdict, ...next] = missedLines(slot)
+      const [verdict, ...next] = missedLines(slot, ui.standing)
       return column(
         [
           endedBox(copy.GAME_ENDED, slot.endedAt),
@@ -329,9 +329,11 @@ const sentences = (line: string) => line.split(/(?<=\.) /)
  * player stood once the chain had decided it. A member the chain did not
  * suspend is still a member, so the card warns only when the next miss
  * suspends. An outcome that stored no standing says the verdict alone, or
- * the games a candidate still needs.
+ * the games a candidate still needs. `now` is where the player stands today:
+ * an account whose Membership has ended since is told no way back in, so an
+ * archived seat then says the verdict alone.
  */
-function missedLines(slot: Extract<GameSlot, { kind: "missed" }>): [string, ...string[]] {
+function missedLines(slot: Extract<GameSlot, { kind: "missed" }>, now?: PlayerStanding): [string, ...string[]] {
   const played = slot.reason === "not-passed"
   const after = slot.standing
   const verdict = played ? copy.PLAYED_NOT_PASSED : copy.MISSED
@@ -339,7 +341,8 @@ function missedLines(slot: Extract<GameSlot, { kind: "missed" }>): [string, ...s
   if (after?.stage === "removed") return [verdict]
   const member = slot.member || (after != null && holdsMembership(after))
   if (after && "seat" in after && (after.seat === "out" || after.seat === "removable")) {
-    return [member || played ? verdict : copy.MISSED_OR_FAILED, ...sentences(copy.OUT_OF_GAMES)]
+    const shown = member || played ? verdict : copy.MISSED_OR_FAILED
+    return now?.stage === "removed" ? [shown] : [shown, ...sentences(copy.OUT_OF_GAMES)]
   }
   if (member) return after?.stage === "member" && after.atRisk === true ? [verdict, copy.AT_RISK_LINE] : [verdict]
   return candidateMissedLines(slot.gamesToMembership, played)
@@ -885,6 +888,8 @@ function noteLine(note: NextGameNote, today: boolean): RenderNode {
       return footLine(copy.REMOVABLE, "fg.warning")
     case "missing-suspends":
       return footLine(copy.MISSING_SUSPENDS, "fg.warning")
+    case "missed-game-suspends":
+      return footLine(today ? copy.MISSED_TODAY_SUSPENDS : copy.MISSED_GAME_SUSPENDS, "fg.warning")
     case "play-this-game":
       return footLine(today ? copy.PLAY_TODAY : copy.PLAY_THIS_GAME, "fg.warning")
   }
@@ -913,16 +918,24 @@ function aheadFace(slot: AheadSlot, ui: CardUi, nowSeconds: number, options: Car
   const action = block.action
   const back = action?.does === "take-part" ? takePartPill(action.reads, ui) : undefined
 
+  // The day a note names: the shut game's for the one about it, the shown game's for the rest.
+  const noteOf = (shownAt: number) => (block.note ? [noteLine(block.note, isSameDay(block.note === "missed-game-suspends" ? (block.shut?.startAt ?? shownAt) : shownAt, nowSeconds))] : [])
+
   // No game after a closed sign-up: Not scheduled yet where the date was.
   if (slot.kind === "closed" && slot.nextStartAt === undefined) {
+    const shutNote = noteOf(slot.startAt)
     return withNotice(
-      partyClock([...heading(copy.NEXT_GAME, copy.NOT_SCHEDULED), ...(back ? [spacer(14), back] : [])], { gamesLeft: slot.gamesToMembership, counting: slot.counting, off: true }),
+      partyClock([...heading(copy.NEXT_GAME, copy.NOT_SCHEDULED), ...(shutNote.length > 0 ? [spacer(14), ...shutNote] : []), ...(back ? [spacer(14), back] : [])], {
+        gamesLeft: slot.gamesToMembership,
+        counting: slot.counting,
+        off: true,
+      }),
       ui,
     )
   }
 
   const startAt = slot.kind === "closed" ? (slot.nextStartAt ?? slot.startAt) : slot.startAt
-  const note = block.note ? [noteLine(block.note, isSameDay(startAt, nowSeconds))] : []
+  const note = noteOf(startAt)
   const finish = (node: RenderNode) => withOptOut(node, block.optOut, ui.busy)
 
   // The way back of a player who skips the game or opted out, which signs nothing.

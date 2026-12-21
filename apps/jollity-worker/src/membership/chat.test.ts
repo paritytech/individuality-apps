@@ -244,6 +244,18 @@ describe("the first observation is a quiet baseline", () => {
     expect(tick(record, "member, out of the games").posted).toEqual(["out"])
   })
 
+  it("congratulates a player first met while their key waits on the ring, once it is in", () => {
+    // a v1 record that never said it, and an empty one: the baseline is the ring, not the Membership
+    for (const record of [sanitizeMembershipRecord({ version: 1, standing: "finishing", claimable: false, restoredPending: false, announced: [] }), emptyMembershipRecord()]) {
+      const queued = tick(record, "finishing, waiting on the ring")
+      expect(queued.posted).toEqual([])
+      expect(queued.record.announced).not.toContain("membership")
+      const member = tick(queued.record, "member", { claimable: true })
+      expect(member.posted).toEqual(["membership"])
+      expect(member.lines[0]).toEqual(MEMBERSHIP_COPY.member(true))
+    }
+  })
+
   it("carries a suspension said under the version before, and says a new one", () => {
     const suspended = sanitizeMembershipRecord({ version: 1, standing: "suspended", claimable: false, restoredPending: false, announced: ["membership", "suspended"] })
     expect(tick(suspended, "suspended, needs games").posted).toEqual([])
@@ -289,14 +301,32 @@ describe("a Membership removed, which the chain cannot tell the worker", () => {
   it("reads a chain that started over under the same genesis as a new player, and starts from no stage there", () => {
     const record = metAsMember()
     const restarted = { ...SITUATIONS.new, at: { ...AT, number: 120, timestampMs: AT.timestampMs + 1_000 } }
-    expect(removedBefore(record, GENESIS, null, AT.number + 5)).toBe(true)
-    expect(removedBefore(record, GENESIS, null, restarted.at.number)).toBe(false)
-    expect(removedBefore(tick(record, "removed").record, GENESIS, null, restarted.at.number)).toBe(false)
+    expect(removedBefore(record, GENESIS, null, { number: AT.number + 5, timestampMs: AT.timestampMs + 30_000 })).toBe(true)
+    expect(removedBefore(record, GENESIS, null, restarted.at)).toBe(false)
+    expect(removedBefore(tick(record, "removed").record, GENESIS, null, restarted.at)).toBe(false)
     const after = tick(record, "new", { chain: restarted })
     expect(after.posted).toEqual([])
     expect(after.record).toMatchObject({ stage: "new", held: false, block: { number: 120 } })
     // a candidate before the restart hears nothing of a reset either
     expect(tick(tick(emptyMembershipRecord(), "candidate").record, "new", { chain: restarted }).posted).toEqual([])
+  })
+
+  it("sees a restart above the oldest block it saw: a block below the newest, made after it", () => {
+    // seen at AT, then much later; the chain starts over and is read at a block between the two
+    const later = { ...SITUATIONS.member, at: { ...AT, number: AT.number + 100_000, timestampMs: AT.timestampMs + 600_000_000 } }
+    const record = tick(metAsMember(), "member", { chain: later }).record
+    expect(record).toMatchObject({ block: { number: AT.number }, newest: { number: AT.number + 100_000 } })
+    const restarted = { number: AT.number + 500, timestampMs: later.at.timestampMs + 60_000 }
+    expect(removedBefore(record, GENESIS, null, restarted)).toBe(false)
+    expect(blockBefore(record, GENESIS, restarted)).toBeNull()
+    const after = tick(record, "new", { chain: { ...SITUATIONS.new, at: { ...AT, ...restarted } } })
+    expect(after.posted).toEqual([])
+    expect(after.record).toMatchObject({ stage: "new", held: false, block: { number: restarted.number }, newest: { number: restarted.number } })
+    // the same chain read behind its tip, by another node: a lower block, made earlier, is no restart
+    const behind = { number: later.at.number - 3, timestampMs: later.at.timestampMs - 18_000 }
+    expect(removedBefore(record, GENESIS, null, behind)).toBe(true)
+    expect(blockBefore(record, GENESIS, behind)).toEqual({ number: AT.number, timestampMs: AT.timestampMs })
+    expect(tick(record, "member", { chain: { ...SITUATIONS.member, at: { ...AT, ...behind } } }).record).toMatchObject({ stage: "member", held: true, newest: { number: later.at.number } })
   })
 
   it("holds only for the chain the Membership was seen on, and never for a record of the version before", () => {

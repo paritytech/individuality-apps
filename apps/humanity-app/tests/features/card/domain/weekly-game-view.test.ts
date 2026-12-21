@@ -14,6 +14,7 @@ import { JOIN_LEAD_S } from "@individuality/sign-up/reminder";
 
 import { formatCardEndedDate, formatCardLeaf } from "@features/card/domain/game-schedule.ts";
 import {
+  atRiskGameAt,
   NEXT_GAME_RULES,
   participationIndex,
   playersOf,
@@ -139,6 +140,7 @@ describe("weeklyGameFace, the words and the leaf of what nextGame decided", () =
     playing: false,
     tone: null,
     note: null,
+    shut: null,
     mustPlay: null,
     optOut: null,
     missSuspends: false,
@@ -199,6 +201,35 @@ describe("weeklyGameFace, the words and the leaf of what nextGame decided", () =
     const ahead = block({ game: { index: 7, startAt: tonight, running: true } });
     expect(weeklyGameFace(ahead, morning)).toMatchObject({ today: true, leaf: { weekday: "Thursday", day: "24" } });
     expect(weeklyGameFace(ahead, dayBefore)).toMatchObject({ today: false });
+  });
+});
+
+describe("atRiskGameAt, the game an at-risk member's Membership rides on", () => {
+  const blockAt = (played: CurrentGameResult, at = now, choice: Participation = TAKING_PART) =>
+    nextGame(stateOf(read.atRisk(), choice), toGameRead(played), choice, at, NEXT_GAME_RULES);
+
+  it("is the game the block shows while the player can still join it", () => {
+    expect(atRiskGameAt(blockAt(game()))).toBe(now + 7 * DAY);
+  });
+
+  it("is the running game once its sign-up shut without them, though the block shows the one after it", () => {
+    const block = blockAt(shut({ nextGame: NEXT }));
+    expect(block).toMatchObject({ note: "missed-game-suspends", game: { startAt: NEXT.gameDateSeconds } });
+    expect(atRiskGameAt(block)).toBe(now + 7 * DAY);
+    // with no game after it too
+    expect(atRiskGameAt(blockAt(shut()))).toBe(now + 7 * DAY);
+  });
+
+  it("moves on to the game after it once the shut game has been played", () => {
+    const played = shut({ nextGame: NEXT, phase: phase("reporting"), playEndsSeconds: now - 1 });
+    const block = blockAt(played);
+    expect(block.note).toBe("play-this-game");
+    expect(atRiskGameAt(block)).toBe(NEXT.gameDateSeconds);
+    expect(atRiskGameAt(blockAt(shut({ nextGame: NEXT, phase: phase("processing") })))).toBe(NEXT.gameDateSeconds);
+  });
+
+  it("is none with no game ahead", () => {
+    expect(atRiskGameAt(nextGame(stateOf(read.atRisk(), TAKING_PART), { kind: "none", lastIndex: 6, next: null }, TAKING_PART, now, NEXT_GAME_RULES))).toBeNull();
   });
 });
 

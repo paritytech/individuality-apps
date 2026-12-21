@@ -154,6 +154,29 @@ describe("restoreMembership", () => {
     await expect(restoreMembership(args)).resolves.toMatchObject({ kind: "registered" });
   });
 
+  it("judges the window by the chain's clock, not the phone's: a phone running fast sends nothing into a window still open", async () => {
+    // the window shuts two minutes after the block the standing was read at
+    mocks.readCurrentGame.mockResolvedValue(runningGame("Registration", 120));
+    const fast = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 3 * 60_000);
+    try {
+      await expect(restoreMembership(args)).resolves.toEqual({ kind: "not-ready", detail: expect.stringContaining("waits on sign-up-window") });
+      expect(mocks.watchTransactionSubmission).not.toHaveBeenCalled();
+    } finally {
+      fast.mockRestore();
+    }
+  });
+
+  it("sends once the chain's block is past the window, whatever the phone's clock says", async () => {
+    // the window shut a minute before the block, on a phone running slow
+    mocks.readCurrentGame.mockResolvedValue(runningGame("Registration", -60));
+    const slow = vi.spyOn(Date, "now").mockReturnValue(Date.now() - 3 * 60_000);
+    try {
+      await expect(restoreMembership(args)).resolves.toMatchObject({ kind: "registered" });
+    } finally {
+      slow.mockRestore();
+    }
+  });
+
   it("sends nothing when the game cannot be read", async () => {
     mocks.readCurrentGame.mockResolvedValue({ ok: false, error: new Error("rpc down") });
     await expect(restoreMembership(args)).resolves.toEqual({ kind: "not-ready", detail: expect.stringContaining("waits on game-unread") });
