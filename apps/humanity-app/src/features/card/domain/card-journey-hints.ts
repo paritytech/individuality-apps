@@ -89,10 +89,12 @@ export interface HomeSubContext {
   when?: string | null;
   /** The day from which a seat that is out can be removed, as "12 March"; null when the chain gives no date. */
   removalDate?: string | null;
+  /** The game named by `when` has shut its sign-up without them: it can no longer be played, only missed. */
+  shut?: boolean;
 }
 
 /** Home screen subtitle copy, truthful per state. */
-export function homeSub(state: HumanityCardState, { when = null, removalDate = null }: HomeSubContext = {}): string | null {
+export function homeSub(state: HumanityCardState, { when = null, removalDate = null, shut = false }: HomeSubContext = {}): string | null {
   switch (state.stage) {
     case "new":
       return state.devicehood
@@ -105,6 +107,7 @@ export function homeSub(state: HumanityCardState, { when = null, removalDate = n
     case "member":
       if (archived(state)) return memberOutSub(state, removalDate);
       if (state.stage === "member" && state.atRisk === true) {
+        if (shut) return when == null ? "Missing this game suspends your Membership." : `Missing the game ${when} suspends your Membership.`;
         return when == null ? "Play the next game to keep it." : `Play ${when} to keep it.`;
       }
       return null;

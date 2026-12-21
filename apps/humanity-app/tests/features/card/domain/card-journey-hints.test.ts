@@ -58,6 +58,7 @@ describe("homeTitle and homeSub", () => {
     const atRisk = state.atRisk();
     expect(homeTitle(atRisk)).toBe("Membership at risk");
     expect(homeSub(atRisk, { when: "this Saturday" })).toBe("Play this Saturday to keep it.");
+    expect(homeSub(atRisk, { when: "today", shut: true })).toBe("Missing the game today suspends your Membership.");
     expect(homeSub(atRisk, { when: "today" })).toBe("Play today to keep it.");
     expect(homeSub(atRisk, { when: "tomorrow" })).toBe("Play tomorrow to keep it.");
     expect(homeSub(atRisk)).toBe("Play the next game to keep it.");

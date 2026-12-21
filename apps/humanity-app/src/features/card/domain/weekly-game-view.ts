@@ -197,8 +197,15 @@ export function skipGameIndex(game: CurrentGameResult | null | undefined, nowSec
  * the next game's. Null when no game is ahead.
  */
 export function atRiskGameAt(game: CurrentGameResult | null | undefined, block: Pick<NextGameBlock, "face" | "game" | "mode">): number | null {
-  if (game?.kind === "game" && game.registered === false && game.phase.label !== "cancelling" && block.mode !== "registration-open") {
-    return game.gameDateSeconds;
-  }
+  if (atRiskGameShut(game, block)) return (game as Extract<CurrentGameResult, { kind: "game" }>).gameDateSeconds;
   return block.face === "ahead" && block.game != null ? block.game.startAt : null;
+}
+
+/**
+ * Whether the game an at-risk member's Membership rides on is one they can no
+ * longer join: the chain runs it without them and its sign-up has shut. The
+ * line then says what that game does instead of asking them to play it.
+ */
+export function atRiskGameShut(game: CurrentGameResult | null | undefined, block: Pick<NextGameBlock, "mode">): boolean {
+  return game?.kind === "game" && game.registered === false && game.phase.label !== "cancelling" && block.mode !== "registration-open";
 }

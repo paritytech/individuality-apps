@@ -58,7 +58,7 @@ import {
 import { useOnboardingHint } from "@features/card/hooks/use-onboarding-hint.ts";
 import type { OnboardingHintId } from "@features/card/storage/onboarding-hints-store.ts";
 import { onboardingHintCopy } from "@features/card/domain/onboarding-hints.ts";
-import { atRiskGameAt, NEXT_GAME_RULES, playersOf, toGameRead } from "@features/card/domain/weekly-game-view.ts";
+import { atRiskGameAt, atRiskGameShut, NEXT_GAME_RULES, playersOf, toGameRead } from "@features/card/domain/weekly-game-view.ts";
 import {
   calendarDaysBetween,
   formatAroundDate,
@@ -332,6 +332,7 @@ export function MemberHomeScreen({
   // date. No game ahead names no day at all.
   const mustPlay = block.mustPlay;
   const aheadAt = atRiskGameAt(shownGame, block);
+  const aheadShut = atRiskGameShut(shownGame, block);
   const daysLeft = aheadAt == null ? null : Math.max(0, calendarDaysBetween(now, aheadAt));
   const when =
     aheadAt == null || daysLeft == null
@@ -404,7 +405,7 @@ export function MemberHomeScreen({
           </div>
         )}
 
-        <UnderCard title={homeTitle(state)} sub={homeSub(state, { when, removalDate })} />
+        <UnderCard title={homeTitle(state)} sub={homeSub(state, { when, removalDate, shut: aheadShut })} />
 
         {/* Above the next game: finishing the membership is what this home
             is doing for the person right now. */}
