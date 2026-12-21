@@ -94,13 +94,45 @@ export function scarcityNames(labels: readonly string[]): string[] {
 }
 
 /**
+ * The 16 items Jollity's book names differently from Collectibles (individuality-apps#262): the book takes the item's
+ * art family, title-cased, where Collectibles takes the item's own name. Book name to the names Collectibles may show.
+ * Delete this table when the book names pieces as Collectibles does (individuality-apps#273).
+ */
+export const BOOK_RENAMES_262: Readonly<Record<string, readonly string[]>> = {
+  'Dj': ['DJ'],
+  'Qa Tester': ['QA Tester'],
+  'Ui Designer': ['UI Designer'],
+  'Youtuber': ['YouTuber'],
+  'Actor': ['Stage Actor', 'Period Drama Actor'],
+  'Carpenter': ['Bench Carpenter', 'Framing Carpenter'],
+  'Doctor': ['Family Doctor', 'Hospital Doctor'],
+  'Electrician': ['Installation Electrician', 'Maintenance Electrician'],
+  'Scientist': ['Research Scientist', 'Chemist'],
+  'Ice Hockey': ['Ice Hockey Breakaway', 'Ice Hockey Scramble'],
+};
+
+/** Collectibles' name for an item of her book, when the list shows it under one of #262's other names. */
+function renamedAs(item: string, shown: readonly string[]): string | undefined {
+  return BOOK_RENAMES_262[item]?.find(name => shown.includes(name));
+}
+
+/**
  * Scarcity against her book: every item her book held is a piece in Scarcity's list. Several of one item are one piece
- * there, so names are compared, not counts; pieces from other games may be listed too.
+ * there, so names are compared, not counts; pieces from other games may be listed too. An item listed under the name
+ * #262 says Collectibles gives it is not missing: scarcityRenames says which, for a warning.
  */
 export function judgeScarcity(book: readonly string[], shown: readonly string[], listRead: boolean): string[] {
   if (!listRead) return ['Scarcity showed no list of pieces ("Your pieces") within a minute and a half'];
-  const missing = [...new Set(book)].filter(item => !shown.includes(item));
+  const missing = [...new Set(book)].filter(item => !shown.includes(item) && !renamedAs(item, shown));
   return missing.length ? [`${missing.length} of the ${new Set(book).size} item${new Set(book).size === 1 ? '' : 's'} her book held ${missing.length === 1 ? 'is' : 'are'} not in Scarcity's list of ${shown.length}: ${missing.join(', ')}`] : [];
+}
+
+/** The items of her book that Scarcity lists under another name, as individuality-apps#262 says: "Doctor is Family Doctor". */
+export function scarcityRenames(book: readonly string[], shown: readonly string[]): string[] {
+  return [...new Set(book)].flatMap(item => {
+    const name = shown.includes(item) ? undefined : renamedAs(item, shown);
+    return name ? [`${item} is ${name}`] : [];
+  });
 }
 
 /**

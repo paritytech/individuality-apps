@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { describe, expect, it } from 'vitest';
-import { bookWaitSaid, judgeAttendance, judgeDrawWalk, judgeLoneGames, judgeMeeting, judgeMinted, judgePieces, judgeScarcity, lastWhere, newMeeting, rowStands, noteDebugLog, noteScreen, scarcityNames, type Credit, type DrawPart, type Standing } from '../previewnet-poc/flow-rules.ts';
+import { bookWaitSaid, judgeAttendance, judgeDrawWalk, judgeLoneGames, judgeMeeting, judgeMinted, judgePieces, judgeScarcity, scarcityRenames, lastWhere, newMeeting, rowStands, noteDebugLog, noteScreen, scarcityNames, type Credit, type DrawPart, type Standing } from '../previewnet-poc/flow-rules.ts';
 
 // Facts as Paseo Next V2 held them on 30 November 2026 (ci/paseo-facts.mts), for games the bots played.
 const credit = (awardedAt: string, state: Credit['state'] = 'claimable'): Credit => ({ hash: '0x7d922e35', awardBlock: 3758361, awardedAt, state });
@@ -233,5 +233,32 @@ describe("her book's items in Scarcity", () => {
   it('fails when Scarcity showed no list at all, and passes an empty book against any list', () => {
     expect(judgeScarcity([], [], false)[0]).toContain('no list of pieces');
     expect(judgeScarcity([], scarcityNames(listed), true)).toEqual([]);
+  });
+});
+
+// Game 450 (21 Dec 2026): the books and Scarcity's lists of the iOS bot, the newest Android bot and the notified one.
+describe("her book's items in Scarcity under #262's other names, and a list still filling", () => {
+  const label = (name: string) => `${name}, Jobs · Common, found Dec 21`;
+  const iosBook = ['Tennis', 'Cortadito', 'Electrician', 'Oboist', 'Field Hockey', 'Locksmith', 'Mathematician', 'Matcha Latte', 'Rock Climbing', 'Rugby'];
+  const iosShown = scarcityNames(['Cortadito', 'Matcha Latte', 'Installation Electrician', 'Locksmith', 'Mathematician', 'Oboist', 'Field Hockey', 'Rock Climbing', 'Rugby', 'Tennis'].map(label));
+  const newestBook = ['Lungo', 'Janitor', 'Rugby', 'Chai Latte', 'Doctor', 'Teh Tarik', 'Volleyball', 'Padel', 'Illustrator', 'Dj'];
+  const newestShown = scarcityNames(['Chai Latte', 'Lungo', 'Teh Tarik', 'Illustrator', 'Janitor', 'Family Doctor', 'DJ', 'Volleyball', 'Rugby', 'Padel'].map(label));
+  it('passes an item Scarcity lists under the name #262 says Collectibles gives it, and says which', () => {
+    expect(judgeScarcity(iosBook, iosShown, true)).toEqual([]);
+    expect(scarcityRenames(iosBook, iosShown)).toEqual(['Electrician is Installation Electrician']);
+    expect(judgeScarcity(newestBook, newestShown, true)).toEqual([]);
+    expect(scarcityRenames(newestBook, newestShown)).toEqual(['Doctor is Family Doctor', 'Dj is DJ']);
+  });
+  it("still fails a #262 item that is listed under none of its names, and warns of nothing for it", () => {
+    const shown = newestShown.filter(name => name !== 'Family Doctor');
+    expect(judgeScarcity(newestBook, shown, true)).toEqual(["1 of the 10 items her book held is not in Scarcity's list of 9: Doctor"]);
+    expect(scarcityRenames(newestBook, shown)).toEqual(['Dj is DJ']);
+  });
+  it('warns of nothing when the book and the list use the same names', () => {
+    expect(scarcityRenames(['Locksmith', 'Doctor'], ['Locksmith', 'Doctor'])).toEqual([]);
+  });
+  it("fails the notified bot's first list, one piece of eight, so the step reads it again", () => {
+    const book = ['Squash', 'Bubble Tea', 'Mixologist', 'Audio Engineer', 'Hibiscus', 'Hong Kong Style Milk Tea', 'Hibiscus', 'Rowing', 'Doctor'];
+    expect(judgeScarcity(book, scarcityNames([label('Audio Engineer')]), true)).toEqual(["7 of the 8 items her book held are not in Scarcity's list of 1: Squash, Bubble Tea, Mixologist, Hibiscus, Hong Kong Style Milk Tea, Rowing, Doctor"]);
   });
 });
