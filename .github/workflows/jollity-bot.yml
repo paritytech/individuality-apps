@@ -49,6 +49,7 @@ on:
       product: { type: string, default: "" }
       lead_seconds: { type: string, default: "1500" }
       app_tag: { type: string, default: "" }
+      hardware_decoder: { type: string, default: "on" }
     outputs:
       play_time:
         description: The play time (Unix seconds) of the game the run took
@@ -90,6 +91,11 @@ on:
         description: "Dispatched by jollity-bot-schedule.yml (it says so in the run's name)"
         type: boolean
         default: false
+      hardware_decoder:
+        description: "android: the emulator's own video decoders (qemu.hwcodec.*); off to try Paseo game 447's dark H.264 links"
+        type: choice
+        options: ["on", "off"]
+        default: "on"
   # TRIAL ONLY, to go before this file reaches main: a fork dispatches a workflow that is not on its default branch
   # only after some event has run it once. A push to the trial branch is that event, and it runs no bot.
   push:
@@ -247,7 +253,10 @@ jobs:
           # SwiftShader GLES translator (its log: "gles_mode_selected:swiftshader"), and its process died about a second
           # after every game closed on chain, as the draw ran (games 380 to 387). A Mac's emulator takes ANGLE for the
           # same option ("gles_mode_selected:swangle") and draws the draw page (1 December 2026, a copy of jollity-play).
-          emulator-options: -no-window -no-audio -no-boot-anim -no-snapshot-load -gpu swangle_indirect -dns-server 8.8.8.8,8.8.4.4 -camera-front emulated -camera-back emulated
+          # hardware_decoder off: -feature -HardwareDecoder, so the emulator does not tell the guest its goldfish decoders
+          # are there (qemu.hwcodec.avcdec=2 and vpxdec=2). In Paseo game 447 (20 Dec 2026) every link that started with
+          # H.264 stayed dark on this emulator: Chrome made a goldfish H.264 decoder for each and showed no frame.
+          emulator-options: -no-window -no-audio -no-boot-anim -no-snapshot-load -gpu swangle_indirect -dns-server 8.8.8.8,8.8.4.4 -camera-front emulated -camera-back emulated${{ inputs.hardware_decoder == 'off' && ' -feature -HardwareDecoder' || '' }}
           emulator-boot-timeout: 1500
           disable-animations: true
           script: bash lab/previewnet-poc/ci/android-phone-bot.sh "$MODE" "$APK" "$PLAY_TIME"

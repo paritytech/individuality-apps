@@ -186,6 +186,20 @@ keep_targets() { # <label> <listed>: each page's type, address without its query
   jq -c '[.[]? | {type, url: ((.url // "") | sub("[?#].*$"; "")), description}]' <<< "$2" > "$out/webview-targets-$1.json" 2>/dev/null \
     || echo "unreadable" > "$out/webview-targets-$1.json"
 }
+# Which video codecs the emulator's Chrome says it can send and receive, read from Jollity's page (codec-caps.mts), and
+# whether the emulator's own decoders are on (qemu.hwcodec.*): in game 447 every link that started with H.264 stayed
+# dark. Kept as codec-caps.json; reads only.
+codec_caps() {
+  local pid sockets port
+  echo "decoders the emulator offers the guest: $(ask_device shell getprop 2>/dev/null | tr -d '\r' | grep -E 'hwcodec' | tr '\n' ' ' || true)"
+  pid=$(ask_device shell pidof "$package" 2>/dev/null | tr -d '\r' | awk '{print $1}' || true)
+  sockets=$(ask_device shell cat /proc/net/unix 2>/dev/null || true)
+  [[ -n "$pid" && "$sockets" == *"webview_devtools_remote_$pid"* ]] || { echo "codec caps: unread (no WebView to ask)"; return 0; }
+  port=$(ask_device forward tcp:0 "localabstract:webview_devtools_remote_$pid" 2>/dev/null | tr -d '\r' || true)
+  [[ -n "$port" ]] || { echo "codec caps: unread (no port)"; return 0; }
+  node --import tsx lab/previewnet-poc/ci/codec-caps.mts "http://127.0.0.1:$port" dim2.paseo "$out/codec-caps.json" 2>&1 || true
+  ask_device forward --remove "tcp:$port" > /dev/null 2>&1 || true
+}
 wait_jollity_page() { # <product> <seconds>
   local deadline=$(( $(date -u +%s) + $2 )) listed
   while (( $(date -u +%s) < deadline )); do
@@ -291,6 +305,8 @@ signup_evidence() {
   drop_signup_film
   say "sign-up film: $(find "$film_dir" -name '*.mp4' | wc -l | tr -d ' ') segment(s), $(du -sh "$film_dir" 2>/dev/null | cut -f1)"
 }
+
+codec_caps | tee "$out/codec-caps.txt"
 
 status=0
 if [[ "$mode" == game ]]; then
