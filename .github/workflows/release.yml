@@ -343,7 +343,7 @@ jobs:
       LABEL: ${{ vars.HUMANITY_DOTNS_DOMAIN }}
       DOMAIN: ${{ vars.HUMANITY_DOTNS_DOMAIN }}.paseo
       STAGED: ${{ vars.HUMANITY_DOTNS_DOMAIN }}next.paseo
-      DOTNS_CLI_VERSION: 1.1.0
+      DOTNS_CLI_VERSION: 3.1.0
       MANIFEST_ONLY: ${{ inputs.scope == 'manifest' }}
     steps:
       - name: Require the HUMANITY_DOTNS_DOMAIN variable
