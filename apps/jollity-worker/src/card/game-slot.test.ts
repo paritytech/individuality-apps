@@ -15,6 +15,7 @@ import {
 } from "./actions"
 import * as cardCopy from "./copy"
 import { background, column, fill, height, pad, spacer, text, width, type RenderNode } from "./render-node"
+import { standingIn } from "../testing/standing"
 
 const base: GameResults = {
   endedAt: 1_000_000,
@@ -1522,21 +1523,21 @@ describe("missed card works", () => {
     const finished = { id: "7", status: "finished" as const, startAt: 2_000_000 }
     const reported = gameSlot({ game: finished, registered: true, results: null, nowSeconds: 2_000_900, gamesToMembership: 2, reported: true })
     const unreported = gameSlot({ game: finished, registered: true, results: null, nowSeconds: 2_000_900, gamesToMembership: 2 })
-    const reportedMember = gameSlot({ game: finished, registered: true, results: null, nowSeconds: 2_000_900, member: true, missesLeft: 3, reported: true })
-    const reportedPaused = gameSlot({ game: finished, registered: true, results: null, nowSeconds: 2_000_900, member: true, paused: true, reported: true })
+    const reportedMember = gameSlot({ game: finished, registered: true, results: null, nowSeconds: 2_000_900, member: true, standing: standingIn("member"), reported: true })
+    const reportedSuspended = gameSlot({ game: finished, registered: true, results: null, nowSeconds: 2_000_900, member: true, standing: standingIn("suspended, needs games"), reported: true })
 
     // When
     const reportedText = strings(gameCardNode(reported, IDLE_UI, 2_000_900))
     const unreportedText = strings(gameCardNode(unreported, IDLE_UI, 2_000_900))
     const memberText = strings(gameCardNode(reportedMember, IDLE_UI, 2_000_900))
-    const pausedText = strings(gameCardNode(reportedPaused, IDLE_UI, 2_000_900))
+    const suspendedText = strings(gameCardNode(reportedSuspended, IDLE_UI, 2_000_900))
 
     // Then
     expect(reported).toMatchObject({ kind: "missed", reason: "not-passed" })
     expect(reportedText.slice(2)).toEqual(["You played but didn't pass.", "Play 2 more games to get your Membership."])
     expect(unreportedText.slice(2)).toEqual(["You missed the game or didn't pass.", "Play 2 more games to get your Membership."])
     expect(memberText.slice(2)).toEqual(["You played but didn't pass."])
-    expect(pausedText.slice(2)).toEqual(["You played but didn't pass.", "Your Membership is on pause until you pass a game."])
+    expect(suspendedText.slice(2)).toEqual(["You played but didn't pass.", "Your Membership is suspended."])
   })
 
   it("tells a player who played but did not pass what they earned, over the play-more line, with the way to the stash", () => {
@@ -1674,14 +1675,14 @@ describe("prize unit works", () => {
 describe("a game the player never signed up for", () => {
   const finished = { id: "7", status: "finished" as const, startAt: 2_000_000 }
 
-  it("tells a non-member in the feed only that they missed the game, says nothing under the docked card, and pauses only a member the chain suspended", () => {
+  it("tells a non-member in the feed only that they missed the game, says nothing under the docked card, and warns only a member whose next miss suspends", () => {
     // Given
     const input = { game: finished, registered: false, results: null, nowSeconds: 2_000_900 }
     const newcomer = gameSlot({ ...input, gamesToMembership: 2 })
     const unread = gameSlot({ ...input, member: true })
-    const inGrace = gameSlot({ ...input, member: true, missesLeft: 3 })
-    const lastChance = gameSlot({ ...input, member: true, missesLeft: 0 })
-    const suspended = gameSlot({ ...input, member: true, paused: true, missesLeft: 0 })
+    const inGrace = gameSlot({ ...input, member: true, standing: standingIn("member") })
+    const lastChance = gameSlot({ ...input, member: true, standing: standingIn("member, at risk") })
+    const suspended = gameSlot({ ...input, member: true, standing: standingIn("suspended, needs games") })
     const lines = (slot: ReturnType<typeof gameSlot>) => strings(gameCardNode(slot, IDLE_UI, 2_000_900)).slice(2)
 
     // When
@@ -1692,7 +1693,130 @@ describe("a game the player never signed up for", () => {
     expect(strings(gameCardNode(newcomer, IDLE_UI, 2_000_900, { docked: true }))).toEqual(["Game ended", expect.any(String)])
     expect(lines(unread)).toEqual(["You missed the game."])
     expect(lines(inGrace)).toEqual(["You missed the game."])
-    expect(lines(lastChance)).toEqual(["You missed the game.", "Miss the next game and your Membership pauses."])
-    expect(lines(suspended)).toEqual(["You missed the game.", "Your Membership is on pause until you play again."])
+    expect(lines(lastChance)).toEqual(["You missed the game.", "Miss the next game and your Membership is suspended."])
+    expect(lines(suspended)).toEqual(["You missed the game.", "Your Membership is suspended."])
+  })
+
+  it("says where a missed game left the player, from the standing the outcome stored", () => {
+    // Given
+    const input = { game: finished, registered: true, results: null, nowSeconds: 2_000_900 }
+    const lines = (slot: ReturnType<typeof gameSlot>) => strings(gameCardNode(slot, IDLE_UI, 2_000_900)).slice(2)
+
+    // Then: an archived player reads how to come back, a sentence a line
+    expect(lines(gameSlot({ ...input, member: true, standing: standingIn("member, out of the games") }))).toEqual([
+      "You missed the game.",
+      "You're out of the games.",
+      "Sign up to play again.",
+    ])
+    expect(lines(gameSlot({ ...input, standing: standingIn("candidate, out of the games") }))).toEqual([
+      "You missed the game or didn't pass.",
+      "You're out of the games.",
+      "Sign up to play again.",
+    ])
+    // a member now, whatever was known going in, is never told to play for a Membership
+    expect(lines(gameSlot({ ...input, standing: standingIn("member, at risk") }))).toEqual(["You missed the game.", "Miss the next game and your Membership is suspended."])
+    // with the rules unread nothing is guessed
+    expect(lines(gameSlot({ ...input, member: true, standing: standingIn("member, at risk", undefined, null) }))).toEqual(["You missed the game."])
+    // a removed account is offered no way to a Membership
+    expect(lines(gameSlot({ ...input, standing: standingIn("removed") }))).toEqual(["You missed the game."])
+    // a suspended member who never signed up reads it too
+    expect(lines(gameSlot({ ...input, registered: false, standing: standingIn("suspended, needs games") }))).toEqual(["You missed the game.", "Your Membership is suspended."])
+  })
+
+  it("says only that the game was missed for an outcome that stored no standing", () => {
+    const input = { game: finished, registered: true, results: null, nowSeconds: 2_000_900 }
+    const lines = (slot: ReturnType<typeof gameSlot>) => strings(gameCardNode(slot, IDLE_UI, 2_000_900)).slice(2)
+    expect(lines(gameSlot({ ...input, member: true }))).toEqual(["You missed the game."])
+    expect(lines(gameSlot({ ...input, member: true, standing: null }))).toEqual(["You missed the game."])
+    expect(lines(gameSlot({ ...input, gamesToMembership: 2 }))).toEqual(["You missed the game or didn't pass.", "Play 2 more games to get your Membership."])
+  })
+})
+
+describe("the card of a game ahead says where the player stands", () => {
+  const START = 2_000_000
+  const now = START - 2 * 86_400
+  const takingPart = { state: "taking-part", game: "none" } as const
+  const register = { kind: "register" as const, startAt: START, closesAt: START - 90 }
+  const next = { kind: "next" as const, startAt: START, opensAt: START - 3600 }
+  const registered = { kind: "registered" as const, startAt: START }
+  /** What the card says after its head and leaf: the status, the button, the lines under it, the opt-out line. */
+  const said = (slot: Parameters<typeof gameCardNode>[0], ui: Partial<Parameters<typeof gameCardNode>[1]>, at = now) =>
+    strings(gameCardNode(slot, { ...IDLE_UI, ...ui }, at)).slice(ahead(START, at).length)
+
+  it("tells a member at risk who takes part which game keeps the Membership, and says today on the day", () => {
+    const ui = { participation: takingPart, standing: standingIn("member, at risk") }
+    expect(said(registered, ui)).toEqual(["You're going", "Play this game to keep your Membership.", cardCopy.OPT_OUT])
+    expect(said(next, ui)).toEqual(["You're going", "Play this game to keep your Membership.", cardCopy.OPT_OUT])
+    expect(said(registered, ui, START - 3600)).toEqual(["You're going", "Play today to keep your Membership.", cardCopy.OPT_OUT])
+    // a member in good standing reads no line
+    expect(said(registered, { participation: takingPart, standing: standingIn("member") })).toEqual(["You're going", cardCopy.OPT_OUT])
+  })
+
+  it("tells a member at risk who sits the game out what missing it does, over the way back", () => {
+    const skipping = { state: "skipping" } as const
+    const optedOut = { state: "opted-out" } as const
+    expect(said(next, { participation: skipping, standing: standingIn("member, at risk", skipping) })).toEqual([
+      "Skipping this game",
+      "Play after all",
+      "Missing this game suspends your Membership",
+      cardCopy.OPT_OUT,
+    ])
+    // opted out: no opt-out line, and while the sign-up is open I'll join again signs up, as it always did
+    expect(said(next, { participation: optedOut, standing: standingIn("member, at risk", optedOut) })).toEqual(["I'll join again", "Missing this game suspends your Membership"])
+    const open = gameCardNode(register, { ...IDLE_UI, participation: optedOut, standing: standingIn("member, at risk", optedOut) }, now)
+    expect(strings(open).slice(ahead(START, now).length)).toEqual(["I'll join again", "Missing this game suspends your Membership"])
+    expect(JSON.stringify(open)).toContain(ACTION_REGISTER)
+  })
+
+  it("shows a seated player with no choice on record the warning, and no button the chat cannot answer before the sign-up opens", () => {
+    const noChoice = { state: "new" } as const
+    const standing = standingIn("member, at risk", noChoice)
+    expect(standing).toMatchObject({ seat: "sitting-out", why: "no-choice" })
+    expect(said(next, { participation: noChoice, standing })).toEqual(["Missing this game suspends your Membership"])
+    expect(said(register, { participation: noChoice, standing })).toEqual(["I'll be there", "Missing this game suspends your Membership"])
+  })
+
+  it("tells a player who is out of the games how to come back, and offers no opt-out where no miss is recorded", () => {
+    for (const situation of ["member, out of the games", "candidate, out of the games"] as const) {
+      expect(said(register, { participation: takingPart, standing: standingIn(situation) }, START - 60)).toEqual(["I'll be there", "You're out of the games. Sign up to play again."])
+    }
+    expect(said(next, { participation: takingPart, standing: standingIn("member, can be removed") })).toEqual([
+      "You're going",
+      "Anyone can now remove your Membership. Play the next game to keep it.",
+    ])
+  })
+
+  it("tells a suspended member so under the game", () => {
+    expect(said(registered, { participation: takingPart, standing: standingIn("suspended, needs games") })).toEqual(["You're going", "Your Membership is suspended.", cardCopy.OPT_OUT])
+  })
+
+  it("offers a removed account no sign-up, whatever its choice, and says the Membership has ended", () => {
+    const standing = standingIn("removed")
+    for (const participation of [takingPart, { state: "unknown" } as const, { state: "new" } as const, { state: "opted-out" } as const]) {
+      for (const slot of [next, register, registered, { kind: "starting" as const, startAt: START }]) {
+        const node = gameCardNode(slot, { ...IDLE_UI, participation, standing }, START - 60)
+        expect(strings(node).slice(ahead(START, START - 60).length)).toEqual(["Your Membership has ended."])
+        expect(JSON.stringify(node)).not.toContain(ACTION_REGISTER)
+      }
+    }
+    // the slide of a host that draws one is a sign-up too
+    expect(JSON.stringify(gameCardNode(register, { ...IDLE_UI, standing }, now, { slide: true }))).not.toContain(ACTION_REGISTER)
+  })
+
+  it("says nothing of the standing while the chain is unread, and guesses no warning while the rules are", () => {
+    expect(said(registered, { participation: takingPart })).toEqual(["You're going", cardCopy.OPT_OUT])
+    expect(said(registered, { participation: takingPart, standing: standingIn("member, at risk", takingPart, null) })).toEqual(["You're going", cardCopy.OPT_OUT])
+  })
+
+  it("keeps the way back for a player who sits out on the card of a sign-up that closed with no game after it", () => {
+    const closed = { kind: "closed" as const, startAt: START }
+    const skipping = { state: "skipping" } as const
+    expect(strings(gameCardNode(closed, { ...IDLE_UI, participation: skipping }, START - 30))).toEqual(["Next game", "Not scheduled yet", "Play after all"])
+    expect(strings(gameCardNode(closed, { ...IDLE_UI, participation: takingPart }, START - 30))).toEqual(["Next game", "Not scheduled yet"])
+  })
+
+  it("never says a word the standing words replaced", () => {
+    const lines = Object.values(cardCopy).map((line) => (typeof line === "string" ? line : ""))
+    for (const line of lines) expect(line).not.toMatch(/paus|Caution|stays as it is|until you play again|until you pass a game|pick up where you left off/i)
   })
 })

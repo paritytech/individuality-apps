@@ -213,6 +213,12 @@ const INDIVIDUALITY: SymbolPin[] = [
   ["readGameSeat", "function", 2],
   ["registerForGame", "function", 3],
   ["registrationRetryDelay", "function", 1],
+  // packages/individuality-standing, and the worker's standing read over it
+  ["decodeAbsenceGracePolicy", "function", 1],
+  ["derivePersonhoodState", "function", 1],
+  ["missesInWindow", "function", 2],
+  ["readyToRegister", "function", 2],
+  ["toPersonhoodParticipant", "function", 1],
 ]
 
 const NFTS: SymbolPin[] = [

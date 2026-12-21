@@ -10,6 +10,7 @@
  * `jollity.seen`, both in lib/worker-bridge.ts. Every other key is the memory
  * of the worker, kept so a restart does not repeat itself.
  */
+import type { ChainSeat, ChainStanding, RingStanding } from "@individuality/standing"
 import type { GameResults } from "./card"
 import type { WorkerHost } from "./host"
 import { chatCount, describeError } from "./telemetry"
@@ -222,7 +223,7 @@ export const UNSEEN: Seen = { chest: false, draw: false }
  * `airdropsScheduled` is unreadable once the game ends, and the prize read of
  * the SDK needs it to find the draws of the game. The sign-up and the
  * membership going in are read while the game runs, since a missed game
- * pauses a membership and the card says so.
+ * can suspend a Membership and the card says so.
  */
 export type SeenGame = {
   index: number
@@ -249,10 +250,14 @@ export type StoredOutcome = {
   gameIndex?: number
   registered?: boolean
   memberBefore?: boolean | null
-  /** The chain suspended the membership by the time the outcome was read. Absent on older outcomes, as is the one below. */
-  paused?: boolean
-  /** Games the player can still miss before the chain suspends them, for a member only. */
-  missesLeft?: number | null
+  /**
+   * What the chain held for the player when the outcome was read
+   * (@individuality/standing). The card derives its line from it when it is
+   * drawn, under the rules of that day, so no stored word goes stale. Absent
+   * on an outcome stored before the worker kept it, which draws the plain
+   * missed line; read it through `storedStanding`, as storage is untrusted.
+   */
+  standing?: ChainStanding
   /** The position of the prize draw among the draws of the game, so a refresh reads the same one. */
   drawIndex?: number
   /** The prize read failed when the outcome was stored, and a later poll reads it again. */
@@ -265,6 +270,49 @@ export type StoredOutcome = {
   reported?: boolean
   /** What a player who played and did not pass was credited, kept here because such an outcome has no results to hold it. */
   earned?: number
+}
+
+const RECOGNITIONS: readonly string[] = ["NotRecognized", "Recognized", "Suspended", "ExternallyRecognized"]
+const REGISTRATIONS: readonly string[] = ["NotRegistered", "Registered", "Unregistered"]
+const RINGS: readonly string[] = ["onboarding", "included", "suspended", "absent"]
+const isCount = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value)
+
+function storedSeat(raw: unknown): ChainSeat | undefined {
+  if (typeof raw !== "object" || raw === null) return undefined
+  const seat = raw as Record<string, unknown>
+  if (seat.list === "none") return { list: "none" }
+  if (seat.list === "players" && REGISTRATIONS.includes(seat.registration as string)) return raw as ChainSeat
+  if (seat.list === "archived" && (seat.archivedSince === null || isCount(seat.archivedSince))) return raw as ChainSeat
+  return undefined
+}
+
+/**
+ * The standing a stored outcome carries, or undefined for none and for one
+ * that does not parse: an outcome of an older build, which kept two words of
+ * its own in its place. The card then says only that the game was missed.
+ */
+export function storedStanding(outcome: Pick<StoredOutcome, "standing"> | null | undefined): ChainStanding | undefined {
+  const raw: unknown = outcome?.standing
+  if (typeof raw !== "object" || raw === null) return undefined
+  const { at, row, seat, ring, removedOnRecord } = raw as Record<string, unknown>
+  const block = at as Record<string, unknown> | null | undefined
+  if (typeof block !== "object" || block === null || typeof block.hash !== "string" || !isCount(block.number) || !isCount(block.timestampMs)) return undefined
+  if (row !== null) {
+    const participant = (row as { participant?: Record<string, unknown> } | undefined)?.participant
+    const streak = participant?.streak as Record<string, unknown> | undefined
+    if (typeof participant !== "object" || participant === null || !RECOGNITIONS.includes(participant.recognition as string)) return undefined
+    if (!isCount(participant.score) || !isCount(participant.attendanceHistory) || typeof participant.reachedPersonhood !== "boolean") return undefined
+    if ((streak?.tag !== "Attended" && streak?.tag !== "Absent") || !isCount(streak.count)) return undefined
+    if (participant.lastAttendedGame !== null && !isCount(participant.lastAttendedGame)) return undefined
+  }
+  if (ring !== null && !RINGS.includes(ring as string)) return undefined
+  return {
+    at: { hash: block.hash, number: block.number, timestampMs: block.timestampMs },
+    row: row as ChainStanding["row"],
+    seat: storedSeat(seat),
+    ring: ring as RingStanding | null,
+    ...(removedOnRecord === true ? { removedOnRecord: true } : {}),
+  }
 }
 
 /**

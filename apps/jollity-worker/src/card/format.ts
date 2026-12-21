@@ -44,6 +44,12 @@ export function formatGameDate(unixSeconds: number, locale?: string): string {
   return `${MONTHS[date.getMonth()]} ${ordinal(date.getDate())}, ${formatClock(unixSeconds, locale)}`
 }
 
+/** A day without its time, such as "Jan 21st", for a date that is an estimate. */
+export function formatDay(unixSeconds: number): string {
+  const date = new Date(unixSeconds * 1000)
+  return `${MONTHS[date.getMonth()]} ${ordinal(date.getDate())}`
+}
+
 /**
  * The date of a game ahead on the registration card, with its weekday, such
  * as "Wed, Oct 7 at 4:00 PM". The weekday is the short one: the full name

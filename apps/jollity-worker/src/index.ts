@@ -97,12 +97,14 @@ import {
   parseHumanityParticipation,
   participation,
   participationEffects,
+  removedStore,
   sittingOut,
   type HumanityParticipation,
   type Participation,
   type ParticipationEffects,
   type ParticipationGame,
 } from "@individuality/shared-records"
+import { playerStanding, type PlayerStanding } from "@individuality/standing"
 import {
   spaPage,
   ANNOUNCED_KEY,
@@ -130,6 +132,7 @@ import {
   idsOf,
   readJSON,
   startWorkerHeartbeat,
+  storedStanding,
   tryWriteJSON,
   within,
   workerLog,
@@ -139,7 +142,7 @@ import {
   type SeenGame,
   type StoredOutcome,
 } from "./state"
-import { connect, connectAssetHub, playerAddress, readAttendance, readClaimed, readCollectables, readCredits, readDealtCollection, readGame, readOutcome, readNameReady, readStanding, readEarned, readPastGames, readPrize, submitMintClaim, type ChainRead, type Standing, type PastGames, type People, type RunningGame } from "./chain"
+import { connect, connectAssetHub, playerAddress, readAttendance, readClaimed, readCollectables, readCredits, readDealtCollection, readGame, readOutcome, nameReadyOf, readPlayerStanding, readEarned, readPastGames, readPrize, submitMintClaim, type ChainRead, type StandingRead, type PastGames, type People, type RunningGame } from "./chain"
 import { decPayload, drawsSlideToConfirm, encPayload, toWire, type GameCardData, type IntroData } from "./renderer"
 import { runMigrations } from "./migrations"
 import { learnUsername, readNameSet } from "./username"
@@ -176,12 +179,13 @@ import {
   MESSAGE_MEMBERSHIP,
   applyMembershipObservation,
   applyMembershipSent,
-  isMemberStanding,
+  blockBefore,
   membershipLineOf,
+  membershipObservation,
   membershipTree,
   planMembershipLines,
+  removedBefore,
   sanitizeMembershipRecord,
-  standingOf,
 } from "./membership/chat"
 import { DAILY_DOLLAR_TICK_MS, MESSAGE_DAILY_DOLLAR, createDailyDollar, humanityPocketLink, type DailyDollar } from "./daily-dollar/worker"
 import { artWellFor } from "./host-art-well"
@@ -205,8 +209,8 @@ const MINT_TICK_MS = 60_000
 // An Asset Hub block holds a claim within seconds, so a watch this long has lost it and the next tick reads the credit again.
 const MINT_LANDING_MS = 120_000
 const MIN = 60_000
-// A membership read is four storage reads, and the card only needs it to know
-// whether a missed game pauses one, so once a minute is enough.
+// A standing read is a handful of storage reads, and it moves only at a
+// settle or an act of the player, so once a minute is enough.
 const MEMBER_EVERY_TICKS = 4
 // An open card draws every second for its countdown, and reads its game record
 // again only every few ticks.
@@ -277,7 +281,7 @@ export function endedCard(): RenderNode {
  */
 export function slotInputFor(
   data: GameCardData,
-  read: (ChainRead & { gamesToMembership?: number | null }) | null,
+  read: (ChainRead & { gamesToMembership?: number | null; standing?: StandingRead | null }) | null,
   games: SeenGame[],
   outcome: StoredOutcome | null,
   seen: Seen,
@@ -308,8 +312,7 @@ export function slotInputFor(
       nowSeconds,
       cancelled: outcome.cancelled,
       gamesToMembership: outcome.gamesToMembership,
-      paused: outcome.paused,
-      missesLeft: outcome.missesLeft,
+      standing: standingAfter(outcome, read?.standing ?? null, nowSeconds * 1000),
       reported: seen.report === true || outcome.reported === true,
       earned: outcome.earned,
     }
@@ -387,6 +390,22 @@ export function slotInputFor(
 }
 
 /**
+ * Where the player stood once the chain had decided a game, for its card:
+ * the row the outcome stored, judged by the tier of the latest read, so the
+ * warning never rests on a word stored under older rules. Null for an outcome
+ * that stored none, and the card then says only that the game was missed. An
+ * account whose Membership was removed since reads as removed on every card.
+ */
+function standingAfter(outcome: StoredOutcome, latestRead: StandingRead | null, nowMs: number): PlayerStanding | null {
+  const stored = storedStanding(outcome)
+  if (!stored) return null
+  // the choice only moves the seat between playing and sitting out, which no line of a past game reads
+  const choice = { state: "unknown" } as const
+  const now = latestRead && playerStanding(latestRead.chain, latestRead.rules, choice, nowMs)
+  return now?.stage === "removed" ? now : playerStanding(stored, latestRead?.rules ?? null, choice, nowMs)
+}
+
+/**
  * A read with the count of the read before it, for the same game, while this
  * one says none: between the close of the sign-up and the reporting, the
  * shuffle carries no count, and the card keeps the last one rather than
@@ -436,7 +455,7 @@ function offTheSchedule(gamePlayTime: number, read: ChainRead | null, readBefore
   return read !== null && readBefore !== null && !lists(read, gamePlayTime) && !lists(readBefore, gamePlayTime)
 }
 
-let latest: (ChainRead & { nameSet: boolean; nameReady: boolean; standing?: Standing | null; gamesToMembership?: number | null }) | null = null
+let latest: (ChainRead & { nameSet: boolean; nameReady: boolean; standing?: StandingRead | null; gamesToMembership?: number | null }) | null = null
 let readBeforeLatest: ChainRead | null = null
 // A chain read can be consumed by the sign-up cleanup and the poll. Keep its
 // identity so those two paths cannot count one false result as two reads.
@@ -726,8 +745,9 @@ function renderGameCardHandler(
     const unopened = ui.notice?.settings && settingsUnopened ? cardCopy.openFailed(cardCopy.NOTIFICATION_SETTINGS) : ui.notice ? null : openFailed
     const shown = unopened === null ? ui : { ...ui, notice: { text: unopened, tone: "fg.error" as const } }
     const participation = participationOf(latest, data.gamePlayTime)
+    const standing = standingOf(latest, participation)
     const node = toWire(
-      gameCardNode(slot, { ...shown, busy: shown.busy || cameraAsk !== undefined || registerReread !== undefined || signupAfterAsk, camera, participation }, deviceNowSeconds(), {
+      gameCardNode(slot, { ...shown, busy: shown.busy || cameraAsk !== undefined || registerReread !== undefined || signupAfterAsk, camera, participation, standing }, deviceNowSeconds(), {
         docked,
         slide: slideRegister,
         nameSet: latest?.nameSet ?? false,
@@ -966,22 +986,68 @@ const MEMBERSHIP_KEY_PREFIX = "jollity.membership.chat:"
 /** How often a drawn Claim username card looks at what the poll learned of the name. */
 const MEMBERSHIP_RECHECK_MS = 5_000
 
+const membershipKey = (address: string) => `${MEMBERSHIP_KEY_PREFIX}${address}`
+
 /**
- * Humanity's Membership news, said once per episode (membership/chat.ts). The
- * record is written before a line goes out, so a post that fails is not said
- * twice; the person still has the card and the game card to go on.
+ * Where the player stands for a choice (@individuality/standing), from the
+ * latest standing read; undefined while there is none.
  */
-async function postMembershipNews(host: WorkerHost, address: string, tag: string, nameSet: boolean): Promise<void> {
-  const key = `${MEMBERSHIP_KEY_PREFIX}${address}`
-  const stored = await readJSON<unknown>(host, key)
+function standingOf(read: typeof latest, choice: Participation): PlayerStanding | undefined {
+  const standing = read?.standing
+  return standing ? playerStanding(standing.chain, standing.rules, choice, Date.now() + (read?.clockOffsetMs ?? 0)) : undefined
+}
+
+// Humanity's removed record, which only Humanity writes: it holds the
+// person's key and sees a Membership removed, where the worker cannot.
+function humanityRemoved(host: WorkerHost) {
+  return removedStore(async () => ({ readJSON: (key) => within(host.storage.readProductJSON<unknown>(personhoodProduct(), key)) }))
+}
+
+/**
+ * One read of where the player stands, with what the chain cannot tell the
+ * worker handed in as `removedOnRecord`: Humanity's removed record for this
+ * chain and account, or the worker's own memory that the game recognised the
+ * player and their score row is gone (`removedBefore`). A removed record the
+ * host refuses or that got no answer counts as none: the worker's memory
+ * still holds what it saw. `stored` is the worker's Membership record, which
+ * also holds the block the block time is measured from.
+ */
+async function readStandingOf(host: WorkerHost, people: People, address: string, stored: unknown): Promise<StandingRead | null> {
+  const record = stored === undefined ? null : sanitizeMembershipRecord(stored)
+  const read = await readPlayerStanding(people, address, (genesis) => record && blockBefore(record, genesis))
+  if (!read) return null
+  const remembered = record !== null && removedBefore(record, read.genesis, read.chain.row?.participant.recognition ?? null)
+  const removed =
+    remembered ||
+    (await humanityRemoved(host)
+      .read({ genesis: read.genesis, account: address })
+      .then(
+        (entry) => entry !== null,
+        (error: unknown) => {
+          if (!isProductStorageRefused(error)) chatCount("chat.standing.removed_read_failed", {}, { once: true, detail: { error: describeError(error) } })
+          return false
+        },
+      ))
+  return removed ? { ...read, chain: { ...read.chain, removedOnRecord: true } } : read
+}
+
+/**
+ * The Membership news, one line per change of where the player stands, each
+ * said once (membership/chat.ts). The record is written before a line goes
+ * out, so a post that fails is not said twice; the person still has the card
+ * and the game card to go on. The choice the standing is read with is the
+ * player's for the game the chain runs; no line reads it.
+ */
+async function postMembershipNews(host: WorkerHost, address: string, read: StandingRead, nameSet: boolean, stored: unknown): Promise<void> {
   if (stored === undefined) return
-  let record = applyMembershipObservation(sanitizeMembershipRecord(stored), {
-    standing: standingOf(tag),
-    claimable: standingOf(tag) === "member" && !nameSet,
-  })
-  const owed = planMembershipLines(record)
+  const standing = playerStanding(read.chain, read.rules, participationOf(latest), Date.now() + (latest?.clockOffsetMs ?? 0))
+  let record = applyMembershipObservation(
+    sanitizeMembershipRecord(stored),
+    membershipObservation(read.genesis, read.chain, standing, standing.stage === "member" && !nameSet),
+  )
+  const owed = planMembershipLines(record, standing)
   for (const { kind } of owed) record = applyMembershipSent(record, kind)
-  if (!(await tryWriteJSON(host, key, record))) return
+  if (!(await tryWriteJSON(host, membershipKey(address), record))) return
   for (const { line } of owed) {
     await within(host.chat.postMessage(ROOM_ID, MESSAGE_MEMBERSHIP, encPayload(line), line.text)).catch((error: unknown) =>
       console.error(TAG, "a membership line could not be posted", error),
@@ -1356,14 +1422,16 @@ export async function tick(host: WorkerHost, autoClaim?: AutoClaim): Promise<voi
     gameReadFailing = false
     stage = "settle"
     const stale = latest?.member == null || beat % MEMBER_EVERY_TICKS === 1
-    const standing = address && stale ? await within(readStanding(people, address)) : (latest?.standing ?? null)
-    const member = isMemberStanding(standing?.tag ?? null)
+    // The worker's Membership record, read with the standing: it says what the chain cannot (a Membership removed).
+    const membershipStored = address && stale ? await readJSON<unknown>(host, membershipKey(address)) : undefined
+    const standing = address && stale ? await within(readStandingOf(host, people, address, membershipStored)) : (latest?.standing ?? null)
+    // the SDK's own member rule, which the membership going into a game is kept by
+    const member = standing ? standing.member : null
     const nameRead = !latest?.nameSet && member === true && stale ? await readNameSet(host, async () => people) : null
     const nameSet = latest?.nameSet === true || nameRead === true
-    // Asked while the name is unclaimed: a new member's key waits in the
-    // onboarding queue, and nothing offers the name until the ring holds it.
-    const readyRead = address && nameRead === false && latest?.nameReady !== true ? await within(readNameReady(people, address)).catch(() => null) : null
-    const nameReady = nameSet || (readyRead ?? latest?.nameReady ?? false)
+    // A new member's key waits in the onboarding queue, and nothing offers
+    // the name until the ring holds it under a root that covers it.
+    const nameReady = nameSet || latest?.nameReady === true || (standing !== null && nameReadyOf(standing.chain))
     readBeforeLatest = latest
     const gamesToMembership = standing ? standing.gamesToMembership : (latest?.gamesToMembership ?? null)
     // The shuffle's record says no count, so the card keeps the last one of the game.
@@ -1420,9 +1488,9 @@ export async function tick(host: WorkerHost, autoClaim?: AutoClaim): Promise<voi
       // A member whose name could not be read waits for the next read, so the
       // news never offers a claim to someone who already has their name.
       // A new member hears of it with the name to claim, so the news waits for the ring too.
-      if (stale && standing !== null && (standingOf(standing.tag) !== "member" || nameSet || (nameRead === false && nameReady))) {
+      if (stale && standing !== null && (!standing.member || nameSet || (nameRead === false && nameReady))) {
         stage = "membership"
-        await postMembershipNews(host, address, standing.tag, nameSet)
+        await postMembershipNews(host, address, standing, nameSet, membershipStored)
       }
     }
   } catch (e) {

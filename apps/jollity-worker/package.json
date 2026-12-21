@@ -15,7 +15,8 @@
   "scripts": {
     "build": "node scripts/build.mjs",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run"
+    "test": "vitest run",
+    "standing:preview": "node scripts/standing-preview.mjs"
   },
   "dependencies": {
     "@individuality/daily-dollar": "*",
@@ -25,6 +26,7 @@
     "@individuality/prize": "*",
     "@individuality/shared-records": "*",
     "@individuality/sign-up": "*",
+    "@individuality/standing": "*",
     "@jollity/collectables": "*",
     "@jollity/game-chain": "*",
     "@jollity/protocol": "*",

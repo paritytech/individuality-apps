@@ -17,6 +17,7 @@ import { backfillOutcome, endedCard, gameNumber, humanitySignup, keepCount, merg
 import type { ChainRead, RunningGame } from "./chain"
 import { UNSEEN, type Seen, type SeenGame, type StoredOutcome } from "./state"
 import type { Participation } from "@individuality/shared-records"
+import { RULES, SITUATIONS, standingIn, standingRead } from "./testing/standing"
 
 function strings(node: RenderNode): string[] {
   if (node.tag === "String") return [node.value]
@@ -68,7 +69,7 @@ const RESULTS: GameResults = {
 }
 
 function slot(
-  chainRead: (ChainRead & { gamesToMembership?: number | null }) | null,
+  chainRead: Parameters<typeof slotInputFor>[1],
   nowMs: number,
   games: SeenGame[] = [],
   outcome: StoredOutcome | null = null,
@@ -487,7 +488,7 @@ describe("slotInputFor after the game works", () => {
     expect(notSignedUp.kind).toBe("missed")
   })
 
-  it("draws a backfilled miss as never registered without pausing a membership, and a backfilled play as succeeded with Play again", () => {
+  it("draws a backfilled miss as never registered with no word on the Membership, and a backfilled play as succeeded with Play again", () => {
     // Given
     const memberToday = read({ running: running({ index: 8, gamePlayTime: PLAY + 86_400 }), member: true })
     const skipped = backfillOutcome(7, PLAY, false)
@@ -500,7 +501,7 @@ describe("slotInputFor after the game works", () => {
     const playLines = strings(gameCardNode(play, IDLE_UI, PLAY + 3600))
 
     // Then
-    expect(miss).toEqual({ kind: "missed", endedAt: PLAY, reason: "never-registered", member: false, membershipPaused: false, missesLeft: null, gamesToMembership: null })
+    expect(miss).toEqual({ kind: "missed", endedAt: PLAY, reason: "never-registered", member: false, standing: null, gamesToMembership: null })
     expect(play).toMatchObject({ kind: "results", results: { endedAt: PLAY } })
     expect(missLines).toEqual([cardCopy.GAME_ENDED, expect.any(String), cardCopy.MISSED])
     expect(playLines).toEqual(expect.arrayContaining([cardCopy.GAME_SUCCEEDED, cardCopy.PLAY_AGAIN]))
@@ -549,29 +550,47 @@ describe("slotInputFor after the game works", () => {
     expect(reportedByTheApp).toMatchObject({ kind: "missed", reason: "not-passed", earned: 2 })
   })
 
-  it("draws a stored miss with the count of the chain, and pauses only a member the chain suspended", () => {
+  it("draws a stored miss with the count of the chain, and the standing its outcome stored under the rules of the latest read", () => {
     // Given
     const nothingRunning = read({ running: null })
+    const rulesRead = { ...nothingRunning, standing: standingRead("member") }
     const outcome: StoredOutcome = { cancelled: false, results: null, gamesToMembership: 3 }
     const seenAsNonMember = [known()]
     const seenAsMember = [known({ memberBefore: true })]
+    const unreadChoice = { state: "unknown" } as const
 
     // When
     const nonMember = slot(nothingRunning, at(-3600), seenAsNonMember, outcome)
-    const member = slot(nothingRunning, at(-3600), seenAsMember, { ...outcome, paused: false, missesLeft: 3 })
-    const suspended = slot(nothingRunning, at(-3600), seenAsMember, { ...outcome, paused: true, missesLeft: null })
-    const olderOutcome = slot(nothingRunning, at(-3600), seenAsMember, outcome)
+    const member = slot(rulesRead, at(-3600), seenAsMember, { ...outcome, standing: SITUATIONS["member, at risk"] })
+    const suspended = slot(rulesRead, at(-3600), seenAsMember, { ...outcome, standing: SITUATIONS["suspended, needs games"] })
+    const rulesUnread = slot(nothingRunning, at(-3600), seenAsMember, { ...outcome, standing: SITUATIONS["member, at risk"] })
+    const removedSince = slot({ ...nothingRunning, standing: standingRead("removed") }, at(-3600), seenAsMember, { ...outcome, standing: SITUATIONS.member })
 
     // Then
-    expect(nonMember).toMatchObject({
-      kind: "missed",
-      reason: "no-show",
-      gamesToMembership: 3,
-      membershipPaused: false,
-    })
-    expect(member).toMatchObject({ member: true, membershipPaused: false, missesLeft: 3 })
-    expect(suspended).toMatchObject({ member: true, membershipPaused: true, missesLeft: null })
-    expect(olderOutcome).toMatchObject({ member: true, membershipPaused: false, missesLeft: null })
+    expect(nonMember).toMatchObject({ kind: "missed", reason: "no-show", gamesToMembership: 3, standing: null })
+    expect(member).toMatchObject({ member: true, standing: standingIn("member, at risk", unreadChoice) })
+    expect(member).toMatchObject({ standing: { stage: "member", atRisk: true } })
+    expect(suspended).toMatchObject({ member: true, standing: { stage: "suspended" } })
+    // no rules, no verdict: the card then warns of nothing
+    expect(rulesUnread).toMatchObject({ member: true, standing: { stage: "member", atRisk: null } })
+    expect(removedSince).toMatchObject({ standing: { stage: "removed" } })
+    expect(RULES.absence).not.toBeNull()
+  })
+
+  it("draws an outcome of an older build, which kept two words of its own for the standing, as a plain miss", () => {
+    // Given: what a build before this one stored, and a standing that does not parse
+    const nothingRunning = { ...read({ running: null }), standing: standingRead("member") }
+    const older = { cancelled: false, results: null, gamesToMembership: null, paused: true, missesLeft: 0 } as StoredOutcome
+    const broken = { cancelled: false, results: null, gamesToMembership: null, standing: { row: { participant: { recognition: "Nope" } } } } as unknown as StoredOutcome
+
+    // When
+    const olderFace = slot(nothingRunning, at(-3600), [known({ memberBefore: true })], older)
+    const brokenFace = slot(nothingRunning, at(-3600), [known({ memberBefore: true })], broken)
+
+    // Then
+    expect(olderFace).toMatchObject({ kind: "missed", member: true, standing: null })
+    expect(brokenFace).toMatchObject({ kind: "missed", member: true, standing: null })
+    expect(strings(gameCardNode(olderFace, IDLE_UI, PLAY + 3600)).slice(2)).toEqual([cardCopy.MISSED])
   })
 
   it("draws a stored miss as not passed when the app says the report landed", () => {
@@ -608,7 +627,7 @@ describe("slotInputFor after the game works", () => {
     const face = slot(memberNow, at(-30 * 86_400), [], outcome)
 
     // Then
-    expect(face).toMatchObject({ kind: "missed", reason: "no-show", membershipPaused: false })
+    expect(face).toMatchObject({ kind: "missed", reason: "no-show", standing: null })
   })
 
   it("draws a stored cancellation as cancelled", () => {

@@ -14,8 +14,8 @@ surface and the work that must happen while the app is closed:
 - asks the host for its game reminder, and books the player's own
   notifications for a game (`src/host.ts`, `src/index.ts`);
 - registers the person for the Daily Dollar draws and posts their news in the
-  room (`src/daily-dollar/`), and posts Humanity's membership news
-  (`src/membership/`);
+  room (`src/daily-dollar/`), and posts the Membership news, one line per
+  change of where the player stands (`src/membership/`, see below);
 - keeps a TURN pass in host storage around a game the player is registered
   for, so the app can open its mesh at once;
 - migrates the state it keeps in host storage, once per device
@@ -254,6 +254,51 @@ cancelled, as for every player.
   `stopped`), and for the standing `chat.participation.took_part` (`by`:
   `sign-up-seen`, `tap-sign-up`, `take-part-again`),
   `chat.participation.opt_out_tap` and `chat.participation.read_failed`.
+
+## The player's standing on the chain
+
+Where a player stands on the People chain is `@individuality/standing`'s to
+say, once for this worker and for Humanity: the **stage** of the Membership
+(new, candidate, finishing, member, suspended, removed), the game **seat**
+(playing, sitting out, out of the games, removable) and the **at-risk** flag.
+The worker decides none of it. It reads, words and remembers:
+
+- **The read** (`readPlayerStanding` in `src/chain.ts`): the package's
+  `readChainStanding` at one best block, with the ring walked from the
+  personal id on the score row (the worker holds no key of the person). A key
+  counts as in the ring only under a root that covers it, so a new member's
+  name, and a restored member's, wait for it. The constant
+  `Game.NonPlayingKickoutTime` is kept in memory per `spec_version`. The read
+  also gives the SDK's own, narrower member rule, which `memberBefore` and
+  the results card still go by. Once a minute, as before.
+- **The card of a game ahead** takes what it shows from the package's
+  `nextGame` (`aheadBlock` in `src/card/game-slot.ts`): where the player
+  stands with the game, the one button, the opt-out line, and the tone its
+  line is worded from. The slot still says which moment of its game a card
+  is at, and what a tap does is unchanged. `nextGame` signs nothing; the
+  automatic sign-up keeps its own rule.
+- **The card of a missed game** stores what the chain held
+  (`StoredOutcome.standing`) and derives its line when it is drawn, under the
+  tier of the latest read. An outcome stored by an older build has none, and
+  says only that the game was missed.
+- **The news** (`src/membership/chat.ts`): at risk, out of the games,
+  removable, suspended, restore ready, restored, removed, and a candidate
+  back at the start, beside the congratulation and the username claim. Each
+  is said once per episode, remembered in `jollity.membership.chat:<address>`
+  (version 2; a version 1 record is carried over with all it announced). The
+  first look of this version is quiet about what it finds already so, except
+  that a member who is out of the games, or removable, is told once. Nothing
+  is said about the player's own skip or opt-out.
+- **Removed**: the chain cannot tell the worker, since a removed member has
+  no score row and reads as a new player. Humanity's record
+  (`humanity.removed`, per genesis, read with `readProductJSON`) says so, and
+  so does the worker's own record once it saw the game recognise the player
+  on that chain and finds the row gone. Either goes into the read as
+  `removedOnRecord`. A removed account gets its one line, and its cards offer
+  no sign-up.
+
+`npm run standing:preview -w @jollity/worker` prints every card and line for
+every situation, with no chain (`src/testing/standing-preview.ts`).
 
 ## The card of a game ahead
 

@@ -22,6 +22,7 @@
 import { AccountId, createClient, Enum, type PolkadotClient } from "polkadot-api"
 import {
   confirmClaim,
+  derivePersonhoodState,
   fromPapi,
   readCurrentGame,
   readPersonhoodState,
@@ -53,8 +54,10 @@ import {
 import { deriveAttendance, type AttendanceRow, type AttendanceView } from "@individuality/game-outcome"
 import { readGameCredits } from "@individuality/game-outcome/chain"
 import { CLAIM_RECOGNITIONS, prizeClaimEligibility, type ClaimStanding } from "@individuality/prize"
-import { recognizedPersonId, submitToBestBlock, type DispatchResult, type ParticipantRow, type PlayerRow } from "@individuality/people-chain"
+import { submitToBestBlock, type DispatchResult, type PlayerRow } from "@individuality/people-chain"
 import { playEndsSeconds, registrationOpensSeconds } from "@individuality/shared-records"
+import { blockTimeMeter, constantsCache, type BlockSample, type ChainStanding, type StandingRules } from "@individuality/standing"
+import { readChainStanding, readStandingConstants, standingRules, type StandingTier } from "@individuality/standing/chain"
 import type { WorkerHost } from "./host"
 import type { MintCall } from "./mint"
 import {
@@ -118,7 +121,7 @@ export interface ChainRead {
   upcoming: UpcomingGame[]
   /** Chain clock minus device clock, in milliseconds. */
   clockOffsetMs: number
-  /** Whether the player is a member, which a missed game pauses, or null when unread. */
+  /** Whether the player is a member going in, by the SDK's own rule (`StandingRead.member`), or null when unread. */
   member: boolean | null
   /**
    * The index of the game the chain runs, or last ran between games, which
@@ -136,10 +139,6 @@ const PHASES: Record<GamePhase, RunningGame["phase"]> = {
   PlayerProcess: "settling",
   Cancelling: "cancelled",
 }
-
-// MembershipReady has reached personhood and waits for recognition, which
-// Humanity's card already counts as a member (humanity-card-state.ts).
-const MEMBER_STATES = new Set(["Member", "Caution", "MembershipReady"])
 
 type UnsafeApi = ReturnType<PolkadotClient["getUnsafeApi"]>
 
@@ -491,61 +490,102 @@ export async function readGame(host: StorageHost, people: People, address: strin
   return read
 }
 
-/** The personhood state of the player and, for a candidate, the games still between them and membership. */
-export interface Standing {
-  /** Member, Suspended, Candidate... */
-  tag: string
-  /** Null for anyone but a candidate with games still to play. */
+/**
+ * Where the player stands, as one read of the chain holds it
+ * (@individuality/standing): `playerStanding` turns `chain` and `rules` into
+ * the stage, the seat and the at-risk flag, for whichever choice the card or
+ * the news is drawn with.
+ */
+export interface StandingRead {
+  /** The People chain it was read from, which scopes what the worker remembers of the player. */
+  genesis: string
+  /** The score row, the seat, the ring and the block, all at one best block. */
+  chain: ChainStanding
+  /** The tier at that block, the kickout delay of the runtime, and the block time measured so far. */
+  rules: StandingRules
+  /**
+   * The SDK's own, narrower member rule (Member, Caution, MembershipReady),
+   * which `memberBefore` and the results card go by: it asks for the chain's
+   * `reached_personhood`, and not for the ring.
+   */
+  member: boolean
+  /** The SDK's count of games a candidate still needs; null for anyone else, and for none left. */
   gamesToMembership: number | null
 }
 
-/** Where the player stands, or null when the read fails. */
-export async function readStanding(people: People, address: string): Promise<Standing | null> {
-  const personhood = await readPersonhoodState(people.chain, { account: address })
-  if (!personhood.ok || personhood.value.tag !== "Resolved") return null
-  const state = personhood.value.state
-  return { tag: state.tag, gamesToMembership: gamesLeft(state) }
+// A constant moves only with the runtime, so one read holds for the life of
+// the worker, until `spec_version` changes (`readStandingConstants`).
+const standingConstants = constantsCache()
+// The kickout delay is in blocks, so the removal date takes the block time,
+// measured between the reads of the standing themselves.
+const blockTime = blockTimeMeter()
+
+/** The SDK's reading of a score row under a tier, null without a row. */
+function sdkState(row: ChainStanding["row"], tier: StandingTier): PersonhoodState | null {
+  if (row === null) return null
+  return derivePersonhoodState({
+    isLitePerson: false,
+    participant: row.participant,
+    personhoodThreshold: tier.personhoodThreshold,
+    policy: tier.absence ?? { allowedMisses: 0, window: 0 },
+  })
 }
 
-function gamesLeft(state: PersonhoodState | undefined): number | null {
-  return state?.tag === "Candidate" && state.gamesRemaining > 0 ? state.gamesRemaining : null
-}
+// MembershipReady has reached personhood and waits for recognition, which
+// Humanity registers by itself.
+const sdkMember = (state: PersonhoodState | null) => state?.tag === "Member" || state?.tag === "Caution" || state?.tag === "MembershipReady"
 
-const PEOPLE_RING = `0x${Array.from(new TextEncoder().encode("pop:polkadot.network/people".padEnd(32, " ")), (b) => b.toString(16).padStart(2, "0")).join("")}`
+const gamesLeft = (state: PersonhoodState | null) => (state?.tag === "Candidate" && state.gamesRemaining > 0 ? state.gamesRemaining : null)
+
+/**
+ * Where the player stands, or null when a read fails. The ring is walked from
+ * the personal id on the row (`ring: "walk"`), since the worker holds no key
+ * of the person: `included` only under a root that covers the key
+ * (`RingKeysStatus.included > ring_position`).
+ *
+ * `blockBefore` hands back a block an earlier run of the worker saw on the
+ * chain of that genesis, if it kept one, so the block time is measured from
+ * the first read of this run.
+ */
+export async function readPlayerStanding(
+  people: People,
+  address: string,
+  blockBefore?: (genesis: string) => BlockSample | null,
+): Promise<StandingRead | null> {
+  try {
+    const [{ standing, tier }, spec, constants] = await Promise.all([
+      readChainStanding(people.client, { account: address, at: "best", ring: "walk" }),
+      people.client.getChainSpecData(),
+      // without the constant there is no removal date, and the rest still stands
+      readStandingConstants(people.client, standingConstants).catch(() => null),
+    ])
+    const earlier = blockBefore?.(spec.genesisHash)
+    if (earlier) blockTime.sample(earlier)
+    blockTime.sample(standing.at)
+    const state = sdkState(standing.row, tier)
+    return {
+      genesis: spec.genesisHash,
+      chain: standing,
+      rules: standingRules(tier, constants, blockTime.blockTimeMs()),
+      member: sdkMember(state),
+      gamesToMembership: gamesLeft(state),
+    }
+  } catch (error) {
+    chatCount("chat.standing.read_failed", {}, { once: true, detail: { error: describeError(error) } })
+    return null
+  }
+}
 
 /**
  * Whether the player's full username can be claimed now: their Membership key
  * sits in the people ring under a root that covers it. The claim proves
- * against that root, so a key still in the onboarding queue cannot claim.
- *
- * `Score.register` leaves the personal id on the participant
- * (`Recognized(id)`), `People.People` holds the key of that id and
- * `Members.Members` says where the key stands. A member recognised outside
- * the game carries no id there and reads as ready, the chain having the last
- * word. Null when a read fails.
+ * against that root, so a key still in the onboarding queue cannot claim, and
+ * a restored key waits like a new one. A member recognised outside the game
+ * carries no id to walk from and reads as ready, the chain having the last
+ * word.
  */
-export async function readNameReady(people: People, address: string): Promise<boolean | null> {
-  try {
-    const at = { at: "best" }
-    const participant = (await people.api.query.Score?.Participants?.getValue(Enum("Account", address), at)) as
-      | Pick<ParticipantRow, "recognition">
-      | undefined
-    if (participant?.recognition.type === "ExternallyRecognized") return true
-    const personId = participant ? recognizedPersonId(participant.recognition) : null
-    if (personId === null) return false
-    const person = (await people.api.query.People?.People?.getValue(personId, at)) as { key?: unknown } | undefined
-    if (person?.key === undefined) return false
-    const member = (await people.api.query.Members?.Members?.getValue(PEOPLE_RING, person.key, at)) as
-      | { type?: string; value?: { ring_index: number; ring_position: number } }
-      | undefined
-    if (member?.type !== "Included" || member.value === undefined) return false
-    const status = (await people.api.query.Members?.RingKeysStatus?.getValue(PEOPLE_RING, member.value.ring_index, at)) as
-      | { included?: number }
-      | undefined
-    return status?.included !== undefined && status.included > member.value.ring_position
-  } catch {
-    return null
-  }
+export function nameReadyOf(chain: ChainStanding): boolean {
+  return chain.ring === "included" || chain.row?.participant.recognition === "ExternallyRecognized"
 }
 
 /**
@@ -777,28 +817,22 @@ function kept(game: SeenGame): Pick<StoredOutcome, "gameIndex" | "registered" | 
  * How the game went for the player, once the chain has moved past it, in the
  * `GameResults` shape of src/card that the results card draws.
  *
- * The chain says whether the player attended and where their membership
- * stands, but not what their collectables screen holds, since that lives on Asset Hub. So a
+ * The chain says whether the player attended and where their Membership
+ * stands (`standing`, which the card reads when it is drawn), but not what their collectables screen holds, since that lives on Asset Hub. So a
  * played game carries `collectables: null`, earned and unnamed, and the card
  * points at the collectables screen until the app says it was opened. There are no names
  * for the group either. It is null when a read fails.
  */
 export async function readOutcome(people: People, address: string, game: SeenGame): Promise<StoredOutcome | null> {
-  const personhood = await readPersonhoodState(people.chain, { account: address })
-  if (!personhood.ok) return null
-  const resolved = personhood.value.tag === "Resolved" ? personhood.value : null
-  const state = resolved?.state
+  const read = await readChainStanding(people.client, { account: address, at: "best", ring: "walk" }).catch(() => null)
+  if (!read) return null
+  const { standing } = read
+  const state = sdkState(standing.row, read.tier)
   const gamesToMembership = gamesLeft(state)
-  const participant = resolved?.participant
-  const member = state !== undefined && MEMBER_STATES.has(state.tag)
-  const metrics = resolved?.metrics
-  // The grace window forgives some misses, so only the chain's own Suspended is a pause.
-  const standing = {
-    paused: state?.tag === "Suspended",
-    missesLeft: member && typeof metrics?.misses === "number" ? Math.max(metrics.allowedMisses - metrics.misses, 0) : null,
-  }
+  const participant = standing.row?.participant
+  const member = sdkMember(state)
   if (!participant || participant.lastAttendedGame !== game.index) {
-    return { cancelled: false, results: null, gamesToMembership, ...standing, ...kept(game) }
+    return { cancelled: false, results: null, gamesToMembership, standing, ...kept(game) }
   }
   // A failed prize read stores the results without the prize and marks it
   // unread, so the card still shows the membership and the prize is read again.
@@ -806,7 +840,7 @@ export async function readOutcome(people: People, address: string, game: SeenGam
   return {
     cancelled: false,
     gamesToMembership,
-    ...standing,
+    standing,
     ...kept({ ...game, registered: true }),
     ...(reading === undefined ? { prizeUnread: true } : reading ? { drawIndex: reading.drawIndex } : {}),
     results: {

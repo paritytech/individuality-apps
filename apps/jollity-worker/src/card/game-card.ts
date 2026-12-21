@@ -64,12 +64,11 @@ import {
 } from "./actions"
 import * as copy from "./copy"
 import { formatCount, formatCountdown, formatGameDate, formatGameLeaf, formatGameTime, formatPrize, formatPrizeAmount, isSameDay, prizeUnit } from "./format"
-import { payoff, type Ahead, type GameResults, type GameSlot, type Payoff, type SlotCollectable } from "./game-slot"
+import { aheadBlock, NEXT_GAME_RULES, payoff, type Ahead, type AheadSlot, type GameResults, type GameSlot, type Payoff, type SlotCollectable } from "./game-slot"
 import { claimRefusalWords } from "@jollity/protocol"
 import { type ClaimFailure } from "@individuality/prize"
-import { JOIN_LEAD_S } from "@individuality/sign-up/reminder"
-import { AUTO_SIGNUP_CLOSE_MARGIN_MS } from "../auto-signup-window"
 import { sittingOut, type Participation } from "@individuality/shared-records"
+import { holdsMembership, type NextGameBlock, type PlayerStanding } from "@individuality/standing"
 
 /** The transient state of a card, whether a tap is in flight and the notice under it. */
 export interface CardUi {
@@ -95,6 +94,12 @@ export interface CardUi {
    * up on it, from what host storage keeps, so it holds after a restart.
    */
   participation?: Participation
+  /**
+   * Where the player stands on the People chain (@individuality/standing),
+   * for the choice above: what the card of a game ahead shows them, and the
+   * line under it. Absent while the chain is unread, which shows only the game.
+   */
+  standing?: PlayerStanding
 }
 
 export const IDLE_UI: CardUi = { busy: false, notice: null }
@@ -263,78 +268,13 @@ export function gameCardNode(slot: GameSlot, ui: CardUi, nowSeconds: number, opt
     case "none":
       return nil()
 
+    // A game ahead: what it shows the player is `nextGame`'s to decide.
     case "next":
-      return withOptOut(beforeSignUp(slot, slot.startAt, ui, nowSeconds), ui)
-
-    case "register": {
-      const blocked = ui.notice?.blocked === true
-      const off = Boolean(ui.notice?.registerOff)
-      const standing = ui.participation
-      if (standing?.state === "skipping" || standing?.state === "skipping-held") return withOptOut(aheadSittingOut(slot, ui, nowSeconds), ui)
-      // A game the worker gave up on shows the card of any game ahead: I'll be
-      // there says what to do, so the failure of the worker's last try is not
-      // shown.
-      const gaveUp = standing?.state === "taking-part" && standing.game === "gave-up"
-      // A player the worker signs up by itself reads that they are going from
-      // the start, before its sign-up has landed, and so does one whose own
-      // sign-up is on its way. The failure of a try the worker will make
-      // again is not shown, since it is not the player's to act on. In the
-      // last minute of the window the worker starts no try, so a player it
-      // has not signed up by then gets I'll be there, as after it gave up.
-      const workerTries = nowSeconds * 1000 < slot.closesAt * 1000 - AUTO_SIGNUP_CLOSE_MARGIN_MS
-      const automatic = standing?.state === "taking-part" && !gaveUp && workerTries
-      const shownNotice =
-        ui.notice && !(standing?.state === "taking-part" && ui.notice.text === copy.AUTO_SIGN_UP_FAILED) ? ui.notice : null
-      const notice = shownNotice ? registerFoot(shownNotice, ui.busy) : undefined
-      const foot = [notice, ...(blocked && ui.camera === "off" ? [cameraFoot(ui.busy)] : [])].filter((node) => node !== undefined)
-      if (automatic) return withOptOut(aheadCard(slot, slot.startAt, nowSeconds, { status: "going", foot }), ui)
-      // The slide stands in for the button, and says the time on its second
-      // line. A blocked or greyed-out sign-up keeps the button, whose look
-      // carries why, and the slide shows no fill of progress, only the
-      // loading state of the host.
-      if (options.slide === true && !blocked && !off) {
-        const slide = slideToConfirm(copy.SLIDE_TO_REGISTER, ACTION_REGISTER, {
-          secondaryText: formatGameTime(slot.startAt),
-          confirmedText: copy.REGISTERED,
-          accent: "fg.warning",
-          loading: ui.busy,
-        })
-        return withOptOut(aheadCard(slot, slot.startAt, nowSeconds, { status: null, action: slide, foot }), ui)
-      }
-      // A sign-up on its way reads as going, as the worker's own does.
-      if (ui.busy && !blocked && !off) return withOptOut(aheadCard(slot, slot.startAt, nowSeconds, { status: "going", foot }), ui)
-      // A player who opted out gets the card of one who never signed up,
-      // whose button reads I'll join again and signs up as I'll be there does.
-      const label = standing?.state === "opted-out" || standing?.state === "opted-out-held" ? copy.ILL_JOIN_AGAIN : copy.ILL_BE_THERE
-      const action = off
-        ? actionPill(label, "bg.surface.container", "fg.tertiary")
-        : actionPill(label, "fg.warning", "bg.surface.main", ACTION_REGISTER)
-      return withOptOut(aheadCard(slot, slot.startAt, nowSeconds, { status: null, action, foot, footPadding: blocked ? BLOCKED_FOOT_PADDING : undefined }), ui)
-    }
-
-    // No countdown: the last minutes before the game read as the day did,
-    // and from the join, a minute ahead of the start, the game is live and
-    // Start playing is the way in. The pill of the host is the countdown.
-    case "starting": {
-      if (ui.participation && sittingOut(ui.participation) !== null) return aheadSittingOut(slot, ui, nowSeconds)
-      if (nowSeconds < slot.startAt - JOIN_LEAD_S) return withNotice(aheadCard(slot, slot.startAt, nowSeconds, { status: "going" }), ui)
-      return withNotice(
-        aheadCard(slot, slot.startAt, nowSeconds, { status: "live", action: actionPill(copy.START_PLAYING, "fg.warning", "bg.surface.main", ACTION_OPEN_GAME) }),
-        ui,
-      )
-    }
-
-    case "registered": {
-      if (ui.participation && sittingOut(ui.participation) !== null) return withOptOut(aheadSittingOut(slot, ui, nowSeconds), ui)
-      const foot = ui.camera === "off" ? [cameraFoot(ui.busy)] : []
-      return withOptOut(withNotice(aheadCard(slot, slot.startAt, nowSeconds, { status: "going", foot }), ui), ui)
-    }
-
-    // The game after, where the chain lists one, since nothing is left to tap
-    // for this one. Without it, Not scheduled yet where the date was.
+    case "register":
+    case "registered":
+    case "starting":
     case "closed":
-      if (slot.nextStartAt !== undefined) return withOptOut(withNotice(beforeSignUp(slot, slot.nextStartAt, ui, nowSeconds), ui), ui)
-      return withNotice(partyClock(heading(copy.NEXT_GAME, copy.NOT_SCHEDULED), { gamesLeft: slot.gamesToMembership, counting: slot.counting, off: true }), ui)
+      return aheadFace(slot, ui, nowSeconds, options)
 
     case "pending": {
       const votingEnds = slot.resultsAt !== undefined && nowSeconds < slot.resultsAt ? formatCountdown(slot.resultsAt, nowSeconds) : null
@@ -353,23 +293,21 @@ export function gameCardNode(slot: GameSlot, ui: CardUi, nowSeconds: number, opt
     case "missed": {
       // A non-member who never signed up neither failed nor owes a game, so
       // the card says only that the game went by, and only in the feed.
-      if (slot.reason === "never-registered" && !slot.member && !slot.membershipPaused) {
+      if (slot.reason === "never-registered" && !slot.member && slot.standing?.stage !== "suspended") {
         const missedLine = options.docked ? [] : [spacer(4), statusLine(copy.MISSED, "fg.secondary")]
         return column([endedBox(copy.GAME_ENDED, slot.endedAt), ...missedLine], frame, {
           horizontalAlignment: "center",
           verticalArrangement: "spaceBetween",
         })
       }
-      const [verdict, next] = slot.member && !slot.membershipPaused
-        ? memberMissedLines(slot.missesLeft, slot.reason === "not-passed")
-        : missedLines(slot.membershipPaused, slot.gamesToMembership, slot.reason === "not-passed")
+      const [verdict, ...next] = missedLines(slot)
       return column(
         [
           endedBox(copy.GAME_ENDED, slot.endedAt),
           spacer(4),
           statusLine(verdict, "fg.secondary"),
           ...(slot.earned ? playedEarned(slot.earned) : []),
-          ...(next === null ? [] : [statusLine(next, "fg.secondary")]),
+          ...next.map((line) => statusLine(line, "fg.secondary")),
         ],
         // 4 under the box and 24 below the card, the gaps of the native results card.
         frame,
@@ -383,19 +321,33 @@ export function gameCardNode(slot: GameSlot, ui: CardUi, nowSeconds: number, opt
   }
 }
 
-/** A member the chain did not suspend is still a member, so the card warns only when no miss is left. */
-function memberMissedLines(missesLeft: number | null, played: boolean): [string, string | null] {
-  return [played ? copy.PLAYED_NOT_PASSED : copy.MISSED, missesLeft === 0 ? copy.LAST_MISS : null]
+/** The sentences of a line, each drawn as a line of its own where the card is centred. */
+const sentences = (line: string) => line.split(/(?<=\.) /)
+
+/**
+ * The verdict of a missed game and what follows from it, from where the
+ * player stood once the chain had decided it. A member the chain did not
+ * suspend is still a member, so the card warns only when the next miss
+ * suspends. An outcome that stored no standing says the verdict alone, or
+ * the games a candidate still needs.
+ */
+function missedLines(slot: Extract<GameSlot, { kind: "missed" }>): [string, ...string[]] {
+  const played = slot.reason === "not-passed"
+  const after = slot.standing
+  const verdict = played ? copy.PLAYED_NOT_PASSED : copy.MISSED
+  if (after?.stage === "suspended") return [verdict, copy.SUSPENDED_LINE]
+  if (after?.stage === "removed") return [verdict]
+  const member = slot.member || (after != null && holdsMembership(after))
+  if (after && "seat" in after && (after.seat === "out" || after.seat === "removable")) {
+    return [member || played ? verdict : copy.MISSED_OR_FAILED, ...sentences(copy.OUT_OF_GAMES)]
+  }
+  if (member) return after?.stage === "member" && after.atRisk === true ? [verdict, copy.AT_RISK_LINE] : [verdict]
+  return candidateMissedLines(slot.gamesToMembership, played)
 }
 
-function missedLines(membershipPaused: boolean, gamesToMembership: number | null, played: boolean): [string, string] {
-  const next = membershipPaused
-    ? played ? copy.PLAYED_PAUSED : copy.MISSED_PAUSED
-    : gamesToMembership !== null && gamesToMembership > 0
-      ? copy.MISSED_PLAY_N_MORE(gamesToMembership)
-      : copy.PLAY_AGAIN
-  if (played) return [copy.PLAYED_NOT_PASSED, next]
-  return [membershipPaused ? copy.MISSED : copy.MISSED_OR_FAILED, next]
+function candidateMissedLines(gamesToMembership: number | null, played: boolean): [string, string] {
+  const next = gamesToMembership !== null && gamesToMembership > 0 ? copy.MISSED_PLAY_N_MORE(gamesToMembership) : copy.PLAY_AGAIN
+  return [played ? copy.PLAYED_NOT_PASSED : copy.MISSED_OR_FAILED, next]
 }
 
 function playedEarned(count: number): RenderNode[] {
@@ -471,7 +423,7 @@ export function resultsCard(results: GameResults, claim?: ClaimUi, nameSet = fal
       ? endedCard(results, remaining, copy.GAME_SUCCEEDED, [copy.GOT_MEMBERSHIP], claim, frame)
       : endedCard(results, remaining, copy.GAME_ENDED, [copy.GOT_AWAY, copy.NEXT_CHANCE], claim, frame)
   }
-  if (!results.passed) return endedCard(results, remaining, copy.GAME_ENDED, missedLines(false, gamesToMembership, true), claim, frame)
+  if (!results.passed) return endedCard(results, remaining, copy.GAME_ENDED, candidateMissedLines(gamesToMembership, true), claim, frame)
   const step = gamesToMembership !== null && gamesToMembership > 0 ? copy.N_MORE_TO_MEMBER(gamesToMembership) : copy.PLAY_AGAIN
   return endedCard(results, remaining, copy.GAME_SUCCEEDED, [step], claim, frame)
 }
@@ -799,17 +751,17 @@ function cameraFoot(busy: boolean): RenderNode {
 }
 /**
  * The card of a game ahead with Opt out of Polkadot membership under it,
- * outside the card, for a player who takes part or skips a game, so a full
- * opt-out stays in reach: quiet as the unsubscribe line of an email, centred,
- * the whole line a link to the Humanity card where they opt out. It is not
- * part of signing up for the game, only always there beneath it.
+ * outside the card, where `nextGame` offers it: for a player who takes part
+ * or skips a game, and whose misses the chain records, so a full opt-out
+ * stays in reach. Quiet as the unsubscribe line of an email, centred, the
+ * whole line a link to the Humanity card where they opt out. It is not part
+ * of signing up for the game, only always there beneath it.
  */
-function withOptOut(node: RenderNode, ui: CardUi): RenderNode {
-  const standing = ui.participation?.state
-  if (standing !== "taking-part" && standing !== "skipping" && standing !== "skipping-held") return node
+function withOptOut(node: RenderNode, offered: boolean, busy: boolean): RenderNode {
+  if (!offered) return node
   // No gap of its own: the button over the line is taller than the line, and
   // that is the distance to the card, close enough to read as its line.
-  return column([node, quietLink(copy.OPT_OUT, ACTION_OPT_OUT, ui.busy)], [fill], { horizontalAlignment: "center" })
+  return column([node, quietLink(copy.OPT_OUT, ACTION_OPT_OUT, busy)], [fill], { horizontalAlignment: "center" })
 }
 /**
  * A centred line in the quietest ink that takes a tap across the whole row: a
@@ -918,29 +870,125 @@ const MARK_GAP = 7
 const DASH = { width: 8, height: 2 }
 
 /**
- * The card of a game ahead whose sign-up is not open, or the game after one
- * whose sign-up closed: a player the worker signs up by itself reads that
- * they are going from the start, one who skips it reads so over Play after
- * all, and one who opted out gets I'll join again, which signs nothing. A
- * new player, or one whose standing is unknown, sees only the game.
+ * The line under the card of a game ahead that says where the player stands,
+ * in the words Humanity says it with, or null for nothing to say. A member
+ * at risk who takes part reads which game keeps the Membership, one who sits
+ * it out what missing it does; an archived player how to come back.
  */
-function beforeSignUp(slot: Ahead, startAt: number, ui: CardUi, nowSeconds: number): RenderNode {
-  const standing = ui.participation
-  if (standing && sittingOut(standing) !== null) return aheadSittingOut({ ...slot, startAt }, ui, nowSeconds)
-  return aheadCard(slot, startAt, nowSeconds, { status: standing?.state === "taking-part" ? "going" : null })
+function standingNote(standing: PlayerStanding, block: NextGameBlock, startAt: number, nowSeconds: number): { text: string; ink: ColorToken } | null {
+  switch (standing.stage) {
+    case "unknown":
+    case "new":
+      return null
+    case "removed":
+      return { text: copy.MEMBERSHIP_ENDED, ink: "fg.secondary" }
+    case "suspended":
+      return { text: copy.SUSPENDED_LINE, ink: "fg.warning" }
+    case "candidate":
+    case "finishing":
+    case "member":
+      switch (block.tone) {
+        case null:
+          return null
+        case "out":
+          return { text: copy.OUT_OF_GAMES, ink: "fg.secondary" }
+        case "removable":
+          return { text: holdsMembership(standing) ? copy.REMOVABLE : copy.OUT_OF_GAMES, ink: "fg.warning" }
+        case "at-risk":
+          // the card may know of a sign-up before the standing read does, and then the player is going
+          if (standing.seat === "sitting-out" && block.status !== "going" && block.status !== "live") return { text: copy.MISSING_SUSPENDS, ink: "fg.warning" }
+          return { text: isSameDay(startAt, nowSeconds) ? copy.PLAY_TODAY : copy.PLAY_THIS_GAME, ink: "fg.warning" }
+      }
+  }
 }
 
 /**
- * A player who skips this game or opted out, while the chain may still hold
- * them for it: no way in, only the way back, which signs nothing. One who
- * skips reads so; one who opted out sees the card of a player who never
- * signed up, whose button reads I'll join again.
+ * The card of a game ahead, or of the game after one whose sign-up closed.
+ * `nextGame` of @individuality/standing decides what it shows the player
+ * (`aheadBlock`): where they stand with the game, the one button, the tone
+ * and whether the opt-out line sits under it. This draws it, with the chat's
+ * own words, notices and camera line.
+ *
+ * What a tap does is the chat's, as it always was: I'll be there signs up,
+ * and so does I'll join again while the sign-up is open; before it opens I'll
+ * join again and Play after all record the player taking part, and sign
+ * nothing. `nextGame` also asks a seated player with no choice on record
+ * back in before the sign-up opens; the chat has no tap that records one, so
+ * it shows them the game alone until I'll be there is there to tap.
  */
-function aheadSittingOut(slot: Ahead & { startAt: number }, ui: CardUi, nowSeconds: number): RenderNode {
-  const skipping = ui.participation?.state === "skipping" || ui.participation?.state === "skipping-held"
-  const label = skipping ? copy.PLAY_AFTER_ALL : copy.ILL_JOIN_AGAIN
-  const action = ui.busy ? actionPill(label, "bg.surface.container", "fg.tertiary") : actionPill(label, "fg.warning", "bg.surface.main", ACTION_TAKE_PART)
-  return withNotice(aheadCard(slot, slot.startAt, nowSeconds, { status: skipping ? "skipping" : null, action }), ui)
+function aheadFace(slot: AheadSlot, ui: CardUi, nowSeconds: number, options: CardOptions): RenderNode {
+  const blocked = ui.notice?.blocked === true
+  const off = Boolean(ui.notice?.registerOff)
+  const slides = slot.kind === "register" && options.slide === true && !blocked && !off
+  // A sign-up on its way reads as going, as the worker's own does. The slide
+  // stays instead, and shows the loading state of the host.
+  const signingUp = slot.kind === "register" && ui.busy && !blocked && !off && !slides
+  const block = aheadBlock(slot, { standing: ui.standing, choice: ui.participation, signingUp }, nowSeconds)
+
+  // No game after a closed sign-up: Not scheduled yet where the date was.
+  if (slot.kind === "closed" && slot.nextStartAt === undefined) {
+    const back = block.action?.does === "take-part" ? takePartPill(block.action.reads, ui) : null
+    return withNotice(
+      partyClock([...heading(copy.NEXT_GAME, copy.NOT_SCHEDULED), ...(back ? [spacer(14), back] : [])], { gamesLeft: slot.gamesToMembership, counting: slot.counting, off: true }),
+      ui,
+    )
+  }
+
+  const startAt = slot.kind === "closed" ? (slot.nextStartAt ?? slot.startAt) : slot.startAt
+  const said = standingNote(ui.standing ?? { stage: "unknown" }, block, startAt, nowSeconds)
+  const note = said ? [footLine(said.text, said.ink)] : []
+  const finish = (node: RenderNode) => withOptOut(node, block.offersBreak, ui.busy)
+  const action = block.action
+
+  // The way back of a player who skips the game or opted out, which signs
+  // nothing. While the sign-up is open, I'll join again signs up instead.
+  if (action?.does === "take-part" && !(slot.kind === "register" && action.reads === "join-again")) {
+    const pill = ui.participation && sittingOut(ui.participation) !== null ? takePartPill(action.reads, ui) : undefined
+    const face = aheadCard(slot, startAt, nowSeconds, { status: block.status, action: pill, foot: note })
+    return finish(pill || slot.kind !== "next" ? withNotice(face, ui) : face)
+  }
+
+  if (slot.kind === "register") {
+    // The failure of a try the worker will make again is not shown, since it
+    // is not the player's to act on.
+    const shownNotice =
+      ui.notice && !(ui.participation?.state === "taking-part" && ui.notice.text === copy.AUTO_SIGN_UP_FAILED) ? ui.notice : null
+    const foot = [...note, ...(shownNotice ? [registerFoot(shownNotice, ui.busy)] : []), ...(blocked && ui.camera === "off" ? [cameraFoot(ui.busy)] : [])]
+    // Going, or nothing to tap: an account that cannot take this game.
+    if (action === null || signingUp) return finish(aheadCard(slot, startAt, nowSeconds, { status: signingUp ? "going" : block.status, foot }))
+    // The slide stands in for the button, and says the time on its second
+    // line. A blocked or greyed-out sign-up keeps the button, whose look
+    // carries why, and the slide shows no fill of progress, only the
+    // loading state of the host.
+    if (slides) {
+      const slide = slideToConfirm(copy.SLIDE_TO_REGISTER, ACTION_REGISTER, {
+        secondaryText: formatGameTime(startAt),
+        confirmedText: copy.REGISTERED,
+        accent: "fg.warning",
+        loading: ui.busy,
+      })
+      return finish(aheadCard(slot, startAt, nowSeconds, { status: null, action: slide, foot }))
+    }
+    // A player who opted out gets the card of one who never signed up,
+    // whose button reads I'll join again and signs up as I'll be there does.
+    const label = action.reads === "join-again" ? copy.ILL_JOIN_AGAIN : copy.ILL_BE_THERE
+    const pill = off ? actionPill(label, "bg.surface.container", "fg.tertiary") : actionPill(label, "fg.warning", "bg.surface.main", ACTION_REGISTER)
+    return finish(aheadCard(slot, startAt, nowSeconds, { status: null, action: pill, foot, footPadding: blocked ? BLOCKED_FOOT_PADDING : undefined }))
+  }
+
+  // No countdown: the last minutes before the game read as the day did, and
+  // from the join, a minute ahead of the start, the game is live and Start
+  // playing is the way in. The pill of the host is the countdown.
+  const start = action?.does === "start-playing" ? actionPill(copy.START_PLAYING, "fg.warning", "bg.surface.main", ACTION_OPEN_GAME) : undefined
+  const camera = slot.kind === "registered" && ui.camera === "off" ? [cameraFoot(ui.busy)] : []
+  const face = aheadCard(slot, startAt, nowSeconds, { status: block.status, action: start, foot: [...note, ...camera] })
+  return finish(slot.kind === "next" ? face : withNotice(face, ui))
+}
+
+/** Play after all or I'll join again, greyed out while a tap is on its way. */
+function takePartPill(reads: "play-after-all" | "join-again", ui: CardUi): RenderNode {
+  const label = reads === "play-after-all" ? copy.PLAY_AFTER_ALL : copy.ILL_JOIN_AGAIN
+  return ui.busy ? actionPill(label, "bg.surface.container", "fg.tertiary") : actionPill(label, "fg.warning", "bg.surface.main", ACTION_TAKE_PART)
 }
 
 /**
@@ -959,7 +1007,7 @@ function aheadCard(slot: Ahead, startAt: number, nowSeconds: number, face: Ahead
       leaf(startAt, nowSeconds),
       spacer(12),
       // the game is on from the join, a minute ahead of the start, whoever looks
-      aheadFoot(face.status, slot.players, nowSeconds >= startAt - JOIN_LEAD_S),
+      aheadFoot(face.status, slot.players, nowSeconds >= startAt - NEXT_GAME_RULES.joinLeadSeconds),
       ...(face.action ? [spacer(14), face.action] : []),
       ...(foot.length > 0 ? [column(foot, [fill, { tag: "padding", value: [face.footPadding ?? 12, 0, 0, 0] }], { horizontalAlignment: "start" })] : []),
     ],

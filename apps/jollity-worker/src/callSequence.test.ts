@@ -23,6 +23,7 @@ import { footerMessageId, ProductStorageRefused, type ActionListener, type Rende
 import { decPayload, encPayload, type GameCardData, type IntroData } from "./renderer"
 import { BOT_ICON, ROOM_ICON, UNSEEN, WORKER_HEARTBEAT_KEY, type Scheduled, type SeenGame, type StoredOutcome } from "./state"
 import { decodeTelemetryEnvelope, telemetryRecords, type TelemetryRecord } from "./testing/telemetry-envelope"
+import { GENESIS, standingRead } from "./testing/standing"
 
 /** Whether a frame is the card before sign-up opens: Next game over the leaf of its date, with no button to sign up and no word on the player. */
 function isNextGameAhead(frame: unknown): boolean {
@@ -45,8 +46,10 @@ vi.mock("./chain", () => ({
   connect: vi.fn(),
   playerAddress: vi.fn(),
   readGame: vi.fn(),
-  readStanding: vi.fn(),
-  readNameReady: vi.fn(),
+  readPlayerStanding: vi.fn(),
+  // pure, and as chain.ts has it: the key under a root that covers it, or a member recognised outside the game
+  nameReadyOf: (held: { ring: string | null; row: { participant: { recognition: string } } | null }) =>
+    held.ring === "included" || held.row?.participant.recognition === "ExternallyRecognized",
   readOutcome: vi.fn(),
   readPastGames: vi.fn(),
   readAttendance: vi.fn(),
@@ -210,8 +213,7 @@ async function withChain(...reads: ChainRead[]) {
   for (const read of [chain.readGame, chain.readPastGames, chain.readPrize, chain.readClaimed, chain.readOutcome, chain.readAttendance, chain.readEarned, chain.readCollectables, chain.connectAssetHub, chain.readCredits, chain.readDealtCollection, chain.submitMintClaim]) vi.mocked(read).mockReset()
   vi.mocked(chain.connect).mockResolvedValue({} as never)
   vi.mocked(chain.playerAddress).mockResolvedValue(ADDRESS)
-  vi.mocked(chain.readStanding).mockResolvedValue({ tag: "Candidate", gamesToMembership: null })
-  vi.mocked(chain.readNameReady).mockReset().mockResolvedValue(true)
+  vi.mocked(chain.readPlayerStanding).mockReset().mockResolvedValue(standingRead("candidate", { gamesToMembership: null }))
   vi.mocked(chain.connectAssetHub).mockResolvedValue(null)
   vi.mocked(chain.readPastGames).mockResolvedValue(pastGames([], null))
   for (const read of reads) vi.mocked(chain.readGame).mockResolvedValueOnce(read)
@@ -282,7 +284,7 @@ async function peopleHolding(consumer: { full_username: Uint8Array | null; lite_
   }
   const chain = await withChain(...Array.from({ length: 8 }, () => chainRead({ running: null })))
   vi.mocked(chain.connect).mockResolvedValue({ client: { getUnsafeApi: () => ({ query }) } } as never)
-  vi.mocked(chain.readStanding).mockResolvedValue({ tag: member ? "Member" : "Candidate", gamesToMembership: null })
+  vi.mocked(chain.readPlayerStanding).mockResolvedValue(standingRead(member ? "member" : "candidate", { gamesToMembership: null }))
   return query
 }
 
@@ -2256,7 +2258,7 @@ describe("the chain poll works", () => {
   it("records the games a candidate has left on a cancelled game, so its card keeps the circles", async () => {
     // Given
     const chain = await withChain(chainRead({ running: running({ phase: "cancelled" }) }))
-    vi.mocked(chain.readStanding).mockResolvedValue({ tag: "Candidate", gamesToMembership: 3 })
+    vi.mocked(chain.readPlayerStanding).mockResolvedValue(standingRead("candidate", { gamesToMembership: 3 }))
     const { tick } = await import("./index")
     const host = fakeHost()
 
@@ -2273,7 +2275,7 @@ describe("the chain poll works", () => {
     // registration closed, with no game after it: the face that draws the circles
     const game = running({ registrationEnds: nowSeconds() - 60 })
     const chain = await withChain(...Array.from({ length: 8 }, () => chainRead({ running: game })))
-    vi.mocked(chain.readStanding).mockResolvedValueOnce({ tag: "Candidate", gamesToMembership: 3 }).mockResolvedValue(null)
+    vi.mocked(chain.readPlayerStanding).mockResolvedValueOnce(standingRead("candidate", { gamesToMembership: 3 })).mockResolvedValue(null)
     const host = welcomedHost()
     const handler = await renderHandler(host)
     const { tick } = await import("./index")
@@ -2285,7 +2287,7 @@ describe("the chain poll works", () => {
     await flush()
 
     // Then
-    expect(vi.mocked(chain.readStanding).mock.calls.length).toBeGreaterThan(1)
+    expect(vi.mocked(chain.readPlayerStanding).mock.calls.length).toBeGreaterThan(1)
     expect(JSON.stringify(send.mock.calls.at(-1)![0])).toContain("3 games to Membership")
   })
 
@@ -3139,13 +3141,13 @@ describe("the chain poll works", () => {
     for (let poll = 0; poll < 4; poll++) await tick(host)
 
     // Then
-    expect(chain.readStanding).toHaveBeenCalledTimes(1)
+    expect(chain.readPlayerStanding).toHaveBeenCalledTimes(1)
   })
 
   it("reads membership for the banner of the card", async () => {
     // Given
     const chain = await withChain(chainRead())
-    vi.mocked(chain.readStanding).mockResolvedValue({ tag: "Member", gamesToMembership: null })
+    vi.mocked(chain.readPlayerStanding).mockResolvedValue(standingRead("member"))
     const { tick } = await import("./index")
     const host = fakeHost()
 
@@ -3153,7 +3155,7 @@ describe("the chain poll works", () => {
     await tick(host)
 
     // Then
-    expect(chain.readStanding).toHaveBeenCalledWith(expect.anything(), ADDRESS)
+    expect(chain.readPlayerStanding).toHaveBeenCalledWith(expect.anything(), ADDRESS, expect.any(Function))
     expect(host.store.get("jollity.wg.games")).toMatchObject([{ index: 7, memberBefore: true }])
   })
 })
@@ -9508,7 +9510,7 @@ describe("Humanity's Membership news in the room works", () => {
 
     // Then
     expect(membershipPosts(host)).toEqual([{ text: "Congratulations, you are a Polkadot Member! Claim your username.", status: "ready", claim: true }])
-    expect(host.store.get(RECORD_KEY)).toMatchObject({ standing: "member", announced: ["membership", "claim"] })
+    expect(host.store.get(RECORD_KEY)).toMatchObject({ version: 2, genesis: GENESIS, stage: "member", announced: ["membership", "claim"] })
   })
 
   it("holds the news of a new member until the people ring holds their key, then says it once with Claim username", async () => {
@@ -9516,13 +9518,13 @@ describe("Humanity's Membership news in the room works", () => {
     const host = candidateBefore()
     await peopleHolding(LITE)
     const chain = await import("./chain")
-    vi.mocked(chain.readNameReady).mockResolvedValue(false)
+    vi.mocked(chain.readPlayerStanding).mockResolvedValue(standingRead("finishing, waiting on the ring"))
     const { tick } = await import("./index")
 
     // When
     await tick(host)
     const whileQueued = membershipPosts(host)
-    vi.mocked(chain.readNameReady).mockResolvedValue(true)
+    vi.mocked(chain.readPlayerStanding).mockResolvedValue(standingRead("member"))
     for (let beat = 0; beat < 4; beat++) await tick(host)
 
     // Then
@@ -9555,23 +9557,121 @@ describe("Humanity's Membership news in the room works", () => {
 
     // Then
     expect(membershipPosts(host)).toEqual([])
-    expect(host.store.get(RECORD_KEY)).toMatchObject({ standing: "other" })
+    expect(host.store.get(RECORD_KEY)).toMatchObject({ version: 1, standing: "other" })
   })
 
-  it("says a membership is paused once, and that it is back", async () => {
+  it("says a membership is suspended once, to a record of the version before, and keeps what that announced", async () => {
     // Given
     const host = welcomedHost()
     host.store.set(RECORD_KEY, { version: 1, standing: "member", claimable: false, restoredPending: false, announced: ["membership"] })
     const chain = await withChain(chainRead({ running: null }), chainRead({ running: null }))
-    vi.mocked(chain.readStanding).mockResolvedValue({ tag: "Suspended", gamesToMembership: null })
+    vi.mocked(chain.readPlayerStanding).mockResolvedValue(standingRead("suspended, needs games"))
     const { tick } = await import("./index")
 
     // When
     await tick(host)
 
     // Then
-    expect(membershipPosts(host).map(({ status }) => status)).toEqual(["paused"])
-    expect(host.store.get(RECORD_KEY)).toMatchObject({ standing: "suspended", announced: ["membership", "suspended"] })
+    expect(membershipPosts(host)).toEqual([{ text: "Your Membership is suspended. Play games to rebuild your score and it comes back.", status: "suspended" }])
+    expect(host.store.get(RECORD_KEY)).toMatchObject({ version: 2, stage: "suspended", announced: ["membership", "suspended"] })
+  })
+
+  it("is quiet about what a record of the version before finds already so, but tells a member who is out of the games once", async () => {
+    // Given: a standing member the version before congratulated, at risk when this version first looks
+    const host = welcomedHost()
+    host.store.set(PLAYER_NAME_KEY, "carol.01")
+    host.store.set(RECORD_KEY, { version: 1, standing: "member", claimable: false, restoredPending: false, announced: ["membership", "claim"] })
+    await peopleHolding(FULL)
+    const chain = await import("./chain")
+    vi.mocked(chain.readPlayerStanding).mockResolvedValue(standingRead("member, at risk"))
+    const { tick } = await import("./index")
+
+    // When
+    await tick(host)
+    const atRisk = membershipPosts(host)
+    vi.mocked(chain.readPlayerStanding).mockResolvedValue(standingRead("member, out of the games"))
+    for (let beat = 0; beat < 7; beat++) await tick(host)
+
+    // Then
+    expect(atRisk).toEqual([])
+    expect(membershipPosts(host)).toEqual([
+      { text: expect.stringMatching(/^You're out of the games\. Your Membership stands until around .+\. Play a game before then to keep it\.$/), status: "notice" },
+    ])
+    expect(host.store.get(RECORD_KEY)).toMatchObject({ version: 2, announced: ["membership", "claim", "out"] })
+  })
+
+  it("tells an account Humanity recorded as removed once, and offers it no sign-up on the card", async () => {
+    // Given: the score row is gone, so the chain alone reads as a new player
+    const host = welcomedHost()
+    host.store.set(RECORD_KEY, { version: 1, standing: "member", claimable: false, restoredPending: false, announced: ["membership"] })
+    vi.mocked(host.storage.readProductJSON).mockImplementation((async (_product: string, key: string) =>
+      key === "humanity.removed" ? { [GENESIS]: { account: ADDRESS, at: 1 } } : null) as never)
+    const game = running()
+    const chain = await withChain(...Array.from({ length: 8 }, () => chainRead({ running: game })))
+    vi.mocked(chain.readPlayerStanding).mockResolvedValue(standingRead("new"))
+    const handler = await renderHandler(host)
+    const { tick } = await import("./index")
+
+    // When
+    for (let beat = 0; beat < 5; beat++) await tick(host)
+    const send = vi.fn()
+    handler({ messageId: "m-removed", messageType: "jollity.gamecard", payload: encPayload({ gamePlayTime: game.gamePlayTime }) }, send, () => () => {})
+    await flush()
+
+    // Then
+    expect(membershipPosts(host)).toEqual([
+      {
+        text: "Your Membership has ended. This account was removed after a long time out of the games, so it can't become a member again. To come back you would start over as a new person.",
+        status: "suspended",
+      },
+    ])
+    const card = JSON.stringify(send.mock.calls.at(-1)![0])
+    expect(card).toContain("Your Membership has ended.")
+    for (const offer of [cardCopy.ILL_BE_THERE, cardCopy.ILL_JOIN_AGAIN, cardCopy.SLIDE_TO_REGISTER]) expect(card).not.toContain(offer)
+  })
+
+  it("reads a member whose score row is gone as removed from its own memory, with no word from Humanity, and keeps to it", async () => {
+    // Given: a member the worker saw on this chain
+    const host = welcomedHost()
+    const membership = await import("./membership/chat")
+    const { standingIn, SITUATIONS } = await import("./testing/standing")
+    host.store.set(
+      RECORD_KEY,
+      membership.applyMembershipObservation(membership.emptyMembershipRecord(), membership.membershipObservation(GENESIS, SITUATIONS.member, standingIn("member"), false)),
+    )
+    const chain = await withChain(...Array.from({ length: 12 }, () => chainRead({ running: null })))
+    vi.mocked(chain.readPlayerStanding).mockResolvedValue(standingRead("new"))
+    const { tick } = await import("./index")
+
+    // When: the row is gone, and later the account takes a seat again as a candidate
+    for (let beat = 0; beat < 5; beat++) await tick(host)
+    vi.mocked(chain.readPlayerStanding).mockResolvedValue(standingRead("candidate"))
+    for (let beat = 0; beat < 5; beat++) await tick(host)
+
+    // Then
+    expect(membershipPosts(host).map(({ text }) => text.slice(0, 26))).toEqual(["Your Membership has ended."])
+    expect(host.store.get(RECORD_KEY)).toMatchObject({ stage: "removed" })
+  })
+
+  it("reads a network that started over as a new player, not as a Membership removed", async () => {
+    // Given: a member seen on another chain
+    const host = welcomedHost()
+    const membership = await import("./membership/chat")
+    const { standingIn, SITUATIONS } = await import("./testing/standing")
+    host.store.set(
+      RECORD_KEY,
+      membership.applyMembershipObservation(membership.emptyMembershipRecord(), membership.membershipObservation("0xfeed", SITUATIONS.member, standingIn("member"), false)),
+    )
+    const chain = await withChain(...Array.from({ length: 6 }, () => chainRead({ running: null })))
+    vi.mocked(chain.readPlayerStanding).mockResolvedValue(standingRead("new"))
+    const { tick } = await import("./index")
+
+    // When
+    for (let beat = 0; beat < 5; beat++) await tick(host)
+
+    // Then
+    expect(membershipPosts(host)).toEqual([])
+    expect(host.store.get(RECORD_KEY)).toMatchObject({ stage: "new", genesis: GENESIS })
   })
 
   it("draws the posted line with its picture and Claim username, and opens the Humanity card on tap", async () => {

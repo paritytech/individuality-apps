@@ -147,7 +147,23 @@ export const PLAYED_NOT_PASSED = "You played but didn't pass."
 export const PLAYED_EARNED = (count: number) => `You earned ${count} ${count === 1 ? "collectible" : "collectibles"}.`
 export const PLAYED_CLAIM_IN_STASH = (count: number) => `Open your Stash to claim ${count === 1 ? "it" : "them"}.`
 export const OPEN_STASH = "Open Stash"
-/** For a member with no allowed miss left. */
-export const LAST_MISS = "Miss the next game and your Membership pauses."
-export const MISSED_PAUSED = "Your Membership is on pause until you play again."
-export const PLAYED_PAUSED = "Your Membership is on pause until you pass a game."
+
+// Where the player stands (@individuality/standing), in the words Humanity
+// says it with. A line of two sentences is drawn a sentence a line on the
+// centred missed card.
+/** Under a missed game, for a member whose next recorded miss suspends them. */
+export const AT_RISK_LINE = "Miss the next game and your Membership is suspended."
+/** Under a missed game and under the card of a game ahead, for a suspended member. */
+export const SUSPENDED_LINE = "Your Membership is suspended."
+/** The same two places, for a player the chain archived: no miss is recorded, and a sign-up brings them back. */
+export const OUT_OF_GAMES = "You're out of the games. Sign up to play again."
+/** Under the card of a game ahead, for a member at risk who takes part. */
+export const PLAY_THIS_GAME = "Play this game to keep your Membership."
+/** The same on the day of the game. */
+export const PLAY_TODAY = "Play today to keep your Membership."
+/** The same place, for a member at risk who sits the game out. */
+export const MISSING_SUSPENDS = "Missing this game suspends your Membership"
+/** The same place, for a member archived for longer than the chain keeps one. */
+export const REMOVABLE = "Anyone can now remove your Membership. Play the next game to keep it."
+/** The same place, for an account whose Membership was removed: the card offers it no sign-up. */
+export const MEMBERSHIP_ENDED = "Your Membership has ended."
