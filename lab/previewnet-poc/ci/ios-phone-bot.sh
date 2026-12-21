@@ -122,24 +122,26 @@ run_lab() {
   return "$result"
 }
 
-# The Scarcity lab, up to three times when its environment did not start. In Paseo games 443, 445 and 446 the lab's
-# first calls to Asset Hub Next failed after the game ("fetch failed: Request body length does not match
-# content-length header", reason environment-unreachable), on the macOS and the Linux runner alike, from 7 to 18
-# minutes after the start, while the same calls answered from elsewhere. So no Scarcity step ran. Each time, the same
-# calls are made once more with this runner's own fetch (probe-rpc.txt), and the lab runs again after one, then two
-# minutes. Each attempt's log and report are kept (lab-scarcity-try<n>.log, report-scarcity-try<n>).
+# The Scarcity lab, up to eight times, two minutes apart, when its environment did not start. In Paseo games 443 and
+# 445-447 the lab's first calls to Asset Hub Next failed after the game ("fetch failed: Request body length does not
+# match content-length header", reason environment-unreachable), on the macOS and the Linux runner alike, from 7 to 18
+# minutes after the start. The Asset Hub Next nodes were saturated then while the load bots played (10:56-11:15 in
+# 445, 13:59-14:15 in 446), and in 447 this runner's own fetch failed the same way (probe-rpc.mts), so it is the
+# endpoint and not the lab; three tries over three minutes all fell inside it. Before each retry the same calls are
+# made once more with this runner's fetch (probe-rpc.txt). Each attempt's log and report are kept
+# (lab-scarcity-try<n>.log, report-scarcity-try<n>).
 run_scarcity() {
   local result=0 try=1 endpoint
   while :; do
     result=0
     PREVIEWNET_POC_PHONE_HOST=ios LAB_CONFIG=lab/previewnet-poc/lab.paseo-stash.config.ts run_lab scarcity lab/previewnet-poc/phone-scarcity.feature || result=$?
-    (( result != 0 && try < 3 )) && grep -q "reason environment-unreachable" "$out/lab-scarcity.log" 2>/dev/null || break
+    (( result != 0 && try < 8 )) && grep -q "reason environment-unreachable" "$out/lab-scarcity.log" 2>/dev/null || break
     endpoint=$(grep -aoE "endpoint wss?://[^ ]+ did not answer" "$out/lab-scarcity.log" | head -1 | cut -d' ' -f2)
     [[ -n "$endpoint" ]] && { node --import tsx lab/previewnet-poc/ci/probe-rpc.mts "$endpoint" 2>&1 | tee -a "$out/probe-rpc.txt" || true; }
-    say "the Scarcity lab's environment did not start (${endpoint:-a chain endpoint} did not answer, attempt $try of 3): once more in $try minute(s)"
+    say "the Scarcity lab's environment did not start (${endpoint:-a chain endpoint} did not answer, attempt $try of 8): once more in 2 minutes"
     mv "$out/lab-scarcity.log" "$out/lab-scarcity-try$try.log"
     rm -rf "$out/report-scarcity-try$try"; [[ -d "$out/report-scarcity" ]] && mv "$out/report-scarcity" "$out/report-scarcity-try$try"
-    sleep $(( try * 60 ))
+    sleep 120
     try=$(( try + 1 ))
   done
   return "$result"
