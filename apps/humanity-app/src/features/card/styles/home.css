@@ -375,6 +375,57 @@ body.reduced .tray-face[data-shown] { transition: opacity 200ms ease; }
 .break-close path { fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; }
 .break-close:focus-visible { outline: 2px solid var(--fg-primary); outline-offset: -2px; }
 
+/* Lines that swap in place: one cell, the outgoing line fades, the incoming
+   one a little after. */
+.break-swap { display: grid; }
+.break-swap > * {
+  grid-area: 1 / 1; opacity: 0; visibility: hidden;
+  transition: opacity 200ms ease, visibility 0s linear 200ms;
+}
+.break-swap > .is-on { opacity: 1; visibility: visible; transition: opacity 200ms ease 60ms, visibility 0s; }
+.break-caption { margin: 10px 0 12px; font: 400 13px/1.45 var(--font-body); color: var(--fg-secondary); }
+
+.break-options { display: flex; flex-direction: column; gap: 8px; margin-bottom: 12px; text-align: left; }
+.break-option {
+  display: flex; align-items: center; gap: 12px; padding: 10px 12px; border-radius: 14px; cursor: pointer;
+  border: 1.5px solid var(--stroke-secondary); font: 600 14px var(--font-body);
+  transition: border-color 180ms ease, background-color 180ms ease, transform 140ms var(--break-ease);
+}
+.break-option:active { transform: scale(0.98); }
+.break-option[data-checked] { border-color: var(--fg-secondary); background: var(--surface-nested); }
+.break-option[data-disabled] { opacity: 0.45; cursor: default; }
+.break-option[data-disabled]:active { transform: none; }
+.break-option:has(:focus-visible) { outline: 2px solid var(--fg-primary); outline-offset: 2px; }
+.break-option small { display: block; margin-top: 1px; font: 400 12px var(--font-body); color: var(--fg-secondary); }
+.break-radio {
+  flex: none; display: grid; place-items: center; width: 18px; height: 18px; border-radius: 50%;
+  border: 1.5px solid var(--fg-tertiary);
+}
+.break-radio::after {
+  content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--fg-primary);
+  opacity: 0; transform: scale(0.6); transition: opacity 160ms ease, transform 200ms var(--break-ease);
+}
+.break-option[data-checked] .break-radio::after { opacity: 1; transform: none; }
+
+.break-action .cta-pill:disabled { opacity: 0.45; cursor: default; transform: none; }
+/* Hold to opt out: a fill runs across the button while it is held and snaps
+   back when it is let go early. */
+.break-hold {
+  position: relative; overflow: hidden; touch-action: none;
+  user-select: none; -webkit-user-select: none; -webkit-touch-callout: none;
+}
+.break-hold-fill {
+  position: absolute; inset: 0; background: color-mix(in srgb, var(--warning) 35%, transparent);
+  clip-path: inset(0 100% 0 0); transition: clip-path 200ms var(--break-ease);
+}
+.break-hold[data-holding] .break-hold-fill { clip-path: inset(0 0 0 0); transition: clip-path 1400ms linear; }
+.break-hold .break-swap { position: relative; }
+
+/* Room for the open panel in a view that never scrolls. The blocks below it
+   fade out (MemberHomeScreen) and give up their height before the card
+   gives up any; the card may give up all of it; and the column keeps clear
+   of the host's floating game pill at the bottom of the screen, whose
+   height is a guess at the host's layout, as the spinner's offset is. */
 .member-home-col.is-asking { padding-bottom: calc(72px + env(safe-area-inset-bottom)); }
 .member-home-col.is-asking > .card-wrap { min-height: 0; }
 .member-home-col.is-asking > .take-break ~ :not([role='tooltip']) { flex: 0 1000 auto; min-height: 0; overflow: hidden; }
