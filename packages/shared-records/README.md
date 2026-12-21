@@ -39,6 +39,14 @@ host SDK; each product hands the store its own storage handle.
   the state table and the transitions; both products show and do what it
   says, and neither works the standing out on its own.
 
+- `removed.ts`: Humanity's record that the player's Membership on a network
+  was removed (a member kicked out or offboarded), which Jollity's chat worker
+  cannot see on the chain and reads here. One entry per People genesis hash,
+  naming the game account, under `HUMANITY_REMOVED_KEY`; Humanity clears it
+  when it sees a score row with a recognition again. `removedStore`,
+  `removedRecordFor`, `parseRemovedRecords`, `rowClearsRemoved`, with
+  `RemovedRecord`, `RemovedRecords`, `RemovedScope` and `RemovedStore`.
+
 ## Used by
 
 `apps/jollity-app`, `apps/jollity-worker`, `apps/humanity-app` and

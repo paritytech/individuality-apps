@@ -3,7 +3,8 @@
 
 /**
  * `Game.Players` and `Score.Participants`, whose shape differs between the
- * People runtimes the networks run.
+ * People runtimes the networks run, and `Game.ArchivedPlayers` beside them,
+ * read the same way so one read takes all three.
  *
  * Runtime 3007000 stores `registration` where an older one stores
  * `registered`, and `Recognized { id, newly_recognized }` where an older one
@@ -53,7 +54,18 @@ export interface ParticipantRow {
   }
   reached_personhood: boolean
   has_ever_reached_personhood: boolean
+  /** Games attended while recognized, a member's tenure; absent on a runtime that keeps no count. */
+  attended_games_while_recognized?: number
 }
+
+/**
+ * A `Game.ArchivedPlayers` row: an account the chain archived at score 0,
+ * which anyone may kick out once `Game.NonPlayingKickoutTime` blocks have
+ * passed since `archived_since`, or an alias seat nobody can.
+ */
+export type ArchivedPlayerRow =
+  | { type: "Kickable"; value: { first_game: number; archived_since: number } }
+  | { type: "Unkickable"; value: { first_game: number } }
 
 export function playerRows(client: Pick<PolkadotClient, "getUnsafeApi">): StorageRow<PlayerRow> {
   const api = client.getUnsafeApi() as unknown as { query: { Game: { Players: StorageRow<PlayerRow> } } }
@@ -63,6 +75,11 @@ export function playerRows(client: Pick<PolkadotClient, "getUnsafeApi">): Storag
 export function participantRows(client: Pick<PolkadotClient, "getUnsafeApi">): StorageRow<ParticipantRow> {
   const api = client.getUnsafeApi() as unknown as { query: { Score: { Participants: StorageRow<ParticipantRow> } } }
   return api.query.Score.Participants
+}
+
+export function archivedPlayerRows(client: Pick<PolkadotClient, "getUnsafeApi">): StorageRow<ArchivedPlayerRow> {
+  const api = client.getUnsafeApi() as unknown as { query: { Game: { ArchivedPlayers: StorageRow<ArchivedPlayerRow> } } }
+  return api.query.Game.ArchivedPlayers
 }
 
 /** The People id of a participant the game recognized, null for anyone else. */

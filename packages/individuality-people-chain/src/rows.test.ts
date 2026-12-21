@@ -2,16 +2,17 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { describe, expect, it, vi } from "vitest"
-import { participantRows, playerRows, recognizedPersonId } from "./rows"
+import { archivedPlayerRows, participantRows, playerRows, recognizedPersonId } from "./rows"
 
 describe("the rows that differ between runtimes work", () => {
   it("reads both entries through the unsafe API, never the typed one", async () => {
     // Given
     const player = { registration: { type: "Registered" } }
     const participant = { recognition: { type: "NotRecognized" } }
+    const archived = { type: "Kickable", value: { first_game: 3, archived_since: 40 } }
     const getUnsafeApi = vi.fn(() => ({
       query: {
-        Game: { Players: { getValue: async () => player } },
+        Game: { Players: { getValue: async () => player }, ArchivedPlayers: { getValue: async () => archived } },
         Score: { Participants: { getValue: async () => participant } },
       },
     }))
@@ -26,6 +27,7 @@ describe("the rows that differ between runtimes work", () => {
     // Then
     expect(readPlayer).toBe(player)
     expect(readParticipant).toBe(participant)
+    expect(await archivedPlayerRows(client).getValue(key)).toBe(archived)
     expect(getTypedApi).not.toHaveBeenCalled()
   })
 

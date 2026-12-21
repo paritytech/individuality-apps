@@ -1,0 +1,37 @@
+{
+  "name": "@individuality/standing",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Where a player stands on the People chain, defined once for both products: the stage of their Membership, their game seat, whether the next miss suspends them, and what the next-game block shows for it, with the chain reads, the rules and the restore transaction under /chain. It depends on no product's package.",
+  "license": "GPL-3.0-or-later",
+  "author": "Parity Technologies <admin@parity.io>",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/paritytech/individuality-apps.git",
+    "directory": "packages/individuality-standing"
+  },
+  "type": "module",
+  "main": "src/index.ts",
+  "types": "src/index.ts",
+  "sideEffects": false,
+  "exports": {
+    ".": "./src/index.ts",
+    "./chain": "./src/chain/index.ts"
+  },
+  "scripts": {
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@individuality/people-chain": "*",
+    "@individuality/shared-records": "*"
+  },
+  "peerDependencies": {
+    "@parity/product-sdk-individuality": "0.13.1",
+    "polkadot-api": "^3.2.1"
+  },
+  "devDependencies": {
+    "@parity/product-sdk-individuality": "0.13.1",
+    "polkadot-api": "^3.2.1"
+  }
+}
