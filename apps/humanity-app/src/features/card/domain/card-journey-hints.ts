@@ -159,16 +159,15 @@ export function firstGameConfirmedNote(): string {
 }
 
 /**
- * The line under the game block for the note `nextGame` picks; `today` on the
- * day of the game. Only a member at risk reads one here: which game keeps
- * the Membership, or what missing it does. The other notes (out of the
- * games, suspended, ended) are the title's and the subtitle's to say on this
- * home, so they draw no second line.
+ * The line under the game block for the note `nextGame` picks. Only a member
+ * at risk who sits the game out (a skip or an opt-out) reads one here: what
+ * missing it does. Which game keeps the Membership is the subtitle's to say
+ * on this home ("Play today to keep it."), and the other notes (out of the
+ * games, suspended, ended) the title's and the subtitle's, so they draw no
+ * second line.
  */
-export function gameNote(note: NextGameNote, today: boolean): string | null {
-  if (note === "play-this-game") return atRiskGameNote(today);
-  if (note === "missing-suspends") return "Missing this game suspends your Membership";
-  return null;
+export function gameNote(note: NextGameNote): string | null {
+  return note === "missing-suspends" ? "Missing this game suspends your Membership" : null;
 }
 
 /** Which game keeps an at-risk member's Membership: the block's line, and the sheet's; `today` on the day of the game. */

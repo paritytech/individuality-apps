@@ -367,9 +367,8 @@ export function MemberHomeScreen({
     if (atRiskSheet.persist !== false) answerAtRiskSheet(sheet.gameIndex);
     setSheetAnswered(sheet.gameIndex);
   };
-  // The line under the game: `nextGame` says which, on the day of the game the block shows.
-  const blockToday = block.game != null && calendarDaysBetween(now, block.game.startAt) === 0;
-  const note = block.note == null ? undefined : (gameNote(block.note, blockToday) ?? undefined);
+  // The line under the game: `nextGame` says which.
+  const note = block.note == null ? undefined : (gameNote(block.note) ?? undefined);
 
   // The home's light sits on the one verb: the next-game block glows in the
   // card's colour instead of a wash pinned to the top of the screen.

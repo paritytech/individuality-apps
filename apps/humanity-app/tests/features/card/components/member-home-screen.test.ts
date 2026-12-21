@@ -218,7 +218,8 @@ describe("MemberHomeScreen, at risk and suspended", () => {
     expect(html).toMatch(/data-testid="humanity-home" data-card-state="member" data-seat="playing" data-at-risk=""/);
     // the block names the game's date, as the chat card does, with no chip
     expect(html).not.toContain('class="chip');
-    expect(html).toContain("Play this game to keep your Membership.");
+    // the subtitle says which game keeps it, so the block draws no second line
+    expect(html).not.toContain("to keep your Membership");
     expect(html).toContain("Missed the last game");
     expect(html).toContain("Win a dollar today");
     expect(html).not.toContain('class="home-sheet"');
@@ -429,7 +430,7 @@ describe("MemberHomeScreen, the sheet of a member at risk who sits the game out"
     expect(html).not.toContain(SHEET);
     expect(html).not.toContain(TITLE);
     expect(html).toContain("game-block is-at-risk");
-    expect(html).toContain("Play this game to keep your Membership.");
+    expect(html).not.toContain("to keep your Membership");
   });
 
   it("raises no sheet for a seated member with no choice on record, who gets I'll join again before sign-up opens", () => {
@@ -440,8 +441,9 @@ describe("MemberHomeScreen, the sheet of a member at risk who sits the game out"
     expect(ahead).not.toContain(SHEET);
     expect(ahead).toContain(ILL_JOIN_AGAIN.replace(/'/g, "&#x27;"));
     expect(ahead).toContain("Membership at risk");
-    // no act of theirs keeps them out, so the line says which game counts, as the chat's card does
-    expect(ahead).toContain("Play this game to keep your Membership.");
+    // no act of theirs keeps them out: the subtitle says which game counts, and the block draws no second line
+    expect(ahead).toMatch(/Play [^<]+ to keep it\./);
+    expect(ahead).not.toContain("to keep your Membership");
   });
 
   it("raises no sheet for a member who is not at risk, whatever they chose", () => {
@@ -485,7 +487,7 @@ describe("MemberHomeScreen, the sheet of a member at risk who sits the game out"
       const html = home(SKIPPING, { game: today });
       expect(html.slice(html.indexOf(SHEET))).toContain("Play today to keep your Membership.");
       expect(html).toContain("Play today to keep it.");
-      expect(home(TAKING_PART, { game: today })).toContain("Play today to keep your Membership.");
+      expect(home(TAKING_PART, { game: today })).toContain("Play today to keep it.");
     } finally {
       vi.useRealTimers();
     }
@@ -584,23 +586,21 @@ describe("MemberHomeScreen, the game a member at risk must play, in calendar day
     const weekday = new Date(saturday * 1000).toLocaleDateString(undefined, { weekday: "long" });
     const later = renderAt(atRisk(), saturday);
     expect(later).toContain(`Play this ${weekday} to keep it.`);
-    expect(later).toContain("Play this game to keep your Membership.");
     // Tomorrow evening is 33 hours out, and still reads as tomorrow.
     const tomorrow = renderAt(atRisk(), new Date(2026, 8, 18, 19).getTime() / 1000);
     expect(tomorrow).toContain("Play tomorrow to keep it.");
-    expect(tomorrow).toContain("Play this game to keep your Membership.");
   });
 
-  it("says today on the game's day, under the card and under the block", () => {
+  it("says today on the game's day, under the card and only there", () => {
     const html = renderAt(atRisk(), new Date(2026, 8, 17, 19).getTime() / 1000);
     expect(html).toContain("Play today to keep it.");
-    expect(html).toContain("Play today to keep your Membership.");
+    expect(html).not.toContain("to keep your Membership");
     expect(html).not.toContain('class="home-sheet"');
   });
 
   it("says the same to a member who is already on the game", () => {
     const html = renderAt(atRisk(), new Date(2026, 8, 17, 19).getTime() / 1000, true);
-    expect(html).toContain("Play today to keep your Membership.");
+    expect(html).toContain("Play today to keep it.");
     expect(html).toContain(GOING.replace(/'/g, "&#x27;"));
   });
 
@@ -626,8 +626,9 @@ describe("MemberHomeScreen, the game a member at risk must play, in calendar day
         nextGame: { gameDateSeconds: new Date(2026, 8, 24, 19).getTime() / 1000, registrationStartsSeconds: new Date(2026, 8, 24, 18).getTime() / 1000 },
       } as CurrentGameResult;
       const html = render(atRisk(), { game: shut, atRiskSheet: { enabled: true, persist: false } });
-      // the block has moved on to next week's game, the line under the card has not
-      expect(html).toContain("Play today to keep it.");
+      // the block has moved on to next week's game, the line under the card has not, and it can
+      // no longer be joined: the line says what missing it does
+      expect(html).toContain("Missing the game today suspends your Membership.");
       expect(html).not.toMatch(/Play on [^<]+ to keep it\./);
     } finally {
       mocks.nowSeconds.mockImplementation(() => Math.floor(Date.now() / 1000));
@@ -649,7 +650,7 @@ describe("MemberHomeScreen, the game a member at risk must play, in calendar day
         playEndsSeconds: thursday - HOUR + 300,
       } as CurrentGameResult;
       const html = render(atRisk(), { game: closed, atRiskSheet: { enabled: true, persist: false } });
-      expect(html).toContain("Play today to keep it.");
+      expect(html).toContain("Missing the game today suspends your Membership.");
       expect(html).not.toContain("to keep your Membership");
       expect(html).not.toContain("home-sheet");
     } finally {
