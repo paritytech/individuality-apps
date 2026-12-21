@@ -11,16 +11,17 @@
  *  that have nothing to say return null. Everything shown comes from chain
  *  reads; no fake timestamps, balances, dates, or product data.
  *
- *  What the next-game block shows, whether the opt-out line sits under it,
- *  what missing the game costs and the game an at-risk member must play are
- *  decided once for this home and the Jollity chat (`nextGame` of
- *  `@individuality/standing`); this screen words and lays them out. A member
- *  at risk who takes part sees the block's edge coloured and a line under
- *  it; one who sits the game out (a skip or an opt-out) gets the sheet, once
- *  per game (`AtRiskSheet`).
+ *  What the next-game block shows, the line under it, which opt-out line
+ *  sits beneath, whether missing the game suspends and the game an at-risk
+ *  member must play are decided once for this home and the Jollity chat
+ *  (`nextGame` of `@individuality/standing`); this screen words and lays
+ *  them out. A member at risk sees the block's edge coloured and a line
+ *  under it; one who sits the game out by a skip or an opt-out also gets the
+ *  sheet, once per game (`AtRiskSheet`).
  *
  *  Under the next game, for a player who takes part or skips a game, sits
- *  the quiet Opt out of Polkadot membership, which turns the next-game block
+ *  the quiet opt-out line (of Polkadot membership, or of the weekly games
+ *  for a player with no Membership to lose), which turns the next-game block
  *  itself into "Take a break?" (`TakeABreak`, `Tray`). The view never
  *  scrolls, so while it is open the home
  *  makes room for it: the blocks below it fade out and give up their height
@@ -51,13 +52,13 @@ import { OnboardingHint } from "./OnboardingHint.tsx";
 import { AtRiskSheet } from "./AtRiskSheet.tsx";
 import { openGame } from "@features/card/domain/game-link.ts";
 import {
-  answerCautionSheet,
-  readCautionSheetAnswered,
-} from "@features/card/storage/caution-sheet-store.ts";
+  answerAtRiskSheet,
+  readAtRiskSheetAnswered,
+} from "@features/card/storage/at-risk-sheet-store.ts";
 import { useOnboardingHint } from "@features/card/hooks/use-onboarding-hint.ts";
 import type { OnboardingHintId } from "@features/card/storage/onboarding-hints-store.ts";
 import { onboardingHintCopy } from "@features/card/domain/onboarding-hints.ts";
-import { NEXT_GAME_RULES, playersOf, toGameRead } from "@features/card/domain/weekly-game-view.ts";
+import { atRiskGameAt, NEXT_GAME_RULES, playersOf, toGameRead } from "@features/card/domain/weekly-game-view.ts";
 import {
   calendarDaysBetween,
   formatAroundDate,
@@ -66,8 +67,8 @@ import {
 } from "@features/card/domain/game-schedule.ts";
 import { useNowSeconds } from "@shared/hooks/use-now-seconds.ts";
 import {
-  atRiskGameNote,
   firstGameConfirmedNote,
+  gameNote,
   homeAmbient,
   homeSub,
   homeTitle,
@@ -117,7 +118,7 @@ export interface MemberHomeScreenProps {
   /** Whether the sheet of a member at risk who sits the game out may lay
    *  over the home, and whether answering it is remembered (fixture screens
    *  do not). */
-  cautionSheet?: { enabled: boolean; persist?: boolean };
+  atRiskSheet?: { enabled: boolean; persist?: boolean };
   /** The live registration session. Fixtures only draw the button. */
   signUp?: RegisterForGameState;
   /** The player's choice on the weekly games. Fixtures draw a new player. */
@@ -155,7 +156,7 @@ export function MemberHomeScreen({
   qrPayload = null,
   onFlip,
   hints = { enabled: false },
-  cautionSheet = { enabled: false },
+  atRiskSheet = { enabled: false },
   signUp,
   participation,
   membershipNote = null,
@@ -276,7 +277,8 @@ export function MemberHomeScreen({
   };
 
   // The quiet line under the next game, and whether its panel is open.
-  const breakShown = enrolled && participation != null && block.offersBreak;
+  const optOut = enrolled && participation != null ? block.optOut : null;
+  const breakShown = optOut != null;
   const [askingBreak, setAskingBreak] = useState(false);
   const asking = askingBreak && breakShown;
   // An answer that takes the line away (an opt-out) leaves nothing to reopen.
@@ -324,12 +326,12 @@ export function MemberHomeScreen({
     { enabled: hints.enabled && early, persist: hints.persist ?? true, only: hints.only },
   );
 
-  // The game ahead, in local calendar days from now: the one a member at
-  // risk must play to keep their Membership. The line under the card names
-  // its day; a week or more out, the weekday alone would read as this
-  // week's, so it carries a date. No game ahead names no day at all.
+  // The game a member at risk must play to keep their Membership, in local
+  // calendar days from now. The line under the card names its day; a week or
+  // more out, the weekday alone would read as this week's, so it carries a
+  // date. No game ahead names no day at all.
   const mustPlay = block.mustPlay;
-  const aheadAt = block.face === "ahead" && block.game != null ? block.game.startAt : null;
+  const aheadAt = atRiskGameAt(shownGame, block);
   const daysLeft = aheadAt == null ? null : Math.max(0, calendarDaysBetween(now, aheadAt));
   const when =
     aheadAt == null || daysLeft == null
@@ -348,29 +350,25 @@ export function MemberHomeScreen({
   // opt-out): the sheet, once per game, put away for good by either answer.
   // Not for a game taking part again cannot bring them into.
   const [sheetAnswered, setSheetAnswered] = useState<number | null>(() =>
-    cautionSheet.persist === false ? null : readCautionSheetAnswered(),
+    atRiskSheet.persist === false ? null : readAtRiskSheetAnswered(),
   );
-  const satOutByChoice =
-    "seat" in state && state.seat === "sitting-out" && (state.why === "skipping" || state.why === "opted-out");
   const sheet =
-    cautionSheet.enabled &&
+    atRiskSheet.enabled &&
     participation != null &&
     mustPlay != null &&
     mustPlay.sittingOut &&
     mustPlay.savable &&
-    satOutByChoice &&
     sheetAnswered !== mustPlay.gameIndex
       ? mustPlay
       : null;
   const answerSheet = () => {
     if (sheet == null) return;
-    if (cautionSheet.persist !== false) answerCautionSheet(sheet.gameIndex);
+    if (atRiskSheet.persist !== false) answerAtRiskSheet(sheet.gameIndex);
     setSheetAnswered(sheet.gameIndex);
   };
-  // Taking part: the block's edge and a line under the game, and no sheet.
-  const sittingOut = "seat" in state && state.seat === "sitting-out";
-  const atRiskNote =
-    block.tone === "at-risk" && aheadAt != null && !sittingOut ? atRiskGameNote(daysLeft === 0) : undefined;
+  // The line under the game: `nextGame` says which, on the day of the game the block shows.
+  const blockToday = block.game != null && calendarDaysBetween(now, block.game.startAt) === 0;
+  const note = block.note == null ? undefined : (gameNote(block.note, blockToday) ?? undefined);
 
   // The home's light sits on the one verb: the next-game block glows in the
   // card's colour instead of a wash pinned to the top of the screen.
@@ -423,7 +421,7 @@ export function MemberHomeScreen({
             nowSeconds={now}
             confirmedNote={stage === "new" ? firstGameConfirmedNote() : undefined}
             tone={block.tone === "at-risk" ? "at-risk" : undefined}
-            note={atRiskNote}
+            note={note}
             onOpenGame={() => hint.retireId("register")}
             onRegister={register}
             registerError={signUp?.error}
@@ -434,7 +432,7 @@ export function MemberHomeScreen({
               setGamesAsked(false);
             }}
             tray={
-              breakShown
+              optOut != null && participation != null
                 ? {
                     open: asking,
                     panel: (
@@ -444,7 +442,8 @@ export function MemberHomeScreen({
                         game={shownGame}
                         nowSeconds={now}
                         control={participation}
-                        missCosts={block.missCosts}
+                        kind={optOut}
+                        missSuspends={block.missSuspends}
                       />
                     ),
                   }
@@ -453,7 +452,9 @@ export function MemberHomeScreen({
           />
         )}
 
-        {breakShown && <OptOutLine open={asking} onOpen={() => setAskingBreak(true)} control={participation} />}
+        {optOut != null && participation != null && (
+          <OptOutLine open={asking} onOpen={() => setAskingBreak(true)} control={participation} kind={optOut} />
+        )}
 
         {showDollar && <DailyDollarTile onOpen={onOpenPrize} />}
 

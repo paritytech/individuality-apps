@@ -22,13 +22,15 @@
  * key), sent the same way and under the same record, backoff and
  * diagnostics: only when `restoreReadiness` of `@individuality/standing`
  * says to send (suspended by the score, the score qualifying, still seated
- * among the players, no sign-up window open). The home says "Restoring your
- * Membership…" for such a card from its title, so this adds no line for it.
+ * among the players, no sign-up window open). The gate here reads the game
+ * the home holds, and only one read since this mount, never a persisted one;
+ * the send reads the game again itself, at the block it reads the standing
+ * (`restoreMembership`), so a window that opened since sends nothing. The
+ * home says "Restoring your Membership…" for such a card from its title, so
+ * this adds no line for it.
  */
 import { useEffect, useReducer } from "react";
 import { useIsMutating, useMutation, useQueryClient } from "@tanstack/react-query";
-
-import type { GameRead } from "@individuality/standing";
 
 import {
   registerPersonhood,
@@ -114,8 +116,6 @@ export interface RegistrationAttemptOptions {
   playAccount?: string | null;
   /** Which `Score.register` goes out: with the person's key (the default), or the restore, with none. */
   send?: RegistrationSend;
-  /** The game the chain runs, which the restore's guard reads; null while unread. */
-  game?: GameRead | null;
 }
 
 function stoppedAfter(
@@ -158,7 +158,7 @@ export function attemptPersonhoodRegistration(
 
 async function runAttempt(
   owner: string,
-  { source, playAccount = null, send = "register", game = null }: RegistrationAttemptOptions,
+  { source, playAccount = null, send = "register" }: RegistrationAttemptOptions,
   flow: FlowRun,
 ): Promise<AttemptOutcome> {
   startRegistrationRun(source);
@@ -219,8 +219,7 @@ async function runAttempt(
       const { api, client, network } = await getPeopleClient();
       signal.throwIfAborted();
       let nonce: number | undefined;
-      const sendIt = send === "restore" ? (args: Parameters<typeof registerPersonhood>[0]) => restoreMembership({ ...args, game }) : registerPersonhood;
-      const outcome = await sendIt({
+      const outcome = await (send === "restore" ? restoreMembership : registerPersonhood)({
         signal,
         api,
         client,
@@ -305,7 +304,9 @@ async function runAttempt(
  * say, else the one quiet line the home shows under the card. `live` is
  * false on demo and fixture pages, which never send anything. `game` is the
  * game the chain runs, which decides when a restore may go (never while a
- * sign-up window is open); unread, no restore is sent.
+ * sign-up window is open); unread, no restore is sent. The caller hands it
+ * only once it was read since this mount: a game held over from an earlier
+ * launch says nothing of the window now.
  */
 export function useAutoRegisterPersonhood(
   card: HumanityCardResult | undefined,
@@ -323,7 +324,7 @@ export function useAutoRegisterPersonhood(
     // The hold is settled here, not in `onSuccess`: the attempt can outlive
     // the observer that started it.
     mutationFn: async ({ owner, playAccount, send }) => {
-      const outcome = await attemptPersonhoodRegistration(owner, { source: "auto", playAccount, send, game: gameRead });
+      const outcome = await attemptPersonhoodRegistration(owner, { source: "auto", playAccount, send });
       if (outcome.kind === "threw" || outcome.kind === "no-candidate") pausedUntil.set(owner, Date.now() + stopBackoffMs(1));
       else if (outcome.kind === "not-ready") pausedUntil.set(owner, Date.now() + NOT_READY_PAUSE_MS);
       // A preview deploy never may send: keep the forever hold.

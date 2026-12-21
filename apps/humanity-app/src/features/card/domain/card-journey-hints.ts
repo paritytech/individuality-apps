@@ -10,7 +10,7 @@
  *
  *  The standing words are the ones the Jollity chat says for the same thing
  *  (`.claude/plans/standing/words-draft.md` until the owner reviews them). */
-import { holdsMembership } from "@individuality/standing";
+import { holdsMembership, restoring, type NextGameNote } from "@individuality/standing";
 import type { HumanityCardState } from "@humanity/shared/card/humanity-card-state.ts";
 import { heatRankForScore } from "./card-heat.ts";
 
@@ -33,16 +33,6 @@ export function mayClaimDaily(state: HumanityCardState): boolean {
 /** Whether the seat is in `Game.ArchivedPlayers`: out of the games, or out long enough to be removed. */
 function archived(state: HumanityCardState): state is Extract<HumanityCardState, { seat: "out" | "removable" }> {
   return "seat" in state && (state.seat === "out" || state.seat === "removable");
-}
-
-/**
- * Whether a suspended member's restore is on its way: their score already
- * qualifies and they still hold a seat among the players, so the home sends
- * it by itself (`use-auto-register-personhood.ts`). One who qualifies but is
- * out of the games signs up first.
- */
-export function restoring(state: HumanityCardState): boolean {
-  return state.stage === "suspended" && state.restore === "ready" && (state.seat === "playing" || state.seat === "sitting-out");
 }
 
 /** The card's accessible name. Rank is material only, so nothing prints on
@@ -165,7 +155,20 @@ export function firstGameConfirmedNote(): string {
   return "Your card updates after you play.";
 }
 
-/** The line under the game block of a member at risk who takes part; `today` on the day of the game. */
+/**
+ * The line under the game block for the note `nextGame` picks; `today` on the
+ * day of the game. Only a member at risk reads one here: which game keeps
+ * the Membership, or what missing it does. The other notes (out of the
+ * games, suspended, ended) are the title's and the subtitle's to say on this
+ * home, so they draw no second line.
+ */
+export function gameNote(note: NextGameNote, today: boolean): string | null {
+  if (note === "play-this-game") return atRiskGameNote(today);
+  if (note === "missing-suspends") return "Missing this game suspends your Membership";
+  return null;
+}
+
+/** Which game keeps an at-risk member's Membership: the block's line, and the sheet's; `today` on the day of the game. */
 export function atRiskGameNote(today: boolean): string {
   return today ? "Play today to keep your Membership." : "Play this game to keep your Membership.";
 }

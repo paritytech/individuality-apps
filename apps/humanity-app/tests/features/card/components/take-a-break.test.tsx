@@ -11,7 +11,7 @@ import { Fragment, createElement, useState } from "react";
 import { act, cleanup, fireEvent, render } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Participation } from "@individuality/shared-records";
-import { nextGame, type NextGameBlock } from "@individuality/standing";
+import { nextGame } from "@individuality/standing";
 
 vi.mock("@features/card/chain/participation-read.ts", () => ({ readParticipationRecords: vi.fn(), writeParticipationAct: vi.fn() }));
 
@@ -25,11 +25,15 @@ import {
   OPT_OUT,
   OPT_OUT_CAPTION,
   OPT_OUT_FOR_NOW,
+  OPT_OUT_GAMES,
+  OPT_OUT_GAMES_CAPTION,
+  OPT_OUT_SUSPENDS_CAPTION,
   PRESS_AGAIN,
   SKIP_CAPTION,
   SKIP_NEXT_GAME,
   SKIP_SUSPENDS_CAPTION,
   TAKE_A_BREAK,
+  type OptOutKind,
 } from "@features/card/domain/take-a-break.ts";
 import { NEXT_GAME_RULES, toGameRead } from "@features/card/domain/weekly-game-view.ts";
 import { PARTICIPATION_SAVE_FAILED, type ParticipationControl } from "@features/card/hooks/use-participation.ts";
@@ -66,19 +70,19 @@ function control(standing: Participation = TAKING_PART, overrides: Partial<Parti
 }
 
 /** The panel (the next-game block's other face) and the line under it, as the home holds them, open state included. */
-function Harness(props: { game: CurrentGameResult | null; control: ParticipationControl; missCosts: NextGameBlock["missCosts"] }) {
+function Harness(props: { game: CurrentGameResult | null; control: ParticipationControl; missSuspends: boolean; kind: OptOutKind }) {
   const [open, setOpen] = useState(false);
   return createElement(
     Fragment,
     null,
     createElement(BreakPanel, { ...props, open, onClose: () => setOpen(false), nowSeconds: now }),
-    createElement(OptOutLine, { open, onOpen: () => setOpen(true), control: props.control }),
+    createElement(OptOutLine, { open, onOpen: () => setOpen(true), control: props.control, kind: props.kind }),
   );
 }
 
-function line(result: CurrentGameResult | null = REGISTERED, participation = control(), missCosts: NextGameBlock["missCosts"] = "a-miss") {
-  const view = render(createElement(Harness, { game: result, control: participation, missCosts }));
-  const link = view.getByRole("button", { name: OPT_OUT });
+function line(result: CurrentGameResult | null = REGISTERED, participation = control(), missSuspends = false, kind: OptOutKind = "membership") {
+  const view = render(createElement(Harness, { game: result, control: participation, missSuspends, kind }));
+  const link = view.getByRole("button", { name: kind === "membership" ? OPT_OUT : OPT_OUT_GAMES });
   const panel = view.container.querySelector<HTMLElement>(".break-panel");
   if (panel == null) throw new Error("no panel");
   return { view, link, panel, participation };
@@ -111,7 +115,7 @@ afterEach(() => {
 describe("who sees the line", () => {
   /** Whether `nextGame` offers the line to a seated player with this choice, for this game. */
   const offered = (choice: Participation, result: CurrentGameResult | null, seat = PLAYERS, nowSeconds = now) =>
-    nextGame(stateOf(read.member({ seat }), choice), toGameRead(result), choice, nowSeconds, NEXT_GAME_RULES).offersBreak;
+    nextGame(stateOf(read.member({ seat }), choice), toGameRead(result), choice, nowSeconds, NEXT_GAME_RULES).optOut !== null;
 
   it.each<[Participation, boolean]>([
     [{ state: "taking-part", game: "registered" }, true],
@@ -156,23 +160,42 @@ describe("what an answer costs", () => {
     );
   });
 
+  it("says the opt-out's other captions as the owner gave them", () => {
+    expect(OPT_OUT_GAMES).toBe("Opt out of the weekly games");
+    expect(OPT_OUT_GAMES_CAPTION).toBe("Every game you miss counts. You can opt back in anytime.");
+    expect(OPT_OUT_SUSPENDS_CAPTION).toBe("You\u2019re at risk: missing the next game suspends your Membership. You can opt back in anytime.");
+  });
+
   const captions = (view: ReturnType<typeof render>) =>
     Array.from(view.container.querySelectorAll(".break-caption p")).map((caption) => caption.textContent);
   const shownCaption = (view: ReturnType<typeof render>) => view.container.querySelector(".break-caption .is-on")?.textContent;
 
-  it.each<[NextGameBlock["missCosts"]]>([["a-miss"], ["nothing"], [null]])("says a skip is a missed game when missing costs %s", (missCosts) => {
-    const { view } = opened(REGISTERED, control(), missCosts);
+  it("says a skip is a missed game, and an opt-out where it leads, while the next miss does not suspend", () => {
+    const { view } = opened(REGISTERED, control(), false);
     expect(shownCaption(view)).toBe(SKIP_CAPTION);
     expect(captions(view)).toEqual([SKIP_CAPTION, OPT_OUT_CAPTION]);
   });
 
-  it("warns before a skip that would suspend, in place of the skip's words", () => {
-    const { view } = opened(REGISTERED, control(), "suspension");
+  it("warns before a skip or an opt-out that would suspend, in place of their words", () => {
+    const { view } = opened(REGISTERED, control(), true);
     expect(shownCaption(view)).toBe(SKIP_SUSPENDS_CAPTION);
     expect(view.container.textContent).not.toContain(SKIP_CAPTION);
-    // the opt-out's words are the same whatever the next miss does
     fireEvent.click(radio(view, OPT_OUT_FOR_NOW));
-    expect(shownCaption(view)).toBe(OPT_OUT_CAPTION);
+    expect(shownCaption(view)).toBe(OPT_OUT_SUSPENDS_CAPTION);
+    expect(view.container.textContent).not.toContain(OPT_OUT_CAPTION);
+  });
+
+  it("speaks of the weekly games alone to a player with no Membership to lose", () => {
+    const { view, link } = opened(REGISTERED, control(), false, "weekly-games");
+    expect(link.textContent).toBe("Opt out of the weekly games");
+    expect(captions(view)).toEqual([SKIP_CAPTION, OPT_OUT_GAMES_CAPTION]);
+    expect(view.container.textContent).not.toMatch(/Membership/);
+  });
+
+  it("picks the line by the stage: the Membership for one who holds or is finishing it, or is suspended, the games for everyone else", () => {
+    const kindOf = (state: Parameters<typeof nextGame>[0]) => nextGame(state, toGameRead(UPCOMING), TAKING_PART, now, NEXT_GAME_RULES).optOut;
+    for (const of of [read.member(), read.atRisk(), read.finishingRing(), read.finishingRegister(), read.suspended()]) expect(kindOf(stateOf(of, TAKING_PART))).toBe("membership");
+    for (const of of [read.fresh(), read.candidate(), read.removed()]) expect(kindOf(stateOf(of, TAKING_PART))).toBe("weekly-games");
   });
 
   it("draws no row of games and counts none: what a miss does is said without a number", () => {

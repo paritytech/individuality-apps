@@ -270,18 +270,18 @@ button.route-card:active { transform: scale(0.985); }
 @media (prefers-reduced-motion: reduce) { .hint-tip { opacity: 1; animation: none; } }
 body.reduced .hint-tip { opacity: 1; animation: none; }
 /* ---------- the sheet (Sheet.tsx) ----------
-   Lays over the home on the last day of a grace window, which its class
-   is named after. A modal <dialog>:
+   Lays over the home for a member at risk who sits the game out. A modal
+   <dialog>:
    the frame is transparent, padding included, so a click on it is a click
    on the scrim (its ::backdrop), and the visible sheet is its one child.
    The scrim and the second button both put it away; nothing here traps. */
-.caution-sheet {
+.home-sheet {
   margin: auto auto 0; padding: 0 8px calc(8px + env(safe-area-inset-bottom));
   border: 0; background: transparent; color: var(--fg-primary);
   width: 100%; max-width: 440px; max-height: 100%; overflow: visible;
   animation: sheetUp 0.55s 0.1s cubic-bezier(0.22, 1, 0.36, 1) both;
 }
-.caution-sheet::backdrop { background: rgba(0, 0, 0, 0.62); animation: scrimIn 0.3s ease both; }
+.home-sheet::backdrop { background: rgba(0, 0, 0, 0.62); animation: scrimIn 0.3s ease both; }
 .sheet {
   display: flex; flex-direction: column; align-items: center; gap: 12px;
   padding: 12px 24px 20px; border-radius: 28px;
@@ -300,10 +300,10 @@ body.reduced .hint-tip { opacity: 1; animation: none; }
 @keyframes sheetUp { from { transform: translateY(110%); } }
 @keyframes scrimIn { from { opacity: 0; } }
 @media (prefers-reduced-motion: reduce) {
-  .caution-sheet, .caution-sheet::backdrop { animation: none; }
+  .home-sheet, .home-sheet::backdrop { animation: none; }
 }
-body.reduced .caution-sheet,
-body.reduced .caution-sheet::backdrop { animation: none; }
+body.reduced .home-sheet,
+body.reduced .home-sheet::backdrop { animation: none; }
 /* ---------- the tray (Tray.tsx) ----------
    One block, two faces: the face shown is in the flow and gives the block
    its height (which Tray springs from the old to the new), the other lies

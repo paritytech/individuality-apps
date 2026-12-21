@@ -550,30 +550,34 @@ describe("slotInputFor after the game works", () => {
     expect(reportedByTheApp).toMatchObject({ kind: "missed", reason: "not-passed", earned: 2 })
   })
 
-  it("draws a stored miss with the count of the chain, and the standing its outcome stored under the rules of the latest read", () => {
+  it("draws a stored miss with the count of the chain, and the standing its outcome stored under the tier stored with it", () => {
     // Given
     const nothingRunning = read({ running: null })
-    const rulesRead = { ...nothingRunning, standing: standingRead("member") }
     const outcome: StoredOutcome = { cancelled: false, results: null, gamesToMembership: 3 }
+    const tier = { personhoodThreshold: RULES.personhoodThreshold, absence: RULES.absence }
     const seenAsNonMember = [known()]
     const seenAsMember = [known({ memberBefore: true })]
     const unreadChoice = { state: "unknown" } as const
 
     // When
     const nonMember = slot(nothingRunning, at(-3600), seenAsNonMember, outcome)
-    const member = slot(rulesRead, at(-3600), seenAsMember, { ...outcome, standing: SITUATIONS["member, at risk"] })
-    const suspended = slot(rulesRead, at(-3600), seenAsMember, { ...outcome, standing: SITUATIONS["suspended, needs games"] })
-    const rulesUnread = slot(nothingRunning, at(-3600), seenAsMember, { ...outcome, standing: SITUATIONS["member, at risk"] })
-    const removedSince = slot({ ...nothingRunning, standing: standingRead("removed") }, at(-3600), seenAsMember, { ...outcome, standing: SITUATIONS.member })
+    const member = slot(nothingRunning, at(-3600), seenAsMember, { ...outcome, standing: SITUATIONS["member, at risk"], tier })
+    const suspended = slot(nothingRunning, at(-3600), seenAsMember, { ...outcome, standing: SITUATIONS["suspended, needs games"], tier })
+    const noTier = slot({ ...nothingRunning, standing: standingRead("member") }, at(-3600), seenAsMember, { ...outcome, standing: SITUATIONS["member, at risk"] })
+    const brokenTier = slot(nothingRunning, at(-3600), seenAsMember, { ...outcome, standing: SITUATIONS["member, at risk"], tier: { personhoodThreshold: "1" } } as unknown as StoredOutcome)
+    // a later read moves no past card: neither a stricter tier of today, nor a Membership removed since
+    const laterRules = { ...standingRead("removed"), rules: { ...RULES, absence: { allowedMisses: 0, window: 1 } } }
+    const later = slot({ ...nothingRunning, standing: laterRules }, at(-3600), seenAsMember, { ...outcome, standing: SITUATIONS.member, tier })
 
     // Then
     expect(nonMember).toMatchObject({ kind: "missed", reason: "no-show", gamesToMembership: 3, standing: null })
-    expect(member).toMatchObject({ member: true, standing: standingIn("member, at risk", unreadChoice) })
+    expect(member).toMatchObject({ member: true, standing: { ...standingIn("member, at risk", unreadChoice), recent: expect.anything() } })
     expect(member).toMatchObject({ standing: { stage: "member", atRisk: true } })
     expect(suspended).toMatchObject({ member: true, standing: { stage: "suspended" } })
-    // no rules, no verdict: the card then warns of nothing
-    expect(rulesUnread).toMatchObject({ member: true, standing: { stage: "member", atRisk: null } })
-    expect(removedSince).toMatchObject({ standing: { stage: "removed" } })
+    // no tier stored, no verdict: the card then warns of nothing, whatever the rules of today
+    expect(noTier).toMatchObject({ member: true, standing: { stage: "member", atRisk: null } })
+    expect(brokenTier).toMatchObject({ member: true, standing: { stage: "member", atRisk: null } })
+    expect(later).toMatchObject({ standing: { stage: "member", atRisk: false } })
     expect(RULES.absence).not.toBeNull()
   })
 

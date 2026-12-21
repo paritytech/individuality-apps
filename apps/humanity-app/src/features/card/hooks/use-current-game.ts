@@ -129,7 +129,7 @@ export function useCurrentGame(
   cardResult: HumanityCardResult | null | undefined,
   enabled = true,
   signUpInFlight = false,
-): QueryView<CurrentGameResult> & QueryTimestamps {
+): QueryView<CurrentGameResult> & QueryTimestamps & { isFetchedAfterMount: boolean } {
   const identities =
     cardResult?.kind === "card" ? cardResult.playerIdentities : null;
   // Already on the resolved card — the Devicehood record the card read decodes

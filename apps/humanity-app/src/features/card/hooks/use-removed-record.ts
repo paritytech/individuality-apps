@@ -13,10 +13,14 @@
  *
  * - a card whose standing is `removed` writes the record, scoped by the
  *   People chain's genesis hash and naming the game account;
- * - a card whose score row carries a recognition again (`rowClearsRemoved`,
- *   the record's own rule) clears it: a removed account cannot have one, so
- *   the record is wrong for this chain (a network that started over);
- * - anything else leaves it as it is.
+ * - a card whose own key the Membership ring was asked about, and does not
+ *   hold suspended, clears it: that is the only ground Humanity ever wrote it
+ *   on, so the record is wrong for this chain (a network that started over
+ *   under the same genesis);
+ * - so does a card whose score row carries a recognition again
+ *   (`rowClearsRemoved`, the record's own rule), which a removed account
+ *   cannot have;
+ * - anything else (the ring never asked) leaves it as it is.
  *
  * Only a live card of the connected identity decides: never a debug
  * scenario, a fixture, or a snapshot restored from storage. One write per
@@ -40,8 +44,11 @@ const store = removedStore(async () => (await getHostLocalStorage()) ?? null);
 export type RemovedVerdict = "removed" | "clear" | "keep";
 
 /** What `card` says the record should be. */
-export function removedVerdict(card: Pick<ResolvedHumanityCard, "state" | "participant">): RemovedVerdict {
+export function removedVerdict(card: Pick<ResolvedHumanityCard, "state" | "participant" | "snapshot">): RemovedVerdict {
   if (card.state.stage === "removed") return "removed";
+  // a card restored from storage may carry no snapshot: it says nothing of the ring
+  const ring = (card.snapshot as ResolvedHumanityCard["snapshot"] | undefined)?.chain.ring ?? null;
+  if (ring !== null && ring !== "suspended") return "clear";
   return rowClearsRemoved(card.participant?.recognition) ? "clear" : "keep";
 }
 

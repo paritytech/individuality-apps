@@ -48,6 +48,8 @@ export interface AirdropPrizePageData {
     data: CurrentGameResult | undefined;
     error: Error | null;
     isPending: boolean;
+    /** `data` was read since this mount, not held over from storage. */
+    fresh: boolean;
   };
   standingQuery: {
     data: AirdropStanding | undefined;

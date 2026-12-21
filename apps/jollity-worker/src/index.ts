@@ -104,7 +104,7 @@ import {
   type ParticipationEffects,
   type ParticipationGame,
 } from "@individuality/shared-records"
-import { playerStanding, type PlayerStanding } from "@individuality/standing"
+import { playerStanding, type ChainStanding, type PlayerStanding } from "@individuality/standing"
 import {
   spaPage,
   ANNOUNCED_KEY,
@@ -132,6 +132,7 @@ import {
   idsOf,
   readJSON,
   startWorkerHeartbeat,
+  storedRules,
   storedStanding,
   tryWriteJSON,
   within,
@@ -177,13 +178,10 @@ import {
 } from "./telemetry"
 import {
   MESSAGE_MEMBERSHIP,
-  applyMembershipObservation,
-  applyMembershipSent,
   blockBefore,
+  foldMembership,
   membershipLineOf,
-  membershipObservation,
   membershipTree,
-  planMembershipLines,
   removedBefore,
   sanitizeMembershipRecord,
 } from "./membership/chat"
@@ -312,7 +310,7 @@ export function slotInputFor(
       nowSeconds,
       cancelled: outcome.cancelled,
       gamesToMembership: outcome.gamesToMembership,
-      standing: standingAfter(outcome, read?.standing ?? null, nowSeconds * 1000),
+      standing: standingAfter(outcome),
       reported: seen.report === true || outcome.reported === true,
       earned: outcome.earned,
     }
@@ -391,18 +389,15 @@ export function slotInputFor(
 
 /**
  * Where the player stood once the chain had decided a game, for its card:
- * the row the outcome stored, judged by the tier of the latest read, so the
- * warning never rests on a word stored under older rules. Null for an outcome
- * that stored none, and the card then says only that the game was missed. An
- * account whose Membership was removed since reads as removed on every card.
+ * the row the outcome stored, judged by the tier stored with it, so a past
+ * card says what was so then and never moves with a later read. Null for an
+ * outcome that stored no row, and the card then says only that the game was
+ * missed; one that stored no tier gives no warning that rests on one.
  */
-function standingAfter(outcome: StoredOutcome, latestRead: StandingRead | null, nowMs: number): PlayerStanding | null {
+function standingAfter(outcome: StoredOutcome): PlayerStanding | null {
   const stored = storedStanding(outcome)
-  if (!stored) return null
   // the choice only moves the seat between playing and sitting out, which no line of a past game reads
-  const choice = { state: "unknown" } as const
-  const now = latestRead && playerStanding(latestRead.chain, latestRead.rules, choice, nowMs)
-  return now?.stage === "removed" ? now : playerStanding(stored, latestRead?.rules ?? null, choice, nowMs)
+  return stored ? playerStanding(stored, storedRules(outcome), { state: "unknown" }, stored.at.timestampMs) : null
 }
 
 /**
@@ -1016,7 +1011,7 @@ async function readStandingOf(host: WorkerHost, people: People, address: string,
   const record = stored === undefined ? null : sanitizeMembershipRecord(stored)
   const read = await readPlayerStanding(people, address, (genesis) => record && blockBefore(record, genesis))
   if (!read) return null
-  const remembered = record !== null && removedBefore(record, read.genesis, read.chain.row?.participant.recognition ?? null)
+  const remembered = record !== null && removedBefore(record, read.genesis, read.chain.row?.participant.recognition ?? null, read.chain.at.number)
   const removed =
     remembered ||
     (await humanityRemoved(host)
@@ -1028,7 +1023,26 @@ async function readStandingOf(host: WorkerHost, people: People, address: string,
           return false
         },
       ))
-  return removed ? { ...read, chain: { ...read.chain, removedOnRecord: true } } : read
+  // an archived seat: whether the SDK routes this account back in, so the chat agrees with Humanity on it
+  const seatPath = read.chain.seat?.list === "archived" ? await seatPathOf(host, people, address) : null
+  return { ...read, chain: { ...read.chain, ...(removed ? { removedOnRecord: true } : {}), ...(seatPath === null ? {} : { seatPath }) } }
+}
+
+/**
+ * The SDK's seat path for the account, read as the sign-up reads it: with
+ * whether the host holds the person's lite key. Null when either read fails,
+ * which the standing takes as unread and claims nothing from.
+ */
+async function seatPathOf(host: WorkerHost, people: People, address: string): Promise<NonNullable<ChainStanding["seatPath"]> | null> {
+  try {
+    const engine = signupEngine(people)
+    // the SDK's `holdsLiteKey` reads the prover alone, of all a sign-up's capabilities
+    const litePerson = await within(engine.holdsLiteKey({ personhood: host.accounts.personhood() } as Parameters<SignupEngine["holdsLiteKey"]>[0]))
+    return (await within(engine.seat(address, { litePerson }))).path
+  } catch (error) {
+    chatCount("chat.standing.seat_path_read_failed", {}, { once: true, detail: { error: describeError(error) } })
+    return null
+  }
 }
 
 /**
@@ -1041,12 +1055,12 @@ async function readStandingOf(host: WorkerHost, people: People, address: string,
 async function postMembershipNews(host: WorkerHost, address: string, read: StandingRead, nameSet: boolean, stored: unknown): Promise<void> {
   if (stored === undefined) return
   const standing = playerStanding(read.chain, read.rules, participationOf(latest), Date.now() + (latest?.clockOffsetMs ?? 0))
-  let record = applyMembershipObservation(
-    sanitizeMembershipRecord(stored),
-    membershipObservation(read.genesis, read.chain, standing, standing.stage === "member" && !nameSet),
-  )
-  const owed = planMembershipLines(record, standing)
-  for (const { kind } of owed) record = applyMembershipSent(record, kind)
+  const { record, owed } = foldMembership(sanitizeMembershipRecord(stored), {
+    genesis: read.genesis,
+    standing,
+    claimable: standing.stage === "member" && !nameSet,
+    block: { number: read.chain.at.number, timestampMs: read.chain.at.timestampMs },
+  })
   if (!(await tryWriteJSON(host, membershipKey(address), record))) return
   for (const { line } of owed) {
     await within(host.chat.postMessage(ROOM_ID, MESSAGE_MEMBERSHIP, encPayload(line), line.text)).catch((error: unknown) =>

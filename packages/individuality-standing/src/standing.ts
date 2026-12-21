@@ -43,8 +43,8 @@
  *                  it): every game played without them is a recorded miss
  *     out          in Game.ArchivedPlayers: no misses recorded. The way back is
  *                  a sign-up, which the SDK routes; `comeBack` is "closed"
- *                  when the SDK's seat path is neither free nor returning, and
- *                  this account cannot take a seat again.
+ *                  only when the SDK's seat path is `ineligible`, and this
+ *                  account cannot take a seat again.
  *     removable    archived, and the chain is past archived_since +
  *                  Game.NonPlayingKickoutTime: anyone may submit Game.kickout
  *     none         neither list holds the account
@@ -134,9 +134,10 @@ export interface ChainStanding {
    */
   ring: RingStanding | null
   /**
-   * The SDK's seat path for the account (`readGameSeat`, `deriveSeat`), which
-   * only a product with the host's lite key can read. Absent or null when
-   * unread. It decides whether an archived player can take a seat again.
+   * The SDK's seat path for the account (`readGameSeat`, `deriveSeat`), read
+   * with whether the person holds the lite key where the product can ask the
+   * host. Absent or null when unread. It decides whether an archived player
+   * can take a seat again.
    */
   seatPath?: SeatPath | null
   /**
@@ -344,7 +345,8 @@ function seatOf(chain: ChainStanding, rules: StandingRules | null, choice: Parti
 
 function comeBackOf(path: SeatPath | null | undefined): ComeBack {
   if (path === null || path === undefined) return null
-  return path === "free" || path === "returning" ? "open" : "closed"
+  // every route the SDK names is a way back, a deposit included; only an account it rules out has none
+  return path === "ineligible" ? "closed" : "open"
 }
 
 function removalDeadline(archivedSince: number | null, at: StandingBlock, rules: StandingRules | null): RemovalDeadline | null {

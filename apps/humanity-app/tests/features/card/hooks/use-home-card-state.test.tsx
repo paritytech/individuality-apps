@@ -89,8 +89,9 @@ describe("useHomeCardState", () => {
   it.each([
     ["free", "open"],
     ["returning", "open"],
-    ["deposit", "closed"],
-    ["unfunded", "closed"],
+    // every route the SDK names is a way back; only an account it rules out has none
+    ["deposit", "open"],
+    ["unfunded", "open"],
     ["ineligible", "closed"],
   ] as const)("reads the seat path for a seat that is out: %s is a way back that is %s", async (path, comeBack) => {
     mocks.readSeatPath.mockResolvedValue(path);

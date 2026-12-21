@@ -36,6 +36,9 @@ export function useWeeklyGameData(isLive: boolean) {
       data: holdGame ? undefined : gameQuery.data,
       error: gameQuery.error,
       isPending: gameQuery.isPending || holdGame,
+      // Whether `data` was read since this mount, in this foreground session: a
+      // game hydrated from storage can be days old, and nothing may be sent on it.
+      fresh: gameQuery.isFetchedAfterMount && freshness(gameQuery, session) === "fresh",
     },
   };
 }

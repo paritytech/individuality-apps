@@ -138,9 +138,10 @@ describe("weeklyGameFace, the words and the leaf of what nextGame decided", () =
     action: null,
     playing: false,
     tone: null,
+    note: null,
     mustPlay: null,
-    offersBreak: false,
-    missCosts: null,
+    optOut: null,
+    missSuspends: false,
     ...overrides,
   });
 

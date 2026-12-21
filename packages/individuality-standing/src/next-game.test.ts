@@ -4,11 +4,11 @@
 import { describe, expect, it } from "vitest"
 import type { Participation } from "@individuality/shared-records"
 import { AT, chain, CHOICES, NOW_MS, rowsFor, RULE_SETS, TAKING_PART } from "./fixtures.test-support"
-import { gameMoment, nextGame, type GameMode, type GameRead, type NextGameBlock, type NextGameRules } from "./next-game"
+import { gameMoment, nextGame, nextGameAt, type GameMode, type GameRead, type NextGameBlock, type NextGameRules } from "./next-game"
 import { playerStanding, type ChainSeat, type ChainStanding, type PlayerStanding, type StandingRules } from "./standing"
 
 const NOW = 1_800_000_000
-const RULES: NextGameRules = { closeMarginSeconds: 60, joinLeadSeconds: 60, signUpWhileChoiceUnread: false }
+const RULES: NextGameRules = { closeMarginSeconds: 60, joinLeadSeconds: 60, signUpWhileChoiceUnread: false, joinAgainSignsUp: false, takePartWithoutChoice: true }
 const START = NOW + 3_600
 const NEXT = { startAt: START + 7 * 86_400 }
 
@@ -111,6 +111,31 @@ describe("what the block shows a seated player, by where the game stands and the
     expect(shown(nextGame(candidate(choice), game(), choice, NOW, { ...RULES, signUpWhileChoiceUnread: true }))).toEqual([null, "be-there"])
   })
 
+  it("makes I'll join again the sign-up while it is open, on a surface whose tap signs up", () => {
+    const choice: Participation = { state: "opted-out" }
+    const signs = { ...RULES, joinAgainSignsUp: true }
+    expect(nextGame(candidate(choice), game(), choice, NOW, signs).action).toEqual({ does: "sign-up", reads: "join-again" })
+    // before the sign-up opens, and for a skip, it still records the player taking part
+    expect(nextGame(candidate(choice), { kind: "none", lastIndex: 6, next: { startAt: START } }, choice, NOW, signs).action).toEqual({ does: "take-part", reads: "join-again" })
+    expect(nextGame(candidate({ state: "skipping" }), game(), { state: "skipping" }, NOW, signs).action).toEqual({ does: "take-part", reads: "play-after-all" })
+  })
+
+  it("asks a seated player with no choice back in only where the surface can record it", () => {
+    const choice: Participation = { state: "new" }
+    const noTap = { ...RULES, takePartWithoutChoice: false }
+    for (const read of [{ kind: "none", lastIndex: 6, next: { startAt: START } }, { kind: "none", lastIndex: 6, next: null }] as GameRead[]) {
+      expect(shown(nextGame(candidate(choice), read, choice, NOW, RULES))).toEqual([null, "join-again"])
+      expect(shown(nextGame(candidate(choice), read, choice, NOW, noTap))).toEqual([null, null])
+    }
+  })
+
+  it("decides the same from a moment handed in as from the game it was read off", () => {
+    const block = nextGame(candidate(TAKING_PART), game(), TAKING_PART, NOW, RULES)
+    expect(nextGameAt(candidate(TAKING_PART), { mode: "registration-open", game: running, closesAt: START - 300 }, TAKING_PART, NOW, RULES)).toEqual(block)
+    // without the close of the sign-up the chat is taken to try still
+    expect(nextGameAt(candidate(TAKING_PART), { mode: "registration-open", game: running }, TAKING_PART, START - 301, RULES).status).toBe("going")
+  })
+
   it("counts players as playing from the join", () => {
     const on = game({ registered: true, phase: "shuffle" })
     expect(nextGame(candidate(TAKING_PART), on, TAKING_PART, START - 61, RULES).playing).toBe(false)
@@ -146,39 +171,73 @@ describe("the opt-out line", () => {
       for (const choice of CHOICES) {
         const block = nextGame(candidate(choice), read, choice, now, RULES)
         expect(block.mode).toBe(mode)
-        expect(block.offersBreak, `${mode} / ${choice.state}`).toBe(OFFERED.has(mode) && TAKES_PART.has(choice.state))
+        expect(block.optOut, `${mode} / ${choice.state}`).toBe(OFFERED.has(mode) && TAKES_PART.has(choice.state) ? "weekly-games" : null)
       }
     }
   })
 
-  it("never shows where no miss is recorded: an archived seat, or a removed Membership", () => {
+  it("is about the Membership only for a player whose Membership the misses put at stake", () => {
+    const line = (overrides: Partial<ChainStanding>) => nextGame(standingOf(overrides, TAKING_PART), game(), TAKING_PART, NOW, RULES).optOut
+    for (const row of [ROWS.qualified, ROWS.member, ROWS.memberAtRisk, ROWS.external, ROWS.suspendedReady, ROWS.suspendedPlay]) expect(line({ row })).toBe("membership")
+    expect(line({ row: ROWS.member, ring: "onboarding" })).toBe("membership")
+    expect(line({ row: ROWS.candidate })).toBe("weekly-games")
+    expect(line({ seat: { list: "none" } })).toBe("weekly-games")
+    // unread: the line it always was, until the chain says who this is
+    expect(nextGame({ stage: "unknown" }, game(), TAKING_PART, NOW, RULES).optOut).toBe("membership")
+  })
+
+  it("never shows where no miss is recorded: an archived seat", () => {
     const archived: ChainSeat = { list: "archived", archivedSince: AT.number - 10 }
-    expect(nextGame(standingOf({ row: ROWS.member, seat: archived }, TAKING_PART), game(), TAKING_PART, NOW, RULES).offersBreak).toBe(false)
-    expect(nextGame({ stage: "removed" }, game(), TAKING_PART, NOW, RULES).offersBreak).toBe(false)
+    expect(nextGame(standingOf({ row: ROWS.member, seat: archived }, TAKING_PART), game(), TAKING_PART, NOW, RULES).optOut).toBeNull()
+  })
+
+  it("stays in reach of a removed account that still takes part, so the automatic sign-up can be stopped", () => {
+    expect(nextGame({ stage: "removed" }, game(), TAKING_PART, NOW, RULES).optOut).toBe("weekly-games")
+    expect(nextGame({ stage: "removed" }, game(), { state: "skipping" }, NOW, RULES).optOut).toBe("weekly-games")
+    expect(nextGame({ stage: "removed" }, game(), { state: "opted-out" }, NOW, RULES).optOut).toBeNull()
   })
 })
 
 describe("what the standing adds to the block", () => {
   const archived = (since = AT.number - 10): ChainSeat => ({ list: "archived", archivedSince: since })
 
-  it("draws no block for a removed Membership, whatever the game", () => {
+  it("offers a removed Membership no way back in, at any choice or moment", () => {
+    const reads: [GameRead, number][] = [[game(), NOW], [{ kind: "none", lastIndex: 6, next: { startAt: START } }, NOW], [{ kind: "none", lastIndex: 6, next: null }, NOW]]
+    for (const rules of [RULES, { ...RULES, signUpWhileChoiceUnread: true, joinAgainSignsUp: true }]) {
+      for (const choice of CHOICES) {
+        for (const [read, now] of reads) {
+          expect(nextGame({ stage: "removed" }, read, choice, now, rules), choice.state).toMatchObject({ action: null, tone: null, mustPlay: null, missSuspends: false })
+        }
+      }
+    }
+  })
+
+  it("keeps Start playing for a removed account the chain holds for the running game", () => {
     const block = nextGame({ stage: "removed" }, game({ registered: true, phase: "shuffle" }), TAKING_PART, START - 10, RULES)
-    expect(block).toMatchObject({ face: "hidden", status: null, action: null, tone: null, mustPlay: null, missCosts: "nothing" })
+    expect(block).toMatchObject({ face: "ahead", status: "live", action: { does: "start-playing" }, note: "ended" })
+  })
+
+  it("draws no block for a removed Membership that has stopped taking part", () => {
+    for (const choice of [{ state: "opted-out" }, { state: "new" }, { state: "unknown" }] as Participation[]) {
+      expect(nextGame({ stage: "removed" }, game(), choice, NOW, RULES), choice.state).toMatchObject({ face: "hidden", status: null, action: null, optOut: null })
+    }
+    // one who still takes part sees the game, and the line that stops it
+    expect(nextGame({ stage: "removed" }, game(), TAKING_PART, NOW, RULES)).toMatchObject({ face: "ahead", status: "going", action: null, optOut: "weekly-games" })
   })
 
   it("keeps the sign-up for an archived player who can come back, in the tone of their seat", () => {
     const choice: Participation = { state: "new" }
     const out = standingOf({ row: ROWS.member, seat: archived(), seatPath: "free" }, choice)
-    expect(nextGame(out, game(), choice, NOW, RULES)).toMatchObject({ action: { does: "sign-up" }, tone: "out", missCosts: "nothing", mustPlay: null })
+    expect(nextGame(out, game(), choice, NOW, RULES)).toMatchObject({ action: { does: "sign-up" }, tone: "out", note: "out", missSuspends: false, mustPlay: null })
     const removable = standingOf({ row: ROWS.member, seat: archived(AT.number - rules!.kickoutDelayBlocks! - 1) }, choice)
-    expect(nextGame(removable, game(), choice, NOW, RULES)).toMatchObject({ action: { does: "sign-up" }, tone: "removable" })
+    expect(nextGame(removable, game(), choice, NOW, RULES)).toMatchObject({ action: { does: "sign-up" }, tone: "removable", note: "removable" })
   })
 
   it("offers an archived player who cannot come back on this account nothing to tap, at any choice", () => {
     for (const choice of CHOICES) {
       const out = standingOf({ row: ROWS.member, seat: archived(), seatPath: "ineligible" }, choice)
       for (const read of [game(), { kind: "none", lastIndex: 6, next: { startAt: START } } as GameRead]) {
-        expect(nextGame(out, read, choice, NOW, RULES)).toMatchObject({ status: null, action: null, tone: "out", offersBreak: false })
+        expect(nextGame(out, read, choice, NOW, RULES)).toMatchObject({ status: null, action: null, tone: "out", note: "cannot-rejoin", optOut: null })
       }
     }
   })
@@ -193,9 +252,9 @@ describe("what the standing adds to the block", () => {
   it("names the game an at-risk member must play, while they can still act on it", () => {
     const atRisk = standingOf({ row: ROWS.memberAtRisk }, TAKING_PART)
     const must = (read: GameRead | null, now = NOW) => nextGame(atRisk, read, TAKING_PART, now, RULES)
-    expect(must(game())).toMatchObject({ tone: "at-risk", missCosts: "suspension", mustPlay: { gameIndex: 7, startAt: START, by: "registration-open", sittingOut: false, savable: true } })
-    expect(must(game({ registered: true })).mustPlay?.by).toBe("confirmed")
-    expect(must(game({ registered: true, phase: "shuffle" }), START - 10).mustPlay?.by).toBe("play-now")
+    expect(must(game())).toMatchObject({ tone: "at-risk", missSuspends: true, mustPlay: { gameIndex: 7, sittingOut: false, savable: true } })
+    expect(must(game({ registered: true })).mustPlay?.gameIndex).toBe(7)
+    expect(must(game({ registered: true, phase: "shuffle" }), START - 10).mustPlay?.gameIndex).toBe(7)
     // nothing to act on: unread, no game, the registration unread, sign-up shut, the game over
     expect(must(null).mustPlay).toBeNull()
     expect(must({ kind: "none", lastIndex: 6, next: { startAt: START } }).mustPlay).toBeNull()
@@ -206,13 +265,16 @@ describe("what the standing adds to the block", () => {
     expect(must(null).tone).toBe("at-risk")
   })
 
-  it("marks an at-risk member who sits the game out, for the sheet with Take part again", () => {
-    for (const choice of [{ state: "skipping" }, { state: "opted-out" }, { state: "new" }] as Participation[]) {
+  it("marks an at-risk member who sits the game out by a skip or an opt-out, for the sheet with Take part again", () => {
+    for (const choice of [{ state: "skipping" }, { state: "opted-out" }] as Participation[]) {
       const sitting = standingOf({ row: ROWS.memberAtRisk }, choice)
       expect(nextGame(sitting, game(), choice, NOW, RULES).mustPlay, choice.state).toMatchObject({ sittingOut: true, savable: true })
     }
+    // no act of theirs to undo: no choice on record, or a game they left
+    const unchosen = standingOf({ row: ROWS.memberAtRisk }, { state: "new" })
+    expect(nextGame(unchosen, game(), { state: "new" }, NOW, RULES).mustPlay).toMatchObject({ sittingOut: false, savable: true })
     const left = standingOf({ row: ROWS.memberAtRisk, seat: { list: "players", registration: "Unregistered" } }, TAKING_PART)
-    expect(nextGame(left, game(), TAKING_PART, NOW, RULES).mustPlay).toMatchObject({ sittingOut: true, savable: false })
+    expect(nextGame(left, game(), TAKING_PART, NOW, RULES).mustPlay).toMatchObject({ sittingOut: false, savable: false })
   })
 
   it("names no game for a member who is not at risk, nor for anyone else", () => {
@@ -221,20 +283,41 @@ describe("what the standing adds to the block", () => {
     }
   })
 
-  it("says what sitting the next game out costs", () => {
-    const costs = (overrides: Partial<ChainStanding>, standingRules = rules!) => nextGame(playerStanding(chain(overrides), standingRules, TAKING_PART, NOW_MS), game(), TAKING_PART, NOW, RULES).missCosts
-    expect(costs({ row: ROWS.memberAtRisk })).toBe("suspension")
-    expect(costs({ row: ROWS.member })).toBe("a-miss")
-    expect(costs({ row: ROWS.candidate })).toBe("a-miss")
-    expect(costs({ row: ROWS.suspendedPlay })).toBe("a-miss")
-    expect(costs({ row: ROWS.member }, { ...rules!, absence: null })).toBeNull()
-    expect(costs({ row: ROWS.member, seat: undefined })).toBeNull()
-    expect(costs({ row: ROWS.member, seat: { list: "archived", archivedSince: 1 } })).toBe("nothing")
-    expect(costs({})).toBe("nothing")
-    expect(nextGame({ stage: "unknown" }, game(), TAKING_PART, NOW, RULES).missCosts).toBeNull()
+  it("says whether sitting the next game out suspends", () => {
+    const suspends = (overrides: Partial<ChainStanding>, standingRules = rules!) => nextGame(playerStanding(chain(overrides), standingRules, TAKING_PART, NOW_MS), game(), TAKING_PART, NOW, RULES).missSuspends
+    expect(suspends({ row: ROWS.memberAtRisk })).toBe(true)
+    for (const row of [ROWS.member, ROWS.candidate, ROWS.suspendedPlay]) expect(suspends({ row })).toBe(false)
+    // never claimed where it cannot be said, or where no miss is recorded
+    expect(suspends({ row: ROWS.memberAtRisk }, { ...rules!, absence: null })).toBe(false)
+    expect(suspends({ row: ROWS.memberAtRisk, seat: undefined })).toBe(false)
+    expect(suspends({ row: ROWS.memberAtRisk, seat: { list: "archived", archivedSince: 1 } })).toBe(false)
+    expect(nextGame({ stage: "unknown" }, game(), TAKING_PART, NOW, RULES).missSuspends).toBe(false)
+  })
+
+  it("words the line under a game ahead once, as a key", () => {
+    const note = (overrides: Partial<ChainStanding>, choice: Participation = TAKING_PART, read: GameRead = game()) =>
+      nextGame(standingOf(overrides, choice), read, choice, NOW, RULES).note
+    expect(note({ row: ROWS.member })).toBeNull()
+    expect(note({ row: ROWS.candidate })).toBeNull()
+    expect(note({ row: ROWS.suspendedPlay })).toBe("suspended")
+    expect(note({ row: ROWS.suspendedReady, seat: archived() })).toBe("suspended")
+    // at risk: which game keeps the Membership, and what missing it does only for a skip or an opt-out
+    expect(note({ row: ROWS.memberAtRisk })).toBe("play-this-game")
+    expect(note({ row: ROWS.memberAtRisk }, { state: "skipping" })).toBe("missing-suspends")
+    expect(note({ row: ROWS.memberAtRisk }, { state: "opted-out" })).toBe("missing-suspends")
+    for (const state of ["new", "unknown"] as const) expect(note({ row: ROWS.memberAtRisk }, { state })).toBe("play-this-game")
+    expect(note({ row: ROWS.memberAtRisk, seat: { list: "players", registration: "Unregistered" } })).toBe("play-this-game")
+    // archived: how to come back, until the player is going again
+    expect(note({ row: ROWS.member, seat: archived() }, { state: "new" })).toBe("out")
+    expect(note({ row: ROWS.candidate, seat: archived(AT.number - rules!.kickoutDelayBlocks! - 1) }, { state: "new" })).toBe("out")
+    expect(note({ row: ROWS.member, seat: archived(AT.number - rules!.kickoutDelayBlocks! - 1) }, { state: "new" })).toBe("removable")
+    expect(note({ row: ROWS.member, seat: archived() })).toBeNull()
+    expect(note({ row: ROWS.member, seat: archived(AT.number - rules!.kickoutDelayBlocks! - 1) })).toBeNull()
+    // only under a game ahead
+    expect(note({ row: ROWS.memberAtRisk }, TAKING_PART, { kind: "none", lastIndex: 6, next: null })).toBeNull()
   })
 
   it("decides the block from the choice alone while the chain standing is unread", () => {
-    expect(nextGame({ stage: "unknown" }, game(), TAKING_PART, NOW, RULES)).toMatchObject({ status: "going", action: null, tone: null, offersBreak: true })
+    expect(nextGame({ stage: "unknown" }, game(), TAKING_PART, NOW, RULES)).toMatchObject({ status: "going", action: null, tone: null, optOut: "membership" })
   })
 })

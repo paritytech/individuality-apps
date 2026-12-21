@@ -33,11 +33,16 @@ import * as words from "./weekly-game-words.ts";
  *  - `signUpWhileChoiceUnread` is off: while the choice is unread the player
  *    may be one the chat signs up, so I'll be there never flashes up and
  *    goes again.
+ *  - `joinAgainSignsUp` is off and `takePartWithoutChoice` on: here I'll join
+ *    again always records the player taking part and signs nothing, and a
+ *    seated player with no choice on record can tap it too.
  */
 export const NEXT_GAME_RULES: NextGameRules = {
   closeMarginSeconds: 60,
   joinLeadSeconds: JOIN_LEAD_S,
   signUpWhileChoiceUnread: false,
+  joinAgainSignsUp: false,
+  takePartWithoutChoice: true,
 };
 
 /**
@@ -109,7 +114,7 @@ function actionOf(action: NextGameAction | null): GameFaceAction | null {
   if (action === null) return null;
   switch (action.does) {
     case "sign-up":
-      return { kind: "register", label: words.ILL_BE_THERE };
+      return { kind: "register", label: action.reads === "join-again" ? words.ILL_JOIN_AGAIN : words.ILL_BE_THERE };
     case "start-playing":
       return { kind: "start-playing", label: words.START_PLAYING };
     case "take-part":
@@ -129,7 +134,8 @@ export function playersOf(game: CurrentGameResult | null | undefined, block: Pic
  * The face of what `nextGame` decided, in the chat card's words. A game
  * called off says so in the chat's own line; one the player is not in, once
  * its sign-up has shut, gives way to the next game. Null draws nothing: the
- * game is unread, or the Membership has ended and there is no game to show.
+ * game is unread, or the Membership has ended and the block has nothing for
+ * the account.
  */
 export function weeklyGameFace(block: NextGameBlock, nowSeconds: number, players: number | null = null): GameFace | null {
   const action = actionOf(block.action);
@@ -181,4 +187,18 @@ export function skipGameIndex(game: CurrentGameResult | null | undefined, nowSec
   if (game?.kind === "no-game") return game.gameIndex + 1;
   if (game?.kind !== "game") return undefined;
   return game.phase.label !== "cancelling" && nowSeconds < game.gameDateSeconds ? game.gameIndex : game.gameIndex + 1;
+}
+
+/**
+ * When the game an at-risk member's Membership rides on is played: the one
+ * the block shows, unless the chain runs a game they are not in whose sign-up
+ * has shut. That game is the miss that suspends, though the block has moved
+ * on to the one after it, so the line under the card names its day and not
+ * the next game's. Null when no game is ahead.
+ */
+export function atRiskGameAt(game: CurrentGameResult | null | undefined, block: Pick<NextGameBlock, "face" | "game" | "mode">): number | null {
+  if (game?.kind === "game" && game.registered === false && game.phase.label !== "cancelling" && block.mode !== "registration-open") {
+    return game.gameDateSeconds;
+  }
+  return block.face === "ahead" && block.game != null ? block.game.startAt : null;
 }

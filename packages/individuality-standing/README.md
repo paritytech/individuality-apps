@@ -13,10 +13,10 @@ over in later changes.
     with the types `ChainStanding`, `ChainSeat`, `StandingBlock`,
     `StandingRules`, `PlayerStanding`, `Stage`, `Seat`, `SittingOutWhy`,
     `ComeBack`, `RemovalDeadline`, `RingStanding`;
-  - the next-game block: `nextGame`, `gameMoment`, with `GameRead`,
-    `GameMode`, `GameMoment`, `NextGameRules`, `NextGameBlock`,
-    `NextGameAction`, `MustPlay`;
-  - the restore: `restoreReadiness`, with `RestoreReadiness`;
+  - the next-game block: `nextGame`, `nextGameAt`, `gameMoment`, with
+    `GameRead`, `GameMode`, `GameMoment`, `NextGameMoment`, `NextGameRules`,
+    `NextGameBlock`, `NextGameAction`, `NextGameNote`, `MustPlay`;
+  - the restore: `restoreReadiness`, `restoring`, with `RestoreReadiness`;
   - the constants kept per runtime: `constantsCache`, `constantsFor`,
     `parseConstantsEntry`, with `ConstantsCache`, `ConstantsEntry`,
     `RuntimeSeen`, `StandingConstants`;
@@ -42,7 +42,13 @@ const { standing: chain, tier } = await readChainStanding(client, { account, at:
 meter.sample(chain.at)
 const rules = standingRules(tier, await readStandingConstants(client, constants), meter.blockTimeMs())
 const standing = playerStanding(chain, rules, choice, Date.now())
-const block = nextGame(standing, game, choice, nowSeconds, { closeMarginSeconds: 60, joinLeadSeconds: 60, signUpWhileChoiceUnread: false })
+const block = nextGame(standing, game, choice, nowSeconds, {
+  closeMarginSeconds: 60,
+  joinLeadSeconds: 60,
+  signUpWhileChoiceUnread: false,
+  joinAgainSignsUp: false,
+  takePartWithoutChoice: true,
+})
 ```
 
 ## Status

@@ -221,7 +221,7 @@ describe("MemberHomeScreen, at risk and suspended", () => {
     expect(html).toContain("Play this game to keep your Membership.");
     expect(html).toContain("Missed the last game");
     expect(html).toContain("Win a dollar today");
-    expect(html).not.toContain('class="caution-sheet"');
+    expect(html).not.toContain('class="home-sheet"');
   });
 
   it("offers a suspended member the way back", () => {
@@ -276,8 +276,13 @@ describe("MemberHomeScreen, the standing in words", () => {
     const html = render(closed, { game: game(false) });
     expect(html).toContain("Next game");
     expect(html).not.toContain("cta-pill");
-    const candidateClosed = stateOf(read.candidate({ row: { score: 0 }, seat: REMOVABLE, seatPath: "unfunded" }));
+    const candidateClosed = stateOf(read.candidate({ row: { score: 0 }, seat: REMOVABLE, seatPath: "ineligible" }));
     expect(under(candidateClosed)).toEqual(["You can\u2019t rejoin the games on this account", null]);
+    // a deposit route, or one not funded yet, is still a way back: the home does not close the door on it
+    for (const seatPath of ["deposit", "unfunded"] as const) {
+      expect(under(states.memberOut({ seatPath }))[0], seatPath).toBe("You\u2019re out of the games");
+      expect(render(states.memberOut({ seatPath }), { game: game(false), participation: control(NO_CHOICE) })).toContain(ILL_BE_THERE);
+    }
   });
 
   it("offers a member who is out the sign-up, the way back in, and no opt-out line", () => {
@@ -311,13 +316,35 @@ describe("MemberHomeScreen, the standing in words", () => {
       "Your Membership has ended",
       "This account was removed after a long time out of the games. It can\u2019t become a member again.",
     ]);
+    // one who has stopped taking part: no game to show
+    for (const choice of [OPTED_OUT, NO_CHOICE]) {
+      const html = render(removed, { game: game(false), participation: control(choice) });
+      expect(html).toContain('data-card-state="removed"');
+      expect(html).not.toContain("game-block");
+      expect(html).not.toContain("Next game");
+      expect(html).not.toContain("cta-pill");
+      expect(html).not.toContain("Opt out of");
+      expect(html).not.toContain("Win a dollar today");
+    }
+  });
+
+  it("keeps the opt-out in reach of a removed account that still takes part, and offers it no way back in", () => {
+    const removed = states.removed();
+    // the chat still signs this account up: the game shows, and the line that stops it, in the words of one with no Membership to lose
     const html = render(removed, { game: game(false), participation: control(TAKING_PART) });
-    expect(html).toContain('data-card-state="removed"');
-    expect(html).not.toContain("game-block");
-    expect(html).not.toContain("Next game");
-    expect(html).not.toContain("cta-pill");
+    expect(html).toContain("Next game");
+    expect(html).toContain("Opt out of the weekly games");
     expect(html).not.toContain("Opt out of Polkadot membership");
+    for (const offer of [ILL_BE_THERE, ILL_JOIN_AGAIN.replace(/'/g, "&#x27;"), ILL_BE_THERE.replace(/'/g, "&#x27;")]) expect(html).not.toContain(offer);
     expect(html).not.toContain("Win a dollar today");
+    // registered for the running game: the way in stays
+    const playing = { ...game(true), registrationEndsSeconds: now - 60, gameDateSeconds: now + 30, playEndsSeconds: now + 600 } as CurrentGameResult;
+    mocks.nowSeconds.mockReturnValue(now);
+    try {
+      expect(render(removed, { game: playing, participation: control(TAKING_PART) })).toContain("Start playing");
+    } finally {
+      mocks.nowSeconds.mockImplementation(() => Math.floor(Date.now() / 1000));
+    }
     expect(html).not.toContain("kicked out");
   });
 
@@ -373,9 +400,9 @@ describe("MemberHomeScreen card", () => {
 });
 
 describe("MemberHomeScreen, the sheet of a member at risk who sits the game out", () => {
-  const SHEET = 'class="caution-sheet"';
+  const SHEET = 'class="home-sheet"';
   const TITLE = "Missing this game suspends your Membership";
-  const asked = { cautionSheet: { enabled: true, persist: false } } as const;
+  const asked = { atRiskSheet: { enabled: true, persist: false } } as const;
   /** The home of a member at risk with this choice, their sign-up open. */
   const home = (choice: Participation, extra: Partial<MemberHomeScreenProps> = {}, overrides: ReadOverrides = {}) =>
     render(atRisk(choice, overrides), { game: game(false), participation: control(choice), ...asked, ...extra });
@@ -413,8 +440,8 @@ describe("MemberHomeScreen, the sheet of a member at risk who sits the game out"
     expect(ahead).not.toContain(SHEET);
     expect(ahead).toContain(ILL_JOIN_AGAIN.replace(/'/g, "&#x27;"));
     expect(ahead).toContain("Membership at risk");
-    // sitting out, so no line promises the game keeps it
-    expect(ahead).not.toContain("to keep your Membership");
+    // no act of theirs keeps them out, so the line says which game counts, as the chat's card does
+    expect(ahead).toContain("Play this game to keep your Membership.");
   });
 
   it("raises no sheet for a member who is not at risk, whatever they chose", () => {
@@ -545,7 +572,7 @@ describe("MemberHomeScreen, the game a member at risk must play, in calendar day
     try {
       return render(state, {
         game: openOn(gameDateSeconds, registered),
-        cautionSheet: { enabled: true, persist: false },
+        atRiskSheet: { enabled: true, persist: false },
       });
     } finally {
       mocks.nowSeconds.mockImplementation(() => Math.floor(Date.now() / 1000));
@@ -568,7 +595,7 @@ describe("MemberHomeScreen, the game a member at risk must play, in calendar day
     const html = renderAt(atRisk(), new Date(2026, 8, 17, 19).getTime() / 1000);
     expect(html).toContain("Play today to keep it.");
     expect(html).toContain("Play today to keep your Membership.");
-    expect(html).not.toContain('class="caution-sheet"');
+    expect(html).not.toContain('class="home-sheet"');
   });
 
   it("says the same to a member who is already on the game", () => {
@@ -579,7 +606,7 @@ describe("MemberHomeScreen, the game a member at risk must play, in calendar day
 
   it("says nothing of it to a member in good standing playing the same game", () => {
     const html = renderAt(member, new Date(2026, 8, 17, 19).getTime() / 1000);
-    expect(html).not.toContain("caution-sheet");
+    expect(html).not.toContain("home-sheet");
     expect(html).not.toContain("to keep");
   });
 
@@ -590,7 +617,30 @@ describe("MemberHomeScreen, the game a member at risk must play, in calendar day
     expect(html).toMatch(/Play on [^<]+ to keep it\./);
   });
 
-  it("names no day once no game is ahead", () => {
+  it("names the game the chain runs, not the one after it, once its sign-up shut without them: that one is the miss", () => {
+    mocks.nowSeconds.mockReturnValue(thursday);
+    try {
+      const shut = {
+        ...openOn(new Date(2026, 8, 17, 19).getTime() / 1000),
+        registrationEndsSeconds: thursday - HOUR,
+        nextGame: { gameDateSeconds: new Date(2026, 8, 24, 19).getTime() / 1000, registrationStartsSeconds: new Date(2026, 8, 24, 18).getTime() / 1000 },
+      } as CurrentGameResult;
+      const html = render(atRisk(), { game: shut, atRiskSheet: { enabled: true, persist: false } });
+      // the block has moved on to next week's game, the line under the card has not
+      expect(html).toContain("Play today to keep it.");
+      expect(html).not.toMatch(/Play on [^<]+ to keep it\./);
+    } finally {
+      mocks.nowSeconds.mockImplementation(() => Math.floor(Date.now() / 1000));
+    }
+  });
+
+  it("names no day once the chain runs no game and none is ahead", () => {
+    const html = render(atRisk(), { game: { kind: "no-game", gameIndex: 6, nextGame: null } });
+    expect(html).toContain("Play the next game to keep it.");
+    expect(html).not.toContain("to keep your Membership");
+  });
+
+  it("names the running game's day once its sign-up shut without them, with no game after it", () => {
     mocks.nowSeconds.mockReturnValue(thursday);
     try {
       const closed = {
@@ -598,10 +648,10 @@ describe("MemberHomeScreen, the game a member at risk must play, in calendar day
         registrationEndsSeconds: thursday - HOUR,
         playEndsSeconds: thursday - HOUR + 300,
       } as CurrentGameResult;
-      const html = render(atRisk(), { game: closed, cautionSheet: { enabled: true, persist: false } });
-      expect(html).toContain("Play the next game to keep it.");
+      const html = render(atRisk(), { game: closed, atRiskSheet: { enabled: true, persist: false } });
+      expect(html).toContain("Play today to keep it.");
       expect(html).not.toContain("to keep your Membership");
-      expect(html).not.toContain("caution-sheet");
+      expect(html).not.toContain("home-sheet");
     } finally {
       mocks.nowSeconds.mockImplementation(() => Math.floor(Date.now() / 1000));
     }

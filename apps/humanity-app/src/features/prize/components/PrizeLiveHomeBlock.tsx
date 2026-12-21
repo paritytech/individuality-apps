@@ -71,7 +71,7 @@ export function PrizeLiveHomeBlock({
         usernameClaim={usernameClaim}
         qrPayload={cardQrPayload(cardResult)}
         hints={{ enabled: promotion == null }}
-        cautionSheet={{ enabled: promotion == null }}
+        atRiskSheet={{ enabled: promotion == null }}
         membershipNote={membershipNote}
       />
       {promotion !== null && (

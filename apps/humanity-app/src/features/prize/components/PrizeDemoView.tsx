@@ -89,7 +89,7 @@ export function PrizeDemoView({
       usernameClaim={devUsernameClaimFixture(demoState)}
       qrPayload={fixture.accountAddress}
       hints={{ enabled: hint !== false, persist: false, only: typeof hint === "string" ? hint : undefined }}
-      cautionSheet={{ enabled: true, persist: false }}
+      atRiskSheet={{ enabled: true, persist: false }}
       participation={choice === undefined ? undefined : { standing: choice, act: () => undefined, acting: false, error: null }}
     />
   );

@@ -16,8 +16,8 @@ import {
   homeSub,
   homeTitle,
   mayClaimDaily,
-  restoring,
 } from "@features/card/domain/card-journey-hints.ts";
+import { restoring } from "@individuality/standing";
 import { cardStateTag, type HumanityCardState } from "@humanity/shared/card/humanity-card-state.ts";
 
 import { OPTED_OUT, OUT, read, REMOVABLE, RULES, SKIPPING, state, stateOf, TAKING_PART } from "../../../support/card-states.ts";

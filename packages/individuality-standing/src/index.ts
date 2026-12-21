@@ -30,15 +30,18 @@ export { nextMissSuspends } from "./misses"
 export {
   gameMoment,
   nextGame,
+  nextGameAt,
   type GameMode,
   type GameMoment,
   type GameRead,
   type MustPlay,
   type NextGameAction,
   type NextGameBlock,
+  type NextGameMoment,
+  type NextGameNote,
   type NextGameRules,
 } from "./next-game"
-export { restoreReadiness, type RestoreReadiness } from "./restore"
+export { restoreReadiness, restoring, type RestoreReadiness } from "./restore"
 export {
   constantsCache,
   constantsFor,

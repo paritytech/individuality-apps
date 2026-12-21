@@ -7,6 +7,8 @@
  * `HumanityCardState` carries the whole standing (the seat, the choice, the
  * streak); the face carries what a card says of it (`CardStanding`).
  */
+import { restoring } from "@individuality/standing";
+
 import type { MemberMark, TenureGames } from "@humanity/shared/card-looks/look.ts";
 import type { PocketFace, PocketFaceState } from "@humanity/shared/pocket/humanity-face.ts";
 import { tenureGamesOf } from "@humanity/shared/pocket/pocket-face-override.ts";
@@ -35,11 +37,11 @@ function markOf(state: Extract<HumanityCardState, { stage: "member" | "finishing
 }
 
 /**
- * `restoring` shows a suspended member whose restore is ready and who still
- * holds a seat among the players: the app sends it by itself
- * (`restoreReadiness` of `@individuality/standing` decides the moment), so
- * the card says it is on its way. One who is ready but out of the games
- * reads Suspended: nothing is sent for them until they sign up.
+ * `restoring` shows a suspended member whose restore is on its way
+ * (`restoring` of `@individuality/standing`, the one rule every surface says
+ * it by): ready, and still seated among the players, so the app sends it by
+ * itself. One who is ready but out of the games reads Suspended: nothing is
+ * sent for them until they sign up.
  */
 export function toPocketFaceState(state: HumanityCardState): PocketFaceState {
   switch (state.stage) {
@@ -55,7 +57,7 @@ export function toPocketFaceState(state: HumanityCardState): PocketFaceState {
       return {
         stage: "suspended",
         tenureGames: tenureOf(state),
-        restoring: state.restore === "ready" && (state.seat === "playing" || state.seat === "sitting-out"),
+        restoring: restoring(state),
       };
     case "removed":
       return { stage: "removed", tenureGames: null };

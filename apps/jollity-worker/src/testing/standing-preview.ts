@@ -9,7 +9,7 @@
  */
 import type { Participation } from "@individuality/shared-records"
 import { gameCardNode, gameSlot, IDLE_UI, type GameSlot, type RenderNode } from "../card"
-import { applyMembershipObservation, applyMembershipSent, emptyMembershipRecord, membershipObservation, planMembershipLines, type MembershipRecord } from "../membership/chat"
+import { emptyMembershipRecord, foldMembership, type MembershipRecord } from "../membership/chat"
 import { GENESIS, NOW_MS, SITUATIONS, TAKING_PART, standingIn, type Situation } from "./standing"
 
 const NOW = Math.floor(NOW_MS / 1000)
@@ -40,8 +40,8 @@ const AHEAD: [string, GameSlot][] = [
 
 /** The lines under the head, the leaf and the count of players of a card of a game ahead: where the player stands, the button, the note, the opt-out line. */
 function aheadLines(slot: GameSlot, situation: Situation, choice: Participation): string[] {
-  // what every card says of the game alone, whoever looks: a removed account's, less its one line
-  const game = said(gameCardNode(slot, { ...IDLE_UI, standing: standingIn("removed") }, NOW)).length - 1
+  // what every card says of the game alone, whoever looks: a removed account's that opted out, less its one line
+  const game = said(gameCardNode(slot, { ...IDLE_UI, participation: { state: "opted-out" }, standing: standingIn("removed") }, NOW)).length - 1
   return said(gameCardNode(slot, { ...IDLE_UI, participation: choice, standing: standingIn(situation, choice) }, NOW)).slice(game)
 }
 
@@ -81,9 +81,8 @@ const BEFORE: Record<Situation, Situation> = {
 
 function seen(record: MembershipRecord, situation: Situation): { record: MembershipRecord; lines: string[] } {
   const standing = standingIn(situation)
-  let next = applyMembershipObservation(record, membershipObservation(GENESIS, SITUATIONS[situation], standing, false))
-  const owed = planMembershipLines(next, standing)
-  for (const { kind } of owed) next = applyMembershipSent(next, kind)
+  const { at } = SITUATIONS[situation]
+  const { record: next, owed } = foldMembership(record, { genesis: GENESIS, standing, claimable: false, block: { number: at.number, timestampMs: at.timestampMs } })
   return { record: next, lines: owed.map(({ kind, line }) => `(${kind}) ${line.text}`) }
 }
 

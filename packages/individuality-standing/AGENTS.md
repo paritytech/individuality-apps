@@ -39,9 +39,12 @@ and still a member.
 
 - The stage, the seat and the at-risk flag, from one chain read and the choice.
 - Which game the block is about, the player's status with it, the one button
-  and what it does, the tone, the game an at-risk member must play, whether
-  the opt-out line shows, and what missing the game costs.
-- The guard of the restore, and its transaction.
+  and what it does, the tone, the line under it (`note`, a key), the game an
+  at-risk member must play, which opt-out line shows (`optOut`, a key), and
+  whether missing the game suspends. A surface that holds the moment of its
+  game already hands it in (`nextGameAt`).
+- The guard of the restore, the one rule a surface says "Restoring" by
+  (`restoring`), and its transaction.
 - The reads behind all of it, at one block, and the policy of the two things
   kept between reads: the constants per `spec_version`
   (`constants-cache.ts`) and the block time (`block-time.ts`).

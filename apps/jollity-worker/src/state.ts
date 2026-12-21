@@ -10,7 +10,7 @@
  * `jollity.seen`, both in lib/worker-bridge.ts. Every other key is the memory
  * of the worker, kept so a restart does not repeat itself.
  */
-import type { ChainSeat, ChainStanding, RingStanding } from "@individuality/standing"
+import type { ChainSeat, ChainStanding, RingStanding, StandingRules } from "@individuality/standing"
 import type { GameResults } from "./card"
 import type { WorkerHost } from "./host"
 import { chatCount, describeError } from "./telemetry"
@@ -258,6 +258,12 @@ export type StoredOutcome = {
    * missed line; read it through `storedStanding`, as storage is untrusted.
    */
   standing?: ChainStanding
+  /**
+   * The tier in force at the block `standing` was read at, which the card
+   * judges the stored row by. Absent on an outcome stored before the worker
+   * kept it; read it through `storedRules`.
+   */
+  tier?: Pick<StandingRules, "personhoodThreshold" | "absence">
   /** The position of the prize draw among the draws of the game, so a refresh reads the same one. */
   drawIndex?: number
   /** The prize read failed when the outcome was stored, and a later poll reads it again. */
@@ -312,6 +318,26 @@ export function storedStanding(outcome: Pick<StoredOutcome, "standing"> | null |
     seat: storedSeat(seat),
     ring: ring as RingStanding | null,
     ...(removedOnRecord === true ? { removedOnRecord: true } : {}),
+  }
+}
+
+/**
+ * The rules a stored outcome's standing is judged by: the tier stored with
+ * it, and no kickout delay or block time, which no line of a past game
+ * reads. Null for an outcome that stored none, or one that does not parse.
+ */
+export function storedRules(outcome: Pick<StoredOutcome, "tier"> | null | undefined): StandingRules | null {
+  const raw: unknown = outcome?.tier
+  if (typeof raw !== "object" || raw === null) return null
+  const { personhoodThreshold, absence } = raw as Record<string, unknown>
+  if (!isCount(personhoodThreshold)) return null
+  const grace = absence as Record<string, unknown> | null | undefined
+  if (grace !== null && (typeof grace !== "object" || !isCount(grace.allowedMisses) || !isCount(grace.window))) return null
+  return {
+    personhoodThreshold,
+    absence: grace === null ? null : { allowedMisses: grace.allowedMisses as number, window: grace.window as number },
+    kickoutDelayBlocks: null,
+    blockTimeMs: null,
   }
 }
 

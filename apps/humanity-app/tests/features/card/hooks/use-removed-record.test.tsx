@@ -61,10 +61,22 @@ describe("removedVerdict", () => {
     }
   });
 
-  it("leaves the record alone for a person with no row, or a candidate's", () => {
-    for (const card of [cardOf(read.fresh()), cardOf(read.candidate()), cardOf(read.finishingRegister())]) {
+  it("leaves the record alone for a person with no row, or a candidate's, while the ring was never asked about their key", () => {
+    for (const card of [cardOf(read.fresh()), cardOf(read.candidate())]) {
       expect(removedVerdict(card), card.state.stage).toBe("keep");
     }
+    // a card restored from storage with no snapshot says nothing of the ring either
+    const { snapshot: _dropped, ...restored } = cardOf(read.candidate());
+    expect(removedVerdict(restored as Parameters<typeof removedVerdict>[0])).toBe("keep");
+  });
+
+  it("clears once the ring answers for the person's own key and does not hold it suspended: a chain that started over", () => {
+    // the same genesis, the record written before the restart: no row any more, and the key not in the ring
+    for (const ring of ["absent", "onboarding", "included"] as const) {
+      expect(removedVerdict(cardOf(read.fresh({ ring }))), ring).toBe("clear");
+      expect(removedVerdict(cardOf(read.candidate({ ring }))), ring).toBe("clear");
+    }
+    expect(removedVerdict(cardOf(read.finishingRegister()))).toBe("clear");
   });
 });
 

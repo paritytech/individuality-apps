@@ -10,11 +10,15 @@
  *
  * It decides and words nothing: which game the block is about (`gameMoment`),
  * where the player stands with it (going, live, skipping), the one button and
- * what a tap does, the tone, the game an at-risk member must play, whether
- * the opt-out line shows, and what missing the game costs. Leaf formatting,
- * player counts and every word stay per product. It signs nothing and decides
- * no signing: the chat worker's automatic sign-up keeps its own rule, and a
- * choice of new or unknown never reads as going.
+ * what a tap does, the tone, the line under the block (`note`, a key), the
+ * game an at-risk member must play, which opt-out line shows (`optOut`, a
+ * key), and whether missing the game suspends. Leaf formatting, player counts
+ * and every word stay per product. It signs nothing and decides no signing:
+ * the chat worker's automatic sign-up keeps its own rule, and a choice of new
+ * or unknown never reads as going.
+ *
+ * A surface that already knows the moment of its game (the chat's card, from
+ * its slot) hands it in as one: `nextGameAt(standing, moment, ...)`.
  *
  * `gameMoment`, in order:
  *  - a called-off game wins over every claim, including a stale registered flag;
@@ -29,7 +33,7 @@
  *    is not in, once its sign-up has shut, gives way to the next at once.
  */
 import type { Participation } from "@individuality/shared-records"
-import type { PlayerStanding } from "./standing"
+import { holdsMembership, type PlayerStanding } from "./standing"
 
 /** The game the chain runs, or none, neutral between the two products' reads. Times are Unix seconds. */
 export type GameRead =
@@ -105,7 +109,21 @@ export function gameMoment(game: GameRead | null | undefined, nowSeconds: number
   return next ? upcoming(index + 1, next.startAt) : at("closed")
 }
 
-/** The clock values the block is decided with: the chat worker's and the reminder's, handed in so neither is mirrored here. */
+/**
+ * The moment the block is decided at, with what the sign-up button needs of
+ * the game. `nextGame` reads it off a `GameRead`; a surface that holds the
+ * moment already builds one.
+ */
+export interface NextGameMoment extends GameMoment {
+  /** When an open sign-up closes, in Unix seconds; absent when unknown. */
+  closesAt?: number
+  /** A sign-up from this surface is on its way. */
+  signingUp?: boolean
+  /** The read cannot say whether the chain holds the player for the game. */
+  holdUnknown?: boolean
+}
+
+/** The clock values and the taps of the surface the block is decided for, handed in so neither is mirrored here. */
 export interface NextGameRules {
   /** No automatic sign-up starts this close to the end of a game's sign-up, so from here a player not signed up gets the sign-up button. */
   closeMarginSeconds: number
@@ -117,23 +135,42 @@ export interface NextGameRules {
    * on a surface whose choice may never be read.
    */
   signUpWhileChoiceUnread: boolean
+  /**
+   * What I'll join again does for a player who opted out while the sign-up is
+   * open. True signs up, as I'll be there does (the chat's tap); false
+   * records the player taking part again, and signs nothing.
+   */
+  joinAgainSignsUp: boolean
+  /**
+   * Whether the surface has a tap that records a seated player with no choice
+   * on record as taking part. Without one they see the game alone until the
+   * sign-up button is there.
+   */
+  takePartWithoutChoice: boolean
 }
 
 export type NextGameAction =
   /** Signs up for the game by hand. */
-  | { does: "sign-up"; reads: "be-there" }
+  | { does: "sign-up"; reads: "be-there" | "join-again" }
   /** Hands off to the game. */
   | { does: "start-playing"; reads: "start-playing" }
   /** Records the player taking part again, and signs nothing. */
   | { does: "take-part"; reads: "play-after-all" | "join-again" }
 
-/** The game an at-risk member must play to keep their Membership. */
+/**
+ * The line under the block of a game ahead, as a key each product words:
+ *  - `play-this-game`: a member at risk, who keeps the Membership by playing it;
+ *  - `missing-suspends`: the same member sitting it out by a skip or an opt-out;
+ *  - `out`, `removable`: an archived seat, until the player is going again;
+ *  - `cannot-rejoin`: an archived seat with no way back on this account;
+ *  - `suspended`, `ended`: the Membership is suspended, or removed.
+ */
+export type NextGameNote = "play-this-game" | "missing-suspends" | "out" | "removable" | "cannot-rejoin" | "suspended" | "ended"
+
+/** The game an at-risk member must play to keep their Membership, while they can still act on it. */
 export interface MustPlay {
   gameIndex: number
-  startAt: number
-  /** What the game still takes: a sign-up, nothing more before it starts, or playing it now. */
-  by: "registration-open" | "confirmed" | "play-now"
-  /** The player sits this game out: the products raise it once per game, with Take part again. */
+  /** The player sits this game out by a skip or an opt-out: the products raise it once per game, with Take part again. */
   sittingOut: boolean
   /** False when taking part again cannot bring them into this game: they left it, and the chain takes no second sign-up. */
   savable: boolean
@@ -143,8 +180,9 @@ export interface NextGameBlock {
   mode: GameMode
   game: GameMoment["game"]
   /**
-   * `hidden` draws nothing (the game is unread, or the Membership is removed);
-   * `ahead` is a game ahead or on; the rest are a label over a line.
+   * `hidden` draws nothing (the game is unread, or the Membership is removed
+   * and the block has nothing for the account); `ahead` is a game ahead or
+   * on; the rest are a label over a line.
    */
   face: "hidden" | "ahead" | "not-scheduled" | "results-pending" | "cancelled"
   /** Where the player stands with a game ahead. */
@@ -153,21 +191,25 @@ export interface NextGameBlock {
   /** The game is on: a count of players reads playing, not going. */
   playing: boolean
   tone: "at-risk" | "out" | "removable" | null
+  /** The line under the block of a game ahead; null for none. */
+  note: NextGameNote | null
   mustPlay: MustPlay | null
-  /** Whether the opt-out line shows under the block. */
-  offersBreak: boolean
   /**
-   * What sitting the next game out does: `suspension` for a member at risk,
-   * `a-miss` for a recorded miss, `nothing` where no miss is recorded (a seat
-   * that is out, or none). Null when it cannot be said.
+   * Which opt-out line sits under the block, null for none: `weekly-games`
+   * for a player with no Membership to lose, who only leaves the games (new,
+   * a candidate, removed), `membership` for everyone else (finishing, a
+   * member, suspended, and while the chain is unread).
    */
-  missCosts: "a-miss" | "suspension" | "nothing" | null
+  optOut: "membership" | "weekly-games" | null
+  /** Sitting the next game out suspends the Membership: a member at risk, on a seat the chain records misses for. */
+  missSuspends: boolean
 }
 
 type Shown = Pick<NextGameBlock, "status" | "action">
 
 const NOTHING: Shown = { status: null, action: null }
 const SIGN_UP: Shown = { status: null, action: { does: "sign-up", reads: "be-there" } }
+const SIGN_UP_AGAIN: Shown = { status: null, action: { does: "sign-up", reads: "join-again" } }
 const JOIN_AGAIN: Shown = { status: null, action: { does: "take-part", reads: "join-again" } }
 
 /**
@@ -183,13 +225,15 @@ function sittingOut(choice: Participation): Shown | null {
   return null
 }
 
-/** A seated player with no act on record sits out too: the way in before sign-up opens is the same I'll join again. */
-function seatedWithoutChoice(standing: PlayerStanding): boolean {
-  return "seat" in standing && standing.seat === "sitting-out" && standing.why === "no-choice"
-}
+type Seated = Extract<PlayerStanding, { seat: string }>
 
-function shown(standing: PlayerStanding, game: GameRead | null | undefined, moment: GameMoment, choice: Participation, nowSeconds: number, rules: NextGameRules): Shown {
+const sitsOut = (standing: PlayerStanding, ...why: Extract<Seated, { seat: "sitting-out" }>["why"][]) =>
+  "seat" in standing && standing.seat === "sitting-out" && why.includes(standing.why)
+
+function shown(standing: PlayerStanding, moment: NextGameMoment, choice: Participation, nowSeconds: number, rules: NextGameRules): Shown {
   const out = sittingOut(choice)
+  // a seated player with no act on record sits out too: the way in before sign-up opens is the same I'll join again
+  const unchosen = rules.takePartWithoutChoice && sitsOut(standing, "no-choice") ? JOIN_AGAIN : null
   switch (moment.mode) {
     case "unread":
     case "results-pending":
@@ -198,24 +242,20 @@ function shown(standing: PlayerStanding, game: GameRead | null | undefined, mome
     // No game listed: only the way back for a player who sits out.
     case "no-game":
     case "closed":
-      return { status: null, action: (out ?? (seatedWithoutChoice(standing) ? JOIN_AGAIN : NOTHING)).action }
+      return { status: null, action: (out ?? unchosen ?? NOTHING).action }
     // Before sign-up opens there is no way in, only where the player stands.
     case "upcoming":
     case "unknown":
-      if (out) return out
-      if (seatedWithoutChoice(standing)) return JOIN_AGAIN
-      return { status: choice.state === "taking-part" ? "going" : null, action: null }
+      return out ?? unchosen ?? { status: choice.state === "taking-part" ? "going" : null, action: null }
     case "registration-open": {
       if (choice.state === "unknown") return rules.signUpWhileChoiceUnread ? SIGN_UP : NOTHING
-      if (out) return out
+      if (out) return out === JOIN_AGAIN && rules.joinAgainSignsUp ? SIGN_UP_AGAIN : out
       // they left this game, and the chain takes no second sign-up for it
-      if ("seat" in standing && standing.seat === "sitting-out" && standing.why === "unregistered") return NOTHING
-      const closesAt = game?.kind === "game" ? game.registrationEndsAt : undefined
-      const signingUp = game?.kind === "game" && game.signingUp === true
+      if (sitsOut(standing, "unregistered")) return NOTHING
       const gaveUp = choice.state === "taking-part" && choice.game === "gave-up"
-      const chatTries = closesAt === undefined || nowSeconds < closesAt - rules.closeMarginSeconds
+      const chatTries = moment.closesAt === undefined || nowSeconds < moment.closesAt - rules.closeMarginSeconds
       const automatic = choice.state === "taking-part" && !gaveUp && chatTries
-      return signingUp || automatic ? { status: "going", action: null } : SIGN_UP
+      return moment.signingUp === true || automatic ? { status: "going", action: null } : SIGN_UP
     }
     case "confirmed":
     case "play-now": {
@@ -244,32 +284,42 @@ const FACES: Record<GameMode, NextGameBlock["face"]> = {
 /** The modes whose block names a game ahead that is not yet played, or none: where the opt-out line sits. */
 const BREAK_MODES: ReadonlySet<GameMode> = new Set<GameMode>(["no-game", "upcoming", "registration-open", "confirmed"])
 
-function archived(standing: PlayerStanding): boolean {
+function archived(standing: PlayerStanding): standing is Extract<Seated, { seat: "out" | "removable" }> {
   return "seat" in standing && (standing.seat === "out" || standing.seat === "removable")
 }
 
-function missCostsOf(standing: PlayerStanding): NextGameBlock["missCosts"] {
-  if (!("seat" in standing)) return standing.stage === "unknown" ? null : "nothing"
-  if (standing.seat === "unread") return null
-  if (standing.seat === "none" || archived(standing)) return "nothing"
-  if (standing.stage !== "member") return "a-miss"
-  if (standing.atRisk === null) return null
-  return standing.atRisk ? "suspension" : "a-miss"
+/** A member whose next recorded miss suspends, on a seat the chain records misses for. */
+function missSuspends(standing: PlayerStanding): boolean {
+  return standing.stage === "member" && standing.atRisk === true && (standing.seat === "playing" || standing.seat === "sitting-out")
 }
 
-function mustPlayOf(standing: PlayerStanding, game: GameRead | null | undefined, moment: GameMoment): MustPlay | null {
-  if (standing.stage !== "member" || standing.atRisk !== true || archived(standing)) return null
-  // only a game the player can still act on, and only once the chain says whether it holds them
-  if (game?.kind !== "game" || game.registered === null || moment.game === null) return null
-  if (moment.mode !== "registration-open" && moment.mode !== "confirmed" && moment.mode !== "play-now") return null
-  const out = standing.seat === "sitting-out"
-  return {
-    gameIndex: game.index,
-    startAt: game.startAt,
-    by: moment.mode,
-    sittingOut: out,
-    savable: !(standing.seat === "sitting-out" && standing.why === "unregistered"),
+function noteOf(standing: PlayerStanding, status: NextGameBlock["status"]): NextGameNote | null {
+  if (standing.stage === "removed") return "ended"
+  if (archived(standing) && standing.comeBack === "closed") return "cannot-rejoin"
+  if (standing.stage === "suspended") return "suspended"
+  // the surface may know of a sign-up before the standing read does, and then the player is going
+  const going = status === "going" || status === "live"
+  if (archived(standing)) {
+    if (going) return null
+    return standing.seat === "removable" && holdsMembership(standing) ? "removable" : "out"
   }
+  if (standing.stage !== "member" || standing.atRisk !== true) return null
+  return sitsOut(standing, "skipping", "opted-out") && !going ? "missing-suspends" : "play-this-game"
+}
+
+function mustPlayOf(standing: PlayerStanding, moment: NextGameMoment): MustPlay | null {
+  if (!missSuspends(standing)) return null
+  // only a game the player can still act on, and only once the chain says whether it holds them
+  if (moment.game === null || moment.game.index === null || moment.holdUnknown === true) return null
+  if (moment.mode !== "registration-open" && moment.mode !== "confirmed" && moment.mode !== "play-now") return null
+  return { gameIndex: moment.game.index, sittingOut: sitsOut(standing, "skipping", "opted-out"), savable: !sitsOut(standing, "unregistered") }
+}
+
+/** The moment of `game` at `nowSeconds`, with what the sign-up button reads of it. */
+function momentOf(game: GameRead | null | undefined, nowSeconds: number): NextGameMoment {
+  const moment = gameMoment(game, nowSeconds)
+  if (game?.kind !== "game") return moment
+  return { ...moment, closesAt: game.registrationEndsAt, signingUp: game.signingUp === true, holdUnknown: game.registered === null }
 }
 
 /**
@@ -282,11 +332,16 @@ function mustPlayOf(standing: PlayerStanding, game: GameRead | null | undefined,
  *  - a player who opted out sees the block of one who never signed up, with
  *    I'll join again; one who skips reads so, with Play after all; a seated
  *    player with no choice on record gets I'll join again before sign-up
- *    opens, and the sign-up button once it has;
+ *    opens where the surface can record it, and the sign-up button once it
+ *    has;
  *  - no countdown: Live and Start playing from the join, ahead of the start.
- * On top of that the standing: a removed Membership draws no block; an
- * archived seat that cannot come back on this account has no button; the
- * opt-out line is not offered where no miss is recorded.
+ * On top of that the standing:
+ *  - an archived seat that cannot come back on this account has no button,
+ *    and no opt-out line, since no miss is recorded for it;
+ *  - a removed Membership is offered no way back in: no sign-up and no I'll
+ *    join again. It keeps Start playing for a game the chain holds it for,
+ *    and the opt-out line while it still takes part, so the automatic sign-up
+ *    can be stopped. With neither, and nowhere it stands, the block is hidden.
  */
 export function nextGame(
   standing: PlayerStanding,
@@ -295,31 +350,39 @@ export function nextGame(
   nowSeconds: number,
   rules: NextGameRules,
 ): NextGameBlock {
-  const moment = gameMoment(game, nowSeconds)
-  if (standing.stage === "removed") {
-    return { ...moment, face: "hidden", status: null, action: null, playing: false, tone: null, mustPlay: null, offersBreak: false, missCosts: "nothing" }
-  }
+  return nextGameAt(standing, momentOf(game, nowSeconds), choice, nowSeconds, rules)
+}
+
+/** `nextGame` for a surface that holds the moment of its game already. */
+export function nextGameAt(
+  standing: PlayerStanding,
+  moment: NextGameMoment,
+  choice: Participation,
+  nowSeconds: number,
+  rules: NextGameRules,
+): NextGameBlock {
   const out = archived(standing)
-  const cannotReturn = out && "seat" in standing && (standing.seat === "out" || standing.seat === "removable") && standing.comeBack === "closed"
-  const { status, action } = cannotReturn ? NOTHING : shown(standing, game, moment, choice, nowSeconds, rules)
+  const removed = standing.stage === "removed"
+  const offered = out && standing.comeBack === "closed" ? NOTHING : shown(standing, moment, choice, nowSeconds, rules)
+  const action = removed && offered.action?.does !== "start-playing" ? null : offered.action
+  const { status } = offered
+  const face = FACES[moment.mode]
   const takesPart = choice.state === "taking-part" || choice.state === "skipping" || choice.state === "skipping-held"
-  const tone: NextGameBlock["tone"] =
-    "seat" in standing && standing.seat === "removable"
-      ? "removable"
-      : out
-        ? "out"
-        : standing.stage === "member" && standing.atRisk === true
-          ? "at-risk"
-          : null
+  // no Membership to lose: one who never held it, or whose Membership has ended. Unread reads as before, about the Membership.
+  const gamesOnly = standing.stage === "new" || standing.stage === "candidate" || removed
+  const optOut = takesPart && !out && BREAK_MODES.has(moment.mode) ? (gamesOnly ? "weekly-games" : "membership") : null
+  const tone: NextGameBlock["tone"] = out ? standing.seat : standing.stage === "member" && standing.atRisk === true ? "at-risk" : null
   return {
-    ...moment,
-    face: FACES[moment.mode],
+    mode: moment.mode,
+    game: moment.game,
+    face: removed && status === null && action === null && optOut === null ? "hidden" : face,
     status,
     action,
-    playing: moment.game !== null && FACES[moment.mode] === "ahead" && nowSeconds >= moment.game.startAt - rules.joinLeadSeconds,
+    playing: moment.game !== null && face === "ahead" && nowSeconds >= moment.game.startAt - rules.joinLeadSeconds,
     tone,
-    mustPlay: mustPlayOf(standing, game, moment),
-    offersBreak: takesPart && !out && BREAK_MODES.has(moment.mode),
-    missCosts: missCostsOf(standing),
+    note: face === "ahead" ? noteOf(standing, status) : null,
+    mustPlay: mustPlayOf(standing, moment),
+    optOut,
+    missSuspends: missSuspends(standing),
   }
 }

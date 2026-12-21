@@ -427,10 +427,9 @@ describe("useAutoRegisterPersonhood, the restore", () => {
     rerender();
     // The restore carries no key: the first registration's send is never the one that goes.
     expect(mocks.registerPersonhood).not.toHaveBeenCalled();
-    expect(mocks.restoreMembership.mock.calls[0]?.[0]).toMatchObject({
-      candidate: { address: CANDIDATE },
-      game: { kind: "none" },
-    });
+    expect(mocks.restoreMembership.mock.calls[0]?.[0]).toMatchObject({ candidate: { address: CANDIDATE } });
+    // The send reads the game itself, at the block it reads the standing: none is handed in.
+    expect(mocks.restoreMembership.mock.calls[0]?.[0]).not.toHaveProperty("game");
     await waitFor(() => expect(readPersonhoodRegistration(OWNER)).toMatchObject({ status: "sent", txHash: "0xre" }));
     await waitFor(() => expect(invalidate).toHaveBeenCalledWith({ queryKey: ["chain", "humanity-card"] }));
     expect(mocks.restoreMembership).toHaveBeenCalledTimes(1);
@@ -450,7 +449,6 @@ describe("useAutoRegisterPersonhood, the restore", () => {
 
     rerender({ game: signUpShut() });
     await waitFor(() => expect(mocks.restoreMembership).toHaveBeenCalledTimes(1));
-    expect(mocks.restoreMembership.mock.calls[0]?.[0]).toMatchObject({ game: { kind: "game", phase: "shuffle" } });
   });
 
   it.each([

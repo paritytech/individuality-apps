@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest"
 import { readyToRegister } from "@parity/product-sdk-individuality"
 import { AT, chain, NOW_MS, rowsFor, RULE_SETS, TAKING_PART } from "./fixtures.test-support"
 import type { GameRead } from "./next-game"
-import { restoreReadiness } from "./restore"
+import { restoreReadiness, restoring } from "./restore"
 import { playerStanding, type ChainStanding, type StandingRules } from "./standing"
 
 const NOW = 1_800_000_000
@@ -48,5 +48,14 @@ describe.each(Object.entries(RULE_SETS))("whether a suspended Membership is rest
   it("sends it for a member who sits out, whose seat is still in Game.Players", () => {
     const standing = playerStanding(chain({ row: rows.suspendedReady }), rules, { state: "opted-out" }, NOW_MS)
     expect(restoreReadiness(standing, between, NOW)).toEqual({ restore: "send" })
+  })
+
+  it("reads as restoring exactly when only the game is waited on", () => {
+    const standing = (overrides: Partial<ChainStanding>) => playerStanding(chain(overrides), rules, TAKING_PART, NOW_MS)
+    expect(restoring(standing({ row: rows.suspendedReady }))).toBe(true)
+    expect(restoring(standing({ row: rows.suspendedPlay }))).toBe(false)
+    expect(restoring(standing({ row: rows.suspendedReady, seat: { list: "archived", archivedSince: AT.number - 10 } }))).toBe(false)
+    expect(restoring(standing({ row: rows.member, ring: "suspended" }))).toBe(false)
+    expect(restoring(standing({ row: rows.member }))).toBe(false)
   })
 })

@@ -1,8 +1,8 @@
 // Copyright 2026 Parity Technologies (UK) Ltd.
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-/** The sheet the home lays over itself, for the last-day sheet
- *  (`CautionSheet`). It says a title and a line and holds the buttons it is
+/** The sheet the home lays over itself, for the at-risk sheet
+ *  (`AtRiskSheet`). It says a title and a line and holds the buttons it is
  *  given. It never traps: the scrim and Escape
  *  put it away, as a button of its own does.
  *
@@ -59,7 +59,7 @@ export function Sheet({ title, sub, icon, onDismiss, children }: SheetProps) {
   return (
     <dialog
       ref={dialog}
-      className="caution-sheet"
+      className="home-sheet"
       aria-labelledby={titleId}
       aria-describedby={subId}
       onCancel={(event) => {

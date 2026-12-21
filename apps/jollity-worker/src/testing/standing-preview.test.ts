@@ -32,14 +32,15 @@ describe("the preview of the chat's standing words", () => {
       "member, can be removed": ["removable"],
       "suspended, needs games": ["suspended"],
       "suspended, restore ready": ["restore-ready"],
-      "suspended, restore ready, out of the games": ["restore-ready"],
+      "suspended, restore ready, out of the games": ["restore-sign-up"],
       "suspended by another road": ["suspended"],
       removed: ["removed"],
     })
   })
 
-  it("offers a removed account no sign-up on any card", () => {
-    expect(previewOf("removed").join("\n")).not.toMatch(/I'll be there|I'll join again|Play after all|You're going/)
+  it("offers a removed account no sign-up on any card, and the way to stop the automatic one", () => {
+    expect(previewOf("removed").join("\n")).not.toMatch(/I'll be there|I'll join again|Play after all/)
+    expect(previewOf("removed").join("\n")).toContain("takes part: You're going | Your Membership has ended. | Opt out of the weekly games")
     expect(standingPreview()).toContain("== removed ==")
   })
 })

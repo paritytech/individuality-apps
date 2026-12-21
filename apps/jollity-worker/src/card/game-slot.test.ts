@@ -1768,39 +1768,77 @@ describe("the card of a game ahead says where the player stands", () => {
     expect(JSON.stringify(open)).toContain(ACTION_REGISTER)
   })
 
-  it("shows a seated player with no choice on record the warning, and no button the chat cannot answer before the sign-up opens", () => {
-    const noChoice = { state: "new" } as const
-    const standing = standingIn("member, at risk", noChoice)
-    expect(standing).toMatchObject({ seat: "sitting-out", why: "no-choice" })
-    expect(said(next, { participation: noChoice, standing })).toEqual(["Missing this game suspends your Membership"])
-    expect(said(register, { participation: noChoice, standing })).toEqual(["I'll be there", "Missing this game suspends your Membership"])
+  it("tells a seated player with no choice on record, or an unread one, to play, as Humanity does, with no button the chat cannot answer before the sign-up opens", () => {
+    // sitting out by no act of theirs: the worker may sign them up all the same, so the line says which game counts
+    for (const choice of [{ state: "new" }, { state: "unknown" }] as const) {
+      const standing = standingIn("member, at risk", choice)
+      expect(standing).toMatchObject({ seat: "sitting-out" })
+      expect(said(next, { participation: choice, standing })).toEqual(["Play this game to keep your Membership."])
+      expect(said(register, { participation: choice, standing })).toEqual(["I'll be there", "Play this game to keep your Membership."])
+    }
+    // nor on the card of a sign-up that closed with no game after it
+    expect(strings(gameCardNode({ kind: "closed", startAt: START }, { ...IDLE_UI, participation: { state: "new" }, standing: standingIn("member, at risk", { state: "new" }) }, START - 30))).toEqual(["Next game", "Not scheduled yet"])
   })
 
   it("tells a player who is out of the games how to come back, and offers no opt-out where no miss is recorded", () => {
     for (const situation of ["member, out of the games", "candidate, out of the games"] as const) {
       expect(said(register, { participation: takingPart, standing: standingIn(situation) }, START - 60)).toEqual(["I'll be there", "You're out of the games. Sign up to play again."])
     }
-    expect(said(next, { participation: takingPart, standing: standingIn("member, can be removed") })).toEqual([
-      "You're going",
-      "Anyone can now remove your Membership. Play the next game to keep it.",
-    ])
+    const noChoice = { state: "new" } as const
+    expect(said(next, { participation: noChoice, standing: standingIn("member, can be removed", noChoice) })).toEqual(["Anyone can now remove your Membership. Play the next game to keep it."])
+  })
+
+  it("does not tell a player who is going that they are out: the worker signs them up before the standing read says so", () => {
+    for (const situation of ["member, out of the games", "candidate, out of the games", "member, can be removed"] as const) {
+      expect(said(next, { participation: takingPart, standing: standingIn(situation) }), situation).toEqual(["You're going"])
+      expect(said(register, { participation: takingPart, standing: standingIn(situation) }), situation).toEqual(["You're going"])
+      expect(said(registered, { participation: takingPart, standing: standingIn(situation) }), situation).toEqual(["You're going"])
+    }
+  })
+
+  it("says so, with nothing to tap, where the chain gives an archived player no way back on this account", () => {
+    const closed = { ...standingIn("member, out of the games"), comeBack: "closed" as const }
+    expect(said(register, { participation: takingPart, standing: closed })).toEqual(["You can't rejoin the games on this account."])
+    expect(said(next, { participation: { state: "opted-out" }, standing: closed })).toEqual(["You can't rejoin the games on this account."])
   })
 
   it("tells a suspended member so under the game", () => {
     expect(said(registered, { participation: takingPart, standing: standingIn("suspended, needs games") })).toEqual(["You're going", "Your Membership is suspended.", cardCopy.OPT_OUT])
   })
 
-  it("offers a removed account no sign-up, whatever its choice, and says the Membership has ended", () => {
+  it("offers a removed account no sign-up and no way back in, whatever its choice, and says the Membership has ended", () => {
     const standing = standingIn("removed")
-    for (const participation of [takingPart, { state: "unknown" } as const, { state: "new" } as const, { state: "opted-out" } as const]) {
-      for (const slot of [next, register, registered, { kind: "starting" as const, startAt: START }]) {
-        const node = gameCardNode(slot, { ...IDLE_UI, participation, standing }, START - 60)
-        expect(strings(node).slice(ahead(START, START - 60).length)).toEqual(["Your Membership has ended."])
+    const choices = [takingPart, { state: "unknown" }, { state: "new" }, { state: "opted-out" }, { state: "skipping" }] as const
+    for (const participation of choices) {
+      for (const slot of [next, register, { kind: "closed" as const, startAt: START, nextStartAt: START + 7 * 86_400 }]) {
+        const node = gameCardNode(slot, { ...IDLE_UI, participation, standing }, START - 3600)
+        expect(strings(node)).toContain("Your Membership has ended.")
+        for (const offer of [cardCopy.ILL_BE_THERE, cardCopy.ILL_JOIN_AGAIN, cardCopy.PLAY_AFTER_ALL, cardCopy.START_PLAYING]) expect(strings(node)).not.toContain(offer)
         expect(JSON.stringify(node)).not.toContain(ACTION_REGISTER)
       }
     }
+    // one who stopped taking part reads the line alone
+    expect(said(register, { participation: { state: "opted-out" }, standing })).toEqual(["Your Membership has ended."])
     // the slide of a host that draws one is a sign-up too
     expect(JSON.stringify(gameCardNode(register, { ...IDLE_UI, standing }, now, { slide: true }))).not.toContain(ACTION_REGISTER)
+  })
+
+  it("keeps the opt-out in reach of a removed account the worker still signs up, in the words of one who only leaves the games", () => {
+    const standing = standingIn("removed")
+    expect(said(next, { participation: takingPart, standing })).toEqual(["You're going", "Your Membership has ended.", cardCopy.OPT_OUT_GAMES])
+    expect(said(register, { participation: takingPart, standing })).toEqual(["You're going", "Your Membership has ended.", cardCopy.OPT_OUT_GAMES])
+    expect(said(next, { participation: { state: "skipping" }, standing })).toEqual(["Skipping this game", "Your Membership has ended.", cardCopy.OPT_OUT_GAMES])
+  })
+
+  it("keeps Start playing for a removed account the chain holds for the running game", () => {
+    const node = gameCardNode({ kind: "starting", startAt: START }, { ...IDLE_UI, participation: takingPart, standing: standingIn("removed") }, START - 30)
+    expect(strings(node)).toEqual(expect.arrayContaining([cardCopy.START_PLAYING, "Your Membership has ended."]))
+  })
+
+  it("words the opt-out line by what the player has to lose", () => {
+    const line = (situation: Parameters<typeof standingIn>[0]) => said(next, { participation: takingPart, standing: standingIn(situation) }).at(-1)
+    for (const situation of ["member", "member, at risk", "finishing, about to register", "finishing, waiting on the ring", "suspended, needs games"] as const) expect(line(situation), situation).toBe("Opt out of Polkadot membership")
+    for (const situation of ["new", "candidate", "removed"] as const) expect(line(situation), situation).toBe("Opt out of the weekly games")
   })
 
   it("says nothing of the standing while the chain is unread, and guesses no warning while the rules are", () => {

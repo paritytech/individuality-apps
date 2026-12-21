@@ -270,32 +270,45 @@ The worker decides none of it. It reads, words and remembers:
   name, and a restored member's, wait for it. The constant
   `Game.NonPlayingKickoutTime` is kept in memory per `spec_version`. The read
   also gives the SDK's own, narrower member rule, which `memberBefore` and
-  the results card still go by. Once a minute, as before.
+  the results card still go by. Once a minute, as before. For a seat that is
+  out of the games the worker also reads the SDK's seat path, as the sign-up
+  does (`seatPathOf` in `src/index.ts`), and hands it in as
+  `ChainStanding.seatPath`: an account the SDK rules out is told it cannot
+  rejoin, and offered no sign-up, as in Humanity.
 - **The card of a game ahead** takes what it shows from the package's
   `nextGame` (`aheadBlock` in `src/card/game-slot.ts`): where the player
-  stands with the game, the one button, the opt-out line, and the tone its
-  line is worded from. The slot still says which moment of its game a card
-  is at, and what a tap does is unchanged. `nextGame` signs nothing; the
+  stands with the game, the one button and what a tap on it does, which
+  opt-out line sits beneath (of Polkadot membership, or of the weekly games
+  for a player with no Membership to lose), and the line under it, as a key
+  the card words. The slot still says which moment of its game a card is at,
+  and hands it over as one; what a tap does is unchanged. `nextGame` signs nothing; the
   automatic sign-up keeps its own rule.
 - **The card of a missed game** stores what the chain held
-  (`StoredOutcome.standing`) and derives its line when it is drawn, under the
-  tier of the latest read. An outcome stored by an older build has none, and
-  says only that the game was missed.
+  (`StoredOutcome.standing`) with the tier in force at that block
+  (`StoredOutcome.tier`), and derives its line from the two when it is drawn:
+  a past card never moves with a later read. An outcome stored by an older
+  build has none, and says only that the game was missed.
 - **The news** (`src/membership/chat.ts`): at risk, out of the games,
-  removable, suspended, restore ready, restored, removed, and a candidate
-  back at the start, beside the congratulation and the username claim. Each
-  is said once per episode, remembered in `jollity.membership.chat:<address>`
-  (version 2; a version 1 record is carried over with all it announced). The
-  first look of this version is quiet about what it finds already so, except
-  that a member who is out of the games, or removable, is told once. Nothing
+  removable, suspended, restore ready (open Humanity for a seated member,
+  sign up first for one without a seat), restored, removed, and a candidate
+  back at the start, beside the congratulation and the username claim. One
+  fold (`foldMembership`) takes a read and returns the record and the lines
+  owed. Each is said once per episode, remembered in
+  `jollity.membership.chat:<address>` (version 2; a version 1 record keeps
+  all it announced and nothing else). The first look on a chain is a quiet
+  baseline about what it finds already so, except that a suspended member,
+  and a member who is out of the games or removable, is told once. Nothing
   is said about the player's own skip or opt-out.
 - **Removed**: the chain cannot tell the worker, since a removed member has
   no score row and reads as a new player. Humanity's record
   (`humanity.removed`, per genesis, read with `readProductJSON`) says so, and
   so does the worker's own record once it saw the game recognise the player
   on that chain and finds the row gone. Either goes into the read as
-  `removedOnRecord`. A removed account gets its one line, and its cards offer
-  no sign-up.
+  `removedOnRecord`. A chain that started over under the same genesis (a
+  block below the oldest the record saw) is read as another chain. A removed
+  account gets its one line, and its cards offer no sign-up; while it still
+  takes part they keep Start playing for a game the chain holds it for, and
+  the opt-out line, so the automatic sign-up can be stopped.
 
 `npm run standing:preview -w @jollity/worker` prints every card and line for
 every situation, with no chain (`src/testing/standing-preview.ts`).

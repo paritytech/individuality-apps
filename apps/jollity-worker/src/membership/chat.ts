@@ -15,16 +15,19 @@
  * how the chat learns a Membership was removed: the worker holds no key of
  * the person, so a member whose score row is gone would read as a new player
  * (`removedBefore`). Humanity's removed record says the same where Humanity
- * saw it first.
+ * saw it first. A chain that started over under the same genesis (a block
+ * below the oldest the record saw) is another chain: nothing seen before it
+ * says anything of the player now.
  *
- * The first observation of a record this build did not write is a quiet
- * baseline: what it finds already so is marked without a line, except that a
- * member who is out of the games, or can be removed, is told once.
+ * The first observation on a chain is a quiet baseline: what it finds already
+ * so is marked without a line, except that a suspended member, and a member
+ * who is out of the games or can be removed, is told once. A record of the
+ * version before keeps all it announced and starts from that baseline.
  *
- * Pure module: types, parsing of untrusted storage, the planner and the tree.
+ * Pure module: types, parsing of untrusted storage, the fold and the tree.
  */
 import { rowClearsRemoved } from "@individuality/shared-records"
-import { holdsMembership, type BlockSample, type ChainStanding, type PlayerStanding } from "@individuality/standing"
+import { holdsMembership, type BlockSample, type PlayerStanding } from "@individuality/standing"
 import { ACTION_USERNAME, DARK_THEME_ART_WELL, artCard, button, doneButton, formatDay, spacer, type ColorToken, type RenderNode } from "../card"
 
 export const MESSAGE_MEMBERSHIP = "jollity.membership"
@@ -38,6 +41,7 @@ export type MembershipMessageKind =
   | "out"
   | "removable"
   | "restore-ready"
+  | "restore-sign-up"
   | "removed"
   | "candidate-reset"
 
@@ -57,19 +61,11 @@ export interface MembershipObservation {
   standing: PlayerStanding
   /** The member still wears a numbered name, so the username is there to claim. */
   claimable: boolean
-  /** The block the standing was read at, kept so a later run measures the block time from its first read. */
+  /** The block the standing was read at: a later run measures the block time from the oldest, and a lower one is a chain that started over. */
   block?: BlockSample
-  /**
-   * Whether the date of an out member's removal is still on its way: the
-   * kickout delay or the block time is unread, and a later read may say. The
-   * line waits for it, and goes without a date only where there is none to
-   * come (a seat nobody can kick out).
-   */
-  dateComing?: boolean
 }
 
-/** The stage the record last saw. `other` is all a version 1 record says of anyone but a member or a suspended one. */
-type SeenStage = Exclude<PlayerStanding["stage"], "unknown"> | "other"
+type SeenStage = Exclude<PlayerStanding["stage"], "unknown">
 
 const MEMBERSHIP_RECORD_VERSION = 2 as const
 
@@ -81,46 +77,22 @@ export interface MembershipRecord {
   stage: SeenStage | null
   /** The game recognised the player when last seen, so a score row gone since means the Membership was removed. */
   held: boolean
-  /** The first observation of this version has run, and what it found already so is marked. */
-  quieted: boolean
   claimable: boolean
-  /** Set on the step from suspended back to member, until the `restored` line goes out. */
+  /** Set on the step from suspended back to holding Membership, until the `restored` line goes out. */
   restoredPending: boolean
   /** Set when a candidate's score row is gone and they are new again, until the `candidate-reset` line goes out. */
   resetPending: boolean
-  /** When an out member can be removed, in Unix milliseconds, an estimate; null for no date. */
-  removalAroundMs: number | null
-  /** The out line waits for its date (`MembershipObservation.dateComing`). */
-  dateComing: boolean
   /** The oldest block seen on `genesis`, from which a later run measures the block time. */
   block: BlockSample | null
   announced: MembershipMessageKind[]
 }
 
-const KINDS: readonly MembershipMessageKind[] = ["membership", "claim", "suspended", "restored", "at-risk", "out", "removable", "restore-ready", "removed", "candidate-reset"]
-const V1_KINDS: readonly MembershipMessageKind[] = ["membership", "claim", "suspended", "restored"]
-const STAGES: readonly SeenStage[] = ["new", "candidate", "finishing", "member", "suspended", "removed", "other"]
-const V1_STAGES: Record<string, SeenStage> = { member: "member", suspended: "suspended", other: "other" }
+const KINDS: readonly MembershipMessageKind[] = ["membership", "claim", "suspended", "restored", "at-risk", "out", "removable", "restore-ready", "restore-sign-up", "removed", "candidate-reset"]
+const STAGES: readonly SeenStage[] = ["new", "candidate", "finishing", "member", "suspended", "removed"]
 
 export function emptyMembershipRecord(): MembershipRecord {
-  return {
-    version: MEMBERSHIP_RECORD_VERSION,
-    genesis: null,
-    stage: null,
-    held: false,
-    quieted: false,
-    claimable: false,
-    restoredPending: false,
-    resetPending: false,
-    removalAroundMs: null,
-    dateComing: false,
-    block: null,
-    announced: [],
-  }
+  return { version: MEMBERSHIP_RECORD_VERSION, genesis: null, stage: null, held: false, claimable: false, restoredPending: false, resetPending: false, block: null, announced: [] }
 }
-
-const kindsOf = (raw: unknown, known: readonly MembershipMessageKind[]) =>
-  Array.isArray(raw) ? [...new Set(raw.filter((kind): kind is MembershipMessageKind => known.includes(kind as MembershipMessageKind)))] : []
 
 const count = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value)
 
@@ -134,44 +106,36 @@ function blockOf(raw: unknown): BlockSample | null {
  * Parse untrusted storage. Anything unreadable starts over from no baseline.
  * Never throws.
  *
- * A version 1 record is carried over with all it announced, so no
- * `membership` or `claim` line is said twice. Its standing becomes the last
- * stage, which keeps the suspended and restored lines in step. It names no
- * chain, so it is no ground to call a Membership removed (a network that
- * started over would read the same), and what the first observation finds
- * already so is still to be marked.
+ * A version 1 record keeps all it announced, so no `membership` or `claim`
+ * line is said twice, and nothing else: it names no chain and no stage this
+ * version knows, so the next observation is its baseline. A stage this build
+ * does not know is read the same way.
  */
 export function sanitizeMembershipRecord(raw: unknown): MembershipRecord {
   if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return emptyMembershipRecord()
   const value = raw as Record<string, unknown>
-  if (value.version === 1) {
-    const stage = value.standing === null ? null : V1_STAGES[value.standing as string]
-    if (stage === undefined) return emptyMembershipRecord()
-    return {
-      ...emptyMembershipRecord(),
-      stage,
-      claimable: value.claimable === true,
-      restoredPending: value.restoredPending === true && stage === "member",
-      announced: kindsOf(value.announced, V1_KINDS),
-    }
-  }
-  if (value.version !== MEMBERSHIP_RECORD_VERSION) return emptyMembershipRecord()
-  const stage = value.stage
-  if (stage !== null && !STAGES.includes(stage as SeenStage)) return emptyMembershipRecord()
+  if (value.version !== 1 && value.version !== MEMBERSHIP_RECORD_VERSION) return emptyMembershipRecord()
+  const stage = value.version !== 1 && STAGES.includes(value.stage as SeenStage) ? (value.stage as SeenStage) : null
   return {
     version: MEMBERSHIP_RECORD_VERSION,
-    genesis: typeof value.genesis === "string" ? value.genesis : null,
-    stage: stage as SeenStage | null,
-    held: value.held === true,
-    quieted: value.quieted === true,
+    genesis: stage !== null && typeof value.genesis === "string" ? value.genesis : null,
+    stage,
+    held: stage !== null && value.held === true,
     claimable: value.claimable === true,
     restoredPending: value.restoredPending === true && (stage === "member" || stage === "finishing"),
     resetPending: value.resetPending === true && stage === "new",
-    removalAroundMs: count(value.removalAroundMs) ? value.removalAroundMs : null,
-    dateComing: value.dateComing === true,
-    block: blockOf(value.block),
-    announced: kindsOf(value.announced, KINDS),
+    block: stage === null ? null : blockOf(value.block),
+    announced: Array.isArray(value.announced) ? KINDS.filter((kind) => (value.announced as unknown[]).includes(kind)) : [],
   }
+}
+
+/**
+ * Whether a read at block `number` of `genesis` is of the chain the record
+ * saw: the same genesis, and no block below the oldest it saw there, which
+ * is a chain that started over.
+ */
+function sameChain(record: MembershipRecord, genesis: string, number: number | undefined): boolean {
+  return record.genesis === genesis && (number === undefined || record.block === null || number >= record.block.number)
 }
 
 /**
@@ -181,10 +145,11 @@ export function sanitizeMembershipRecord(raw: unknown): MembershipRecord {
  * chain and the score row is gone now, and from then on until a row with a
  * recognition is seen again (`rowClearsRemoved`): a seat taken again as a
  * candidate does not bring the Membership back. `recognition` is the row's,
- * null for none. The answer goes into the read as `removedOnRecord`.
+ * null for none, and `block` the number the row was read at. The answer goes
+ * into the read as `removedOnRecord`.
  */
-export function removedBefore(record: MembershipRecord, genesis: string, recognition: string | null): boolean {
-  if (record.genesis === null || record.genesis !== genesis) return false
+export function removedBefore(record: MembershipRecord, genesis: string, recognition: string | null, block?: number): boolean {
+  if (!sameChain(record, genesis, block)) return false
   if (record.stage === "removed") return !rowClearsRemoved(recognition)
   return record.held && recognition === null
 }
@@ -194,18 +159,7 @@ export function blockBefore(record: MembershipRecord, genesis: string): BlockSam
   return record.genesis === genesis ? record.block : null
 }
 
-/**
- * One read as the news takes it. `dateComing` holds while an out member's
- * removal date may still be read: the seat can be kicked out, and the date
- * is not known yet.
- */
-export function membershipObservation(genesis: string, chain: ChainStanding, standing: PlayerStanding, claimable: boolean): MembershipObservation {
-  const kickable = chain.seat?.list === "archived" && chain.seat.archivedSince !== null
-  const dated = "seat" in standing && (standing.seat === "out" || standing.seat === "removable") && standing.deadline?.aroundMs != null
-  return { genesis, standing, claimable, block: { number: chain.at.number, timestampMs: chain.at.timestampMs }, dateComing: kickable && !dated }
-}
-
-const olderBlock = (a: BlockSample | null, b: BlockSample | null) => (a === null || (b !== null && b.number < a.number) ? b : a)
+type Line = { kind: MembershipMessageKind; line: MembershipLine }
 
 const withKind = (announced: readonly MembershipMessageKind[], kind: MembershipMessageKind) =>
   announced.includes(kind) ? [...announced] : [...announced, kind]
@@ -219,120 +173,63 @@ const seatOf = (standing: PlayerStanding) => ("seat" in standing ? standing.seat
 function holding(standing: PlayerStanding, resetPending: boolean): Partial<Record<MembershipMessageKind, boolean | null>> {
   const seat = seatOf(standing)
   const seated = seat === "playing" || seat === "sitting-out"
+  const archived = seat === "out" || seat === "removable"
   const member = holdsMembership(standing)
+  // the restore of a suspension by another road is not the player's to send
+  const ready = standing.stage === "suspended" && standing.cause === "missed-games" ? (standing.restore === null ? null : standing.restore === "ready") : false
+  // Humanity restores only a member who holds a seat: without one the sign-up comes first
+  const readyWith = (aSeat: boolean) => (ready !== true ? ready : seat === "unread" ? null : seated === aSeat)
   return {
     // only a seat the chain records misses for: an out member hears of it once they play again
-    "at-risk": standing.stage === "member" ? (seated ? standing.atRisk : seat === "out" || seat === "removable" ? false : null) : false,
+    "at-risk": standing.stage === "member" ? (seated ? standing.atRisk : archived ? false : null) : false,
     out: member ? (seat === "out" ? true : seated ? false : null) : false,
     removable: member ? (seat === "removable" ? true : seated || seat === "out" ? false : null) : false,
     suspended: standing.stage === "suspended",
-    // the restore of a suspension by another road is not the player's to send
-    "restore-ready": standing.stage === "suspended" && standing.cause === "missed-games" ? (standing.restore === null ? null : standing.restore === "ready") : false,
+    "restore-ready": readyWith(true),
+    "restore-sign-up": readyWith(false),
     removed: standing.stage === "removed",
     // archived at score 0, or kicked out as a candidate and so new again
-    "candidate-reset":
-      (standing.stage === "candidate" && (seat === "out" || seat === "removable")) || (standing.stage === "new" && resetPending),
+    "candidate-reset": (standing.stage === "candidate" && archived) || (standing.stage === "new" && resetPending),
   }
 }
 
-/** What the baseline marks without a line where it already holds: every state this version first speaks of, but a member's out and removable. */
-const QUIET_KINDS: readonly MembershipMessageKind[] = ["at-risk", "restore-ready", "removed", "candidate-reset"]
-
-/**
- * Fold one read into the record.
- *
- * The first observation is a baseline: a standing member gets `membership`
- * marked without a line, so nobody hears stale news on the worker's first
- * boot (the username claim stays owed). So does a return from suspension,
- * which `restored` announces instead. The first observation of this version
- * also marks what it finds already so (`QUIET_KINDS`), but for the removal of
- * a Membership the version before saw standing.
- *
- * A state that no longer holds arms its line again. Entering suspended arms
- * `restored`. A read on another chain than the last starts from no stage,
- * and keeps what was announced.
- */
-export function applyMembershipObservation(record: MembershipRecord, observed: MembershipObservation): MembershipRecord {
-  const { standing } = observed
-  if (standing.stage === "unknown") return record
-  const sameChain = record.genesis === null || record.genesis === observed.genesis
-  const before: MembershipRecord = sameChain
-    ? record
-    : { ...record, stage: null, held: false, quieted: false, restoredPending: false, resetPending: false, block: null }
-  const previous = before.stage
-  const member = holdsMembership(standing)
-  // a candidate, or one about to register, whose row is gone: kicked out, and new again
-  const resetPending = standing.stage === "new" && (before.resetPending || ((previous === "candidate" || previous === "finishing") && !before.held))
-  const holds = holding(standing, resetPending)
-
-  let announced = [...before.announced]
-  if (member && (previous === null || previous === "suspended")) announced = withKind(announced, "membership")
-  for (const kind of KINDS) if (holds[kind] === false) announced = announced.filter((each) => each !== kind)
-  if (previous !== null && previous !== "suspended" && standing.stage === "suspended") announced = announced.filter((kind) => kind !== "restored")
-  // a Membership the record saw standing and finds removed is a change, and is said
-  const sawMembership = previous === "member" || previous === "finishing" || previous === "suspended"
-  if (!before.quieted) for (const kind of QUIET_KINDS) if (holds[kind] === true && !(kind === "removed" && sawMembership)) announced = withKind(announced, kind)
-
-  const seat = seatOf(standing)
-  const deadline = "seat" in standing && (standing.seat === "out" || standing.seat === "removable") ? standing.deadline : null
-  return {
-    version: MEMBERSHIP_RECORD_VERSION,
-    genesis: observed.genesis,
-    stage: standing.stage,
-    // a Membership of the game's own: one recognised by another road does not end with the score row
-    held:
-      (standing.stage === "member" && standing.origin === "games") ||
-      (standing.stage === "finishing" && standing.step === "ring") ||
-      standing.stage === "suspended" ||
-      standing.stage === "removed",
-    quieted: true,
-    claimable: observed.claimable,
-    restoredPending: member && (previous === "suspended" || before.restoredPending),
-    resetPending,
-    removalAroundMs: deadline?.aroundMs ?? null,
-    dateComing: observed.dateComing === true && (seat === "out" || seat === "removable"),
-    block: olderBlock(before.block, observed.block ?? null),
-    announced,
-  }
-}
+/** What the baseline marks without a line where it already holds: every state but a suspension, and a member's out and removable. */
+const QUIET_AT_BASELINE: readonly MembershipMessageKind[] = ["at-risk", "restore-ready", "restore-sign-up", "removed", "candidate-reset"]
 
 /**
  * The lines owed for the record as it stands, in posting order. A
  * `membership` line while the name is claimable carries the button, so it
  * also settles `claim`. A member who can be removed hears that alone, not
- * also that they are out. The out line waits while its date is on its way.
+ * also that they are out. The out line waits only while its date is on its
+ * way: the chain gives a block to count to, and the block time is not
+ * measured yet. With no date to come (a seat nobody can kick out, a kickout
+ * delay that cannot be read) it goes without one.
  */
-export function planMembershipLines(record: MembershipRecord, standing: PlayerStanding): { kind: MembershipMessageKind; line: MembershipLine }[] {
-  const out: { kind: MembershipMessageKind; line: MembershipLine }[] = []
-  if (standing.stage === "unknown" || record.stage === null) return out
-  const { announced } = record
-  const owed = (kind: MembershipMessageKind) => !announced.includes(kind)
-  const holds = holding(standing, record.resetPending)
-  const member = holdsMembership(standing)
+function owedLines(record: MembershipRecord, standing: PlayerStanding, holds: ReturnType<typeof holding>): Line[] {
+  const out: Line[] = []
+  const owed = (kind: MembershipMessageKind) => !record.announced.includes(kind)
+  const say = (kind: MembershipMessageKind, line: MembershipLine) => void (owed(kind) && out.push({ kind, line }))
 
-  if (holds.removed === true && owed("removed")) out.push({ kind: "removed", line: MEMBERSHIP_COPY.removed })
-  if (record.restoredPending && member && owed("restored")) out.push({ kind: "restored", line: MEMBERSHIP_COPY.restored })
-  if (standing.stage === "suspended" && owed("suspended")) {
-    out.push({ kind: "suspended", line: standing.cause === "missed-games" ? MEMBERSHIP_COPY.suspended : MEMBERSHIP_COPY.suspendedOtherwise })
+  if (holds.removed === true) say("removed", MEMBERSHIP_COPY.removed)
+  // back means a member again: one whose key still waits on the ring hears it then
+  if (record.restoredPending && standing.stage === "member") say("restored", MEMBERSHIP_COPY.restored)
+  if (standing.stage === "suspended") say("suspended", standing.cause === "missed-games" ? MEMBERSHIP_COPY.suspended : MEMBERSHIP_COPY.suspendedOtherwise)
+  if (holds["restore-ready"] === true) say("restore-ready", MEMBERSHIP_COPY.restoreReady)
+  if (holds["restore-sign-up"] === true) say("restore-sign-up", MEMBERSHIP_COPY.restoreBySignUp)
+  if (standing.stage === "member") {
+    if (owed("membership")) say("membership", MEMBERSHIP_COPY.member(record.claimable))
+    else if (record.claimable) say("claim", MEMBERSHIP_COPY.claim)
   }
-  if (holds["restore-ready"] === true && owed("restore-ready")) {
-    const seat = seatOf(standing)
-    out.push({ kind: "restore-ready", line: seat === "playing" || seat === "sitting-out" ? MEMBERSHIP_COPY.restoreReady : MEMBERSHIP_COPY.restoreBySignUp })
-  }
-  if (standing.stage === "member" && owed("membership")) {
-    out.push({ kind: "membership", line: MEMBERSHIP_COPY.member(record.claimable) })
-  } else if (standing.stage === "member" && record.claimable && owed("claim")) {
-    out.push({ kind: "claim", line: MEMBERSHIP_COPY.claim })
-  }
-  if (holds["at-risk"] === true && owed("at-risk")) out.push({ kind: "at-risk", line: MEMBERSHIP_COPY.atRisk })
-  if (holds.removable === true && owed("removable")) out.push({ kind: "removable", line: MEMBERSHIP_COPY.removable })
-  else if (holds.out === true && owed("out") && !record.dateComing) out.push({ kind: "out", line: MEMBERSHIP_COPY.out(record.removalAroundMs) })
-  if (holds["candidate-reset"] === true && owed("candidate-reset")) out.push({ kind: "candidate-reset", line: MEMBERSHIP_COPY.candidateReset })
+  if (holds["at-risk"] === true) say("at-risk", MEMBERSHIP_COPY.atRisk)
+  const deadline = "seat" in standing && standing.seat === "out" ? standing.deadline : null
+  if (holds.removable === true && owed("removable")) say("removable", MEMBERSHIP_COPY.removable)
+  else if (holds.out === true && !(deadline !== null && deadline.aroundMs === null)) say("out", MEMBERSHIP_COPY.out(deadline?.aroundMs ?? null))
+  if (holds["candidate-reset"] === true) say("candidate-reset", MEMBERSHIP_COPY.candidateReset)
   return out
 }
 
-/** Remember that a line went out. Idempotent. */
-export function applyMembershipSent(record: MembershipRecord, kind: MembershipMessageKind): MembershipRecord {
+/** Remember that a line went out. */
+function sent(record: MembershipRecord, kind: MembershipMessageKind): MembershipRecord {
   let announced = withKind(record.announced, kind)
   if (kind === "membership" && record.claimable) announced = withKind(announced, "claim")
   // the removable line says all the out line would
@@ -343,6 +240,62 @@ export function applyMembershipSent(record: MembershipRecord, kind: MembershipMe
     resetPending: kind === "candidate-reset" ? false : record.resetPending,
     announced,
   }
+}
+
+/**
+ * Fold one read into the record: what it says of the player now, and the
+ * lines owed for it, already marked as said (the caller stores the record
+ * before it posts, so a post that fails is not said twice).
+ *
+ * The first observation on a chain is a baseline: a standing member gets
+ * `membership` marked without a line, so nobody hears stale news on the
+ * worker's first boot (the username claim stays owed), and what it finds
+ * already so is marked too (`QUIET_AT_BASELINE`). A return from suspension is
+ * marked the same way, which `restored` announces instead.
+ *
+ * A state that no longer holds arms its line again. Entering suspended arms
+ * `restored`. A read on another chain than the last, or on one that started
+ * over, starts from no stage, and keeps what was announced.
+ */
+export function foldMembership(record: MembershipRecord, observed: MembershipObservation): { record: MembershipRecord; owed: Line[] } {
+  const { standing } = observed
+  if (standing.stage === "unknown") return { record, owed: [] }
+  const before: MembershipRecord =
+    record.genesis === null || sameChain(record, observed.genesis, observed.block?.number)
+      ? record
+      : { ...record, stage: null, held: false, restoredPending: false, resetPending: false, block: null }
+  const previous = before.stage
+  const member = holdsMembership(standing)
+  // a candidate, or one about to register, whose row is gone: kicked out, and new again
+  const resetPending = standing.stage === "new" && (before.resetPending || ((previous === "candidate" || previous === "finishing") && !before.held))
+  const holds = holding(standing, resetPending)
+
+  let announced = [...before.announced]
+  if (member && (previous === null || previous === "suspended")) announced = withKind(announced, "membership")
+  for (const kind of KINDS) if (holds[kind] === false) announced = announced.filter((each) => each !== kind)
+  if (previous !== null && previous !== "suspended" && standing.stage === "suspended") announced = announced.filter((kind) => kind !== "restored")
+  if (previous === null) for (const kind of QUIET_AT_BASELINE) if (holds[kind] === true) announced = withKind(announced, kind)
+
+  const older = before.block === null || (observed.block !== undefined && observed.block.number < before.block.number) ? (observed.block ?? null) : before.block
+  let next: MembershipRecord = {
+    version: MEMBERSHIP_RECORD_VERSION,
+    genesis: observed.genesis,
+    stage: standing.stage,
+    // a Membership of the game's own: one recognised by another road does not end with the score row
+    held:
+      (standing.stage === "member" && standing.origin === "games") ||
+      (standing.stage === "finishing" && standing.step === "ring") ||
+      standing.stage === "suspended" ||
+      standing.stage === "removed",
+    claimable: observed.claimable,
+    restoredPending: member && (previous === "suspended" || before.restoredPending),
+    resetPending,
+    block: older,
+    announced,
+  }
+  const owed = owedLines(next, standing, holds)
+  for (const { kind } of owed) next = sent(next, kind)
+  return { record: next, owed }
 }
 
 /** ASCII only: the host reads the worker bundle as Latin-1. The words are Humanity's, so both say one thing. */
@@ -366,7 +319,7 @@ export const MEMBERSHIP_COPY = {
   /** Suspended by another road than missed games, which no game undoes: the line says only that it is so. */
   suspendedOtherwise: { text: "Your Membership is suspended.", status: "suspended" } as MembershipLine,
   restoreReady: { text: "Your Membership can be restored. Open Humanity to restore it.", status: "suspended" } as MembershipLine,
-  /** The same for a member with no seat: Humanity restores only one who holds a seat, so the sign-up comes first. */
+  /** For a member with no seat: Humanity restores only one who holds a seat, so the sign-up comes first, and the line above follows once they are seated. */
   restoreBySignUp: { text: "Your Membership can be restored. Sign up for the next game and it is restored.", status: "suspended" } as MembershipLine,
   restored: { text: "Your Membership is back.", status: "back" } as MembershipLine,
   // The same line for a person root suspended who never had a score row, so it says nothing of how.

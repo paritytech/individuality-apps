@@ -92,7 +92,8 @@ is derived with the choice unread; the home derives it again with the
 player's choice and, for an archived seat, Q10's seat path
 (`use-home-card-state.ts`). A live card whose standing is removed writes the
 shared removed record (`humanity.removed`, by the chain's genesis), which
-Jollity's chat reads; a score row with a recognition clears it
+Jollity's chat reads; a ring that answers for the person's own key and does
+not hold it suspended clears it, and so does a score row with a recognition
 (`use-removed-record.ts`).
 
 The card checks whether the finalized runtime supports `Resources.SigningContext`. The home offers a username upgrade only when this check succeeds. A direct claim link explains when upgrades are unavailable, and the submission checks again before binding or signing.
@@ -145,17 +146,18 @@ While the choice is unread (the records
 below, `use-participation.ts`) a game open for sign-up shows no button, as the
 player may be one the chat signs up; once read, a later read that fails keeps
 the last known choice on screen. Under the block,
-outside the block, sits Opt out
-of Polkadot membership, one quiet line that is all link, for a player who
-takes part or skips a game. It turns the block itself into "Take a break?"
+outside the block, sits the opt-out line (Opt out
+of Polkadot membership, or Opt out of the weekly games for a player with no
+Membership to lose: `optOut` of `nextGame`), one quiet line that is all link, for a player who
+takes part or skips a game, a removed account included. It turns the block itself into "Take a break?"
 (`TakeABreak.tsx`, as the block's other face in `Tray.tsx`: one block that
 springs to the height of what it shows, never a second one under it): skip
 the next game, or opt out until they join again (a press and hold, or two
 presses), or its close mark, Keep playing, which changes nothing. Its
 caption says what the picked answer costs, without a number: a skip is a
-missed game, and for a member at risk the one that suspends (`missCosts`).
-A member at risk who takes part sees the block's edge coloured and a line
-under it; one who skips or opted out gets a sheet once per game
+missed game, and for a member at risk either answer is the one that suspends (`missSuspends`).
+A member at risk sees the block's edge coloured and a line
+under it (`note` of `nextGame`); one who skips or opted out also gets a sheet once per game
 (`AtRiskSheet.tsx`), whose one action takes part again through the same
 record. A skip names the game sat out (`skipGameIndex`:
 the running game while its play time is ahead, otherwise the one after it),
@@ -230,6 +232,9 @@ personhood threshold (the standing is finishing, by its `register` step),
 `@individuality/standing` says to send: suspended by the score, the score
 qualifying, a seat still held in `Game.Players`, and no game's sign-up window
 open, so it never spends the fee-free allowance ahead of the chat's sign-up.
+The hook is handed the game only once it was read since this mount, and the
+send reads the standing and the game again itself, at one best block
+(`restoreMembership`), so a game persisted by an earlier launch decides nothing.
 Both share one record, one backoff and one set of diagnostics. The host allows that only because `dim2`'s
 manifest names `peopl` in `trustedProducts` with `context`; the grant in the
 other direction, `peopl` naming `dim2` in Humanity's

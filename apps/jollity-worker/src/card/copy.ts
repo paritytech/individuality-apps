@@ -24,8 +24,10 @@ export const SLIDE_TO_REGISTER = "Slide to register"
 export const CAMERA_OFF = "Camera is off. Turn it on to play."
 /** The button beside the camera line. */
 export const TURN_ON = "Turn on"
-/** Under the card of a game ahead, for a player who takes part or skips a game: one quiet centred line, the whole of it a link to the weekly games on the Humanity card, where the player opts out. */
+/** Under the card of a game ahead, for a player who takes part or skips a game: one quiet centred line, the whole of it a link to the weekly games on the Humanity card, where the player opts out. This one is for a player whose Membership the misses put at stake. */
 export const OPT_OUT = "Opt out of Polkadot membership"
+/** The same line for everyone else, who only leaves the games: a new player, a candidate, an account whose Membership has ended. */
+export const OPT_OUT_GAMES = "Opt out of the weekly games"
 /** Where a player who skips this game stands, at the right of the foot of the card of a game ahead, over Play after all. */
 export const SKIPPING = "Skipping this game"
 /** Where a player who is in, or whom the worker signs up by itself, stands, at the right of the foot of the card of a game ahead, on every day. */
@@ -157,13 +159,15 @@ export const AT_RISK_LINE = "Miss the next game and your Membership is suspended
 export const SUSPENDED_LINE = "Your Membership is suspended."
 /** The same two places, for a player the chain archived: no miss is recorded, and a sign-up brings them back. */
 export const OUT_OF_GAMES = "You're out of the games. Sign up to play again."
+/** Under the card of a game ahead, for an archived player the chain gives no way back on this account: the card offers no sign-up. */
+export const CANNOT_REJOIN = "You can't rejoin the games on this account."
 /** Under the card of a game ahead, for a member at risk who takes part. */
 export const PLAY_THIS_GAME = "Play this game to keep your Membership."
 /** The same on the day of the game. */
 export const PLAY_TODAY = "Play today to keep your Membership."
-/** The same place, for a member at risk who sits the game out. */
+/** The same place, for a member at risk who sits the game out by a skip or an opt-out. */
 export const MISSING_SUSPENDS = "Missing this game suspends your Membership"
 /** The same place, for a member archived for longer than the chain keeps one. */
 export const REMOVABLE = "Anyone can now remove your Membership. Play the next game to keep it."
-/** The same place, for an account whose Membership was removed: the card offers it no sign-up. */
+/** The same place, for an account whose Membership was removed: the card offers it no sign-up, only the way into a game the chain holds it for. */
 export const MEMBERSHIP_ENDED = "Your Membership has ended."

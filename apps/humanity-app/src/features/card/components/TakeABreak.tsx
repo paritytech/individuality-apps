@@ -1,14 +1,15 @@
 // Copyright 2026 Parity Technologies (UK) Ltd.
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-/** The quiet line under the next-game block, Opt out of Polkadot membership,
- *  and the panel it opens ("Take a break?"). The line is outside the block,
+/** The quiet line under the next-game block (Opt out of Polkadot membership,
+ *  or of the weekly games for a player with no Membership to lose), and the
+ *  panel it opens ("Take a break?"). The line is outside the block,
  *  as it is under the chat's card: it is not part of playing the next game,
  *  only always there beneath it. The panel is not a block of its own: it is
  *  the next-game block's other face (`Tray`), so the block itself turns into
- *  the question, grows or shrinks to it, and turns back. Who sees the line is
- *  `nextGame`'s (`offersBreak` of `@individuality/standing`); the home holds
- *  whether the panel is open, and makes room while it is.
+ *  the question, grows or shrinks to it, and turns back. Who sees the line,
+ *  and which, is `nextGame`'s (`optOut` of `@individuality/standing`); the
+ *  home holds whether the panel is open, and makes room while it is.
  *
  *  The panel asks first, as the sheet did: skip the next game (the one
  *  `skipGameIndex` names, and not offered while the game is unread or the
@@ -18,13 +19,11 @@
  *  what the sheet's did.
  *
  *  A caption under the title says what the picked answer costs, without a
- *  number: a skip is a missed game, and for a member at risk it is the one
- *  that suspends (`missCosts`). The motion is CSS (`home.css`), with a
+ *  number: a skip is a missed game, and for a member at risk either answer
+ *  is the miss that suspends (`missSuspends`). The motion is CSS (`home.css`), with a
  *  reduced-motion path that keeps the fades. */
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type MouseEvent, type PointerEvent } from "react";
 import type { ParticipationAct } from "@individuality/shared-records";
-import type { NextGameBlock } from "@individuality/standing";
-
 import type { CurrentGameResult } from "@features/card/domain/current-game.ts";
 import { skipGameIndex } from "@features/card/domain/weekly-game-view.ts";
 import type { ParticipationControl } from "@features/card/hooks/use-participation.ts";
@@ -33,16 +32,17 @@ import {
   HOLD_MS,
   HOLD_TO_OPT_OUT,
   KEEP_PLAYING,
-  OPT_OUT,
-  OPT_OUT_CAPTION,
   OPT_OUT_FOR_NOW,
   OPT_OUT_FOR_NOW_SUB,
   PRESS_AGAIN,
   SKIP_NEXT_GAME,
   SKIP_NEXT_GAME_SUB,
   TAKE_A_BREAK,
+  optOutCaption,
+  optOutLine,
   skipCaption,
   type BreakPick,
+  type OptOutKind,
 } from "@features/card/domain/take-a-break.ts";
 
 /** The id the line names as what it opens, the panel's. */
@@ -53,10 +53,12 @@ export interface OptOutLineProps {
   open: boolean;
   onOpen: () => void;
   control: ParticipationControl;
+  /** Which line `nextGame` offers. */
+  kind: OptOutKind;
 }
 
-/** Opt out of Polkadot membership: one quiet line, which folds away while its panel is open. */
-export function OptOutLine({ open, onOpen, control }: OptOutLineProps) {
+/** The opt-out line: one quiet line, which folds away while its panel is open. */
+export function OptOutLine({ open, onOpen, control, kind }: OptOutLineProps) {
   const link = useRef<HTMLButtonElement>(null);
   // Back to the line as the panel closes: the one that had focus is folded
   // away with it. Never on the first draw.
@@ -80,7 +82,7 @@ export function OptOutLine({ open, onOpen, control }: OptOutLineProps) {
             aria-controls={BREAK_PANEL_ID}
             onClick={onOpen}
           >
-            {OPT_OUT}
+            {optOutLine(kind)}
           </button>
           {control.standing.state === "taking-part" && control.error != null && <div className="block-note">{control.error}</div>}
         </div>
@@ -99,12 +101,14 @@ export interface BreakPanelProps {
   /** The home's single wall-clock sample, in Unix seconds. */
   nowSeconds: number;
   control: ParticipationControl;
-  /** What sitting the next game out costs (`nextGame`): picks the skip's caption. */
-  missCosts: NextGameBlock["missCosts"];
+  /** Which opt-out the panel offers (`nextGame`): picks the opt-out's caption. */
+  kind: OptOutKind;
+  /** Sitting the next game out suspends the Membership (`nextGame`): both captions warn of it. */
+  missSuspends: boolean;
 }
 
 /** Take a break?: the next-game block's other face. */
-export function BreakPanel({ open, onClose, game, nowSeconds, control, missCosts }: BreakPanelProps) {
+export function BreakPanel({ open, onClose, game, nowSeconds, control, kind, missSuspends }: BreakPanelProps) {
   const titleId = useId();
   const heading = useRef<HTMLHeadingElement>(null);
   const skipped = skipGameIndex(game, nowSeconds);
@@ -147,10 +151,10 @@ export function BreakPanel({ open, onClose, game, nowSeconds, control, missCosts
       </div>
       <div className="break-swap break-caption" aria-live="polite">
         <p className={pick === "skip" ? "is-on" : undefined} aria-hidden={pick !== "skip"}>
-          {skipCaption(missCosts)}
+          {skipCaption(missSuspends)}
         </p>
         <p className={pick === "out" ? "is-on" : undefined} aria-hidden={pick !== "out"}>
-          {OPT_OUT_CAPTION}
+          {optOutCaption(kind, missSuspends)}
         </p>
       </div>
       <div className="break-options" role="radiogroup" aria-label={TAKE_A_BREAK}>

@@ -197,13 +197,15 @@ function seatRows(rules: StandingRules): SeatRow[] {
     { name: "archived, whatever the choice", seat: archived(recently), choice: { state: "opted-out" }, expected: { seat: "out", deadline: ahead, comeBack: null } },
     { name: "archived, the free seat open", seat: archived(recently), choice: TAKING_PART, seatPath: "free", expected: { seat: "out", deadline: ahead, comeBack: "open" } },
     { name: "archived, a returning seat open", seat: archived(recently), choice: TAKING_PART, seatPath: "returning", expected: { seat: "out", deadline: ahead, comeBack: "open" } },
-    ...(["deposit", "unfunded", "ineligible"] as const).map((seatPath): SeatRow => ({
-      name: `archived, the seat path ${seatPath}: no way back on this account`,
+    // every route the SDK names is a way back, a deposit included, and so is one it cannot fund yet
+    ...(["deposit", "unfunded"] as const).map((seatPath): SeatRow => ({
+      name: `archived, the seat path ${seatPath}: a way back`,
       seat: archived(recently),
       choice: TAKING_PART,
       seatPath,
-      expected: { seat: "out", deadline: ahead, comeBack: "closed" },
+      expected: { seat: "out", deadline: ahead, comeBack: "open" },
     })),
+    { name: "archived, the seat path ineligible: no way back on this account", seat: archived(recently), choice: TAKING_PART, seatPath: "ineligible", expected: { seat: "out", deadline: ahead, comeBack: "closed" } },
     { name: "archived, the last block a kickout is refused in", seat: archived(onTheEdge), choice: TAKING_PART, expected: { seat: "out", deadline: edge, comeBack: null } },
     {
       name: "archived, one block time later: removable without a new read",

@@ -57,3 +57,12 @@ export function restoreReadiness(standing: PlayerStanding, game: GameRead | null
   }
   return { restore: "send" }
 }
+
+/**
+ * Whether a suspended member's restore is on its way: every guard but the
+ * game's holds, so it is sent as soon as no sign-up window is open. The one
+ * rule each surface says "Restoring" by.
+ */
+export function restoring(standing: PlayerStanding): boolean {
+  return restoreReadiness(standing, null, 0).restore !== "no"
+}

@@ -7,10 +7,10 @@
  * is open to it, or why none is.
  *
  * The home asks it for a player whose seat is out of the games
- * (`Game.ArchivedPlayers`): an account that is not an active player is seated
- * again only through the lite invite or its alias, so a path that is neither
- * free nor returning means this account cannot take a seat again, and the
- * home says so instead of offering a sign-up that leads nowhere
+ * (`Game.ArchivedPlayers`): every route the SDK names is a way back, a
+ * deposit included, so only the path `ineligible` means this account cannot
+ * take a seat again, and the home says so instead of offering a sign-up that
+ * leads nowhere
  * (`ChainStanding.seatPath`, `comeBack` of `@individuality/standing`).
  *
  * It needs what only this product can reach: the host's lite key for the

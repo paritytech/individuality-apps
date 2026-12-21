@@ -9495,7 +9495,7 @@ describe("Humanity's Membership news in the room works", () => {
   const candidateBefore = () => {
     const host = welcomedHost()
     host.store.set(PLAYER_NAME_KEY, "carol.01")
-    host.store.set(RECORD_KEY, { version: 1, standing: "other", claimable: false, restoredPending: false, announced: [] })
+    host.store.set(RECORD_KEY, { version: 2, genesis: GENESIS, stage: "candidate", held: false, claimable: false, restoredPending: false, resetPending: false, block: null, announced: [] })
     return host
   }
 
@@ -9557,7 +9557,7 @@ describe("Humanity's Membership news in the room works", () => {
 
     // Then
     expect(membershipPosts(host)).toEqual([])
-    expect(host.store.get(RECORD_KEY)).toMatchObject({ version: 1, standing: "other" })
+    expect(host.store.get(RECORD_KEY)).toMatchObject({ stage: "candidate", announced: [] })
   })
 
   it("says a membership is suspended once, to a record of the version before, and keeps what that announced", async () => {
@@ -9603,7 +9603,7 @@ describe("Humanity's Membership news in the room works", () => {
   it("tells an account Humanity recorded as removed once, and offers it no sign-up on the card", async () => {
     // Given: the score row is gone, so the chain alone reads as a new player
     const host = welcomedHost()
-    host.store.set(RECORD_KEY, { version: 1, standing: "member", claimable: false, restoredPending: false, announced: ["membership"] })
+    host.store.set(RECORD_KEY, { version: 2, genesis: GENESIS, stage: "new", held: false, claimable: false, restoredPending: false, resetPending: false, block: null, announced: ["membership"] })
     vi.mocked(host.storage.readProductJSON).mockImplementation((async (_product: string, key: string) =>
       key === "humanity.removed" ? { [GENESIS]: { account: ADDRESS, at: 1 } } : null) as never)
     const game = running()
@@ -9630,6 +9630,40 @@ describe("Humanity's Membership news in the room works", () => {
     for (const offer of [cardCopy.ILL_BE_THERE, cardCopy.ILL_JOIN_AGAIN, cardCopy.SLIDE_TO_REGISTER]) expect(card).not.toContain(offer)
   })
 
+  it("reads the SDK's seat path for an archived seat, so the card of an account with no way back says so and offers no sign-up, as Humanity does", async () => {
+    // Given: a member out of the games, whom the SDK rules out of a seat on this account
+    const host = welcomedHost()
+    const game = running()
+    const chain = await withChain(...Array.from({ length: 8 }, () => chainRead({ running: game })))
+    vi.mocked(chain.readPlayerStanding).mockResolvedValue(standingRead("member, out of the games"))
+    const engine = await signupEngineWith(async () => ({ ok: true }))
+    engine.seat.mockResolvedValue({ path: "ineligible" } as never)
+    const handler = await renderHandler(host)
+    const { tick } = await import("./index")
+    const card = async () => {
+      const send = vi.fn()
+      handler({ messageId: "m-out", messageType: "jollity.gamecard", payload: encPayload({ gamePlayTime: game.gamePlayTime }) }, send, () => () => {})
+      await flush()
+      return JSON.stringify(send.mock.calls.at(-1)![0])
+    }
+
+    // When
+    for (let beat = 0; beat < 2; beat++) await tick(host)
+    const closed = await card()
+    // a deposit route is a way back, and a seat path that cannot be read claims nothing
+    engine.seat.mockResolvedValue({ path: "deposit" } as never)
+    for (let beat = 0; beat < 5; beat++) await tick(host)
+    const open = await card()
+
+    // Then: read as the sign-up reads it, with whether the host holds the lite key
+    expect(engine.holdsLiteKey).toHaveBeenCalled()
+    expect(engine.seat).toHaveBeenCalledWith(ADDRESS, { litePerson: false })
+    expect(closed).toContain(cardCopy.CANNOT_REJOIN)
+    for (const offer of [cardCopy.ILL_BE_THERE, cardCopy.ILL_JOIN_AGAIN, cardCopy.SLIDE_TO_REGISTER, cardCopy.OUT_OF_GAMES]) expect(closed).not.toContain(offer)
+    expect(open).not.toContain(cardCopy.CANNOT_REJOIN)
+    expect(engine.register).not.toHaveBeenCalled()
+  })
+
   it("reads a member whose score row is gone as removed from its own memory, with no word from Humanity, and keeps to it", async () => {
     // Given: a member the worker saw on this chain
     const host = welcomedHost()
@@ -9637,7 +9671,7 @@ describe("Humanity's Membership news in the room works", () => {
     const { standingIn, SITUATIONS } = await import("./testing/standing")
     host.store.set(
       RECORD_KEY,
-      membership.applyMembershipObservation(membership.emptyMembershipRecord(), membership.membershipObservation(GENESIS, SITUATIONS.member, standingIn("member"), false)),
+      membership.foldMembership(membership.emptyMembershipRecord(), { genesis: GENESIS, standing: standingIn("member"), claimable: false, block: SITUATIONS.member.at }).record,
     )
     const chain = await withChain(...Array.from({ length: 12 }, () => chainRead({ running: null })))
     vi.mocked(chain.readPlayerStanding).mockResolvedValue(standingRead("new"))
@@ -9660,7 +9694,7 @@ describe("Humanity's Membership news in the room works", () => {
     const { standingIn, SITUATIONS } = await import("./testing/standing")
     host.store.set(
       RECORD_KEY,
-      membership.applyMembershipObservation(membership.emptyMembershipRecord(), membership.membershipObservation("0xfeed", SITUATIONS.member, standingIn("member"), false)),
+      membership.foldMembership(membership.emptyMembershipRecord(), { genesis: "0xfeed", standing: standingIn("member"), claimable: false, block: SITUATIONS.member.at }).record,
     )
     const chain = await withChain(...Array.from({ length: 6 }, () => chainRead({ running: null })))
     vi.mocked(chain.readPlayerStanding).mockResolvedValue(standingRead("new"))
@@ -9791,7 +9825,7 @@ describe("the weekly sign-up signs the player up from the poll", () => {
     await poll(tick, host)
     expect(engine.register).toHaveBeenCalledTimes(1)
     const { card } = await gameCard(host, next.gamePlayTime)
-    expect(card()).toContain(cardCopy.OPT_OUT)
+    expect(card()).toContain(cardCopy.OPT_OUT_GAMES)
   })
 
   it("leaves a player the worker remembers registered for a past game as a new one, until they sign up again", async () => {
@@ -9933,7 +9967,7 @@ describe("the weekly sign-up signs the player up from the poll", () => {
     expect(engine.register).toHaveBeenCalledTimes(1)
     expect(host.game.remindNextGame).toHaveBeenCalledTimes(1)
     expect(host.game.cancelNextGame).not.toHaveBeenCalled()
-    await vi.waitFor(() => expect(card()).toContain(cardCopy.OPT_OUT))
+    await vi.waitFor(() => expect(card()).toContain(cardCopy.OPT_OUT_GAMES))
   })
 
   it("keeps the alarm the gate of a tap asked for while that sign-up is on its way, for a player who opted out", async () => {
@@ -10438,7 +10472,7 @@ describe("the weekly sign-up signs the player up from the poll", () => {
       vi.setSystemTime(Date.now() + 61_000)
       await poll(tick, host)
       const { card } = await gameCard(host, game.gamePlayTime)
-      await vi.waitFor(() => expect(card()).toContain(cardCopy.OPT_OUT))
+      await vi.waitFor(() => expect(card()).toContain(cardCopy.OPT_OUT_GAMES))
       await poll(tick, host)
 
       // Then: the card is theirs to try again from
@@ -10458,7 +10492,7 @@ describe("the weekly sign-up signs the player up from the poll", () => {
     try {
       await started(host)
       const shown = await gameCard(host, game.gamePlayTime)
-      await vi.waitFor(() => expect(shown.card()).toContain(cardCopy.OPT_OUT))
+      await vi.waitFor(() => expect(shown.card()).toContain(cardCopy.OPT_OUT_GAMES))
       expect(shown.card()).not.toContain("auto-signup")
       const taking = host.store.get(AUTO_KEY)
 
@@ -10483,7 +10517,7 @@ describe("the weekly sign-up signs the player up from the poll", () => {
       back.press("jollity.participation.take-part")
 
       // Then: the player takes part again from after the opt-out, and nothing is signed
-      await vi.waitFor(() => expect(back.card()).toContain(cardCopy.OPT_OUT))
+      await vi.waitFor(() => expect(back.card()).toContain(cardCopy.OPT_OUT_GAMES))
       expect((host.store.get(AUTO_KEY) as { tookPartAt: number }).tookPartAt).toBeGreaterThan(outAt)
       expect(host.accounts.signer).not.toHaveBeenCalled()
     } finally {
@@ -10502,7 +10536,7 @@ describe("the weekly sign-up signs the player up from the poll", () => {
       await started(host)
       const { tick } = await import("./index")
       const shown = await gameCard(host, game.gamePlayTime)
-      await vi.waitFor(() => expect(shown.card()).toContain(cardCopy.OPT_OUT))
+      await vi.waitFor(() => expect(shown.card()).toContain(cardCopy.OPT_OUT_GAMES))
 
       // When: the line opens Humanity, the player opts out there, and a poll runs 15 seconds on
       shown.press("jollity.participation.opt-out")
@@ -10531,7 +10565,7 @@ describe("the weekly sign-up signs the player up from the poll", () => {
     const { card } = await gameCard(host, game.gamePlayTime)
 
     // Then
-    expect(card()).not.toContain(cardCopy.OPT_OUT)
+    expect(card()).not.toContain("Opt out of")
     expect(card()).not.toContain(cardCopy.ILL_JOIN_AGAIN)
   })
 
@@ -11208,7 +11242,7 @@ describe("the weekly sign-up keeps to the owner's rules on a phone that suspends
       // Then
       expect(engine.register).not.toHaveBeenCalled()
       expect(card()).toContain(cardCopy.ILL_BE_THERE)
-      expect(card()).toContain(cardCopy.OPT_OUT)
+      expect(card()).toContain(cardCopy.OPT_OUT_GAMES)
       expect(card()).not.toContain(cardCopy.AUTO_SIGN_UP_FAILED)
     })
 
@@ -11227,7 +11261,7 @@ describe("the weekly sign-up keeps to the owner's rules on a phone that suspends
 
       // Then
       await vi.waitFor(() => expect(card()).toContain(cardCopy.ILL_BE_THERE))
-      expect(card()).toContain(cardCopy.OPT_OUT)
+      expect(card()).toContain(cardCopy.OPT_OUT_GAMES)
       expect(card()).not.toContain(cardCopy.AUTO_SIGN_UP_FAILED)
     })
 
@@ -11247,7 +11281,7 @@ describe("the weekly sign-up keeps to the owner's rules on a phone that suspends
       // Then
       expect(engine.register).not.toHaveBeenCalled()
       expect(card()).toContain(cardCopy.ILL_BE_THERE)
-      expect(card()).toContain(cardCopy.OPT_OUT)
+      expect(card()).toContain(cardCopy.OPT_OUT_GAMES)
     })
   })
 
@@ -11563,7 +11597,7 @@ describe("the weekly sign-up keeps to the owner's rules on a phone that suspends
       // When: a double tap of Opt back in
       press("jollity.participation.take-part")
       press("jollity.participation.take-part")
-      await vi.waitFor(() => expect(card()).toContain(cardCopy.OPT_OUT))
+      await vi.waitFor(() => expect(card()).toContain(cardCopy.OPT_OUT_GAMES))
       await flush()
 
       // Then: taking part, written once
@@ -11595,7 +11629,7 @@ describe("the weekly sign-up keeps to the owner's rules on a phone that suspends
         // Then
         expect(host.store.get(AUTO_KEY)).toMatchObject({ game: { stopped: "unconfirmed" } })
         expect(engine.register).not.toHaveBeenCalled()
-        await vi.waitFor(() => expect(card()).toContain(cardCopy.OPT_OUT))
+        await vi.waitFor(() => expect(card()).toContain(cardCopy.OPT_OUT_GAMES))
       } finally {
         vi.useRealTimers()
       }
@@ -11623,7 +11657,7 @@ describe("the weekly sign-up keeps to the owner's rules on a phone that suspends
       expect(autoWrites(host)).toEqual([])
       expect(host.store.get(AUTO_KEY)).toEqual(stored)
       expect(engine.register).not.toHaveBeenCalled()
-      expect(card()).not.toContain(cardCopy.OPT_OUT)
+      expect(card()).not.toContain("Opt out of")
       expect(card()).not.toContain(cardCopy.ILL_JOIN_AGAIN)
     })
 

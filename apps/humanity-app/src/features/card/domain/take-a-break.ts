@@ -3,18 +3,24 @@
 
 /** The words of the quiet line under the next-game block and of the panel it
  *  opens ("Take a break?"), apart from the DOM so they stay unit-testable.
- *  Who sees the line is `nextGame`'s (`offersBreak` of
- *  `@individuality/standing`), and so is what sitting a game out costs
- *  (`missCosts`), which picks the skip's caption here. What each answer
- *  writes is the participation records' business (`use-participation.ts`),
- *  not this module's.
+ *  Who sees the line, and which one, is `nextGame`'s (`optOut` of
+ *  `@individuality/standing`), and so is whether sitting a game out suspends
+ *  (`missSuspends`): the two pick the words here. What each answer writes is
+ *  the participation records' business (`use-participation.ts`), not this
+ *  module's.
  *
  *  The captions say what a missed game does without a number: how many
  *  misses a member has left depends on their own record and on a tier that
  *  moves, and the standing counts only the next one. */
 import type { NextGameBlock } from "@individuality/standing";
 
+/** Which opt-out line `nextGame` offers: about the Membership, or about the weekly games alone. */
+export type OptOutKind = NonNullable<NextGameBlock["optOut"]>;
+
+/** The line for a player whose Membership the misses put at stake. */
 export const OPT_OUT = "Opt out of Polkadot membership";
+/** The line for a player with no Membership to lose: a new person, a candidate, an account whose Membership has ended. */
+export const OPT_OUT_GAMES = "Opt out of the weekly games";
 export const TAKE_A_BREAK = "Take a break?";
 export const SKIP_NEXT_GAME = "Skip the next game";
 export const SKIP_NEXT_GAME_SUB = "Back in automatically after it";
@@ -29,6 +35,11 @@ export const SKIP_CAPTION = "One game off. It counts as a missed game, and you\u
 export const SKIP_SUSPENDS_CAPTION = "Skipping this game suspends your Membership.";
 export const OPT_OUT_CAPTION =
   "Every game you miss counts. Miss too many and you\u2019re out of the games, and later your Membership can end. You can opt back in anytime.";
+/** The opt-out's words where there is no Membership to lose. */
+export const OPT_OUT_GAMES_CAPTION = "Every game you miss counts. You can opt back in anytime.";
+/** The opt-out's words for a member at risk: the next missed game suspends. */
+export const OPT_OUT_SUSPENDS_CAPTION =
+  "You\u2019re at risk: missing the next game suspends your Membership. You can opt back in anytime.";
 
 /** How long Hold to opt out is held before it counts. */
 export const HOLD_MS = 1_400;
@@ -36,7 +47,18 @@ export const HOLD_MS = 1_400;
 /** The two answers of the panel. */
 export type BreakPick = "skip" | "out";
 
-/** The skip's caption for what sitting the next game out costs: the warning when it would suspend. */
-export function skipCaption(missCosts: NextGameBlock["missCosts"]): string {
-  return missCosts === "suspension" ? SKIP_SUSPENDS_CAPTION : SKIP_CAPTION;
+/** The line's words for the kind `nextGame` offers. */
+export function optOutLine(kind: OptOutKind): string {
+  return kind === "membership" ? OPT_OUT : OPT_OUT_GAMES;
+}
+
+/** The skip's caption: the warning when the missed game would suspend. */
+export function skipCaption(missSuspends: boolean): string {
+  return missSuspends ? SKIP_SUSPENDS_CAPTION : SKIP_CAPTION;
+}
+
+/** The opt-out's caption: the warning when the next missed game would suspend, else what an opt-out leads to for this player. */
+export function optOutCaption(kind: OptOutKind, missSuspends: boolean): string {
+  if (missSuspends) return OPT_OUT_SUSPENDS_CAPTION;
+  return kind === "membership" ? OPT_OUT_CAPTION : OPT_OUT_GAMES_CAPTION;
 }

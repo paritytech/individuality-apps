@@ -141,13 +141,13 @@ describe("debug scenarios", () => {
       next: null,
     } as const;
     const block = (id: DebugScenarioId) => nextGame(standingOf(id), open, scenarioChoice(id), now, NEXT_GAME_RULES);
-    expect(block("at-risk")).toMatchObject({ tone: "at-risk", mustPlay: { sittingOut: false }, missCosts: "suspension" });
+    expect(block("at-risk")).toMatchObject({ tone: "at-risk", note: "play-this-game", mustPlay: { sittingOut: false }, missSuspends: true });
     for (const id of ["at-risk-skipping", "at-risk-opted-out"] as const) {
-      expect(block(id), id).toMatchObject({ tone: "at-risk", mustPlay: { gameIndex: 43, sittingOut: true, savable: true } });
+      expect(block(id), id).toMatchObject({ tone: "at-risk", note: "missing-suspends", mustPlay: { gameIndex: 43, sittingOut: true, savable: true } });
     }
-    expect(block("member")).toMatchObject({ tone: null, mustPlay: null, missCosts: "a-miss", offersBreak: true });
-    expect(block("member-out")).toMatchObject({ tone: "out", mustPlay: null, offersBreak: false, missCosts: "nothing" });
-    expect(block("member-removable")).toMatchObject({ tone: "removable", offersBreak: false });
+    expect(block("member")).toMatchObject({ tone: null, mustPlay: null, missSuspends: false, optOut: "membership" });
+    expect(block("member-out")).toMatchObject({ tone: "out", mustPlay: null, optOut: null, missSuspends: false });
+    expect(block("member-removable")).toMatchObject({ tone: "removable", optOut: null });
     // No way back on this account: no button.
     expect(block("member-out-closed")).toMatchObject({ action: null });
     expect(block("member-no-choice").action).toMatchObject({ does: "sign-up" });

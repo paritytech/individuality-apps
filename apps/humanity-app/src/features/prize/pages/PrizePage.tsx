@@ -121,7 +121,8 @@ export function PrizePage({ demo, demoHint = false, routeScreen = "home" }: Priz
   const membershipNote = useAutoRegisterPersonhood(
     live.cardQuery.finalizedData,
     isLive,
-    gameError ? null : live.gameQuery.data,
+    // Never a game held over from an earlier launch: the restore waits on a sign-up window it must have read.
+    gameError || !live.gameQuery.fresh ? null : live.gameQuery.data,
   );
   // And once the card shows a full username, the dotNS half of the claim:
   // `DotnsGateway.register_name`, for a name claimed here a moment ago or

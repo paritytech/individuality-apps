@@ -6,13 +6,10 @@ import { playerStanding, type ChainStanding } from "@individuality/standing"
 import { AT, GENESIS, NOW_MS, RULES, SITUATIONS, TAKING_PART, type Situation } from "../testing/standing"
 import {
   MEMBERSHIP_COPY,
-  applyMembershipObservation,
-  applyMembershipSent,
   blockBefore,
   emptyMembershipRecord,
+  foldMembership,
   membershipLineOf,
-  membershipObservation,
-  planMembershipLines,
   removedBefore,
   sanitizeMembershipRecord,
   type MembershipRecord,
@@ -26,13 +23,16 @@ interface Seen {
   chain?: ChainStanding
 }
 
-/** One tick: observe, plan, mark sent. Returns the record and the kinds posted. */
+/** One tick: the fold. Returns the record and the kinds posted. */
 function tick(record: MembershipRecord, situation: Situation, seen: Seen = {}) {
   const chain = seen.chain ?? SITUATIONS[situation]
   const standing = playerStanding(chain, seen.rules === undefined ? RULES : seen.rules, TAKING_PART, NOW_MS)
-  let next = applyMembershipObservation(record, membershipObservation(seen.genesis ?? GENESIS, chain, standing, seen.claimable === true))
-  const owed = planMembershipLines(next, standing)
-  for (const { kind } of owed) next = applyMembershipSent(next, kind)
+  const { record: next, owed } = foldMembership(record, {
+    genesis: seen.genesis ?? GENESIS,
+    standing,
+    claimable: seen.claimable === true,
+    block: { number: chain.at.number, timestampMs: chain.at.timestampMs },
+  })
   return { record: next, posted: owed.map(({ kind }) => kind), lines: owed.map(({ line }) => line) }
 }
 
@@ -93,9 +93,28 @@ describe("membership news", () => {
     expect(ready.lines[0]?.text).toBe("Your Membership can be restored. Open Humanity to restore it.")
     expect(tick(ready.record, "suspended, restore ready").posted).toEqual([])
     const unseated = tick(suspended, "suspended, restore ready, out of the games")
+    expect(unseated.posted).toEqual(["restore-sign-up"])
     expect(unseated.lines.map(({ text }) => text)).toEqual(["Your Membership can be restored. Sign up for the next game and it is restored."])
+    expect(tick(unseated.record, "suspended, restore ready, out of the games").posted).toEqual([])
     // suspended and ready in one step says both, the suspension first
     expect(tick(metAsMember(), "suspended, restore ready").posted).toEqual(["suspended", "restore-ready"])
+  })
+
+  it("points a member who signed up for the restore at Humanity once they hold a seat again", () => {
+    const suspended = tick(metAsMember(), "suspended, needs games").record
+    const unseated = tick(suspended, "suspended, restore ready, out of the games").record
+    const seated = tick(unseated, "suspended, restore ready")
+    expect(seated.lines.map(({ text }) => text)).toEqual(["Your Membership can be restored. Open Humanity to restore it."])
+    // out again later: the sign-up line is owed again
+    expect(tick(seated.record, "suspended, restore ready, out of the games").posted).toEqual(["restore-sign-up"])
+  })
+
+  it("says the Membership is back only once the member is one again, not while the key still waits on the ring", () => {
+    const suspended = tick(metAsMember(), "suspended, restore ready").record
+    const queued = tick(suspended, "finishing, waiting on the ring")
+    expect(queued.posted).toEqual([])
+    expect(tick(queued.record, "finishing, waiting on the ring").posted).toEqual([])
+    expect(tick(queued.record, "member").posted).toEqual(["restored"])
   })
 
   it("does not tell a member suspended by another road to play games", () => {
@@ -137,8 +156,14 @@ describe("membership news", () => {
     expect(waiting.posted).toEqual([])
     expect(tick(waiting.record, "member, out of the games").posted).toEqual(["out"])
     // a seat nobody can kick out has no date to wait for
+    const NO_DATE = ["You're out of the games. Your Membership stands. Play a game soon to keep it."]
     const undated = tick(metAsMember(), "member, out of the games, no date")
-    expect(undated.lines.map(({ text }) => text)).toEqual(["You're out of the games. Your Membership stands. Play a game soon to keep it."])
+    expect(undated.lines.map(({ text }) => text)).toEqual(NO_DATE)
+    // nor has a chain whose kickout delay cannot be read, whatever the block time: the line never waits for good
+    for (const blockTimeMs of [RULES.blockTimeMs, null]) {
+      const unreadable = tick(metAsMember(), "member, out of the games", { rules: { ...RULES, kickoutDelayBlocks: null, blockTimeMs } })
+      expect(unreadable.lines.map(({ text }) => text)).toEqual(NO_DATE)
+    }
   })
 
   it("tells a member who can be removed that alone, once", () => {
@@ -178,14 +203,22 @@ describe("membership news", () => {
     const record = metAsMember()
     for (const state of ["opted-out", "opted-out-held", "skipping", "skipping-held", "new", "unknown"] as const) {
       const standing = playerStanding(SITUATIONS.member, RULES, { state }, NOW_MS)
-      const next = applyMembershipObservation(record, membershipObservation(GENESIS, SITUATIONS.member, standing, false))
-      expect(planMembershipLines(next, standing)).toEqual([])
+      expect(foldMembership(record, { genesis: GENESIS, standing, claimable: false, block: AT }).owed).toEqual([])
     }
   })
 })
 
 describe("the first observation is a quiet baseline", () => {
-  const QUIET: Situation[] = ["member, at risk", "suspended, restore ready", "candidate, out of the games", "removed", "candidate", "new", "finishing, waiting on the ring"]
+  const QUIET: Situation[] = [
+    "member, at risk",
+    "suspended, restore ready",
+    "suspended, restore ready, out of the games",
+    "candidate, out of the games",
+    "removed",
+    "candidate",
+    "new",
+    "finishing, waiting on the ring",
+  ]
 
   it.each(QUIET)("marks %s without a line, but for a suspension", (situation) => {
     const first = tick(emptyMembershipRecord(), situation)
@@ -198,11 +231,11 @@ describe("the first observation is a quiet baseline", () => {
     expect(tick(emptyMembershipRecord(), "member, can be removed").posted).toEqual(["removable"])
   })
 
-  it("is quiet for a record of the version before, which keeps all it announced", () => {
+  it("is quiet for a record of the version before, which keeps all it announced and starts from the baseline", () => {
     const v1 = { version: 1, standing: "member", claimable: false, restoredPending: false, announced: ["membership", "claim"] }
     const record = sanitizeMembershipRecord(v1)
     expect(record.announced).toEqual(["membership", "claim"])
-    expect(record.stage).toBe("member")
+    expect(record.stage).toBeNull()
     const atRisk = tick(record, "member, at risk", { claimable: true })
     // no second congratulation, no second claim, and no warning for what was already so
     expect(atRisk.posted).toEqual([])
@@ -211,12 +244,13 @@ describe("the first observation is a quiet baseline", () => {
     expect(tick(record, "member, out of the games").posted).toEqual(["out"])
   })
 
-  it("carries a suspension said under the version before, and the return still owed", () => {
+  it("carries a suspension said under the version before, and says a new one", () => {
     const suspended = sanitizeMembershipRecord({ version: 1, standing: "suspended", claimable: false, restoredPending: false, announced: ["membership", "suspended"] })
     expect(tick(suspended, "suspended, needs games").posted).toEqual([])
-    expect(tick(suspended, "member").posted).toEqual(["restored"])
-    const pending = sanitizeMembershipRecord({ version: 1, standing: "member", claimable: false, restoredPending: true, announced: ["membership"] })
-    expect(tick(pending, "member").posted).toEqual(["restored"])
+    const member = sanitizeMembershipRecord({ version: 1, standing: "member", claimable: false, restoredPending: false, announced: ["membership"] })
+    expect(tick(member, "suspended, needs games").posted).toEqual(["suspended"])
+    // the one line the move to the baseline can cost: a return that landed across the two versions
+    expect(tick(suspended, "member").posted).toEqual([])
   })
 
   it("starts from no stage on another chain, and keeps what was announced", () => {
@@ -252,6 +286,19 @@ describe("a Membership removed, which the chain cannot tell the worker", () => {
     expect(removedBefore(record, GENESIS, "Suspended")).toBe(false)
   })
 
+  it("reads a chain that started over under the same genesis as a new player, and starts from no stage there", () => {
+    const record = metAsMember()
+    const restarted = { ...SITUATIONS.new, at: { ...AT, number: 120, timestampMs: AT.timestampMs + 1_000 } }
+    expect(removedBefore(record, GENESIS, null, AT.number + 5)).toBe(true)
+    expect(removedBefore(record, GENESIS, null, restarted.at.number)).toBe(false)
+    expect(removedBefore(tick(record, "removed").record, GENESIS, null, restarted.at.number)).toBe(false)
+    const after = tick(record, "new", { chain: restarted })
+    expect(after.posted).toEqual([])
+    expect(after.record).toMatchObject({ stage: "new", held: false, block: { number: 120 } })
+    // a candidate before the restart hears nothing of a reset either
+    expect(tick(tick(emptyMembershipRecord(), "candidate").record, "new", { chain: restarted }).posted).toEqual([])
+  })
+
   it("holds only for the chain the Membership was seen on, and never for a record of the version before", () => {
     expect(removedBefore(metAsMember(), "0xfeed", null)).toBe(false)
     const v1 = sanitizeMembershipRecord({ version: 1, standing: "member", claimable: false, restoredPending: false, announced: ["membership"] })
@@ -275,6 +322,11 @@ describe("storage", () => {
     expect(sanitizeMembershipRecord({ version: 3 })).toEqual(emptyMembershipRecord())
     expect(sanitizeMembershipRecord({ version: 1, standing: "weird" })).toEqual(emptyMembershipRecord())
     expect(sanitizeMembershipRecord({ version: 2, stage: "weird" })).toEqual(emptyMembershipRecord())
+    // a stage this build does not know costs the baseline, never what was announced
+    expect(sanitizeMembershipRecord({ version: 2, stage: "other", genesis: GENESIS, held: true, announced: ["membership", "claim"] })).toEqual({
+      ...emptyMembershipRecord(),
+      announced: ["membership", "claim"],
+    })
   })
 
   it("round-trips a record and drops unknown kinds", () => {

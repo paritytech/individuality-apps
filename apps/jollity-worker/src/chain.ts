@@ -832,7 +832,7 @@ export async function readOutcome(people: People, address: string, game: SeenGam
   const participant = standing.row?.participant
   const member = sdkMember(state)
   if (!participant || participant.lastAttendedGame !== game.index) {
-    return { cancelled: false, results: null, gamesToMembership, standing, ...kept(game) }
+    return { cancelled: false, results: null, gamesToMembership, standing, tier: read.tier, ...kept(game) }
   }
   // A failed prize read stores the results without the prize and marks it
   // unread, so the card still shows the membership and the prize is read again.
@@ -841,6 +841,7 @@ export async function readOutcome(people: People, address: string, game: SeenGam
     cancelled: false,
     gamesToMembership,
     standing,
+    tier: read.tier,
     ...kept({ ...game, registered: true }),
     ...(reading === undefined ? { prizeUnread: true } : reading ? { drawIndex: reading.drawIndex } : {}),
     results: {

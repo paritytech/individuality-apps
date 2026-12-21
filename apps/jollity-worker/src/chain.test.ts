@@ -726,6 +726,8 @@ describe("outcome reading works", () => {
       cancelled: false,
       gamesToMembership: 2,
       standing: expect.objectContaining({ row: expect.objectContaining({ participant: expect.objectContaining({ recognition: "NotRecognized", score: 1 }) }) }),
+      // the tier at the block the row was read at, which a past card judges it by
+      tier: { personhoodThreshold: expect.any(Number), absence: expect.anything() },
       gameIndex: 7,
       registered: true,
       memberBefore: false,
@@ -748,7 +750,7 @@ describe("outcome reading works", () => {
     const outcome = await chain.readOutcome(people(), ADDRESS, seenGame)
 
     // Then
-    expect(outcome).toEqual({ cancelled: false, results: null, gamesToMembership: 2, standing: expect.anything(), gameIndex: 7, registered: true, memberBefore: false })
+    expect(outcome).toEqual({ cancelled: false, results: null, gamesToMembership: 2, standing: expect.anything(), tier: expect.anything(), gameIndex: 7, registered: true, memberBefore: false })
   })
 
   it("stores what the chain held, from which the card says where a missed game left the player", async () => {

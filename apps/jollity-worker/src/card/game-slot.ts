@@ -29,8 +29,8 @@
  *
  * The slot says which moment of its game a card is at, and the worker's flow
  * goes by its kind. What the card of a game ahead shows for the player (where
- * they stand with it, the one button, the opt-out line, the tone) is not
- * decided here: `aheadBlock` hands the moment to `nextGame` of
+ * they stand with it, the one button, the opt-out line, the line under it) is
+ * not decided here: `aheadBlock` hands the moment to `nextGame` of
  * @individuality/standing, which decides it once for this card and for
  * Humanity's block. The cards of a game behind the player (pending, missed,
  * results, cancelled) stay here.
@@ -38,7 +38,7 @@
 import type { GameStatus } from "@jollity/protocol"
 import { JOIN_LEAD_S } from "@individuality/sign-up/reminder"
 import type { Participation } from "@individuality/shared-records"
-import { nextGame, type GameRead, type NextGameBlock, type NextGameRules, type PlayerStanding } from "@individuality/standing"
+import { nextGameAt, type NextGameBlock, type NextGameMoment, type NextGameRules, type PlayerStanding } from "@individuality/standing"
 import { AUTO_SIGNUP_CLOSE_MARGIN_MS } from "../auto-signup-window"
 
 /** Registration opens this long before the game.
@@ -276,14 +276,19 @@ function missed(input: SlotInput, reason: MissedReason): GameSlot {
 export type AheadSlot = Extract<GameSlot, { kind: "next" | "register" | "registered" | "starting" | "closed" }>
 
 /**
- * The clock values the card of a game ahead is decided with. The chat signs a
- * player up without knowing their choice where storage gives none (the iOS
- * release runtime), so the sign-up button shows while the choice is unread.
+ * The clock values and the taps the card of a game ahead is decided with. The
+ * chat signs a player up without knowing their choice where storage gives
+ * none (the iOS release runtime), so the sign-up button shows while the
+ * choice is unread. While the sign-up is open its I'll join again signs up,
+ * as I'll be there does, and it has no tap that records a seated player with
+ * no choice as taking part.
  */
 export const NEXT_GAME_RULES: NextGameRules = {
   closeMarginSeconds: AUTO_SIGNUP_CLOSE_MARGIN_MS / 1000,
   joinLeadSeconds: JOIN_LEAD_S,
   signUpWhileChoiceUnread: true,
+  joinAgainSignsUp: true,
+  takePartWithoutChoice: false,
 }
 
 /** What the card knows of the player beside its slot. */
@@ -296,45 +301,25 @@ export interface AheadPlayer {
   signingUp?: boolean
 }
 
-/**
- * The slot of a game ahead as `nextGame` reads a game. The slot is the word
- * on the moment, from a chain clock and a registration the card may know
- * ahead of the chain, so the read is built to say the same moment whatever
- * the device clock says: `next` and a closed sign-up with a game after it are
- * a game still to come, `register` an open sign-up, `registered` a confirmed
- * seat, `starting` the hand-off, and a closed sign-up with no game after it
- * is no game to show.
- */
-function gameReadOf(slot: AheadSlot, signingUp: boolean, nowSeconds: number): GameRead {
-  const game = { kind: "game" as const, index: slot.number ?? 0, startAt: slot.startAt, playEndsAt: slot.startAt, next: null }
-  switch (slot.kind) {
-    case "next":
-      return { kind: "none", lastIndex: null, next: { startAt: slot.startAt } }
-    case "closed":
-      if (slot.nextStartAt !== undefined) return { kind: "none", lastIndex: null, next: { startAt: slot.nextStartAt } }
-      return { ...game, phase: "shuffle", registrationEndsAt: slot.startAt, registered: false }
-    case "register":
-      return { ...game, phase: "registration", registrationEndsAt: Math.max(slot.closesAt, nowSeconds + 1), registered: false, signingUp }
-    case "registered":
-      return { ...game, phase: "registration", registrationEndsAt: nowSeconds + 1, registered: true }
-    case "starting":
-      return { ...game, phase: "shuffle", registrationEndsAt: slot.startAt, registered: true }
-  }
-}
+const MODES = { next: "upcoming", register: "registration-open", registered: "confirmed", starting: "play-now" } as const
 
 /**
  * What the card of a game ahead shows the player: `nextGame` of
- * @individuality/standing over the slot. It decides and words nothing here,
- * and signs nothing: the worker's automatic sign-up keeps its own rule.
+ * @individuality/standing at the moment the slot already names. A closed
+ * sign-up with a game after it is that game still to come, and with none it
+ * is no game to show. It decides and words nothing here, and signs nothing:
+ * the worker's automatic sign-up keeps its own rule.
  */
 export function aheadBlock(slot: AheadSlot, player: AheadPlayer, nowSeconds: number): NextGameBlock {
-  return nextGame(
-    player.standing ?? { stage: "unknown" },
-    gameReadOf(slot, player.signingUp === true, nowSeconds),
-    player.choice ?? { state: "unknown" },
-    nowSeconds,
-    NEXT_GAME_RULES,
-  )
+  const index = slot.number ?? null
+  const moment: NextGameMoment =
+    slot.kind !== "closed"
+      ? { mode: MODES[slot.kind], game: { index, startAt: slot.startAt, running: slot.kind !== "next" } }
+      : slot.nextStartAt === undefined
+        ? { mode: "closed", game: { index, startAt: slot.startAt, running: true } }
+        : { mode: "upcoming", game: { index, startAt: slot.nextStartAt, running: false } }
+  if (slot.kind === "register") Object.assign(moment, { closesAt: slot.closesAt, signingUp: player.signingUp === true })
+  return nextGameAt(player.standing ?? { stage: "unknown" }, moment, player.choice ?? { state: "unknown" }, nowSeconds, NEXT_GAME_RULES)
 }
 
 /**

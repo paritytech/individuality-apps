@@ -26,13 +26,14 @@
  * `@individuality/standing/chain`), and is sent the same way: from the
  * candidate account, the signer wrapped in `withScoreParticipant`
  * (`restoreMembership` below). It needs no ring-VRF key, so none of the key
- * stages; it asks the chain again first, as the registration does, and sends
- * only when `restoreReadiness` says so.
+ * stages; it asks the chain again first, as the registration does: the
+ * standing and the game the chain runs, both at one best block, and sends
+ * only when `restoreReadiness` says so of those.
  */
 import type { PeopleApi } from "@humanity/shared/chain/client.ts";
 import type { PolkadotClient } from "polkadot-api";
 import { playerStanding, restoreReadiness, type GameRead } from "@individuality/standing";
-import { readChainStanding, restoreMembershipTx, standingRules } from "@individuality/standing/chain";
+import { pinnedBlock, readChainStanding, readMembershipRing, restoreMembershipTx, standingRules } from "@individuality/standing/chain";
 
 import { CHOICE_UNREAD } from "@humanity/shared/card/humanity-card-state.ts";
 
@@ -45,6 +46,7 @@ import {
 import {
   individualityChain,
   membershipRingLocation,
+  readCurrentGame,
   readRegistrationEligibility,
   registerMessage,
   registerPersonhoodTx,
@@ -71,6 +73,9 @@ import {
 import { loggerFor } from "@humanity/shared/logging/logger.ts";
 import { withTimeout } from "@humanity/shared/utils/with-timeout.ts";
 
+import { toGameRead } from "@features/card/domain/weekly-game-view.ts";
+
+import { toCurrentGameResult } from "./current-game-data.ts";
 import { signedAccountNonce } from "./promotion-nonce.ts";
 import { guardedAccountSigner } from "./game-account-submission.ts";
 
@@ -242,31 +247,51 @@ function stopOf(error: unknown): Stop {
   return stop("failed", submissionDetail(error) || describeError(error));
 }
 
-export interface RestoreMembershipArgs extends RegisterPersonhoodArgs {
-  /** The game the chain runs, read by the caller: no restore goes out while a sign-up window is open. Null is unread. */
-  game: GameRead | null;
+/**
+ * The game the chain runs at `best`, as the restore's guard reads it: the
+ * SDK's own game read with every block it asks for pinned to that one. Null
+ * when the read fails, which sends nothing.
+ */
+async function readGameAt(
+  client: PolkadotClient,
+  api: PeopleApi,
+  account: string,
+  best: Awaited<ReturnType<PolkadotClient["getBestBlocks"]>>[number],
+  signal: AbortSignal | undefined,
+): Promise<GameRead | null> {
+  const pinned = { getFinalizedBlock: async () => best, getBestBlocks: async () => [best], getUnsafeApi: () => client.getUnsafeApi() };
+  const read = await readCurrentGame(individualityChain(pinned, api), {
+    signal,
+    players: [{ tag: "Account", accountAddress: account }],
+  });
+  if (!read.ok) {
+    logger.warning("the game could not be read for the restore: {detail}", { detail: describeError(read.error) });
+    return null;
+  }
+  return toGameRead(toCurrentGameResult(read.value, Math.floor(Date.now() / 1000)));
 }
 
 /**
  * Restore a suspended Membership: `Score.register(None)` from the candidate
  * account. The chain is asked again first, at the best block (the block a
- * transaction is validated against): the card may be a cached read, and a
- * restore that already landed, a seat archived since, or a sign-up window
- * that opened must send nothing. A failed send spends the account's fee-free
- * allowance, which the chat worker's sign-up shares.
+ * transaction is validated against): the card and the game the home holds
+ * may be cached reads, days old on a cold start, and a restore that already
+ * landed, a seat archived since, or a sign-up window that opened must send
+ * nothing. So the standing and the game are both read here, at that one
+ * block, and nothing the caller holds decides. A failed send spends the
+ * account's fee-free allowance, which the chat worker's sign-up shares.
  */
 export async function restoreMembership({
   api,
   client,
   network,
   candidate,
-  game,
   signal,
   onStage,
   onSigning,
   onFinalized,
   onBroadcast,
-}: RestoreMembershipArgs): Promise<RegisterPersonhoodOutcome> {
+}: RegisterPersonhoodArgs): Promise<RegisterPersonhoodOutcome> {
   if (!isPersonhoodProduct()) {
     return stop(
       "not-personhood-product",
@@ -275,9 +300,14 @@ export async function restoreMembership({
   }
   try {
     onStage?.(`candidate ${candidate.address}`);
-    onStage?.("eligibility: reading the standing");
-    // The ring is not asked: the restore's guard is the score row and the seat.
-    const read = await readChainStanding(client, { account: candidate.address, at: "best", ring: "skip" });
+    onStage?.("eligibility: reading the standing and the game");
+    const [best] = await client.getBestBlocks();
+    if (best === undefined) throw new Error("the chain named no best block");
+    // The ring is not asked: the restore's guard is the score row, the seat and the game.
+    const [read, game] = await Promise.all([
+      readChainStanding(client, { account: candidate.address, at: { hash: best.hash, number: best.number }, ring: "skip" }),
+      readGameAt(client, api, candidate.address, best, signal),
+    ]);
     const standing = playerStanding(read.standing, standingRules(read.tier, null, null), CHOICE_UNREAD, Date.now());
     const readiness = restoreReadiness(standing, game, Math.floor(Date.now() / 1000));
     if (readiness.restore !== "send") {
@@ -395,6 +425,18 @@ export async function registerPersonhood({
       );
     }
     const memberKey = key.publicKey;
+
+    // Asked of the ring for the very key about to be sent, whatever the card
+    // read said: a suspended key is a Membership that was removed, and
+    // registering it again is refused (`KeyAlreadyInUse`), every time.
+    onStage?.("ring: reading Members.Members for the people key");
+    signal?.throwIfAborted();
+    const ring = await readMembershipRing(client, { key: toHex(memberKey) }, await pinnedBlock(client, "best"));
+    if (ring === "suspended") {
+      const detail = `the people key of ${candidate.address} is suspended in the Membership ring; its Membership has ended`;
+      logger.info("stage ring: nothing to send; {detail}", { detail });
+      return { kind: "not-ready", detail };
+    }
 
     const message = registerMessage(candidate.address);
     onStage?.("sign: ringVrfSign over registerMessage(candidate)");

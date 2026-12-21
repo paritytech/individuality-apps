@@ -5,13 +5,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
-  answerCautionSheet,
-  readCautionSheetAnswered,
-  resetCautionSheetStoreForTests,
-} from "@features/card/storage/caution-sheet-store.ts";
+  answerAtRiskSheet,
+  readAtRiskSheetAnswered,
+  resetAtRiskSheetStoreForTests,
+} from "@features/card/storage/at-risk-sheet-store.ts";
 
 beforeEach(() => {
-  resetCautionSheetStoreForTests();
+  resetAtRiskSheetStoreForTests();
   window.localStorage.clear();
 });
 
@@ -19,14 +19,14 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-describe("caution-sheet-store", () => {
+describe("at-risk-sheet-store", () => {
   it("remembers the one game whose sheet was answered", () => {
-    expect(readCautionSheetAnswered()).toBeNull();
-    answerCautionSheet(42);
-    resetCautionSheetStoreForTests();
-    expect(readCautionSheetAnswered()).toBe(42);
-    answerCautionSheet(43);
-    expect(readCautionSheetAnswered()).toBe(43);
+    expect(readAtRiskSheetAnswered()).toBeNull();
+    answerAtRiskSheet(42);
+    resetAtRiskSheetStoreForTests();
+    expect(readAtRiskSheetAnswered()).toBe(42);
+    answerAtRiskSheet(43);
+    expect(readAtRiskSheetAnswered()).toBe(43);
   });
 
   it("stays quiet when storage is blocked", () => {
@@ -36,8 +36,8 @@ describe("caution-sheet-store", () => {
     vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
       throw new Error("blocked");
     });
-    expect(readCautionSheetAnswered()).toBeNull();
-    expect(() => answerCautionSheet(1)).not.toThrow();
-    expect(readCautionSheetAnswered()).toBe(1);
+    expect(readAtRiskSheetAnswered()).toBeNull();
+    expect(() => answerAtRiskSheet(1)).not.toThrow();
+    expect(readAtRiskSheetAnswered()).toBe(1);
   });
 });
