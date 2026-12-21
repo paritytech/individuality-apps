@@ -33,14 +33,7 @@ export const PLAY_AFTER_ALL = "Play after all";
 /** After the count of players: "558 going", and "558 playing" while the game is on. */
 export const PLAYERS_GOING = "going";
 export const PLAYERS_PLAYING = "playing";
-/** Where the date was, once sign-up has shut for a player who is not in. */
-export const REGISTRATION_CLOSED = "Registration closed";
-/** The line under Registration closed. */
-export const REGISTRATION_CLOSED_NOTICE = "You just missed this one. Stay tuned for the next game.";
 export const GAME_CANCELLED = "Game cancelled";
-export const GAME_ENDED = "Game ended";
-/** The line under Game ended, for a player who was not in. */
-export const MISSED = "You missed the game.";
 /** The game is over for a player who was in, and the chain has not scored it yet. */
 export const VOTES_COMING = "We are still waiting for the votes on you.";
 

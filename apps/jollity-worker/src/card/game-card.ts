@@ -331,10 +331,10 @@ export function gameCardNode(slot: GameSlot, ui: CardUi, nowSeconds: number, opt
     }
 
     // The game after, where the chain lists one, since nothing is left to tap
-    // for this one. Without it, Registration closed where the date was.
+    // for this one. Without it, Not scheduled yet where the date was.
     case "closed":
       if (slot.nextStartAt !== undefined) return withOptOut(withNotice(beforeSignUp(slot, slot.nextStartAt, ui, nowSeconds), ui), ui)
-      return withNotice(partyClock(heading(copy.NEXT_GAME, copy.REGISTRATION_CLOSED), { gamesLeft: slot.gamesToMembership, counting: slot.counting, off: true }), ui)
+      return withNotice(partyClock(heading(copy.NEXT_GAME, copy.NOT_SCHEDULED), { gamesLeft: slot.gamesToMembership, counting: slot.counting, off: true }), ui)
 
     case "pending": {
       const votingEnds = slot.resultsAt !== undefined && nowSeconds < slot.resultsAt ? formatCountdown(slot.resultsAt, nowSeconds) : null

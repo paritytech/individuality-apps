@@ -44,7 +44,8 @@ export type WeeklyGameView =
   | { mode: "play-now"; startAt: number }
   /** The player's game is over and the chain has not scored it yet, with nothing to tap. */
   | { mode: "results-pending"; startAt: number }
-  /** Not on the game, and its sign-up has closed. `over` once it has been played. */
+  /** Not on the game, its sign-up has closed, and no game after it is
+   *  listed to point at instead. `over` once it has been played. */
   | { mode: "closed"; startAt: number; over: boolean }
   | { mode: "unknown"; startAt: number }
   | { mode: "cancelled"; startAt: number };
@@ -75,7 +76,12 @@ function upcomingView(next: NextGame): WeeklyGameView {
  *    passed, every state except the live hand-off shows the next scheduled
  *    game instead, pending results included: scoring runs in the background,
  *    so the player only sees what to sign up for next. Between games, the
- *    schedule's first game.
+ *    schedule's first game;
+ *  - a game the player is not in, once its sign-up has shut, is not theirs
+ *    to show: the block points at the game after it straight away, not at a
+ *    Registration closed it has nothing to offer on. The chat signs a player
+ *    who takes part up for every game, so there is no game they could have
+ *    caught by hand.
  *
  * Registration-open offers the sign-up without a seat verdict of its own: the
  * sign-up (`useRegisterForGame`, on Jollity's flow) prepares the seat in the
@@ -126,7 +132,8 @@ export function resolveWeeklyGameView(
     return { mode: "registration-open", startAt };
   }
 
-  if (behind) return upcomingView(behind);
+  // not on it, and its sign-up has shut: the next game is the one to show
+  if (nextGame) return upcomingView(nextGame);
   return { mode: "closed", startAt, over: played };
 }
 
@@ -273,7 +280,8 @@ function beforeSignUp(startAt: number, nowSeconds: number, context: GameFaceCont
  *  - no countdown: the last minutes read as the day did, then Live now and
  *    Start playing from the join, a minute ahead of the start;
  *  - before sign-up opens there is no way in.
- * A game that is over, called off or shut says so in the chat's own lines.
+ * A game called off says so in the chat's own line; one the player is not
+ * in, once its sign-up has shut, gives way to the next game.
  * Null draws nothing, while the game is unread.
  */
 export function weeklyGameFace(view: WeeklyGameView, nowSeconds: number, context: GameFaceContext = {}): GameFace | null {
@@ -310,10 +318,9 @@ export function weeklyGameFace(view: WeeklyGameView, nowSeconds: number, context
     }
     case "results-pending":
       return { kind: "line", label: null, main: words.VOTES_COMING, action: null };
+    // No game after it listed yet: the same line as no game at all.
     case "closed":
-      return view.over
-        ? { kind: "line", label: words.GAME_ENDED, main: formatCardEndedDate(view.startAt), action: null, notice: words.MISSED }
-        : { kind: "line", label: words.NEXT_GAME, main: words.REGISTRATION_CLOSED, action: null, notice: words.REGISTRATION_CLOSED_NOTICE };
+      return { kind: "line", label: words.NEXT_GAME, main: words.NOT_SCHEDULED, action: sittingOut(standing)?.action ?? null };
     case "cancelled":
       return { kind: "line", label: words.GAME_CANCELLED, main: formatCardEndedDate(view.startAt), action: null };
   }

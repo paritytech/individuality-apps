@@ -181,11 +181,14 @@ describe("WeeklyGameBlock faces", () => {
     expect(upcoming).not.toContain("Opening soon");
   });
 
-  it("draws a sign-up that shut in the chat's own lines", () => {
-    const html = render(soon(false));
-    expect(textsOf(html, "card-label")).toEqual([words.NEXT_GAME]);
-    expect(textsOf(html, "card-value")).toEqual([words.REGISTRATION_CLOSED]);
-    expect(html).not.toContain("game-leaf");
+  it("never says Registration closed: a sign-up that shut gives way to the game after it", () => {
+    const after = render({ ...soon(false), nextGame: { gameDateSeconds: now + DAY, registrationStartsSeconds: now + HOUR } } as CurrentGameResult);
+    expect(after).toContain("game-leaf");
+    expect(after).not.toContain("Registration closed");
+    const none = render(soon(false));
+    expect(textsOf(none, "card-label")).toEqual([words.NEXT_GAME]);
+    expect(textsOf(none, "card-value")).toEqual([words.NOT_SCHEDULED]);
+    expect(none).not.toContain("Registration closed");
   });
 
   it("colours only the game's actions amber, never the leaf", () => {
@@ -281,7 +284,7 @@ describe("WeeklyGameBlock unavailable and unknown states", () => {
 });
 
 describe("WeeklyGameBlock closed and live phases", () => {
-  it("keeps a closed game noninteractive, in the chat's own lines", () => {
+  it("keeps a game played without the player noninteractive, with nothing of it left", () => {
     const html = render(
       game({
         phase: { label: "reporting", nextDeadlineSeconds: null, secondsRemaining: null },
@@ -290,8 +293,7 @@ describe("WeeklyGameBlock closed and live phases", () => {
       }),
     );
     expect(html).not.toContain("<button");
-    expect(html).toContain(words.GAME_ENDED);
-    expect(html).toContain(words.MISSED);
+    expect(html).toContain(words.NOT_SCHEDULED);
   });
 
   it("says the chat's results pending once the player's game is over, with nothing to tap", () => {

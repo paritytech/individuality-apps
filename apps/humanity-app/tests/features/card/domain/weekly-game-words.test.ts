@@ -28,11 +28,7 @@ describe("the weekly game block's words", () => {
     ["PLAY_AFTER_ALL", words.PLAY_AFTER_ALL, chat.PLAY_AFTER_ALL],
     ["PLAYERS_GOING", words.PLAYERS_GOING, chat.PLAYERS_GOING],
     ["PLAYERS_PLAYING", words.PLAYERS_PLAYING, chat.PLAYERS_PLAYING],
-    ["REGISTRATION_CLOSED", words.REGISTRATION_CLOSED, chat.REGISTRATION_CLOSED],
-    ["REGISTRATION_CLOSED_NOTICE", words.REGISTRATION_CLOSED_NOTICE, chat.REGISTRATION_CLOSED_NOTICE],
     ["GAME_CANCELLED", words.GAME_CANCELLED, chat.GAME_CANCELLED],
-    ["GAME_ENDED", words.GAME_ENDED, chat.GAME_ENDED],
-    ["MISSED", words.MISSED, chat.MISSED],
     ["VOTES_COMING", words.VOTES_COMING, chat.VOTES_COMING],
     // the quiet line beneath the block, which take-a-break.ts keeps
     ["OPT_OUT", OPT_OUT, chat.OPT_OUT],

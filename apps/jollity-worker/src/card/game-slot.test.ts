@@ -1108,7 +1108,7 @@ describe("game card before the game works", () => {
       expect(json).not.toContain("to Membership")
     }
     expect(JSON.stringify(closed).split('"tag":"padding","value":[2,2,2,2]').length - 1).toBe(3)
-    expect(strings(closed)).toEqual(["3 games to Membership", "Next game", "Registration closed"])
+    expect(strings(closed)).toEqual(["3 games to Membership", "Next game", "Not scheduled yet"])
   })
 
   it("draws the pill across the card edge to edge, and lays the clear button over all of it, on every face that has one", () => {
@@ -1371,7 +1371,7 @@ describe("game card before the game works", () => {
     const card = gameCardNode(closed, { busy: false, notice: { text: line, tone: "fg.error" } }, START - 60)
 
     // Then
-    expect(strings(card)).toEqual(["Next game", "Registration closed", line])
+    expect(strings(card)).toEqual(["Next game", "Not scheduled yet", line])
   })
 
   it("shows the game after, with its number and nothing to tap, where sign-up has closed", () => {

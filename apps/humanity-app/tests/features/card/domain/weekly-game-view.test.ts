@@ -245,20 +245,21 @@ describe("resolveWeeklyGameView", () => {
       expect(view).toEqual({ mode: "play-now", startAt: over.gameDateSeconds });
     });
 
-    it("keeps the running game while its time is still ahead", () => {
-      const view = resolveWeeklyGameView(
-        game({
-          gameDateSeconds: now + 2 * MINUTE,
-          registrationEndsSeconds: now - 1,
-          nextGame: next,
-          registered: false,
-          phase: phase("registration"),
-        }),
-        false,
-        false,
-        now,
-      );
-      expect(view).toEqual({ mode: "closed", startAt: now + 2 * MINUTE, over: false });
+    it("points at the next game as soon as a game the player is not in shuts its sign-up", () => {
+      const shut = game({
+        gameDateSeconds: now + 2 * MINUTE,
+        registrationEndsSeconds: now - 1,
+        nextGame: next,
+        registered: false,
+        phase: phase("registration"),
+      });
+      expect(resolveWeeklyGameView(shut, false, false, now)).toEqual({ mode: "upcoming", startAt: next.gameDateSeconds });
+      // with no game after it listed, it says no more than that
+      expect(resolveWeeklyGameView({ ...shut, nextGame: null } as CurrentGameResult, false, false, now)).toEqual({
+        mode: "closed",
+        startAt: now + 2 * MINUTE,
+        over: false,
+      });
     });
 
     it("shows the scheduled next game between games", () => {
@@ -364,8 +365,9 @@ describe("weeklyGameFace, state for state as the chat card", () => {
     ["opted out while the chain holds them", view("play-now"), standing("opted-out-held"), ahead(null, iWillJoinAgain)],
     ["an unknown seat", view("unknown"), standing("taking-part"), ahead("going", null)],
     ["results pending", view("results-pending"), standing("taking-part"), { kind: "line", label: null, main: words.VOTES_COMING, action: null }],
-    ["sign-up shut before the game", view("closed", { over: false }), standing("taking-part"), { kind: "line", label: words.NEXT_GAME, main: words.REGISTRATION_CLOSED, action: null, notice: words.REGISTRATION_CLOSED_NOTICE }],
-    ["a game played without them", view("closed", { over: true }), standing("new"), { kind: "line", label: words.GAME_ENDED, main: formatCardEndedDate(startAt), action: null, notice: words.MISSED }],
+    ["sign-up shut, no game after it listed: never Registration closed", view("closed", { over: false }), standing("taking-part"), { kind: "line", label: words.NEXT_GAME, main: words.NOT_SCHEDULED, action: null }],
+    ["a game played without them, no game after it listed", view("closed", { over: true }), standing("new"), { kind: "line", label: words.NEXT_GAME, main: words.NOT_SCHEDULED, action: null }],
+    ["sign-up shut, for a player who opted out", view("closed", { over: false }), standing("opted-out"), { kind: "line", label: words.NEXT_GAME, main: words.NOT_SCHEDULED, action: iWillJoinAgain }],
     ["a cancelled game", view("cancelled"), standing("taking-part"), { kind: "line", label: words.GAME_CANCELLED, main: formatCardEndedDate(startAt), action: null }],
   ])("draws %s", (_case, gameView, participation, face) => {
     expect(weeklyGameFace(gameView, now, { ...counted, participation })).toEqual(face);

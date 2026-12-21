@@ -45,8 +45,13 @@ export const TODAY = "Today"
 /** At the left of the foot of the card of a game ahead: how many signed up so far, "558 going", and while the game is on, "558 playing". */
 export const PLAYERS_GOING = "going"
 export const PLAYERS_PLAYING = "playing"
-/** It stands where the date was once registration has shut. */
-export const REGISTRATION_CLOSED = "Registration closed"
+/**
+ * It stands where the date was when the chain lists no game ahead: the card of
+ * a game the player is not in gives way to the next one once its sign-up has
+ * shut, and says this only while no next one is listed. Never "Registration
+ * closed": the chat signs a player who takes part up for every game.
+ */
+export const NOT_SCHEDULED = "Not scheduled yet"
 export const GAME_CANCELLED = "Game cancelled"
 /** The way into a running game from the card. */
 export const START_PLAYING = "Start playing"
