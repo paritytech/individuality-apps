@@ -3,18 +3,18 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 /** Opt out of Polkadot membership, the quiet line under the next game, and
- *  the panel it opens in place: it asks first, records the same acts the
+ *  the panel it turns the block into: it asks first, records the same acts the
  *  sheet did (a skip of the right game, or an opt-out), changes nothing on
  *  Keep playing, and holds an opt-out back until a full hold or a second
  *  press. The row of the next games follows the runtime's absence policy. */
-import { createElement, useState } from "react";
+import { Fragment, createElement, useState } from "react";
 import { act, cleanup, fireEvent, render } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Participation } from "@individuality/shared-records";
 
 vi.mock("@features/card/chain/participation-read.ts", () => ({ readParticipationRecords: vi.fn(), writeParticipationAct: vi.fn() }));
 
-import { TakeABreak } from "@features/card/components/TakeABreak.tsx";
+import { BreakPanel, OptOutLine } from "@features/card/components/TakeABreak.tsx";
 import type { CurrentGameResult } from "@features/card/domain/current-game.ts";
 import {
   HOLD_HINT,
@@ -64,10 +64,15 @@ function control(standing: Participation = TAKING_PART, overrides: Partial<Parti
   return { standing, act: vi.fn(), acting: false, error: null, ...overrides };
 }
 
-/** The line and its panel as the home holds them, open state included. */
+/** The panel (the next-game block's other face) and the line under it, as the home holds them, open state included. */
 function Harness(props: { game: CurrentGameResult | null; control: ParticipationControl; suspendAfter: number | null }) {
   const [open, setOpen] = useState(false);
-  return createElement(TakeABreak, { ...props, open, onOpen: () => setOpen(true), onClose: () => setOpen(false), nowSeconds: now });
+  return createElement(
+    Fragment,
+    null,
+    createElement(BreakPanel, { ...props, open, onClose: () => setOpen(false), nowSeconds: now }),
+    createElement(OptOutLine, { open, onOpen: () => setOpen(true), control: props.control }),
+  );
 }
 
 function line(result: CurrentGameResult | null = REGISTERED, participation = control(), suspendAfter: number | null = 6) {
@@ -179,6 +184,15 @@ describe("the panel", () => {
     expect(shownAction(view)).toBe(HOLD_TO_OPT_OUT);
     expect(holdButton(view).getAttribute("aria-describedby")).not.toBeNull();
     expect(document.getElementById(holdButton(view).getAttribute("aria-describedby") ?? "")?.textContent).toBe(HOLD_HINT);
+  });
+
+  it("names what it opens, and opens each time on its first pick", () => {
+    const { view, link } = opened();
+    expect(document.getElementById(link.getAttribute("aria-controls") ?? "")).toBe(view.container.querySelector(".break-panel"));
+    fireEvent.click(radio(view, OPT_OUT_FOR_NOW));
+    fireEvent.click(view.getByRole("button", { name: KEEP_PLAYING }));
+    fireEvent.click(link);
+    expect(radio(view, SKIP_NEXT_GAME).checked).toBe(true);
   });
 
   it("changes nothing on Keep playing, and gives the focus back to the line", () => {

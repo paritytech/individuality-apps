@@ -2,16 +2,20 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 /** The quiet line under the next-game block, Opt out of Polkadot membership,
- *  and the panel it opens in place ("Take a break?"). The line is outside the
- *  block, as it is under the chat's card: it is not part of playing the next
- *  game, only always there beneath it. The home decides who sees it
- *  (`offersBreak`) and makes room while the panel is open.
+ *  and the panel it opens ("Take a break?"). The line is outside the block,
+ *  as it is under the chat's card: it is not part of playing the next game,
+ *  only always there beneath it. The panel is not a block of its own: it is
+ *  the next-game block's other face (`Tray`), so the block itself turns into
+ *  the question, grows or shrinks to it, and turns back. The home decides who
+ *  sees the line (`offersBreak`), holds whether the panel is open, and makes
+ *  room while it is.
  *
  *  The panel asks first, as the sheet did: skip the next game (the one
  *  `skipGameIndex` names, and not offered while the game is unread or the
  *  player already skips), or opt out until they opt back in, which takes a
- *  press and hold, or two presses from a keyboard or a screen reader. Keep
- *  playing changes nothing. Each answer records exactly what the sheet's did.
+ *  press and hold, or two presses from a keyboard or a screen reader. Its
+ *  close mark, Keep playing, changes nothing. Each answer records exactly
+ *  what the sheet's did.
  *
  *  A row of the next games shows what an answer costs, as many as miss in a
  *  row before Membership is suspended (`gamesToSuspension`, from the
@@ -44,10 +48,54 @@ import {
   type BreakPick,
 } from "@features/card/domain/take-a-break.ts";
 
-export interface TakeABreakProps {
+/** The id the line names as what it opens, the panel's. */
+export const BREAK_PANEL_ID = "take-a-break";
+
+export interface OptOutLineProps {
   /** Whether the panel is open; the home holds it, as it makes room for it. */
   open: boolean;
   onOpen: () => void;
+  control: ParticipationControl;
+}
+
+/** Opt out of Polkadot membership: one quiet line, which folds away while its panel is open. */
+export function OptOutLine({ open, onOpen, control }: OptOutLineProps) {
+  const link = useRef<HTMLButtonElement>(null);
+  // Back to the line as the panel closes: the one that had focus is folded
+  // away with it. Never on the first draw.
+  const wasOpen = useRef(open);
+  useEffect(() => {
+    if (open === wasOpen.current) return;
+    wasOpen.current = open;
+    if (!open) link.current?.focus({ preventScroll: true });
+  }, [open]);
+
+  return (
+    <div className={open ? "take-break is-open" : "take-break"}>
+      <div className="opt-out-row" inert={open}>
+        <div>
+          <button
+            type="button"
+            className="opt-out-link"
+            ref={link}
+            disabled={control.acting}
+            aria-expanded={open}
+            aria-controls={BREAK_PANEL_ID}
+            onClick={onOpen}
+          >
+            {OPT_OUT}
+          </button>
+          {control.standing.state === "taking-part" && control.error != null && <div className="block-note">{control.error}</div>}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export interface BreakPanelProps {
+  /** Whether the panel is the face shown; each opening starts on its first
+   *  pick and an unheld hold. */
+  open: boolean;
   /** Keep playing, Escape, or an answer: put the panel away. */
   onClose: () => void;
   game: CurrentGameResult | null;
@@ -58,29 +106,25 @@ export interface TakeABreakProps {
   suspendAfter: number | null;
 }
 
-export function TakeABreak({ open, onOpen, onClose, game, nowSeconds, control, suspendAfter }: TakeABreakProps) {
-  const panelId = useId();
+/** Take a break?: the next-game block's other face. */
+export function BreakPanel({ open, onClose, game, nowSeconds, control, suspendAfter }: BreakPanelProps) {
   const titleId = useId();
   const heading = useRef<HTMLHeadingElement>(null);
-  const link = useRef<HTMLButtonElement>(null);
   const skipped = skipGameIndex(game, nowSeconds);
   const skipOffered = skipped !== undefined && control.standing.state === "taking-part";
   const [pick, setPick] = useState<BreakPick>(skipOffered ? "skip" : "out");
+  // Each opening starts on its first pick (the hold is new each time, by its key).
+  const [openedAs, setOpenedAs] = useState(open);
+  if (open !== openedAs) {
+    setOpenedAs(open);
+    if (open) setPick(skipOffered ? "skip" : "out");
+  }
 
-  // Into the panel as it opens, back to the line as it closes: the one that
-  // had focus is collapsed away under it. Never on the first draw.
-  const wasOpen = useRef(open);
+  // Into the panel as it is shown.
   useEffect(() => {
-    if (open === wasOpen.current) return;
-    wasOpen.current = open;
     if (open) heading.current?.focus({ preventScroll: true });
-    else link.current?.focus({ preventScroll: true });
   }, [open]);
 
-  const show = () => {
-    setPick(skipOffered ? "skip" : "out");
-    onOpen();
-  };
   const answer = (act: ParticipationAct) => {
     onClose();
     control.act(act);
@@ -93,80 +137,62 @@ export function TakeABreak({ open, onOpen, onClose, game, nowSeconds, control, s
   const name = useId();
 
   return (
-    <div className={open ? "take-break is-open" : "take-break"}>
-      <div className="opt-out-row" inert={open}>
-        <div>
+    <section className="break-panel" id={BREAK_PANEL_ID} inert={!open} aria-labelledby={titleId} onKeyDown={onKeyDown} data-pick={pick}>
+      <div className="break-top">
+        <h2 className="break-title" id={titleId} ref={heading} tabIndex={-1}>
+          {TAKE_A_BREAK}
+        </h2>
+        <button type="button" className="break-close" aria-label={KEEP_PLAYING} onClick={onClose}>
+          <svg viewBox="0 0 12 12" aria-hidden="true">
+            <path d="M2.5 2.5l7 7M9.5 2.5l-7 7" />
+          </svg>
+        </button>
+      </div>
+      {suspendAfter != null && (
+        <>
+          <div className="card-label break-label">{nextGamesLabel(suspendAfter)}</div>
+          <div className="break-games" aria-hidden="true" data-testid="break-games">
+            {Array.from({ length: suspendAfter }, (_, i) => (
+              <span
+                key={i}
+                className={i === 0 ? "break-game is-next" : "break-game"}
+                data-off={pick === "out" || i === 0 ? "" : undefined}
+                style={{ "--i": i } as CSSProperties}
+              />
+            ))}
+            <span className="break-suspended">{SUSPENDED}</span>
+          </div>
+        </>
+      )}
+      <div className="break-swap break-caption" aria-live="polite">
+        <p className={pick === "skip" ? "is-on" : undefined} aria-hidden={pick !== "skip"}>
+          {SKIP_CAPTION}
+        </p>
+        <p className={pick === "out" ? "is-on" : undefined} aria-hidden={pick !== "out"}>
+          {suspendAfter == null ? OPT_OUT_CAPTION : optOutCaption(suspendAfter)}
+        </p>
+      </div>
+      <div className="break-options" role="radiogroup" aria-label={TAKE_A_BREAK}>
+        <Option name={name} value="skip" pick={pick} onPick={setPick} disabled={!skipOffered} title={SKIP_NEXT_GAME} sub={SKIP_NEXT_GAME_SUB} />
+        <Option name={name} value="out" pick={pick} onPick={setPick} title={OPT_OUT_FOR_NOW} sub={OPT_OUT_FOR_NOW_SUB} />
+      </div>
+      <div className="break-swap break-action">
+        <div className={pick === "skip" ? "is-on" : undefined} inert={pick !== "skip"}>
           <button
             type="button"
-            className="opt-out-link"
-            ref={link}
-            disabled={control.acting}
-            aria-expanded={open}
-            aria-controls={panelId}
-            onClick={show}
+            className="cta-pill"
+            disabled={!skipOffered || control.acting}
+            onClick={() => skipped !== undefined && answer({ skip: skipped })}
           >
-            {OPT_OUT}
+            {SKIP_NEXT_GAME}
           </button>
-          {control.standing.state === "taking-part" && control.error != null && <div className="block-note">{control.error}</div>}
+        </div>
+        <div className={pick === "out" ? "is-on" : undefined} inert={pick !== "out"}>
+          {/* A new hold each time the panel opens or the pick lands on it. */}
+          <HoldToOptOut key={`${String(open)}-${pick}`} disabled={control.acting} onConfirm={() => answer("opt-out")} />
         </div>
       </div>
-      <div className="break-panel" id={panelId} inert={!open}>
-        <div>
-          <section className="card-block break-panel-in" aria-labelledby={titleId} onKeyDown={onKeyDown} data-pick={pick}>
-            <h2 className="break-title" id={titleId} ref={heading} tabIndex={-1}>
-              {TAKE_A_BREAK}
-            </h2>
-            {suspendAfter != null && (
-              <>
-                <div className="card-label break-label">{nextGamesLabel(suspendAfter)}</div>
-                <div className="break-games" aria-hidden="true" data-testid="break-games">
-                  {Array.from({ length: suspendAfter }, (_, i) => (
-                    <span
-                      key={i}
-                      className={i === 0 ? "break-game is-next" : "break-game"}
-                      data-off={pick === "out" || i === 0 ? "" : undefined}
-                      style={{ "--i": i } as CSSProperties}
-                    />
-                  ))}
-                  <span className="break-suspended">{SUSPENDED}</span>
-                </div>
-              </>
-            )}
-            <div className="break-swap break-caption" aria-live="polite">
-              <p className={pick === "skip" ? "is-on" : undefined} aria-hidden={pick !== "skip"}>
-                {SKIP_CAPTION}
-              </p>
-              <p className={pick === "out" ? "is-on" : undefined} aria-hidden={pick !== "out"}>
-                {suspendAfter == null ? OPT_OUT_CAPTION : optOutCaption(suspendAfter)}
-              </p>
-            </div>
-            <div className="break-options" role="radiogroup" aria-label={TAKE_A_BREAK}>
-              <Option name={name} value="skip" pick={pick} onPick={setPick} disabled={!skipOffered} title={SKIP_NEXT_GAME} sub={SKIP_NEXT_GAME_SUB} />
-              <Option name={name} value="out" pick={pick} onPick={setPick} title={OPT_OUT_FOR_NOW} sub={OPT_OUT_FOR_NOW_SUB} />
-            </div>
-            <div className="break-swap break-action">
-              <div className={pick === "skip" ? "is-on" : undefined} inert={pick !== "skip"}>
-                <button
-                  type="button"
-                  className="cta-pill"
-                  disabled={!skipOffered || control.acting}
-                  onClick={() => skipped !== undefined && answer({ skip: skipped })}
-                >
-                  {SKIP_NEXT_GAME}
-                </button>
-              </div>
-              <div className={pick === "out" ? "is-on" : undefined} inert={pick !== "out"}>
-                {/* A new hold each time the panel opens or the pick lands on it. */}
-                <HoldToOptOut key={`${String(open)}-${pick}`} disabled={control.acting} onConfirm={() => answer("opt-out")} />
-              </div>
-            </div>
-            <button type="button" className="cta-ghost break-keep" onClick={onClose}>
-              {KEEP_PLAYING}
-            </button>
-          </section>
-        </div>
-      </div>
-    </div>
+    </section>
   );
 }
 

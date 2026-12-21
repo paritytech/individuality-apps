@@ -96,6 +96,23 @@ describe("the quiet line under the next game", () => {
     expect(row?.previousElementSibling?.matches("section.game-block")).toBe(true);
   });
 
+  it("turns the block itself into the question, and back, with no second block under it", () => {
+    const { view } = home({ state: "taking-part", game: "registered" });
+    const block = view.container.querySelector("section.game-block");
+    const panel = view.container.querySelector(".break-panel");
+    expect(panel?.closest("section.game-block")).toBe(block);
+    const [gameFace, panelFace] = Array.from(block?.querySelectorAll(".tray-face") ?? []);
+    expect(gameFace.hasAttribute("inert")).toBe(false);
+    expect(panelFace.hasAttribute("inert")).toBe(true);
+    fireEvent.click(view.getByRole("button", { name: OPT_OUT }));
+    expect(gameFace.hasAttribute("inert")).toBe(true);
+    expect(panelFace.hasAttribute("inert")).toBe(false);
+    expect(view.container.querySelector(".break-panel.card-block")).toBeNull();
+    fireEvent.click(view.getByRole("button", { name: "Keep playing" }));
+    expect(gameFace.hasAttribute("inert")).toBe(false);
+    expect(panelFace.hasAttribute("inert")).toBe(true);
+  });
+
   it("makes room while its panel is open, and takes the blocks below it out of reach", async () => {
     const { view } = home({ state: "taking-part", game: "registered" }, { policy: { allowedMisses: 5 } });
     const column = view.getByTestId("humanity-home");

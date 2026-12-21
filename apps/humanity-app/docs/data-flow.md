@@ -122,12 +122,17 @@ join again. There is no countdown. The count is the game record’s
 the `Game.Game` value the SDK already reads, never `Game.GameParticipantCount`);
 a read with no count, as in the shuffle, keeps the last count of the same game
 (`keepPlayers`), and it rolls to a new value (`RollingNumber.tsx`), only
-fading with reduced motion. Under the block,
+fading with reduced motion. While the standing is unread (the records
+below, `use-participation.ts`) a game open for sign-up shows no button, as the
+player may be one the chat signs up; once read, a later read that fails keeps
+the last known standing on screen. Under the block,
 outside the block, sits Opt out
 of Polkadot membership, one quiet line that is all link, for a player who
-takes part or skips a game. It opens "Take a break?" in place
-(`TakeABreak.tsx`): skip the next game, or opt out until they join again (a
-press and hold, or two presses), or Keep playing, which changes nothing. Its
+takes part or skips a game. It turns the block itself into "Take a break?"
+(`TakeABreak.tsx`, as the block's other face in `Tray.tsx`: one block that
+springs to the height of what it shows, never a second one under it): skip
+the next game, or opt out until they join again (a press and hold, or two
+presses), or its close mark, Keep playing, which changes nothing. Its
 row of the next games is as long as the games missed in a row that suspend
 Membership, one more than `Score.AbsenceGraceRatio` allows, read with the
 card; without it, no row. A skip names the game sat out (`skipGameIndex`:

@@ -304,19 +304,44 @@ body.reduced .hint-tip { opacity: 1; animation: none; }
 }
 body.reduced .caution-sheet,
 body.reduced .caution-sheet::backdrop { animation: none; }
+/* ---------- the tray (Tray.tsx) ----------
+   One block, two faces: the face shown is in the flow and gives the block
+   its height (which Tray springs from the old to the new), the other lies
+   over it, out of the flow. The face going away blurs, shrinks a little and
+   fades; the one coming in follows a beat later. Reduced motion keeps the
+   fade only. */
+.tray { --tray-ease: cubic-bezier(0.23, 1, 0.32, 1); position: relative; }
+.tray-face { display: flex; flex-direction: column; gap: 12px; transform-origin: 50% 0; }
+.tray-face:not([data-shown]) {
+  position: absolute; inset: 0 0 auto 0;
+  opacity: 0; visibility: hidden; transform: scale(0.97); filter: blur(4px);
+  transition: opacity 140ms ease, transform 240ms var(--tray-ease), filter 160ms ease, visibility 0s linear 240ms;
+}
+.tray-face[data-shown] {
+  opacity: 1; visibility: visible; transform: none; filter: none;
+  transition: opacity 220ms ease 70ms, transform 320ms var(--tray-ease) 40ms, filter 220ms ease 70ms, visibility 0s;
+}
+@media (prefers-reduced-motion: reduce) {
+  .tray-face:not([data-shown]), .tray-face[data-shown] { transform: none; filter: none; }
+  .tray-face:not([data-shown]) { transition: opacity 160ms ease, visibility 0s linear 160ms; }
+  .tray-face[data-shown] { transition: opacity 200ms ease; }
+}
+body.reduced .tray-face:not([data-shown]),
+body.reduced .tray-face[data-shown] { transform: none; filter: none; }
+body.reduced .tray-face:not([data-shown]) { transition: opacity 160ms ease, visibility 0s linear 160ms; }
+body.reduced .tray-face[data-shown] { transition: opacity 200ms ease; }
+
 /* ---------- take a break (TakeABreak.tsx) ----------
    The quiet line under the next game, outside the block, and the panel it
-   opens in place. The panel grows from nothing (grid rows, 0fr to 1fr) and
-   pushes what is below it down; its content fades in a beat later. The line
-   collapses as it opens. Lines that swap in place (the caption, the action,
-   the hold's label) share one cell and cross-fade. Only opacity, transform
-   and clip-path move, beside the one expansion; reduced motion keeps the
-   fades and drops the movement. */
+   opens: the block's other face, not a block of its own. The line folds
+   away as it opens. Lines that swap in place (the caption, the action, the
+   hold's label) share one cell and cross-fade. Only opacity, transform and
+   clip-path move here; reduced motion keeps the fades and drops the
+   movement. */
 .take-break { --break-ease: cubic-bezier(0.23, 1, 0.32, 1); display: flex; flex-direction: column; }
 /* The line takes back the column's gap, so only its own 8px of padding parts
    it from the block above: less than half of what parts it from the block
-   below, which says whose line it is. The open panel is a block of its own
-   and keeps the gap. */
+   below, which says whose line it is. */
 .opt-out-row {
   display: grid; grid-template-rows: 1fr; opacity: 1; margin-top: calc(-1 * var(--col-gap));
   transition: grid-template-rows 220ms var(--break-ease), margin-top 220ms var(--break-ease), opacity 160ms ease;
@@ -335,27 +360,26 @@ body.reduced .caution-sheet::backdrop { animation: none; }
 .opt-out-link:disabled { cursor: default; }
 .opt-out-row .block-note { text-align: center; }
 
-.break-panel { display: grid; grid-template-rows: 0fr; transition: grid-template-rows 300ms var(--break-ease); }
-.take-break.is-open .break-panel { grid-template-rows: 1fr; }
-.break-panel > div { overflow: hidden; min-height: 0; }
-.break-panel-in {
-  display: flex; flex-direction: column; text-align: center;
-  opacity: 0; transform: translateY(-6px);
-  transition: opacity 160ms ease, transform 260ms var(--break-ease);
-}
-.take-break.is-open .break-panel-in {
-  opacity: 1; transform: none;
-  transition: opacity 220ms ease 80ms, transform 300ms var(--break-ease) 40ms;
-}
+.break-panel { --break-ease: cubic-bezier(0.23, 1, 0.32, 1); display: flex; flex-direction: column; }
 /* A long press on a button or an option here must not select its words. */
-.break-panel-in button, .break-option { user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+.break-panel button, .break-option { user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+/* The title where Next game was, and the mark that puts the question away
+   (Keep playing) where the game's number was: bare, as the foot's marks. */
+.break-top { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
 .break-title { font: 700 17px/1.25 var(--font-head); outline: none; }
-.break-label { margin-top: 2px; }
+.break-close {
+  flex: none; display: grid; place-items: center; width: 32px; height: 32px; margin: -6px -8px -6px 0;
+  border-radius: 999px; color: var(--fg-secondary);
+}
+.break-close svg { width: 12px; height: 12px; }
+.break-close path { fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; }
+.break-close:focus-visible { outline: 2px solid var(--fg-primary); outline-offset: -2px; }
+.break-label { margin-top: 8px; }
 
 /* The next games, one each, as many as miss in a row before Membership is
    suspended. A filled one is a game played; an answer empties them, one
    after another, and an opt-out shows where Membership stops. */
-.break-games { display: flex; justify-content: center; align-items: center; gap: 8px; margin: 10px 0 2px; }
+.break-games { display: flex; align-items: center; gap: 8px; margin: 10px 0 2px; }
 .break-game {
   position: relative; flex: 0 1 24px; min-width: 12px; aspect-ratio: 1; border-radius: 50%;
   border: 1.5px dashed var(--fg-tertiary);
@@ -372,7 +396,7 @@ body.reduced .caution-sheet::backdrop { animation: none; }
   opacity: 0; transform: translateX(-6px);
   transition: opacity 200ms ease, transform 240ms var(--break-ease);
 }
-.break-panel-in[data-pick='out'] .break-suspended { opacity: 1; transform: none; transition-delay: 280ms; }
+.break-panel[data-pick='out'] .break-suspended { opacity: 1; transform: none; transition-delay: 280ms; }
 
 /* Lines that swap in place: one cell, the outgoing line fades, the incoming
    one a little after. */
@@ -419,7 +443,6 @@ body.reduced .caution-sheet::backdrop { animation: none; }
 }
 .break-hold[data-holding] .break-hold-fill { clip-path: inset(0 0 0 0); transition: clip-path 1400ms linear; }
 .break-hold .break-swap { position: relative; }
-.break-keep { align-self: center; margin-top: 4px; }
 
 /* Room for the open panel in a view that never scrolls. The blocks below it
    fade out (MemberHomeScreen) and give up their height before the card
@@ -431,22 +454,18 @@ body.reduced .caution-sheet::backdrop { animation: none; }
 .member-home-col.is-asking > .take-break ~ :not([role='tooltip']) { flex: 0 1000 auto; min-height: 0; overflow: hidden; }
 
 @media (prefers-reduced-motion: reduce) {
-  .opt-out-row, .break-panel { transition: opacity 160ms ease; }
-  .break-panel-in, .take-break.is-open .break-panel-in { transform: none; transition: opacity 200ms ease; }
+  .opt-out-row { transition: opacity 160ms ease; }
   .break-game::after, .break-game[data-off]::after { transform: none; transition: opacity 180ms ease; transition-delay: 0s; }
-  .break-suspended, .break-panel-in[data-pick='out'] .break-suspended { transform: none; transition: opacity 200ms ease; }
+  .break-suspended, .break-panel[data-pick='out'] .break-suspended { transform: none; transition: opacity 200ms ease; }
   .break-option, .break-option:active, .break-panel .cta-pill:active { transform: none; }
   .break-hold-fill { clip-path: none; opacity: 0; transition: opacity 200ms ease; }
   .break-hold[data-holding] .break-hold-fill { clip-path: none; opacity: 1; transition: opacity 1400ms linear; }
 }
-body.reduced .opt-out-row,
-body.reduced .break-panel { transition: opacity 160ms ease; }
-body.reduced .break-panel-in,
-body.reduced .take-break.is-open .break-panel-in { transform: none; transition: opacity 200ms ease; }
+body.reduced .opt-out-row { transition: opacity 160ms ease; }
 body.reduced .break-game::after,
 body.reduced .break-game[data-off]::after { transform: none; transition: opacity 180ms ease; transition-delay: 0s; }
 body.reduced .break-suspended,
-body.reduced .break-panel-in[data-pick='out'] .break-suspended { transform: none; transition: opacity 200ms ease; }
+body.reduced .break-panel[data-pick='out'] .break-suspended { transform: none; transition: opacity 200ms ease; }
 body.reduced .break-option,
 body.reduced .break-option:active,
 body.reduced .break-panel .cta-pill:active { transform: none; }

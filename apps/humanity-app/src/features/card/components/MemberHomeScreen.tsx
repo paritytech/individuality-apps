@@ -12,8 +12,9 @@
  *  reads; no fake timestamps, balances, dates, or product data.
  *
  *  Under the next game, for a player who takes part or skips a game, sits
- *  the quiet Opt out of Polkadot membership, which opens "Take a break?" in
- *  place (`TakeABreak`). The view never scrolls, so while it is open the home
+ *  the quiet Opt out of Polkadot membership, which turns the next-game block
+ *  itself into "Take a break?" (`TakeABreak`, `Tray`). The view never
+ *  scrolls, so while it is open the home
  *  makes room for it: the blocks below it fade out and give up their height
  *  first, the card gives up the rest (all of it on a short screen, where it
  *  fades too), and the column keeps clear of the host's game pill at the
@@ -36,7 +37,7 @@ import { DailyDollarTile, NameClaimRow, UnderCard } from "./home-blocks.tsx";
 import { JourneyStory } from "./JourneyStory.tsx";
 import { AttendanceRow } from "./AttendanceRow.tsx";
 import { WeeklyGameBlock } from "./WeeklyGameBlock.tsx";
-import { TakeABreak } from "./TakeABreak.tsx";
+import { BreakPanel, OptOutLine } from "./TakeABreak.tsx";
 import { OnboardingHint } from "./OnboardingHint.tsx";
 import { CautionSheet } from "./CautionSheet.tsx";
 import { openGame } from "@features/card/domain/game-link.ts";
@@ -409,20 +410,27 @@ export function MemberHomeScreen({
               settleOpenGames();
               setGamesAsked(false);
             }}
+            tray={
+              breakShown
+                ? {
+                    open: asking,
+                    panel: (
+                      <BreakPanel
+                        open={asking}
+                        onClose={() => setAskingBreak(false)}
+                        game={shownGame}
+                        nowSeconds={now}
+                        control={participation}
+                        suspendAfter={suspendAfter}
+                      />
+                    ),
+                  }
+                : undefined
+            }
           />
         )}
 
-        {breakShown && (
-          <TakeABreak
-            open={asking}
-            onOpen={() => setAskingBreak(true)}
-            onClose={() => setAskingBreak(false)}
-            game={shownGame}
-            nowSeconds={now}
-            control={participation}
-            suspendAfter={suspendAfter}
-          />
-        )}
+        {breakShown && <OptOutLine open={asking} onOpen={() => setAskingBreak(true)} control={participation} />}
 
         {showDollar && <DailyDollarTile onOpen={onOpenPrize} />}
 

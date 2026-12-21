@@ -21,12 +21,16 @@
  * Where the player stands with the weekly games (`participation`) picks the
  * face. A player who takes part, whom Jollity's chat signs up for every game,
  * reads You're going from the start; the home draws Opt out of Polkadot
- * membership beneath the block, one quiet line outside it (`TakeABreak`).
+ * membership beneath the block, one quiet line outside it (`TakeABreak`),
+ * and the panel it opens is this block's other face: the block turns into
+ * Take a break? and back, one object that grows or shrinks to what it asks
+ * (`tray`, `Tray`).
  * The home may colour the block's edge for a caution deadline and add a line
  * under it. */
 import type { ReactNode, Ref } from "react";
 
 import { RollingNumber } from "@features/card/components/RollingNumber.tsx";
+import { Tray } from "@features/card/components/Tray.tsx";
 import { openGame } from "@features/card/domain/game-link.ts";
 import { formatPlayerCount } from "@features/card/domain/game-schedule.ts";
 import {
@@ -68,6 +72,9 @@ export interface WeeklyGameBlockProps {
   /** Brings the block into view once it is drawn, as the chat card's opt-out line asks (`open=games`). */
   bringIntoView?: boolean;
   onBroughtIntoView?: () => void;
+  /** The block's other face (Take a break?), shown in its place while `open`:
+   *  the block turns into it and back (`Tray`). */
+  tray?: { open: boolean; panel: ReactNode };
 }
 
 function Shell({ children, tone, focus }: { children: ReactNode; tone?: "caution"; focus?: Ref<HTMLElement> }) {
@@ -180,6 +187,7 @@ export function WeeklyGameBlock({
   participation,
   bringIntoView = false,
   onBroughtIntoView,
+  tray,
 }: WeeklyGameBlockProps) {
   const view = resolveWeeklyGameView(game, pending, unavailable, nowSeconds);
   const face = weeklyGameFace(view, nowSeconds, {
@@ -252,19 +260,21 @@ export function WeeklyGameBlock({
 
   return (
     <Shell tone={tone} focus={focus}>
-      {face.kind === "ahead" ? (
-        <>
-          <AheadTop face={face} />
-          <Leaf face={face} />
-          <Foot face={face} />
-        </>
-      ) : (
-        <LineHead face={face} />
-      )}
-      {button}
-      <Note text={error} />
-      {face.kind === "line" && <Note text={face.notice} />}
-      <Note text={homeNote} />
+      <Tray open={tray?.open ?? false} other={tray?.panel}>
+        {face.kind === "ahead" ? (
+          <>
+            <AheadTop face={face} />
+            <Leaf face={face} />
+            <Foot face={face} />
+          </>
+        ) : (
+          <LineHead face={face} />
+        )}
+        {button}
+        <Note text={error} />
+        {face.kind === "line" && <Note text={face.notice} />}
+        <Note text={homeNote} />
+      </Tray>
     </Shell>
   );
 }
