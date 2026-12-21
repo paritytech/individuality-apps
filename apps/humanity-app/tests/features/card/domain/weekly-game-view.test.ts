@@ -351,7 +351,7 @@ describe("weeklyGameFace, state for state as the chat card", () => {
     ["before sign-up opens, for a player who opted out", view("upcoming"), standing("opted-out"), ahead(null, iWillJoinAgain)],
     ["sign-up open, for a new player", view("registration-open"), standing("new"), ahead(null, iWillBeThere)],
     ["sign-up open, with no standing", view("registration-open"), undefined, ahead(null, iWillBeThere)],
-    ["sign-up open, for an unread standing", view("registration-open"), standing("unknown"), ahead(null, iWillBeThere)],
+    ["sign-up open, for an unread standing: no button, which could flash up and go", view("registration-open"), standing("unknown"), ahead(null, null)],
     ["sign-up open, for a player the chat signs up, before its sign-up lands", view("registration-open"), standing("taking-part"), ahead("going", null)],
     ["sign-up open, for a player the chat is signing up", view("registration-open"), { state: "taking-part", game: "signing" }, ahead("going", null)],
     ["sign-up open, for a player whose sign-up the chat gave up on", view("registration-open"), { state: "taking-part", game: "gave-up" }, ahead(null, iWillBeThere)],

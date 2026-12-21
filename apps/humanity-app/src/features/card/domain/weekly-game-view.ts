@@ -266,6 +266,8 @@ function beforeSignUp(startAt: number, nowSeconds: number, context: GameFaceCont
  *    here is on its way;
  *  - I'll be there is for a player who never signed up, and for one whose
  *    sign-up the chat gave up on, or will not start in the last minute;
+ *    while the standing is unread there is no button at all, as it may be
+ *    a player the chat signs up;
  *  - a player who opted out sees the face of one who never signed up, with
  *    I'll join again; one who skips reads so, with Play after all;
  *  - no countdown: the last minutes read as the day did, then Live now and
@@ -287,6 +289,9 @@ export function weeklyGameFace(view: WeeklyGameView, nowSeconds: number, context
     case "unknown":
       return beforeSignUp(view.startAt, nowSeconds, context);
     case "registration-open": {
+      // Unread, the player may be one the chat signs up: no button until it
+      // is known, so I'll be there never flashes up and goes again.
+      if (standing === "unknown") return ahead(view.startAt, nowSeconds, context, null, null);
       const out = sittingOut(standing);
       if (out) return ahead(view.startAt, nowSeconds, context, out.status, out.action);
       const gaveUp = participation?.state === "taking-part" && participation.game === "gave-up";

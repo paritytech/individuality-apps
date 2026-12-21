@@ -84,7 +84,7 @@ afterEach(cleanup);
 describe("WeeklyGameBlock by where the player stands", () => {
   it.each<[string, CurrentGameResult, Participation | undefined, string[], string[], string[]]>([
     ["a new player, while sign-up is open", OPEN, { state: "new" }, [], [ILL_BE_THERE], [OPT_OUT, ILL_JOIN_AGAIN]],
-    ["a player whose standing is not read yet", OPEN, { state: "unknown" }, [], [ILL_BE_THERE], [OPT_OUT, ILL_JOIN_AGAIN]],
+    ["a player whose standing is not read yet", OPEN, { state: "unknown" }, [], [], [ILL_BE_THERE, OPT_OUT, ILL_JOIN_AGAIN]],
     ["a fixture with no standing, on the game", REGISTERED, undefined, [GOING], [], [OPT_OUT]],
     ["a player who takes part, before the chat signs them up", OPEN, { state: "taking-part", game: "signing" }, [GOING], [], [ILL_BE_THERE, OPT_OUT]],
     ["a player who takes part, with no sign-up started yet", OPEN, { state: "taking-part", game: "none" }, [GOING], [], [ILL_BE_THERE]],

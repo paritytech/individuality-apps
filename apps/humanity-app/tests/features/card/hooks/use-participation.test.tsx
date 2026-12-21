@@ -51,6 +51,17 @@ describe("useParticipation", () => {
     await waitFor(() => expect(hook.result.current.standing).toEqual({ state: "taking-part", game: "registered" }));
   });
 
+  it("keeps the standing it knew through a later read that fails, and writes by none of it", async () => {
+    const hook = setup();
+    await waitFor(() => expect(hook.result.current.standing).toEqual({ state: "taking-part", game: "registered" }));
+    mocks.read.mockResolvedValue({ jollity: undefined, humanity: undefined });
+    await waitFor(() => expect(mocks.read).toHaveBeenCalledTimes(2), { timeout: 3_000 });
+    expect(hook.result.current.standing).toEqual({ state: "taking-part", game: "registered" });
+    mocks.write.mockRejectedValue(new Error("The participation records are not read yet."));
+    act(() => hook.result.current.act("opt-out"));
+    await waitFor(() => expect(mocks.write).toHaveBeenCalledWith("opt-out", { jollity: undefined, humanity: undefined }));
+  });
+
   it("turns to opted out, still on the list, once the opt-out is saved", async () => {
     mocks.write.mockImplementation(async () => {
       mocks.read.mockResolvedValue({ jollity: { tookPartAt: 5 }, humanity: { choice: "out", at: 6 } });

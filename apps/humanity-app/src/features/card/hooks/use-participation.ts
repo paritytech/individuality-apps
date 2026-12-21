@@ -22,6 +22,9 @@ export const PARTICIPATION_SAVE_FAILED = "We couldn’t save that. Try again.";
 
 export interface ParticipationControl {
   /** Where the player stands with the weekly games: unknown until both records are read. */
+  /** Where the player stands with the weekly games: unknown until both
+   *  records are read; once read, a later read that fails keeps the last
+   *  known one on screen. */
   standing: Participation;
   /** Records an opt-out, a skip of one game, or a way back in. */
   act: (act: ParticipationAct) => void;
@@ -41,6 +44,25 @@ export function participationGame(game: CurrentGameResult | null | undefined, no
   };
 }
 
+/** What the query holds: the records as last read, which a write goes by, and the records shown. */
+interface ParticipationReads {
+  records: ParticipationRecords;
+  /**
+   * Each record as last read well: a read that failed (a host slow to answer
+   * as the page comes back) keeps the one before it on screen, so the
+   * standing never drops to unknown for a moment and back. A write still
+   * goes by `records`, and refuses while either is unknown.
+   */
+  shown: ParticipationRecords;
+}
+
+function lastKnown(next: ParticipationRecords, before: ParticipationRecords | undefined): ParticipationRecords {
+  return {
+    jollity: next.jollity === undefined ? before?.jollity : next.jollity,
+    humanity: next.humanity === undefined ? before?.humanity : next.humanity,
+  };
+}
+
 /**
  * Where the player stands with the weekly games (`participation` in
  * `@individuality/shared-records`), from Jollity's record, this product's and
@@ -55,19 +77,24 @@ export function useParticipation(enabled: boolean, game: CurrentGameResult | nul
     retry: false,
     staleTime: 0,
     refetchInterval: POLL_INTERVAL_MS,
-    queryFn: readParticipationRecords,
+    queryFn: async (): Promise<ParticipationReads> => {
+      const records = await readParticipationRecords();
+      return { records, shown: lastKnown(records, queryClient.getQueryData<ParticipationReads>(QUERY_KEY)?.shown) };
+    },
   });
   const mutation = useMutation({
     mutationFn: (act: ParticipationAct) => {
-      const records = queryClient.getQueryData<ParticipationRecords>(QUERY_KEY);
-      return writeParticipationAct(act, records ?? { jollity: undefined, humanity: undefined });
+      const reads = queryClient.getQueryData<ParticipationReads>(QUERY_KEY);
+      return writeParticipationAct(act, reads?.records ?? { jollity: undefined, humanity: undefined });
     },
     onSuccess: (humanity) => {
-      queryClient.setQueryData<ParticipationRecords>(QUERY_KEY, (records) => (records ? { ...records, humanity } : records));
+      queryClient.setQueryData<ParticipationReads>(QUERY_KEY, (reads) =>
+        reads ? { records: { ...reads.records, humanity }, shown: { ...reads.shown, humanity } } : reads,
+      );
       void queryClient.invalidateQueries({ queryKey: QUERY_KEY });
     },
   });
-  const records = query.data;
+  const records = query.data?.shown;
   const nowSeconds = Math.floor(Date.now() / 1000);
   const standing = participation({
     jollity: records?.jollity,
