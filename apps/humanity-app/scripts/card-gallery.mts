@@ -54,33 +54,32 @@ interface Scenario {
   explorer?: { card: string; state: string; badge: string };
 }
 
-const member = (id: TenureRankId, kind: "member" | "caution" | "suspended" = "member"): Scenario => {
+const member = (id: TenureRankId, kind: "member" | "at-risk" | "suspended" = "member"): Scenario => {
   const games = tenureRank(id).fromGames;
   const state: PocketFaceState =
-    kind === "member"
-      ? { kind: "member", weeks: 1, tenureGames: games }
-      : kind === "caution"
-        ? { kind: "caution", misses: 1, allowedMisses: 3, tenureGames: games }
-        : { kind: "suspended", tenureGames: games };
+    kind === "suspended"
+      ? { stage: "suspended", tenureGames: games, restoring: false }
+      : { stage: "member", tenureGames: games, mark: kind === "at-risk" ? "at-risk" : null };
   return {
     label: kind === "member" ? id : `${id}, ${kind}`,
     state,
-    explorer: { card: id, state: kind, badge: kind === "caution" ? "tab" : "none" },
+    // The explorer names the tab's look by the word it was drawn under.
+    explorer: { card: id, state: kind === "at-risk" ? "caution" : kind, badge: kind === "at-risk" ? "tab" : "none" },
   };
 };
 
 const CANDIDATE_CARDS = ["spark", "ignition", "flame", "fire", "blaze"];
 const SCENARIOS: Scenario[] = [
-  { label: "device", state: { kind: "devicehood" } },
+  { label: "device", state: { stage: "new" } },
   ...[0, 0.25, 0.5, 0.75, 1].map((p, i) => ({
     label: `candidate ${p}`,
-    state: { kind: "candidate", score: p * 8, threshold: 8 } as PocketFaceState,
+    state: { stage: "candidate", score: p * 8, threshold: 8 } as PocketFaceState,
     explorer: { card: CANDIDATE_CARDS[i]!, state: "member", badge: "none" },
   })),
   ...TENURE_RANKS.map((rank) => member(rank.id)),
-  member("fresh", "caution"),
-  member("strong", "caution"),
-  member("veteran", "caution"),
+  member("fresh", "at-risk"),
+  member("strong", "at-risk"),
+  member("veteran", "at-risk"),
   member("returning", "suspended"),
   member("enduring", "suspended"),
   member("veteran", "suspended"),

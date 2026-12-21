@@ -140,3 +140,9 @@ export function formatCardLeaf(unixSeconds: number): CardLeaf {
 export function formatPlayerCount(count: number): string {
   return String(Math.max(0, Math.floor(count))).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
 }
+
+/** A day some way off, in the viewer's locale: "12 March". For a date the
+ *  copy words "around": an estimate, so no weekday and no time. */
+export function formatAroundDate(unixMs: number): string {
+  return new Date(unixMs).toLocaleDateString(undefined, { day: "numeric", month: "long" });
+}

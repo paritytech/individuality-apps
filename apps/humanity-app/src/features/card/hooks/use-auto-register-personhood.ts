@@ -17,22 +17,34 @@
  * anything is sent (`registerPersonhood`). The home only ever says the
  * membership is being finished; why an attempt stopped goes to the log and
  * the debug panel.
+ *
+ * The same hook restores a suspended Membership (`Score.register` with no
+ * key), sent the same way and under the same record, backoff and
+ * diagnostics: only when `restoreReadiness` of `@individuality/standing`
+ * says to send (suspended by the score, the score qualifying, still seated
+ * among the players, no sign-up window open). The home says "Restoring your
+ * Membership…" for such a card from its title, so this adds no line for it.
  */
 import { useEffect, useReducer } from "react";
 import { useIsMutating, useMutation, useQueryClient } from "@tanstack/react-query";
 
+import type { GameRead } from "@individuality/standing";
+
 import {
   registerPersonhood,
+  restoreMembership,
   type RegisterPersonhoodOutcome,
 } from "@features/card/chain/register-personhood.ts";
+import type { CurrentGameResult } from "@features/card/domain/current-game.ts";
 import {
   nextAttemptAt,
-  readyToFinishMembership,
   stopBackoffMs,
   registrationGate,
   type PersonhoodRegistrationRecord,
+  type RegistrationSend,
   type RegistrationStopKind,
 } from "@features/card/domain/personhood-registration.ts";
+import { toGameRead } from "@features/card/domain/weekly-game-view.ts";
 import {
   finishRegistrationRun,
   recordRegistrationGate,
@@ -100,6 +112,10 @@ export interface RegistrationAttemptOptions {
   /** The account the card reads the game on (`playerIdentities`), logged
    *  beside the candidate so a mismatch is visible. */
   playAccount?: string | null;
+  /** Which `Score.register` goes out: with the person's key (the default), or the restore, with none. */
+  send?: RegistrationSend;
+  /** The game the chain runs, which the restore's guard reads; null while unread. */
+  game?: GameRead | null;
 }
 
 function stoppedAfter(
@@ -130,7 +146,7 @@ export function attemptPersonhoodRegistration(
   options: RegistrationAttemptOptions,
 ): Promise<AttemptOutcome> {
   return runFlow("membership.promotion", (flow) => runAttempt(owner, options, flow), {
-    attributes: { source: options.source, "game.account.index": GAME_ACCOUNT_INDEX },
+    attributes: { source: options.source, send: options.send ?? "register", "game.account.index": GAME_ACCOUNT_INDEX },
     // A stop that sent nothing because the chain said so is the flow doing
     // its job; everything else is the person not finishing Membership.
     outcome: ({ kind }) => ({
@@ -142,7 +158,7 @@ export function attemptPersonhoodRegistration(
 
 async function runAttempt(
   owner: string,
-  { source, playAccount = null }: RegistrationAttemptOptions,
+  { source, playAccount = null, send = "register", game = null }: RegistrationAttemptOptions,
   flow: FlowRun,
 ): Promise<AttemptOutcome> {
   startRegistrationRun(source);
@@ -199,11 +215,12 @@ async function runAttempt(
         at: Date.now(),
       });
       if (!remembered) throw new Error("Could not save the membership registration receipt");
-      recordMutation(SCORE_REGISTER, "submitted", `${source} index ${GAME_ACCOUNT_INDEX} ${candidate.address}`);
+      recordMutation(SCORE_REGISTER, "submitted", `${source} ${send} index ${GAME_ACCOUNT_INDEX} ${candidate.address}`);
       const { api, client, network } = await getPeopleClient();
       signal.throwIfAborted();
       let nonce: number | undefined;
-      const outcome = await registerPersonhood({
+      const sendIt = send === "restore" ? (args: Parameters<typeof registerPersonhood>[0]) => restoreMembership({ ...args, game }) : registerPersonhood;
+      const outcome = await sendIt({
         signal,
         api,
         client,
@@ -286,23 +303,27 @@ async function runAttempt(
  * Fire the registration for a card that has cleared the threshold, retry it
  * until it lands, and say where it stands: `null` when there is nothing to
  * say, else the one quiet line the home shows under the card. `live` is
- * false on demo and fixture pages, which never send anything.
+ * false on demo and fixture pages, which never send anything. `game` is the
+ * game the chain runs, which decides when a restore may go (never while a
+ * sign-up window is open); unread, no restore is sent.
  */
 export function useAutoRegisterPersonhood(
   card: HumanityCardResult | undefined,
   live: boolean,
+  game?: CurrentGameResult | null,
 ): string | null {
   const queryClient = useQueryClient();
+  const gameRead = toGameRead(game);
   // Read off the mutation cache, not the observer: an attempt started from
   // an effect can outlive the observer that started it (a remount, or
   // StrictMode's effect replay), which then never hears it settle.
   const busy = useIsMutating({ mutationKey: REGISTER_PERSONHOOD_MUTATION_KEY }) > 0;
-  const { mutate } = useMutation<AttemptOutcome, unknown, { owner: string; playAccount: string }>({
+  const { mutate } = useMutation<AttemptOutcome, unknown, { owner: string; playAccount: string; send: RegistrationSend }>({
     mutationKey: REGISTER_PERSONHOOD_MUTATION_KEY,
     // The hold is settled here, not in `onSuccess`: the attempt can outlive
     // the observer that started it.
-    mutationFn: async ({ owner, playAccount }) => {
-      const outcome = await attemptPersonhoodRegistration(owner, { source: "auto", playAccount });
+    mutationFn: async ({ owner, playAccount, send }) => {
+      const outcome = await attemptPersonhoodRegistration(owner, { source: "auto", playAccount, send, game: gameRead });
       if (outcome.kind === "threw" || outcome.kind === "no-candidate") pausedUntil.set(owner, Date.now() + stopBackoffMs(1));
       else if (outcome.kind === "not-ready") pausedUntil.set(owner, Date.now() + NOT_READY_PAUSE_MS);
       // A preview deploy never may send: keep the forever hold.
@@ -331,14 +352,16 @@ export function useAutoRegisterPersonhood(
     live,
     card:
       card?.kind === "card"
-        ? { kind: "card", owner: card.accountAddress, state: card.state, playAccount }
+        ? { kind: "card", owner: card.accountAddress, state: card.state, playAccount, ownRow: card.participantKey !== "person" }
         : card,
+    game: gameRead,
     busy,
     pausedUntil: paused,
     hasSubmissionLock: !!navigator.locks,
     record: record ?? null,
     now: Date.now(),
   });
+  const firing = gate.kind === "firing" ? gate.send : null;
   const wakeAt = gate.kind === "holding" ? nextAttemptAt(record ?? null) : gate.kind === "paused" ? paused : 0;
 
   useEffect(() => {
@@ -348,14 +371,14 @@ export function useAutoRegisterPersonhood(
       recordRegistrationGate(gate);
       logger.info("stage gate: {kind}; {detail}", { kind: gate.kind, detail: gate.detail });
     }
-    if (owner == null || gate.kind !== "firing") return;
+    if (owner == null || firing == null) return;
     // Checked again here, not only in the gate: the gate was computed at
     // render, and two mounted pages (or an effect replay) can both act on
     // one "firing" render before either registers its mutation.
     if ((pausedUntil.get(owner) ?? 0) > Date.now()) return;
     pausedUntil.set(owner, Number.POSITIVE_INFINITY);
-    mutate({ owner, playAccount });
-  }, [gate.kind, gate.detail, owner, playAccount, mutate]);
+    mutate({ owner, playAccount, send: firing });
+  }, [gate.kind, gate.detail, firing, owner, playAccount, mutate]);
 
   useEffect(() => {
     if (!Number.isFinite(wakeAt) || wakeAt <= 0) return;
@@ -363,11 +386,16 @@ export function useAutoRegisterPersonhood(
     return () => clearTimeout(timer);
   }, [wakeAt, tick]);
 
-  if (resolved != null && resolved.state.kind === "member" && membershipRootPending(resolved)) {
-    return PREPARING_MEMBERSHIP_NOTE;
+  if (resolved == null) return null;
+  const { state } = resolved;
+  if (state.stage === "member" && membershipRootPending(resolved)) return PREPARING_MEMBERSHIP_NOTE;
+  // A suspended card's title says where the restore stands; only a host that cannot send it needs a line.
+  if (state.stage === "suspended") {
+    return gate.kind === "unsupported-host" ? "Open Humanity in a supported wallet to restore your Membership." : null;
   }
-  if (resolved == null || !readyToFinishMembership(resolved.state)) return null;
-  if (resolved.membershipStanding?.position.kind === "onboarding") return WAITING_FOR_RING_NOTE;
+  if (state.stage !== "finishing") return null;
+  // The key is with the chain, which builds the ring in its own time: nothing sent from here shortens it.
+  if (state.step === "ring") return WAITING_FOR_RING_NOTE;
   if (gate.kind === "unsupported-host") return "Open Humanity in a supported wallet to finish your membership.";
   return busy || record != null ? FINISHING_MEMBERSHIP_NOTE : null;
 }

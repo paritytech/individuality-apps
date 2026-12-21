@@ -3,7 +3,7 @@
 
 import { describe, expect, it, vi } from "vitest";
 
-import { toHumanityCardParticipant } from "@humanity/shared/card/humanity-card-data.ts";
+import { toChainRow } from "@humanity/shared/card/humanity-card-data.ts";
 import { gamePlayerCount, isRegisteredPlayer, tapGameRecord, toRawParticipant } from "@humanity/shared/chain/runtime-records.ts";
 
 // Records as the untyped API decodes them, taken from both live networks on
@@ -29,8 +29,8 @@ describe("toRawParticipant", () => {
   it("reads a recognised person the same on both runtimes", () => {
     expect(toRawParticipant(PARTICIPANT_3007)).toEqual(PARTICIPANT_3006);
     expect(toRawParticipant(PARTICIPANT_3006)).toEqual(PARTICIPANT_3006);
-    expect(toHumanityCardParticipant(toRawParticipant(PARTICIPANT_3007))).toEqual(
-      toHumanityCardParticipant(PARTICIPANT_3006),
+    expect(toChainRow(toRawParticipant(PARTICIPANT_3007))).toEqual(
+      toChainRow(PARTICIPANT_3006),
     );
   });
 

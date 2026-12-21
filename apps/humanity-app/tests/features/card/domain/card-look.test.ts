@@ -21,7 +21,7 @@ import { BODY_FIELD, LIGHT_AT_REST, foilAtRest } from "@humanity/shared/card-loo
 import { CARD_MATERIALS, type CardMaterialName } from "@humanity/shared/card-looks/materials.ts";
 import { TENURE_RANKS } from "@humanity/shared/card-looks/tenure.ts";
 import { toPocketFaceState } from "@humanity/shared/pocket/pocket-face-state.ts";
-import type { HumanityCardState } from "@humanity/shared/card/humanity-card-state.ts";
+import { cardStateTag, type HumanityCardState } from "@humanity/shared/card/humanity-card-state.ts";
 import {
   STAGE_LOOKS,
   cardFaceOf,
@@ -33,43 +33,31 @@ import {
 } from "@features/card/domain/card-look.ts";
 import { qrInkFor } from "@features/card/domain/card-qr.ts";
 
-const member = (tenureGames: number | null, activeWeeks = 3): HumanityCardState => ({
-  kind: "member",
-  activeWeeks,
-  lastAttendedGame: 9,
-  attendanceHistory: 0,
-  window: 8,
-  tenureGames,
-});
-const caution = (tenureGames: number | null): HumanityCardState => ({
-  kind: "caution",
-  activeWeeks: 1,
-  misses: 1,
-  allowedMisses: 1,
-  window: 4,
-  lastAttendedGame: 9,
-  attendanceHistory: 0,
-  tenureGames,
-});
-const suspended = (tenureGames: number | null): HumanityCardState => ({ kind: "suspended", reason: "attendance", tenureGames });
-const candidate = (score: number, personhoodThreshold: number): HumanityCardState => ({
-  kind: "candidate",
-  score,
-  personhoodThreshold,
-  gamesRemaining: Math.max(0, personhoodThreshold - score),
-});
+import { read, state, stateOf } from "../../../support/card-states.ts";
+
+const member = (tenureGames: number | null, activeWeeks = 3): HumanityCardState =>
+  state.member({ tenureGames, row: { streak: { tag: "Attended", count: activeWeeks } } });
+const atRisk = (tenureGames: number | null): HumanityCardState => state.atRisk({ tenureGames });
+const suspended = (tenureGames: number | null): HumanityCardState => state.suspended({ tenureGames });
+/** Under the threshold: at it, the card is finishing, a member's already. */
+const candidate = (score: number, personhoodThreshold: number): HumanityCardState => state.candidate(score, personhoodThreshold);
 
 /** Every standing the app shows a card for. */
 const STATES: Record<string, HumanityCardState> = {
-  "not enrolled": { kind: "not-enrolled" },
-  device: { kind: "devicehood", personhoodThreshold: 10 },
+  "not enrolled": state.notEnrolled(),
+  device: state.devicehood(),
   "candidate 0": candidate(0, 10),
   "candidate 4/10": candidate(4, 10),
-  "candidate 10/10": candidate(10, 10),
-  "membership ready": { ...member(1), kind: "membership-ready" } as HumanityCardState,
+  "candidate 9/10": candidate(9, 10),
+  "finishing, register": state.finishingRegister(),
+  "finishing, ring": stateOf(read.finishingRing({ tenureGames: 1 })),
   ...Object.fromEntries(TENURE_RANKS.map((rank) => [rank.id, member(rank.fromGames)])),
-  caution: caution(26),
+  "at risk": atRisk(26),
+  "not playing": state.memberOut({ tenureGames: 26 }),
+  "can be removed": state.memberRemovable({ tenureGames: 26 }),
   suspended: suspended(52),
+  restoring: state.restoring({ tenureGames: 52 }),
+  removed: state.removed(),
 };
 
 const ART: CardArt = { art: "0x01", qr: "0x02", overlay: "0x03" };
@@ -79,8 +67,8 @@ const NAME_OF = Object.fromEntries(
 const float = (bits: unknown) => new Float32Array(new Uint32Array([bits as number]).buffer)[0];
 
 describe("cardLookOf", () => {
-  it.each(Object.entries(STATES))("reads %s by the Pocket card's road", (_, state) => {
-    expect(cardLookOf(state)).toEqual(lookOf(toPocketFaceState(state)));
+  it.each(Object.entries(STATES))("reads %s by the Pocket card's road", (_, card) => {
+    expect(cardLookOf(card)).toEqual(lookOf(toPocketFaceState(card)));
   });
 
   it("ranks a member by tenure, never by the streak", () => {
@@ -88,28 +76,52 @@ describe("cardLookOf", () => {
     expect(cardLookOf(member(52, 1)).rank?.id).toBe("veteran");
     for (const rank of TENURE_RANKS) {
       expect(cardLookOf(member(rank.fromGames)).rank?.id).toBe(rank.id);
-      expect(cardLookOf(caution(rank.fromGames)).rank?.id).toBe(rank.id);
+      expect(cardLookOf(atRisk(rank.fromGames)).rank?.id).toBe(rank.id);
       expect(cardLookOf(suspended(rank.fromGames)).rank?.id).toBe(rank.id);
     }
   });
 
   it("gives a candidate the share of the threshold as progress", () => {
     expect(cardLookOf(candidate(4, 10)).progress).toBe(0.4);
-    expect(cardLookOf(candidate(12, 10)).progress).toBe(1);
-    expect(cardLookOf(candidate(3, 0)).progress).toBe(0);
+    expect(cardLookOf(candidate(9, 10)).progress).toBe(0.9);
+    expect(cardLookOf(candidate(0, 10)).progress).toBe(0);
+  });
+
+  // .claude/plans/standing/words-draft.md, "Card status": the words and the overlay of each standing.
+  it.each([
+    ["at risk", "Strong Member \u00B7 At risk", "tab"],
+    ["not playing", "Strong Member \u00B7 Not playing", "none"],
+    ["can be removed", "Strong Member \u00B7 Can be removed", "tab"],
+    ["restoring", "Veteran Member \u00B7 Restoring\u2026", "cut"],
+    ["suspended", "Veteran Member \u00B7 Suspended", "cut"],
+    ["removed", "Membership ended", "cut"],
+    ["candidate 4/10", "Candidate", "none"],
+    ["finishing, ring", "Fresh Member", "none"],
+  ])("says %s as %s, with the %s overlay", (name, status, overlay) => {
+    expect(cardLookOf(STATES[name]!)).toMatchObject({ status, overlay });
+  });
+
+  it("says Candidate for a candidate who is out of the games, with nothing added", () => {
+    const out = stateOf(read.candidate({ row: { score: 0 }, seat: { list: "archived", archivedSince: 1 } }));
+    expect(cardLookOf(out)).toMatchObject({ stage: "candidate", status: "Candidate", overlay: "none" });
   });
 });
 
 describe("the layers the card draws", () => {
-  const stack = (state: HumanityCardState) => cardLayers(cardLookOf(state), ART).map((layer) => NAME_OF[layer.material]);
+  const stack = (card: HumanityCardState) => cardLayers(cardLookOf(card), ART).map((layer) => NAME_OF[layer.material]);
 
   it("draws each standing's stack", () => {
     expect(stack(STATES["device"]!)).toEqual(["body", "ink", "ink", "ink", "coat"]);
     expect(stack(STATES["not enrolled"]!)).toEqual(["body", "ink", "ink", "ink", "coat"]);
     expect(stack(STATES["candidate 4/10"]!)).toEqual(["body", "ink", "ink", "ink", "ink", "progress", "coat"]);
     for (const rank of TENURE_RANKS) expect(stack(member(rank.fromGames))).toEqual(["body", "ink", "ink", "ink", "coat"]);
-    expect(stack(caution(26))).toEqual(["body", "ink", "ink", "ink", "coat", "sticker"]);
-    expect(stack(suspended(52))).toEqual(["body", "ink", "ink", "ink", "coat", "ink", "ink", "ink"]);
+    expect(stack(atRisk(26))).toEqual(["body", "ink", "ink", "ink", "coat", "sticker"]);
+    expect(stack(STATES["can be removed"]!)).toEqual(["body", "ink", "ink", "ink", "coat", "sticker"]);
+    // Not playing adds words only: no new art.
+    expect(stack(STATES["not playing"]!)).toEqual(["body", "ink", "ink", "ink", "coat"]);
+    for (const cut of [suspended(52), STATES["restoring"]!, STATES["removed"]!]) {
+      expect(stack(cut)).toEqual(["body", "ink", "ink", "ink", "coat", "ink", "ink", "ink"]);
+    }
   });
 
   it("fills the progress line to the candidate's share", () => {
@@ -118,7 +130,7 @@ describe("the layers the card draws", () => {
   });
 
   it("raises the wordmark out of a member's metal only", () => {
-    const relief = (state: HumanityCardState) => float(cardLayers(cardLookOf(state), ART)[0]?.args[8]?.value);
+    const relief = (card: HumanityCardState) => float(cardLayers(cardLookOf(card), ART)[0]?.args[8]?.value);
     expect(relief(STATES["device"]!)).toBe(0);
     expect(relief(candidate(4, 10))).toBe(0);
     expect(relief(member(1))).toBeCloseTo(RANK_DESIGNS.fresh.body.relief);
@@ -144,13 +156,13 @@ const bodyOf = (design: CardDesign) => ({
 
 describe("cardFaceOf, the CSS card", () => {
   it("draws the device card in the plastic, with no wordmark and no line", () => {
-    const face = cardFaceOf(cardLookOf({ kind: "devicehood", personhoodThreshold: 10 }));
+    const face = cardFaceOf(cardLookOf(state.devicehood()));
     expect(face.vars).toMatchObject(bodyOf(PLASTIC));
     expect(face).toMatchObject({ wordmark: "none", progress: null, stipple: false, overlay: "none" });
   });
 
   it("prints a candidate's wordmark in the ink of their progress, over the plastic", () => {
-    for (const [score, share] of [[0, 0], [5, 0.5], [10, 1]] as const) {
+    for (const [score, share] of [[0, 0], [5, 0.5], [9, 0.9]] as const) {
       const face = cardFaceOf(cardLookOf(candidate(score, 10)));
       const print = candidatePrint(share);
       expect(face.vars).toMatchObject({
@@ -173,14 +185,14 @@ describe("cardFaceOf, the CSS card", () => {
     },
   );
 
-  it("keeps the member's card under Caution's tab and Suspended's punch", () => {
-    const strong = cardFaceOf(cardLookOf(caution(26)));
+  it("keeps the member's card under the tab and the cut", () => {
+    const strong = cardFaceOf(cardLookOf(atRisk(26)));
     expect(strong.vars).toMatchObject({
       ...bodyOf(RANK_DESIGNS.strong),
       "--c-tab": CAUTION_TAB.colour,
       "--c-tab-symbol": CAUTION_TAB.symbol,
     });
-    expect(strong.overlay).toBe("caution");
+    expect(strong.overlay).toBe("tab");
     const veteran = cardFaceOf(cardLookOf(suspended(52)));
     expect(veteran.vars).toMatchObject({
       ...bodyOf(RANK_DESIGNS.veteran),
@@ -188,7 +200,7 @@ describe("cardFaceOf, the CSS card", () => {
       // Black: the upper rim is a faint light edge, where a shade would not show.
       "--c-shade": rgba(SUSPENDED_PUNCH.edge.colour, SUSPENDED_PUNCH.edge.amount),
     });
-    expect(veteran.overlay).toBe("suspended");
+    expect(veteran.overlay).toBe("cut");
     expect(cardFaceOf(cardLookOf(suspended(2))).vars).toMatchObject({
       "--c-shade": rgba(SUSPENDED_PUNCH.shade.colour, SUSPENDED_PUNCH.shade.amount),
     });
@@ -222,12 +234,12 @@ describe("cardFaceOf, the CSS card", () => {
         CAUTION_TAB.symbol,
       ].map((hex) => hex.toUpperCase()),
     );
-    for (const state of Object.values(STATES)) {
-      const look = cardLookOf(state);
+    for (const card of Object.values(STATES)) {
+      const look = cardLookOf(card);
       const print = look.progress === null ? [] : [candidatePrint(look.progress).colour];
       for (const value of Object.values(cardFaceOf(look).vars)) {
         for (const hex of value.match(/#[0-9a-f]{6}/gi) ?? []) {
-          expect(new Set([...known, ...print]), `${state.kind}: ${hex}`).toContain(hex.toUpperCase());
+          expect(new Set([...known, ...print]), `${cardStateTag(card)}: ${hex}`).toContain(hex.toUpperCase());
         }
       }
     }
@@ -247,21 +259,28 @@ describe("punchMask", () => {
 describe("cardReaderLabel", () => {
   it("leads a member's words with the rank the card shows", () => {
     expect(cardReaderLabel(member(26))).toBe("Strong Member");
-    expect(cardReaderLabel(STATES["membership ready"]!)).toBe("Fresh Member");
-    expect(cardReaderLabel(caution(52))).toBe("Veteran Member, at risk");
+    expect(cardReaderLabel(STATES["finishing, ring"]!)).toBe("Fresh Member");
+    expect(cardReaderLabel(atRisk(52))).toBe("Veteran Member, at risk");
     expect(cardReaderLabel(suspended(2))).toBe("Returning Member, suspended");
+    expect(cardReaderLabel(STATES["not playing"]!)).toBe("Strong Member, not playing");
+    expect(cardReaderLabel(STATES["can be removed"]!)).toBe("Strong Member, can be removed");
+    expect(cardReaderLabel(STATES["restoring"]!)).toBe("Veteran Member, restoring");
   });
 
   it("names no rank for a member whose tenure is not known, as the card does not", () => {
     expect(cardReaderLabel(member(null))).toBe("Member");
-    expect(cardReaderLabel(caution(null))).toBe("Member, at risk");
+    expect(cardReaderLabel(atRisk(null))).toBe("Member, at risk");
     expect(cardReaderLabel(suspended(null))).toBe("Member, suspended");
+  });
+
+  it("reads an ended Membership as its words alone: it is no member's card", () => {
+    expect(cardReaderLabel(state.removed())).toBe("Membership ended");
   });
 
   it("keeps the state's own words before membership", () => {
     expect(cardReaderLabel(candidate(4, 10))).toBe("Candidate");
-    expect(cardReaderLabel({ kind: "devicehood" })).toBe("Person");
-    expect(cardReaderLabel({ kind: "not-enrolled" })).toBe("Not ready yet");
+    expect(cardReaderLabel(state.devicehood())).toBe("Person");
+    expect(cardReaderLabel(state.notEnrolled())).toBe("Not ready yet");
   });
 });
 

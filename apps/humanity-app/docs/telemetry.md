@@ -128,7 +128,7 @@ the id in Sentry to see the event with its contexts.
     `personhoodThreshold`, `gamesRemaining`, `activeWeeks`, `misses`,
     `allowedMisses`, `window`, `reason`, …); or `kind: account-unavailable`.
   - `debug`: the forced `scenario`, only while the debug panel overrides the
-    card. A tester's `caution` card is not a real one.
+    card. A tester's `at-risk` card is not a real one.
 - Breadcrumbs: the last 60 log lines below `error`.
 - Transaction hashes, as span attributes (`tx.hash`) and log tags
   (`log.txHash`): they are what finds a failed submission on chain, and a

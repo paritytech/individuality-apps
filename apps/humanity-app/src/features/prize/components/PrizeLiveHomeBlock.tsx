@@ -11,7 +11,7 @@ import type { CurrentGameResult } from "@features/card/domain/current-game.ts";
 import type { CardPromotionResult } from "@features/card/hooks/use-card-promotion.ts";
 import type { HumanityCardResult } from "@humanity/shared/card/read-humanity-card.ts";
 import { usernameClaimTarget } from "@humanity/shared/card/username-claim.ts";
-import { suspensionRecovery } from "@features/card/domain/suspension-recovery.ts";
+import { useHomeCardState } from "@features/card/hooks/use-home-card-state.ts";
 
 interface PrizeLiveHomeBlockProps {
   signUp: RegisterForGameState;
@@ -42,10 +42,8 @@ export function PrizeLiveHomeBlock({
 }: PrizeLiveHomeBlockProps) {
   const { accountAddress, primaryUsername } = cardResult;
   const navigate = useNavigate();
-  // Score.register(None) resumes only an account Score itself suspended, so
-  // the recovery line is only as specific as the participant key allows.
-  const recovery =
-    cardResult.participantKey === "account" ? suspensionRecovery(cardResult.snapshot) : "unknown";
+  // The card read holds no choice: the home derives the standing again with it.
+  const state = useHomeCardState(cardResult, participation.standing);
   const target = usernameClaimTarget(cardResult);
   const openNameFlow = () => void navigate({ to: "/claim-username" });
   const usernameClaim =
@@ -59,7 +57,7 @@ export function PrizeLiveHomeBlock({
   return (
     <>
       <MemberHomeScreen
-        state={cardResult.state}
+        state={state}
         accountAddress={cardResult.accountAddress}
         displayName={cardResult.primaryUsername}
         ownerAccount={cardResult.ownerAccount}
@@ -68,14 +66,12 @@ export function PrizeLiveHomeBlock({
         gameUnavailable={gameUnavailable}
         signUp={signUp}
         participation={participation}
-        absencePolicy={cardResult.snapshot.policy}
         onOpenPrize={openDaily}
         dailyPrizeAvailable={dailyPrizeAvailable}
         usernameClaim={usernameClaim}
         qrPayload={cardQrPayload(cardResult)}
         hints={{ enabled: promotion == null }}
         cautionSheet={{ enabled: promotion == null }}
-        suspendedRecovery={recovery}
         membershipNote={membershipNote}
       />
       {promotion !== null && (

@@ -20,9 +20,21 @@
  * Every way this stops is a typed outcome: a host that cannot do ring-VRF
  * (the native iOS host answers `Unsupported`) is a state the home explains,
  * not an error string anybody parses.
+ *
+ * The restore of a suspended Membership is the same call with no key
+ * (`Score.register(None)`, `restoreMembershipTx` of
+ * `@individuality/standing/chain`), and is sent the same way: from the
+ * candidate account, the signer wrapped in `withScoreParticipant`
+ * (`restoreMembership` below). It needs no ring-VRF key, so none of the key
+ * stages; it asks the chain again first, as the registration does, and sends
+ * only when `restoreReadiness` says so.
  */
 import type { PeopleApi } from "@humanity/shared/chain/client.ts";
 import type { PolkadotClient } from "polkadot-api";
+import { playerStanding, restoreReadiness, type GameRead } from "@individuality/standing";
+import { readChainStanding, restoreMembershipTx, standingRules } from "@individuality/standing/chain";
+
+import { CHOICE_UNREAD } from "@humanity/shared/card/humanity-card-state.ts";
 
 import {
   getAccountsProvider,
@@ -169,6 +181,124 @@ async function listPeopleKey(
   );
 }
 
+type Submission = Pick<RegisterPersonhoodArgs, "candidate" | "signal" | "onStage" | "onSigning" | "onFinalized" | "onBroadcast">;
+
+/**
+ * Signs `tx` (a `Score.register`, with a key or without) as the candidate
+ * and sends it on the fee-free participant origin, settled at the best block.
+ * Throws what `watchTransactionSubmission` throws; the callers turn it into
+ * a stop.
+ */
+async function submitScoreRegister(
+  tx: Parameters<typeof watchTransactionSubmission>[0],
+  { candidate, signal, onStage, onSigning, onFinalized, onBroadcast }: Submission,
+): Promise<RegisterPersonhoodOutcome> {
+  onStage?.("submit: signing and sending Score.register");
+  signal?.throwIfAborted();
+  const signer = signal
+    ? guardedAccountSigner(candidate.signer, signal, (payload) => onSigning?.(signedAccountNonce(payload)))
+    : candidate.signer;
+  const submission = await watchTransactionSubmission(
+    tx,
+    withScoreParticipant(signer),
+    {},
+    {
+      settleOn: "bestBlock",
+      provisionalDispatchFailure: true,
+      onFinalized,
+      signingTimeoutMs: SIGNING_TIMEOUT_MS,
+      finalityTimeoutMs: FINALITY_TIMEOUT_MS,
+      signingFailureMessage: REGISTER_REFUSED_MESSAGE,
+      finalityFailureMessage: FINALITY_FAILURE_MESSAGE,
+      onBroadcast: (txHash) => {
+        if (signal?.aborted) return;
+        onBroadcast?.(txHash);
+        onStage?.(`broadcast Score.register ${txHash}; waiting for inclusion`);
+        logger.info("Score.register broadcast: {txHash}", { txHash });
+      },
+    },
+  );
+  if (submission.status === "unknown") {
+    logger.warning("Score.register unconfirmed {txHash}: {detail}", {
+      txHash: submission.txHash,
+      detail: submission.detail,
+    });
+  } else {
+    logger.info("Score.register {status} {txHash}", { status: submission.status, txHash: submission.txHash });
+  }
+  return {
+    kind: "registered",
+    confirmed: submission.status === "finalized",
+    txHash: submission.txHash,
+    candidate: candidate.address,
+  };
+}
+
+/** The stop a thrown submission is. */
+function stopOf(error: unknown): Stop {
+  if (error instanceof TransactionSubmissionError) {
+    return stop(error.code === "signing" ? "refused" : "failed", error.detail);
+  }
+  return stop("failed", submissionDetail(error) || describeError(error));
+}
+
+export interface RestoreMembershipArgs extends RegisterPersonhoodArgs {
+  /** The game the chain runs, read by the caller: no restore goes out while a sign-up window is open. Null is unread. */
+  game: GameRead | null;
+}
+
+/**
+ * Restore a suspended Membership: `Score.register(None)` from the candidate
+ * account. The chain is asked again first, at the best block (the block a
+ * transaction is validated against): the card may be a cached read, and a
+ * restore that already landed, a seat archived since, or a sign-up window
+ * that opened must send nothing. A failed send spends the account's fee-free
+ * allowance, which the chat worker's sign-up shares.
+ */
+export async function restoreMembership({
+  api,
+  client,
+  network,
+  candidate,
+  game,
+  signal,
+  onStage,
+  onSigning,
+  onFinalized,
+  onBroadcast,
+}: RestoreMembershipArgs): Promise<RegisterPersonhoodOutcome> {
+  if (!isPersonhoodProduct()) {
+    return stop(
+      "not-personhood-product",
+      `this deploy is not ${personhoodProductId(network)}; it does not send for the person`,
+    );
+  }
+  try {
+    onStage?.(`candidate ${candidate.address}`);
+    onStage?.("eligibility: reading the standing");
+    // The ring is not asked: the restore's guard is the score row and the seat.
+    const read = await readChainStanding(client, { account: candidate.address, at: "best", ring: "skip" });
+    const standing = playerStanding(read.standing, standingRules(read.tier, null, null), CHOICE_UNREAD, Date.now());
+    const readiness = restoreReadiness(standing, game, Math.floor(Date.now() / 1000));
+    if (readiness.restore !== "send") {
+      const detail =
+        `participant ${candidate.address} is ${standing.stage}; restore ` +
+        (readiness.restore === "wait" ? `waits on ${readiness.on}` : `not sent (${readiness.why})`);
+      logger.info("stage eligibility: nothing to send; {detail}", { detail });
+      return { kind: "not-ready", detail };
+    }
+    logger.info("stage eligibility: ready to restore at threshold {threshold}", {
+      threshold: read.tier.personhoodThreshold,
+    });
+    logger.info("stage submit: Score.register with no key from {candidate}", { candidate: candidate.address });
+    const tx = restoreMembershipTx(individualityChain(client, api));
+    return await submitScoreRegister(tx, { candidate, signal, onStage, onSigning, onFinalized, onBroadcast });
+  } catch (error) {
+    signal?.throwIfAborted();
+    return stopOf(error);
+  }
+}
+
 /**
  * Mint (or reuse) our full person key, sign the candidate's register message
  * with it, and send `Score.register` from the candidate account.
@@ -301,54 +431,13 @@ export async function registerPersonhood({
       memberKey,
       proofOfOwnership: signed.signature,
     });
-    onStage?.("submit: signing and sending Score.register");
     logger.info(
       "stage submit: Score.register from {candidate} with member key {memberKey}",
       { candidate: candidate.address, memberKey: toHex(memberKey) },
     );
-    signal?.throwIfAborted();
-    const signer = signal
-      ? guardedAccountSigner(candidate.signer, signal, (payload) => onSigning?.(signedAccountNonce(payload)))
-      : candidate.signer;
-    const submission = await watchTransactionSubmission(
-      tx,
-      withScoreParticipant(signer),
-      {},
-      {
-        settleOn: "bestBlock",
-        provisionalDispatchFailure: true,
-        onFinalized,
-        signingTimeoutMs: SIGNING_TIMEOUT_MS,
-        finalityTimeoutMs: FINALITY_TIMEOUT_MS,
-        signingFailureMessage: REGISTER_REFUSED_MESSAGE,
-        finalityFailureMessage: FINALITY_FAILURE_MESSAGE,
-        onBroadcast: (txHash) => {
-          if (signal?.aborted) return;
-          onBroadcast?.(txHash);
-          onStage?.(`broadcast Score.register ${txHash}; waiting for inclusion`);
-          logger.info("Score.register broadcast: {txHash}", { txHash });
-        },
-      },
-    );
-    if (submission.status === "unknown") {
-      logger.warning("Score.register unconfirmed {txHash}: {detail}", {
-        txHash: submission.txHash,
-        detail: submission.detail,
-      });
-    } else {
-      logger.info("Score.register {status} {txHash}", { status: submission.status, txHash: submission.txHash });
-    }
-    return {
-      kind: "registered",
-      confirmed: submission.status === "finalized",
-      txHash: submission.txHash,
-      candidate: candidate.address,
-    };
+    return await submitScoreRegister(tx, { candidate, signal, onStage, onSigning, onFinalized, onBroadcast });
   } catch (error) {
     signal?.throwIfAborted();
-    if (error instanceof TransactionSubmissionError) {
-      return stop(error.code === "signing" ? "refused" : "failed", error.detail);
-    }
-    return stop("failed", submissionDetail(error) || describeError(error));
+    return stopOf(error);
   }
 }

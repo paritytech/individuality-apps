@@ -12,35 +12,35 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { MemberCard } from "@features/card/components/MemberCard.tsx";
 import { cardFaceOf, cardLookOf } from "@features/card/domain/card-look.ts";
-import type { HumanityCardState } from "@humanity/shared/card/humanity-card-state.ts";
+import { cardStateTag, type HumanityCardState } from "@humanity/shared/card/humanity-card-state.ts";
+
+import { SKIPPING, state } from "../../../support/card-states.ts";
 
 const ADDRESS = "15oF4uVJwmo4TdGW7VfQxNLavjCXviqxT9S1MgbjMNHr6Sp5";
 const OWNER = "5FLSigC9HGRKVhB9FiEo4Y3koPsNmBmLJbpXg2mp1hXcS59Y";
 
-const candidate = (score: number, personhoodThreshold: number): HumanityCardState => ({
-  kind: "candidate",
-  score,
-  personhoodThreshold,
-  gamesRemaining: Math.max(0, personhoodThreshold - score),
-});
-const member = (tenureGames: number | null, activeWeeks = 5): HumanityCardState => ({
-  kind: "member",
-  activeWeeks,
-  lastAttendedGame: 9,
-  attendanceHistory: 0,
-  window: 8,
-  tenureGames,
-});
+const candidate = (score: number, personhoodThreshold: number): HumanityCardState => state.candidate(score, personhoodThreshold);
+/** A member with this tenure, on a streak of `activeWeeks`. */
+const member = (tenureGames: number | null, activeWeeks = 5): HumanityCardState =>
+  state.member({ tenureGames, row: { streak: { tag: "Attended", count: activeWeeks } } });
 
-const STATES: Record<HumanityCardState["kind"], HumanityCardState> = {
-  "not-enrolled": { kind: "not-enrolled" },
-  devicehood: { kind: "devicehood", personhoodThreshold: 6 },
+/** One card per look a standing has, by the word a reader would call it. */
+const STATES = {
+  "not-enrolled": state.notEnrolled(),
+  devicehood: state.devicehood(),
   candidate: candidate(4, 6),
-  "membership-ready": { kind: "membership-ready", activeWeeks: 3, lastAttendedGame: 9, attendanceHistory: 0, window: 8, tenureGames: 1 },
+  finishing: state.finishingRing(),
   member: member(26),
-  caution: { kind: "caution", activeWeeks: 1, misses: 2, allowedMisses: 2, window: 8, lastAttendedGame: 9, attendanceHistory: 0, tenureGames: 52 },
-  suspended: { kind: "suspended", reason: "attendance", tenureGames: 2 },
-};
+  "at-risk": state.atRisk({ tenureGames: 52 }),
+  out: state.memberOut(),
+  removable: state.memberRemovable(),
+  suspended: state.suspended({ tenureGames: 2 }),
+  restoring: state.restoring(),
+  removed: state.removed(),
+} satisfies Record<string, HumanityCardState>;
+const NAMED = Object.entries(STATES) as [keyof typeof STATES, HumanityCardState][];
+/** The cards that carry an overlay: the tab, or the cut. */
+const OVERLAID: ReadonlySet<string> = new Set(["at-risk", "removable", "suspended", "restoring", "removed"]);
 
 beforeEach(() => {
   vi.stubGlobal(
@@ -57,7 +57,7 @@ afterEach(() => {
 const card = () => screen.getByTestId("membership-card");
 
 describe("MemberCard without WebGL", () => {
-  it.each(Object.values(STATES).map((state) => [state.kind, state] as const))(
+  it.each(NAMED)(
     "draws %s as the CSS card, its name and status there for screen readers",
     (_, state) => {
       render(createElement(MemberCard, { state, accountAddress: ADDRESS, displayName: "erinb" }));
@@ -107,15 +107,39 @@ describe("MemberCard without WebGL", () => {
     expect(card().classList.contains("is-flipped")).toBe(true);
   });
 
-  it("sticks Caution's tab on, and punches Suspended through", () => {
-    render(createElement(MemberCard, { state: STATES.caution, accountAddress: ADDRESS }));
-    expect(card().classList.contains("has-caution")).toBe(true);
+  it.each(["at-risk", "removable"] as const)("sticks the tab on a member's card that is %s", (name) => {
+    render(createElement(MemberCard, { state: STATES[name], accountAddress: ADDRESS }));
+    expect(card().classList.contains("has-tab")).toBe(true);
     expect(screen.getByTestId("card-badge").className).toBe("idcard-tab");
-    cleanup();
-    render(createElement(MemberCard, { state: STATES.suspended, accountAddress: ADDRESS }));
-    expect(card().classList.contains("has-suspended")).toBe(true);
+  });
+
+  it.each(["suspended", "restoring", "removed"] as const)("punches the cut through a card that is %s", (name) => {
+    render(createElement(MemberCard, { state: STATES[name], accountAddress: ADDRESS }));
+    expect(card().classList.contains("has-cut")).toBe(true);
     expect(screen.getByTestId("card-badge").className).toBe("idcard-punch");
     expect(card().style.getPropertyValue("--punch-mask")).toContain("radial-gradient");
+  });
+
+  // The status words of .claude/plans/standing/words-draft.md, under the rank the card keeps.
+  it.each([
+    ["at-risk", "Veteran Member \u00B7 At risk", "Veteran Member, at risk"],
+    ["out", "Returning Member \u00B7 Not playing", "Returning Member, not playing"],
+    ["removable", "Returning Member \u00B7 Can be removed", "Returning Member, can be removed"],
+    ["restoring", "Returning Member \u00B7 Restoring\u2026", "Returning Member, restoring"],
+    ["suspended", "Returning Member \u00B7 Suspended", "Returning Member, suspended"],
+    ["removed", "Membership ended", "Membership ended"],
+    ["candidate", "Candidate", "Candidate"],
+  ] as const)("says where a card that is %s stands, on its face and to a screen reader", (name, status, label) => {
+    render(createElement(MemberCard, { state: STATES[name], accountAddress: ADDRESS }));
+    expect(card().querySelector(".idcard-status")?.textContent).toBe(status);
+    expect(screen.getByTestId("card-label").textContent).toBe(label);
+  });
+
+  it("says nothing on the face of a member who is out of the games but the words: no overlay", () => {
+    render(createElement(MemberCard, { state: STATES.out, accountAddress: ADDRESS }));
+    expect(card().classList.contains("has-tab")).toBe(false);
+    expect(card().classList.contains("has-cut")).toBe(false);
+    expect(screen.queryByTestId("card-badge")).toBeNull();
   });
 });
 
@@ -126,14 +150,32 @@ describe("MemberCard markup", () => {
   const nameIn = (html: string) => html.match(/data-testid="card-username"[^>]*>([^<]*)</)?.[1];
 
   it("names the card, its username and its status label in every state", () => {
-    for (const state of Object.values(STATES)) {
+    for (const [name, state] of NAMED) {
       const html = markup(state);
-      expect(html, state.kind).toContain('data-testid="membership-card"');
-      expect(attr(html, "data-card-state"), state.kind).toBe(state.kind);
-      expect(html, state.kind).toContain('data-testid="card-username"');
-      expect(html, state.kind).toContain('class="sr-only" data-testid="card-label"');
-      expect(attr(html, "data-render"), state.kind).toBe("css");
+      expect(html, name).toContain('data-testid="membership-card"');
+      expect(attr(html, "data-card-state"), name).toBe(cardStateTag(state));
+      expect(html, name).toContain('data-testid="card-username"');
+      expect(html, name).toContain('class="sr-only" data-testid="card-label"');
+      expect(attr(html, "data-render"), name).toBe("css");
     }
+  });
+
+  it("names the state by its stage, a new person by the card's own split, and the seat beside it", () => {
+    const hooks = (state: HumanityCardState) => {
+      const html = markup(state);
+      return [attr(html, "data-card-state"), attr(html, "data-seat")];
+    };
+    expect(hooks(STATES["not-enrolled"])).toEqual(["not-enrolled", undefined]);
+    expect(hooks(STATES.devicehood)).toEqual(["devicehood", undefined]);
+    expect(hooks(STATES.candidate)).toEqual(["candidate", "playing"]);
+    expect(hooks(STATES.finishing)).toEqual(["finishing", "playing"]);
+    expect(hooks(STATES.member)).toEqual(["member", "playing"]);
+    expect(hooks(STATES["at-risk"])).toEqual(["member", "playing"]);
+    expect(hooks(state.atRisk({}, SKIPPING))).toEqual(["member", "sitting-out"]);
+    expect(hooks(STATES.out)).toEqual(["member", "out"]);
+    expect(hooks(STATES.removable)).toEqual(["member", "removable"]);
+    expect(hooks(STATES.suspended)).toEqual(["suspended", "playing"]);
+    expect(hooks(STATES.removed)).toEqual(["removed", undefined]);
   });
 
   it("shows the host's username, or else the shortened owner address", () => {
@@ -143,19 +185,21 @@ describe("MemberCard markup", () => {
     expect(nameIn(markup(member(1), { displayName: "   " }))).toBe("15oF4u…6Sp5");
   });
 
-  it("carries score, misses and streak only in the states that have them", () => {
+  it("carries score, the at-risk mark and streak only in the states that have them", () => {
     const figures = (state: HumanityCardState) => {
       const html = markup(state);
-      return { score: attr(html, "data-score"), misses: attr(html, "data-misses"), streak: attr(html, "data-streak") };
+      return { score: attr(html, "data-score"), atRisk: html.includes("data-at-risk"), streak: attr(html, "data-streak") };
     };
-    const none = { score: undefined, misses: undefined, streak: undefined };
+    const none = { score: undefined, atRisk: false, streak: undefined };
     expect(figures(STATES["not-enrolled"])).toEqual(none);
     expect(figures(STATES.devicehood)).toEqual(none);
     expect(figures(STATES.suspended)).toEqual(none);
+    expect(figures(STATES.removed)).toEqual(none);
     expect(figures(STATES.candidate)).toEqual({ ...none, score: "4" });
-    expect(figures(STATES["membership-ready"])).toEqual({ ...none, streak: "3" });
+    expect(figures(STATES.finishing)).toEqual({ ...none, streak: "3" });
     expect(figures(STATES.member)).toEqual({ ...none, streak: "5" });
-    expect(figures(STATES.caution)).toEqual({ ...none, misses: "2", streak: "1" });
+    expect(figures(STATES["at-risk"])).toEqual({ ...none, atRisk: true, streak: "1" });
+    expect(markup(STATES.member)).not.toContain("data-misses");
   });
 
   it("carries the finalized owner as data-account, and nothing without one", () => {
@@ -168,9 +212,8 @@ describe("MemberCard markup", () => {
   });
 
   it("marks the badge only on a card with an overlay", () => {
-    for (const state of Object.values(STATES)) {
-      const html = markup(state);
-      expect(html.includes('data-testid="card-badge"'), state.kind).toBe(state.kind === "caution" || state.kind === "suspended");
+    for (const [name, state] of NAMED) {
+      expect(markup(state).includes('data-testid="card-badge"'), name).toBe(OVERLAID.has(name));
     }
   });
 

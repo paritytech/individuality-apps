@@ -76,7 +76,9 @@ vi.mock("@humanity/shared/logging/logger.ts", () => ({
 
 import { useCurrentGame } from "@features/card/hooks/use-current-game.ts";
 import { toHumanityCardResult } from "@humanity/shared/card/humanity-card-data.ts";
-import { resolveWeeklyGameView } from "@features/card/domain/weekly-game-view.ts";
+import { gameMoment } from "@individuality/standing";
+import { toGameRead } from "@features/card/domain/weekly-game-view.ts";
+import { read, RULES } from "../../../support/card-states.ts";
 import type { CurrentGameResult } from "@features/card/domain/current-game.ts";
 import type * as CurrentGameData from "@features/card/chain/current-game-data.ts";
 
@@ -303,11 +305,10 @@ describe("useCurrentGame on the assembled card's game account", () => {
       primaryUsername: "alice.dot",
       ownerAccount: OWNER,
       gameAccount: CANDIDATE,
-      rawParticipant: null,
+      standing: read.fresh(),
+      rules: RULES,
       litePerson: null,
       isUpgradedIdentity: false,
-      personhoodThreshold: 6,
-      absenceGraceRatio: "0x0506",
       membershipStanding: null,
       devicehoodRing: null,
       deviceKeyCheck: null,
@@ -351,7 +352,7 @@ describe("useCurrentGame on the assembled card's game account", () => {
     });
   }
 
-  async function read(): Promise<CurrentGameResult> {
+  async function readGame(): Promise<CurrentGameResult> {
     useCurrentGame(assembledCard());
     return (await latestQuery().queryFn({
       signal: new AbortController().signal,
@@ -362,7 +363,7 @@ describe("useCurrentGame on the assembled card's game account", () => {
     mocks.getPeopleClient.mockResolvedValue(PEOPLE);
     mocks.readCurrentGame.mockResolvedValue(betweenGames());
 
-    await read();
+    await readGame();
 
     expect(mocks.readCurrentGame.mock.calls[0]?.[1]).toMatchObject({
       players: [{ tag: "Account", accountAddress: CANDIDATE }],
@@ -379,10 +380,10 @@ describe("useCurrentGame on the assembled card's game account", () => {
     );
     mocks.toCurrentGameResult.mockImplementation(translateGame as never);
 
-    const game = await read();
+    const game = await readGame();
 
     expect(game).toMatchObject({ kind: "game", registered: true });
-    expect(resolveWeeklyGameView(game, false, false, nowSeconds).mode).toBe("confirmed");
+    expect(gameMoment(toGameRead(game), nowSeconds).mode).toBe("confirmed");
   });
 
   // DIM2 confirms at the best block and the finalized read trails it: a
@@ -397,11 +398,11 @@ describe("useCurrentGame on the assembled card's game account", () => {
     mocks.readCurrentGame.mockResolvedValue(registeredOnGameAccountOnly(now)({ players: [] }));
     mocks.toCurrentGameResult.mockImplementation(translateGame as never);
 
-    expect(resolveWeeklyGameView(await read(), false, false, now).mode).toBe("confirmed");
+    expect(gameMoment(toGameRead(await readGame()), now).mode).toBe("confirmed");
     expect(players).toHaveBeenCalledWith(expect.anything(), { at: "best" });
 
     players.mockResolvedValue({ registered: false });
-    expect(resolveWeeklyGameView(await read(), false, false, now).mode).toBe("registration-open");
+    expect(gameMoment(toGameRead(await readGame()), now).mode).toBe("registration-open");
   });
 
   it("keeps the finalized answer when the best-block read fails", async () => {

@@ -10,12 +10,13 @@ import { homeTitle, homeSub, homeAmbient } from "@features/card/domain/card-jour
 import { devCardFixture } from "@features/prize/domain/prize-demo.ts";
 import type { HumanityCardState } from "@humanity/shared/card/humanity-card-state.ts";
 
-const candidate = (score: number, personhoodThreshold: number): HumanityCardState => ({
-  kind: "candidate",
-  score,
-  personhoodThreshold,
-  gamesRemaining: Math.max(0, personhoodThreshold - score),
-});
+import { RULES, read, state, stateOf, TAKING_PART } from "../../../support/card-states.ts";
+
+/** A candidate with no streak running, so each game ahead adds one point more than the last. */
+const candidate = (score: number, personhoodThreshold: number): HumanityCardState =>
+  stateOf(read.candidate({ row: { score, streak: { tag: "Absent", count: 1 } } }), TAKING_PART, {
+    rules: { ...RULES, personhoodThreshold },
+  });
 
 describe("heatRankForScore", () => {
   it("walks spark through blaze by the share of the threshold covered", () => {
@@ -52,11 +53,10 @@ describe("homeSub for candidates", () => {
     expect(homeSub(candidate(4, 6))).toBe("Each game counts toward membership.");
     expect(homeSub(candidate(0, 6))).toBe("Each game counts toward membership.");
     expect(homeSub(candidate(15, 20))).toBe("Each game counts toward membership.");
-    expect(homeSub(candidate(4, 0))).toBe("Each game counts toward membership.");
   });
 
   it("never names an internal heat rank in the subtitle", () => {
-    for (const score of [0, 1, 2, 3, 4, 5, 6]) {
+    for (const score of [0, 1, 2, 3, 4, 5]) {
       expect(homeSub(candidate(score, 6))).not.toMatch(/Flame|Blaze|Spark|Ignition|Fire/);
     }
   });
@@ -71,33 +71,34 @@ describe("homeAmbient", () => {
 
 describe("home copy for members", () => {
   it("gives members no title or subtitle, regardless of streak", () => {
-    for (const activeWeeks of [0, 4]) {
-      const state: HumanityCardState = { kind: "member", activeWeeks, lastAttendedGame: 7, attendanceHistory: 0, window: 8, tenureGames: 1 };
-      expect(homeTitle(state), state.kind).toBeNull();
-      expect(homeSub(state), state.kind).toBeNull();
+    for (const streak of [{ tag: "Absent", count: 1 }, { tag: "Attended", count: 4 }] as const) {
+      const member = state.member({ row: { streak } });
+      expect(homeTitle(member), streak.tag).toBeNull();
+      expect(homeSub(member), streak.tag).toBeNull();
     }
   });
 });
 
 describe("devCardFixture", () => {
   it("pins the candidate demo to the Fire target", () => {
-    const state = devCardFixture("candidate").state;
-    expect(state).toEqual({ kind: "candidate", score: 4, personhoodThreshold: 6, gamesRemaining: 1 });
-    expect(cardLookOf(state).progress).toBe(4 / 6);
+    const fixture = devCardFixture("candidate").state;
+    expect(fixture).toMatchObject({ stage: "candidate", progress: { score: 4, threshold: 6 }, gamesToMembership: 1 });
+    expect(cardLookOf(fixture).progress).toBe(4 / 6);
   });
 });
 
 describe("memberDisplayName", () => {
   it("preserves the lite suffix even on member-family cards", () => {
-    const member = { kind: "member", activeWeeks: 2, lastAttendedGame: 42, attendanceHistory: 0, window: 8, tenureGames: 1 } as const;
+    const member = state.member();
     expect(memberDisplayName(member, "erin.80")).toBe("erin.80");
     expect(memberDisplayName(member, "marlow.42")).toBe("marlow.42");
-    expect(memberDisplayName({ kind: "caution", activeWeeks: 0, misses: 1, allowedMisses: 2, window: 4, lastAttendedGame: 3, attendanceHistory: 0, tenureGames: 1 }, "marlow.42")).toBe("marlow.42");
-    expect(memberDisplayName({ kind: "suspended", reason: "attendance", tenureGames: 0 }, "marlow.42")).toBe("marlow.42");
+    for (const other of [state.atRisk(), state.memberOut(), state.suspended(), state.removed()]) {
+      expect(memberDisplayName(other, "marlow.42")).toBe("marlow.42");
+    }
   });
 
   it("does not reinterpret the supplied identity label", () => {
-    const member = { kind: "member", activeWeeks: 2, lastAttendedGame: 42, attendanceHistory: 0, window: 8, tenureGames: 1 } as const;
+    const member = state.member();
     expect(memberDisplayName(member, "a.b.7")).toBe("a.b.7");
     expect(memberDisplayName(member, "jet.dev")).toBe("jet.dev");
     expect(memberDisplayName(member, "jet.")).toBe("jet.");
@@ -106,12 +107,12 @@ describe("memberDisplayName", () => {
 
   it("renders non-member states verbatim", () => {
     expect(memberDisplayName(candidate(4, 6), "marlow.42")).toBe("marlow.42");
-    expect(memberDisplayName({ kind: "devicehood" }, "marlow.42")).toBe("marlow.42");
-    expect(memberDisplayName({ kind: "not-enrolled" }, "marlow.42")).toBe("marlow.42");
+    expect(memberDisplayName(state.devicehood(), "marlow.42")).toBe("marlow.42");
+    expect(memberDisplayName(state.notEnrolled(), "marlow.42")).toBe("marlow.42");
   });
 
   it("trims whitespace and keeps blanks as absent", () => {
-    const member = { kind: "member", activeWeeks: 2, lastAttendedGame: 42, attendanceHistory: 0, window: 8, tenureGames: 1 } as const;
+    const member = state.member();
     expect(memberDisplayName(member, "  marlow.42  ")).toBe("marlow.42");
     expect(memberDisplayName(member, "")).toBe("");
     expect(memberDisplayName(member, undefined)).toBeUndefined();

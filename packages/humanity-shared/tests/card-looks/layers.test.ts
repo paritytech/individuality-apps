@@ -61,8 +61,8 @@ const LOOKS: Record<string, CardLook> = {
   "candidate 0.5": candidate(0.5),
   "candidate 1": candidate(1),
   ...Object.fromEntries(TENURE_RANKS.map((rank) => [rank.id, member(rank)])),
-  ...Object.fromEntries(TENURE_RANKS.map((rank) => [`${rank.id}, caution`, member(rank, "caution")])),
-  ...Object.fromEntries(TENURE_RANKS.map((rank) => [`${rank.id}, suspended`, member(rank, "suspended")])),
+  ...Object.fromEntries(TENURE_RANKS.map((rank) => [`${rank.id}, tab`, member(rank, "tab")])),
+  ...Object.fromEntries(TENURE_RANKS.map((rank) => [`${rank.id}, cut`, member(rank, "cut")])),
   "tenure not known": member(null),
 };
 
@@ -155,7 +155,7 @@ describe("cardLayers", () => {
 
   it("tabs a Caution card over its right edge, on top of everything", () => {
     for (const rank of TENURE_RANKS) {
-      const layers = cardLayers(member(rank, "caution"), ART);
+      const layers = cardLayers(member(rank, "tab"), ART);
       expect(materialsOf(layers).at(-1)).toBe("sticker");
       expect(layers.slice(0, -1)).toEqual(cardLayers(member(rank), ART));
     }
@@ -163,7 +163,7 @@ describe("cardLayers", () => {
 
   it("punches a Suspended card's hole and cuts its corner through the card, last", () => {
     for (const rank of TENURE_RANKS) {
-      const layers = cardLayers(member(rank, "suspended"), ART);
+      const layers = cardLayers(member(rank, "cut"), ART);
       expect(materialsOf(layers).slice(-4)).toEqual(["coat", "ink", "ink", "ink"]);
       expect(layers.slice(-3).map((layer) => named(layer)["cut"])).toEqual([0, 0, 1]);
       expect(layers.slice(0, -3)).toEqual(cardLayers(member(rank), ART));
@@ -172,7 +172,7 @@ describe("cardLayers", () => {
 
   it("shades the hole's upper rim, but edges it in a faint light on the black card, where a shade would not show", () => {
     for (const rank of TENURE_RANKS) {
-      const upper = named(cardLayers(member(rank, "suspended"), ART).at(-2)!);
+      const upper = named(cardLayers(member(rank, "cut"), ART).at(-2)!);
       const light = rank.family === "black";
       const expected = light ? SUSPENDED_PUNCH.edge : SUSPENDED_PUNCH.shade;
       expect(upper["amount"], rank.id).toBeCloseTo(expected.amount, 5);
@@ -182,7 +182,7 @@ describe("cardLayers", () => {
 
   it("draws no overlay without its mask", () => {
     const { overlay: _, ...plain } = ART;
-    expect(cardLayers(member(FIRST_RANK, "caution"), plain)).toEqual(cardLayers(member(FIRST_RANK), plain));
+    expect(cardLayers(member(FIRST_RANK, "tab"), plain)).toEqual(cardLayers(member(FIRST_RANK), plain));
   });
 });
 
@@ -209,7 +209,7 @@ function expectFits(inner: Extent, box: Extent, what: string) {
 
 describe("the overlays' boxes", () => {
   it("are the designs' own", () => {
-    expect(OVERLAY_BOX).toEqual({ caution: CAUTION_TAB.box, suspended: SUSPENDED_PUNCH.box });
+    expect(OVERLAY_BOX).toEqual({ tab: CAUTION_TAB.box, cut: SUSPENDED_PUNCH.box });
   });
 
   it("hold Caution's tab, its field and its \"!\" (as art.ts draws them)", () => {

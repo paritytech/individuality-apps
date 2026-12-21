@@ -30,14 +30,17 @@ import type { PocketFaceState } from "../../../packages/humanity-shared/src/pock
 /** A stand-in name for the flat faces. */
 const SAMPLE_NAME = "alice.01";
 
+/** One face per look a standing has (`card-looks/look.ts`), by the file it is written to. */
 const FACES: Record<string, PocketFaceState> = {
-  "not-enrolled": { kind: "not-enrolled" },
-  devicehood: { kind: "devicehood" },
-  candidate: { kind: "candidate", score: 4, threshold: 10 },
-  "membership-ready": { kind: "membership-ready", weeks: 3, tenureGames: 1 },
-  member: { kind: "member", weeks: 3, tenureGames: 1 },
-  caution: { kind: "caution", misses: 2, allowedMisses: 3, window: 8, tenureGames: 1 },
-  suspended: { kind: "suspended", tenureGames: 1 },
+  device: { stage: "new" },
+  candidate: { stage: "candidate", score: 4, threshold: 10 },
+  member: { stage: "member", tenureGames: 1, mark: null },
+  "at-risk": { stage: "member", tenureGames: 1, mark: "at-risk" },
+  "not-playing": { stage: "member", tenureGames: 1, mark: "out" },
+  removable: { stage: "member", tenureGames: 1, mark: "removable" },
+  restoring: { stage: "suspended", tenureGames: 1, restoring: true },
+  suspended: { stage: "suspended", tenureGames: 1, restoring: false },
+  removed: { stage: "removed", tenureGames: null },
 };
 
 const outDir = fileURLToPath(new URL("../../humanity-worker/public/pocket/", import.meta.url));

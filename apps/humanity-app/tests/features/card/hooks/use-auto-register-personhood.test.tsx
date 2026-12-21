@@ -5,7 +5,12 @@
 /** The home sends `Score.register` by itself once the card clears the
  *  threshold — never twice at once: not on a re-render, a remount, or a
  *  reload mid-flight. A stop is retried by itself in the same launch once
- *  its backoff runs out, and the home never shows why it stopped. */
+ *  its backoff runs out, and the home never shows why it stopped.
+ *
+ *  The same hook restores a suspended Membership (`Score.register` with no
+ *  key), under the same record and backoff, and only when the standing's
+ *  guard says to send: suspended by the score, the score qualifying, a seat
+ *  among the players, the game read, and no sign-up window open. */
 import { locks } from "node:worker_threads";
 import { createElement, type ReactNode } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -14,6 +19,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
   registerPersonhood: vi.fn(),
+  restoreMembership: vi.fn(),
   resolveGameAccount: vi.fn(),
   loggerInfo: vi.fn(),
   loggerError: vi.fn(),
@@ -21,6 +27,7 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock("@features/card/chain/register-personhood.ts", () => ({
   registerPersonhood: mocks.registerPersonhood,
+  restoreMembership: mocks.restoreMembership,
 }));
 vi.mock("@humanity/shared/identity/game-account.ts", () => ({
   GAME_ACCOUNT_INDEX: 1,
@@ -47,6 +54,9 @@ import {
   writePersonhoodRegistration,
 } from "@features/card/storage/personhood-registration-store.ts";
 import type { HumanityCardResult } from "@humanity/shared/card/read-humanity-card.ts";
+import type { HumanityCardState } from "@humanity/shared/card/humanity-card-state.ts";
+import type { CurrentGameResult } from "@features/card/domain/current-game.ts";
+import { OUT, read, state, stateOf } from "../../../support/card-states.ts";
 import {
   registrationDiagnostics,
   resetRegistrationDiagnosticsForTests,
@@ -55,18 +65,42 @@ import {
 const OWNER = "5Owner";
 const CANDIDATE = "5Candidate";
 
-function card(state: object): HumanityCardResult {
+function card(cardState: HumanityCardState, participantKey: "account" | "person" = "account"): HumanityCardResult {
   return {
     kind: "card",
     accountAddress: OWNER,
-    state,
+    participantKey,
+    state: cardState,
     playerIdentities: { accountAddress: CANDIDATE },
   } as unknown as HumanityCardResult;
 }
-const ready = () =>
-  card({ kind: "membership-ready", activeWeeks: 1, lastAttendedGame: 4, attendanceHistory: 1, window: 8 });
-const candidate = (score: number) =>
-  card({ kind: "candidate", score, personhoodThreshold: 6, gamesRemaining: 0 });
+/** Cleared the threshold, the key not sent yet. */
+const ready = () => card(state.finishingRegister());
+/** A candidate at `score` of a threshold of 6: at 6 the card is finishing. */
+const candidate = (score: number) => card(state.candidate(score, 6));
+
+const NOW_SECONDS = () => Math.floor(Date.now() / 1000);
+/** Between games: no sign-up window is open. */
+const BETWEEN_GAMES: CurrentGameResult = { kind: "no-game", gameIndex: 42, nextGame: null };
+/** A game whose sign-up is open for another hour. */
+const signUpOpen = (): CurrentGameResult => ({
+  kind: "game",
+  gameIndex: 43,
+  gameDateSeconds: NOW_SECONDS() + 7_200,
+  registrationEndsSeconds: NOW_SECONDS() + 3_600,
+  playEndsSeconds: NOW_SECONDS() + 7_500,
+  airdropsScheduled: 0,
+  phase: { label: "registration", nextDeadlineSeconds: NOW_SECONDS() + 3_600, secondsRemaining: 3_600 },
+  nextGame: null,
+  registered: false,
+  liteSignUp: null,
+});
+/** The same game once its sign-up has shut. */
+const signUpShut = (): CurrentGameResult => {
+  const game = signUpOpen();
+  if (game.kind !== "game") return game;
+  return { ...game, registrationEndsSeconds: NOW_SECONDS() - 60, phase: { ...game.phase, label: "shuffle" } };
+};
 
 let client: QueryClient;
 const wrapper = ({ children }: { children: ReactNode }) =>
@@ -78,6 +112,7 @@ beforeEach(() => {
   window.localStorage.clear();
   resetAutoRegisterPersonhoodForTests();
   mocks.registerPersonhood.mockReset();
+  mocks.restoreMembership.mockReset();
   mocks.resolveGameAccount.mockReset();
   mocks.loggerInfo.mockReset();
   mocks.loggerError.mockReset();
@@ -214,22 +249,19 @@ describe("useAutoRegisterPersonhood", () => {
   });
 
   it("says the wait can take a while once the key is queued for the ring", async () => {
-    // Recognised by the score, so the chain has nothing left to send, and
-    // the ring is what the person is waiting on.
-    mocks.registerPersonhood.mockResolvedValue({ kind: "not-ready", detail: "already recognised" });
-    const queued = {
-      ...ready(),
-      membershipStanding: { position: { kind: "onboarding", queuePage: 0, queuedAtSeconds: 1 }, ring: null },
-    } as unknown as HumanityCardResult;
+    // Recognised by the score, so there is nothing left to send, and the
+    // ring is what the person is waiting on: finishing by its ring step.
+    const queued = card(state.finishingRing());
     const { result } = renderHook(() => useAutoRegisterPersonhood(queued, true), { wrapper });
-    await waitFor(() => expect(mocks.registerPersonhood).toHaveBeenCalledTimes(1));
+    await Promise.resolve();
     expect(result.current).toBe(WAITING_FOR_RING_NOTE);
+    expect(mocks.registerPersonhood).not.toHaveBeenCalled();
     expect(readPersonhoodRegistration(OWNER)).toBeNull();
   });
 
   it("never fires for a member", async () => {
     const { result } = renderHook(
-      () => useAutoRegisterPersonhood(card({ kind: "member", activeWeeks: 1, lastAttendedGame: 4, attendanceHistory: 1, window: 8 }), true),
+      () => useAutoRegisterPersonhood(card(state.member()), true),
       { wrapper },
     );
     await Promise.resolve();
@@ -375,10 +407,134 @@ describe("useAutoRegisterPersonhood", () => {
     // PrizePage hands the hook the FINALIZED card (HumanityCardQuery.finalizedData),
     // so a candidate whose deciding game is scored at best but not finalized
     // stays candidate here and no Score.register goes out ahead of finality.
-    // The displayed card would already be membership-ready via the overlay.
+    // The displayed card would already be finishing via the overlay.
     const finalized = candidate(3); // score 3 of 6: below the threshold
     renderHook(() => useAutoRegisterPersonhood(finalized, true), { wrapper });
     await Promise.resolve();
     expect(mocks.registerPersonhood).not.toHaveBeenCalled();
+  });
+});
+
+describe("useAutoRegisterPersonhood, the restore", () => {
+  const restoring = () => card(state.restoring());
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
+
+  it("restores a suspended member whose score qualifies and who holds a seat, between sign-up windows", async () => {
+    mocks.restoreMembership.mockResolvedValue({ kind: "registered", confirmed: true, txHash: "0xre", candidate: CANDIDATE });
+    const invalidate = vi.spyOn(client, "invalidateQueries");
+    const { result, rerender } = renderHook(() => useAutoRegisterPersonhood(restoring(), true, BETWEEN_GAMES), { wrapper });
+    await waitFor(() => expect(mocks.restoreMembership).toHaveBeenCalledTimes(1));
+    rerender();
+    // The restore carries no key: the first registration's send is never the one that goes.
+    expect(mocks.registerPersonhood).not.toHaveBeenCalled();
+    expect(mocks.restoreMembership.mock.calls[0]?.[0]).toMatchObject({
+      candidate: { address: CANDIDATE },
+      game: { kind: "none" },
+    });
+    await waitFor(() => expect(readPersonhoodRegistration(OWNER)).toMatchObject({ status: "sent", txHash: "0xre" }));
+    await waitFor(() => expect(invalidate).toHaveBeenCalledWith({ queryKey: ["chain", "humanity-card"] }));
+    expect(mocks.restoreMembership).toHaveBeenCalledTimes(1);
+    // The home's title says the Membership is being restored: no line beside it.
+    expect(result.current).toBeNull();
+  });
+
+  it("sends once a game's sign-up has shut, and never while it is open", async () => {
+    mocks.restoreMembership.mockResolvedValue({ kind: "not-ready", detail: "x" });
+    const { rerender } = renderHook(({ game }) => useAutoRegisterPersonhood(restoring(), true, game), {
+      wrapper,
+      initialProps: { game: signUpOpen() },
+    });
+    await settle();
+    expect(mocks.restoreMembership).not.toHaveBeenCalled();
+    expect(registrationDiagnostics().gate).toMatchObject({ kind: "not-ready", detail: expect.stringContaining("sign-up-window") });
+
+    rerender({ game: signUpShut() });
+    await waitFor(() => expect(mocks.restoreMembership).toHaveBeenCalledTimes(1));
+    expect(mocks.restoreMembership.mock.calls[0]?.[0]).toMatchObject({ game: { kind: "game", phase: "shuffle" } });
+  });
+
+  it.each([
+    ["the game is unread", () => restoring(), undefined],
+    ["the game read failed", () => restoring(), null],
+    ["the seat is out of the games", () => card(state.restoring({ seat: OUT })), BETWEEN_GAMES],
+    ["the score still needs games", () => card(state.suspended()), BETWEEN_GAMES],
+    ["the score row sits under the person's alias", () => card(state.restoring(), "person"), BETWEEN_GAMES],
+    ["the Membership was removed", () => card(state.removed()), BETWEEN_GAMES],
+  ] as const)("sends nothing while %s", async (_label, cardOf, game) => {
+    const { result } = renderHook(() => useAutoRegisterPersonhood(cardOf(), true, game), { wrapper });
+    await settle();
+    expect(mocks.restoreMembership).not.toHaveBeenCalled();
+    // And never the first registration: a removed person's key would be refused over and over.
+    expect(mocks.registerPersonhood).not.toHaveBeenCalled();
+    expect(registrationDiagnostics().gate?.kind).toBe("not-ready");
+    expect(readPersonhoodRegistration(OWNER)).toBeNull();
+    expect(result.current).toBeNull();
+  });
+
+  it("never sends for a removed person who took a seat again, whatever their new score", async () => {
+    // The key stays suspended in the ring: the standing is removed, not finishing.
+    const reseated = card(stateOf(read.candidate({ row: { score: 10, reachedPersonhood: true }, ring: "suspended" })));
+    expect(reseated).toMatchObject({ state: { stage: "removed" } });
+    renderHook(() => useAutoRegisterPersonhood(reseated, true, BETWEEN_GAMES), { wrapper });
+    await settle();
+    expect(mocks.registerPersonhood).not.toHaveBeenCalled();
+    expect(mocks.restoreMembership).not.toHaveBeenCalled();
+  });
+
+  it("writes the first registration's record on a stop, and retries after the same backoff", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true, toFake: ["setTimeout", "clearTimeout", "Date"] });
+    mocks.restoreMembership
+      .mockResolvedValueOnce({ kind: "failed", reason: "f", detail: "RPC error: subscription dropped" })
+      .mockResolvedValueOnce({ kind: "registered", confirmed: true, txHash: "0xre2", candidate: CANDIDATE });
+    renderHook(() => useAutoRegisterPersonhood(restoring(), true, BETWEEN_GAMES), { wrapper });
+    await waitFor(() =>
+      expect(readPersonhoodRegistration(OWNER)).toMatchObject({ status: "stopped", kind: "failed", attempts: 1, candidate: CANDIDATE }),
+    );
+    expect(mocks.restoreMembership).toHaveBeenCalledTimes(1);
+
+    await act(() => vi.advanceTimersByTimeAsync(stopBackoffMs(1) - 1_000));
+    expect(mocks.restoreMembership).toHaveBeenCalledTimes(1);
+    await act(() => vi.advanceTimersByTimeAsync(1_000));
+    await waitFor(() => expect(readPersonhoodRegistration(OWNER)).toMatchObject({ status: "sent", txHash: "0xre2" }));
+    expect(mocks.restoreMembership).toHaveBeenCalledTimes(2);
+  });
+
+  it("holds the restore while a registration record says one is on its way", async () => {
+    const at = 5_000_000;
+    writePersonhoodRegistration(OWNER, { status: "sending", candidate: CANDIDATE, at });
+    vi.spyOn(Date, "now").mockReturnValue(at + SENT_SETTLE_MS - 1);
+    renderHook(() => useAutoRegisterPersonhood(restoring(), true, BETWEEN_GAMES), { wrapper });
+    await Promise.resolve();
+    expect(mocks.restoreMembership).not.toHaveBeenCalled();
+    expect(registrationDiagnostics().gate?.kind).toBe("holding");
+  });
+
+  it("records the restore's run for the panel as the registration's is", async () => {
+    mocks.restoreMembership.mockImplementationOnce(async ({ onStage }: { onStage: (s: string) => void }) => {
+      onStage("eligibility: reading the standing");
+      return { kind: "not-ready", detail: "participant is member" };
+    });
+    renderHook(() => useAutoRegisterPersonhood(restoring(), true, BETWEEN_GAMES), { wrapper });
+    await waitFor(() => expect(registrationDiagnostics().run?.outcome).not.toBeNull());
+    expect(registrationDiagnostics().run).toMatchObject({
+      source: "auto",
+      stages: ["eligibility: reading the standing"],
+      outcome: { kind: "not-ready" },
+    });
+    // Nothing was sent: no record is left behind.
+    expect(readPersonhoodRegistration(OWNER)).toBeNull();
+  });
+
+  it("asks for a supported wallet when the host cannot send the restore", async () => {
+    Object.defineProperty(navigator, "locks", { configurable: true, value: undefined });
+    const { result } = renderHook(() => useAutoRegisterPersonhood(restoring(), true, BETWEEN_GAMES), { wrapper });
+    await waitFor(() => expect(result.current).toBe("Open Humanity in a supported wallet to restore your Membership."));
+    expect(mocks.restoreMembership).not.toHaveBeenCalled();
+  });
+
+  it("never restores from a fixture page", async () => {
+    renderHook(() => useAutoRegisterPersonhood(restoring(), false, BETWEEN_GAMES), { wrapper });
+    await settle();
+    expect(mocks.restoreMembership).not.toHaveBeenCalled();
   });
 });

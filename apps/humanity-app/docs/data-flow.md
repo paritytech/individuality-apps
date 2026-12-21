@@ -59,7 +59,7 @@ flowchart LR
   Q1 --> Q4
   Q2 -- "in the key" --> Q4
   Q4 --> gate --> HOME
-  Q4 -- "membership-ready" --> REG -- "invalidates" --> Q4
+  Q4 -- "finishing, or a restore ready" --> REG -- "invalidates" --> Q4
   Q4 -- "account + lite key" --> Q6 --> GAME
   AA --> Q7
   Q7 -- "eventId" --> Q8 & Q9
@@ -78,6 +78,22 @@ flowchart LR
 | Q7 | airdrop standing | airdrop account | 30s | every 12s, every best block, on foreground (after Q4) | yes | daily-dollar tile |
 | Q8 | scratched today | Q4 address, Q7 event | 30s | — | no | daily-dollar tile |
 | Q9 | prize settled | Q4 address, Q7 event | 30s | — | no | settled-win restore |
+| Q10 | seat path | Q4 data, only for a seat that is out of the games | 60s | every 60s | no | whether the home offers a sign-up to an archived player |
+
+Q4 carries the standing (`@individuality/standing`): the score row, the game
+seat (`Game.Players`, or `Game.ArchivedPlayers` with `archived_since`), the
+block's time and the tier in force come from the package's one read
+(`readChainStanding`), at the card's finalized block, and the Membership ring
+is asked with the key the host holds. The pallet constant
+(`Game.NonPlayingKickoutTime`) is read once per `spec_version` and the block
+time is measured between the blocks the card was read at
+(`packages/humanity-shared/src/card/standing-rules.ts`). The card's own state
+is derived with the choice unread; the home derives it again with the
+player's choice and, for an archived seat, Q10's seat path
+(`use-home-card-state.ts`). A live card whose standing is removed writes the
+shared removed record (`humanity.removed`, by the chain's genesis), which
+Jollity's chat reads; a score row with a recognition clears it
+(`use-removed-record.ts`).
 
 The card checks whether the finalized runtime supports `Resources.SigningContext`. The home offers a username upgrade only when this check succeeds. A direct claim link explains when upgrades are unavailable, and the submission checks again before binding or signing.
 
@@ -122,10 +138,13 @@ join again. There is no countdown. The count is the game record’s
 the `Game.Game` value the SDK already reads, never `Game.GameParticipantCount`);
 a read with no count, as in the shuffle, keeps the last count of the same game
 (`keepPlayers`), and it rolls to a new value (`RollingNumber.tsx`), only
-fading with reduced motion. While the standing is unread (the records
+fading with reduced motion. What the block shows is decided once for this
+home and the Jollity chat's card (`nextGame` of `@individuality/standing`),
+from the card's standing, the game and the player's choice; the home words it.
+While the choice is unread (the records
 below, `use-participation.ts`) a game open for sign-up shows no button, as the
 player may be one the chat signs up; once read, a later read that fails keeps
-the last known standing on screen. Under the block,
+the last known choice on screen. Under the block,
 outside the block, sits Opt out
 of Polkadot membership, one quiet line that is all link, for a player who
 takes part or skips a game. It turns the block itself into "Take a break?"
@@ -133,9 +152,12 @@ takes part or skips a game. It turns the block itself into "Take a break?"
 springs to the height of what it shows, never a second one under it): skip
 the next game, or opt out until they join again (a press and hold, or two
 presses), or its close mark, Keep playing, which changes nothing. Its
-row of the next games is as long as the games missed in a row that suspend
-Membership, one more than `Score.AbsenceGraceRatio` allows, read with the
-card; without it, no row. A skip names the game sat out (`skipGameIndex`:
+caption says what the picked answer costs, without a number: a skip is a
+missed game, and for a member at risk the one that suspends (`missCosts`).
+A member at risk who takes part sees the block's edge coloured and a line
+under it; one who skips or opted out gets a sheet once per game
+(`AtRiskSheet.tsx`), whose one action takes part again through the same
+record. A skip names the game sat out (`skipGameIndex`:
 the running game while its play time is ahead, otherwise the one after it),
 and is not offered while the game is unread or the player already skips; it
 ends by itself once the chain runs a later game. A player
@@ -201,9 +223,14 @@ Q2 is the game's account, `dim2.<tld>` at index 1 by default
 (`GAME_ACCOUNT_INDEX`, overridable with `VITE_GAME_ACCOUNT_INDEX`), the one the
 game signs people up on and the score is kept against. It is asked again when
 the host reports `Connected` after answering null. Once the card clears the
-personhood threshold (`membership-ready`, or a candidate at the threshold),
+personhood threshold (the standing is finishing, by its `register` step),
 `useAutoRegisterPersonhood` resolves the game account afresh and sends
-`Score.register` signed as it. The host allows that only because `dim2`'s
+`Score.register` signed as it. The same hook restores a suspended Membership
+(`Score.register` with no key) when `restoreReadiness` of
+`@individuality/standing` says to send: suspended by the score, the score
+qualifying, a seat still held in `Game.Players`, and no game's sign-up window
+open, so it never spends the fee-free allowance ahead of the chat's sign-up.
+Both share one record, one backoff and one set of diagnostics. The host allows that only because `dim2`'s
 manifest names `peopl` in `trustedProducts` with `context`; the grant in the
 other direction, `peopl` naming `dim2` in Humanity's
 `apps/humanity-app/deploy/bulletin-deploy.config.ts`, is what lets the game mint proofs with
@@ -349,8 +376,9 @@ serialized against each other.
 |---|---|---|
 | `daily-dollar:<airdrop address>` | reads; writes the scratched marker, registrations and its own reminder sweep | — |
 | `pocket:last-fill` | — | reads and writes |
-| `pocket:face-override` | writes (debug panel) | reads every 2s, debug builds only |
-| `pocket:face-hint` | writes the face of each live card read that changes it | reads every 2s while the card's render is open; writes the face of each of its own reads |
+| `pocket:face-override:standing` | writes (debug panel) | reads every 2s, debug builds only |
+| `standing:rules` | reads and writes: the kickout delay per `spec_version`, and the oldest block read, for the block time | the same |
+| `pocket:face-hint:standing` | writes the face of each live card read that changes it | reads every 2s while the card's render is open; writes the face of each of its own reads |
 | `daily-scratch:<address>` | reads and writes | — |
 | `prize-winnings:<address>` | reads and writes | — |
 

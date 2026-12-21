@@ -5,7 +5,9 @@
  *  to climb, the attendance row only for member-family cards, the dollar
  *  tile only while a ticket is open, the name row only while the claim is on
  *  offer, no play button without a card, and nothing anywhere about money
- *  won or the chain's words. */
+ *  won or the chain's words. Then the standing: what the home says of a
+ *  member at risk, out of the games, suspended or removed, in the words of
+ *  .claude/plans/standing/words-draft.md, and when the sheet comes up. */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { createElement } from "react";
@@ -32,10 +34,26 @@ import {
   MemberHomeScreen,
   type MemberHomeScreenProps,
 } from "@features/card/components/MemberHomeScreen.tsx";
+import type { Participation } from "@individuality/shared-records";
 import type { HumanityCardState } from "@humanity/shared/card/humanity-card-state.ts";
 import type { CurrentGameResult } from "@features/card/domain/current-game.ts";
-import { formatGameTime } from "@features/card/domain/game-schedule.ts";
-import { GOING, ILL_BE_THERE } from "@features/card/domain/weekly-game-words.ts";
+import { formatAroundDate } from "@features/card/domain/game-schedule.ts";
+import type { ParticipationControl } from "@features/card/hooks/use-participation.ts";
+import { GOING, ILL_BE_THERE, ILL_JOIN_AGAIN, PLAY_AFTER_ALL } from "@features/card/domain/weekly-game-words.ts";
+
+import {
+  NO_CHOICE,
+  OPTED_OUT,
+  OUT,
+  REMOVABLE,
+  RULES,
+  SKIPPING,
+  TAKING_PART,
+  read,
+  state as states,
+  stateOf,
+  type ReadOverrides,
+} from "../../../support/card-states.ts";
 
 const now = 1_800_000_000;
 const DAY = 86_400;
@@ -60,30 +78,23 @@ function game(registered = true): CurrentGameResult {
   };
 }
 
-const member: HumanityCardState = {
-  kind: "member",
-  activeWeeks: 4,
-  lastAttendedGame: 42,
-  attendanceHistory: 0b1110_1111,
-  window: 8,
-  tenureGames: 4,
-};
-const candidate: HumanityCardState = {
-  kind: "candidate",
-  score: 1,
-  personhoodThreshold: 5,
-  gamesRemaining: 1,
-};
-const caution: HumanityCardState = {
-  kind: "caution",
-  activeWeeks: 0,
-  misses: 2,
-  allowedMisses: 1,
-  window: 8,
-  lastAttendedGame: 41,
-  attendanceHistory: 0b1100_1110,
-  tenureGames: 0,
-};
+/** A window of eight games, so the row has eight marks to draw. */
+const EIGHT = { rules: { ...RULES, absence: { allowedMisses: 2, window: 8 } } };
+/** A member four games into a streak, one miss further back. */
+const member = stateOf(read.member({ tenureGames: 4, row: { streak: { tag: "Attended", count: 4 }, attendanceHistory: 0b1110_1111 } }), TAKING_PART, EIGHT);
+/** One game from the threshold. */
+const candidate = states.candidate(4, 5);
+/** At risk, the last game missed; `choice` moves the seat. */
+const atRisk = (choice: Participation = TAKING_PART, overrides: ReadOverrides = {}) =>
+  stateOf(read.atRisk({ tenureGames: 0, row: { streak: { tag: "Absent", count: 1 }, attendanceHistory: 0b1111_1110 }, ...overrides }), choice);
+const suspended = states.suspended({ tenureGames: 0 });
+const devicehood = states.devicehood();
+const notEnrolled = states.notEnrolled();
+
+/** The player's choice as the home is handed it, with an act to watch. */
+function control(standing: Participation, overrides: Partial<ParticipationControl> = {}): ParticipationControl {
+  return { standing, act: vi.fn(), acting: false, error: null, ...overrides };
+}
 
 function render(state: HumanityCardState, extra: Partial<MemberHomeScreenProps> = {}): string {
   return renderToStaticMarkup(
@@ -103,7 +114,7 @@ function render(state: HumanityCardState, extra: Partial<MemberHomeScreenProps> 
 
 describe("MemberHomeScreen, the story ladder", () => {
   it("marks the first rung for a person and offers the first game", () => {
-    const html = render({ kind: "devicehood", personhoodThreshold: 6 }, { game: game(false), displayName: "marlow.42" });
+    const html = render(devicehood, { game: game(false), displayName: "marlow.42" });
     expect(html).toContain("Become a member");
     expect(html).toContain("How membership works");
     expect(html).toContain('aria-current="step"');
@@ -116,7 +127,7 @@ describe("MemberHomeScreen, the story ladder", () => {
   });
 
   it("promises the change under a person's saved seat", () => {
-    const html = render({ kind: "devicehood" });
+    const html = render(devicehood);
     expect(html).toContain(GOING);
     expect(html).toContain("Your card updates after you play.");
   });
@@ -132,8 +143,8 @@ describe("MemberHomeScreen, the story ladder", () => {
   });
 
   it("holds a not-enrolled card without a play button", () => {
-    const html = render({ kind: "not-enrolled" });
-    expect(html).toContain("Your card isn&#x27;t ready yet");
+    const html = render(notEnrolled);
+    expect(html).toContain("Your card isn\u2019t ready yet");
     expect(html).toContain("How membership works");
     expect(html).not.toContain('aria-current="step"');
     expect(html).not.toContain("Next game");
@@ -141,8 +152,8 @@ describe("MemberHomeScreen, the story ladder", () => {
   });
 
   it("drops the ladder once the person has arrived", () => {
-    for (const state of [member, caution, { kind: "suspended", reason: "attendance", tenureGames: 0 } as const]) {
-      expect(render(state), state.kind).not.toContain("How membership works");
+    for (const state of [member, atRisk(), states.finishingRing(), states.memberOut(), suspended, states.removed()]) {
+      expect(render(state), state.stage).not.toContain("How membership works");
     }
   });
 });
@@ -169,12 +180,15 @@ describe("MemberHomeScreen, the member rows", () => {
     const usernameClaim = { currentUsername: "marlow.42", onOpen: () => undefined };
     expect(render(member)).not.toContain("Claim your member username");
     expect(render(member, { usernameClaim })).toContain("Choose a name to replace marlow.42");
-    expect(render(caution, { usernameClaim })).not.toContain("Claim your member username");
-    expect(render({ kind: "devicehood" }, { usernameClaim })).not.toContain("Claim your member username");
+    // A member at risk is a member: the name is theirs to choose too.
+    expect(render(atRisk(), { usernameClaim })).toContain("Choose a name to replace marlow.42");
+    for (const state of [devicehood, candidate, states.finishingRing(), suspended, states.removed()]) {
+      expect(render(state, { usernameClaim }), state.stage).not.toContain("Choose a name to replace");
+    }
   });
 
   it("shows the registration's quiet line, and no button for it", () => {
-    const ready: HumanityCardState = { ...member, kind: "membership-ready" } as HumanityCardState;
+    const ready = states.finishingRegister();
     const line = "Your Polkadot app can't finish this yet. Update it and try again.";
     const html = render(ready, { membershipNote: line });
     expect(html).toContain("Your Polkadot app can&#x27;t finish this yet. Update it and try again.");
@@ -190,30 +204,130 @@ describe("MemberHomeScreen, the member rows", () => {
 
   it("never renders the inline name claim form", () => {
     expect(render(member)).not.toContain("Claim this name");
-    expect(render({ kind: "devicehood" })).not.toContain("Your new name");
+    expect(render(devicehood)).not.toContain("Your new name");
   });
 });
 
-describe("MemberHomeScreen, caution and suspended", () => {
-  it("folds the deadline into the next-game block for a cautioned member", () => {
-    const html = render(caution);
+describe("MemberHomeScreen, at risk and suspended", () => {
+  it("colours the next-game block and says what the game is for, for a member at risk who takes part", () => {
+    const html = render(atRisk());
     expect(html).toContain("Membership at risk");
     // The fixture game sits far out from the real clock, so the line dates it.
     expect(html).toMatch(/Play (this|on) [^<]+ to keep it\./);
-    expect(html).toContain("game-block is-caution");
+    expect(html).toContain("game-block is-at-risk");
+    expect(html).toMatch(/data-testid="humanity-home" data-card-state="member" data-seat="playing" data-at-risk=""/);
     // the block names the game's date, as the chat card does, with no chip
     expect(html).not.toContain('class="chip');
-    expect(html).toContain("One game keeps your membership.");
+    expect(html).toContain("Play this game to keep your Membership.");
     expect(html).toContain("Missed the last game");
     expect(html).toContain("Win a dollar today");
+    expect(html).not.toContain('class="caution-sheet"');
   });
 
   it("offers a suspended member the way back", () => {
-    const html = render({ kind: "suspended", reason: "attendance", tenureGames: 0 }, { game: game(false) });
-    expect(html).toContain("Membership paused");
+    const html = render(suspended, { game: game(false) });
+    expect(html).toContain("Membership suspended");
+    expect(html).toContain("Play games to rebuild your score. It can take more than one.");
     expect(html).toContain(ILL_BE_THERE);
     expect(html).not.toContain("Attendance");
     expect(html).not.toContain("Win a dollar today");
+    expect(html).not.toContain("is-at-risk");
+  });
+
+  it("marks neither the block nor the home for a member in good standing", () => {
+    const html = render(member);
+    expect(html).not.toContain("is-at-risk");
+    expect(html).not.toContain("data-at-risk");
+    expect(html).not.toContain("to keep your Membership");
+  });
+});
+
+describe("MemberHomeScreen, the standing in words", () => {
+  const text = (html: string) => html.replace(/&#x27;/g, "'");
+  /** The title and the line under the card. */
+  const under = (state: HumanityCardState, extra: Partial<MemberHomeScreenProps> = {}) => {
+    const html = text(render(state, extra));
+    const strip = (part: string | undefined) => part?.replace(/<[^>]+>/g, "") ?? null;
+    return [strip(html.match(/class="under-card-title"[^>]*>(.*?)<\/h1>/)?.[1]), strip(html.match(/class="under-card-sub"[^>]*>(.*?)<\/p>/)?.[1])];
+  };
+
+  it("tells a member who is out of the games that their Membership stands, and around when it can be removed", () => {
+    const out = states.memberOut();
+    if (!("seat" in out) || out.seat !== "out" || out.deadline?.aroundMs == null) throw new Error("fixture is out, with a date");
+    expect(under(out)).toEqual([
+      "You\u2019re out of the games",
+      `Your Membership stands. Play a game before around ${formatAroundDate(out.deadline.aroundMs)} to keep it.`,
+    ]);
+    // No block time measured: no date, and none guessed.
+    const undated = stateOf(read.member({ row: { score: 0 }, seat: OUT, seatPath: "free" }), TAKING_PART, { rules: { ...RULES, blockTimeMs: null } });
+    expect(under(undated)).toEqual(["You\u2019re out of the games", "Your Membership stands. Play a game soon to keep it."]);
+  });
+
+  it("tells a member whose seat can be removed that anyone can now end it", () => {
+    expect(under(states.memberRemovable())).toEqual([
+      "Your Membership can be removed",
+      "Anyone can now end it. Play the next game to keep it.",
+    ]);
+  });
+
+  it("says an account that cannot take a seat again cannot rejoin, and offers no sign-up", () => {
+    const closed = states.memberOut({ seatPath: "ineligible" });
+    expect(under(closed)).toEqual(["You can\u2019t rejoin the games on this account", "Your Membership stands until it is removed."]);
+    const html = render(closed, { game: game(false) });
+    expect(html).toContain("Next game");
+    expect(html).not.toContain("cta-pill");
+    const candidateClosed = stateOf(read.candidate({ row: { score: 0 }, seat: REMOVABLE, seatPath: "unfunded" }));
+    expect(under(candidateClosed)).toEqual(["You can\u2019t rejoin the games on this account", null]);
+  });
+
+  it("offers a member who is out the sign-up, the way back in, and no opt-out line", () => {
+    // With no choice on record nothing signs for them: the button is theirs.
+    const html = render(states.memberOut(), { game: game(false), participation: control(NO_CHOICE) });
+    expect(html).toContain(ILL_BE_THERE);
+    expect(html).toContain('data-seat="out"');
+    expect(html).not.toContain("Opt out of Polkadot membership");
+    expect(html).not.toContain("is-at-risk");
+    // Their Membership stands: the ticket stays theirs.
+    expect(html).toContain("Win a dollar today");
+  });
+
+  it("puts a candidate who is out of the games back at the start", () => {
+    const out = stateOf(read.candidate({ row: { score: 0 }, seat: OUT, seatPath: "free" }));
+    expect(under(out)).toEqual(["Back at the start", "Your progress reset. Play a game to start again."]);
+  });
+
+  it("says a suspended member whose score qualifies is being restored, and one out of the games signs up first", () => {
+    expect(under(states.restoring())).toEqual(["Restoring your Membership\u2026", "Your score already qualifies."]);
+    expect(under(states.restoring({ seat: OUT, seatPath: "free" }))).toEqual([
+      "Membership suspended",
+      "Sign up for the next game and your Membership is restored.",
+    ]);
+    expect(under(suspended)).toEqual(["Membership suspended", "Play games to rebuild your score. It can take more than one."]);
+  });
+
+  it("tells a removed member their Membership has ended, with no game to show and no ticket", () => {
+    const removed = states.removed();
+    expect(under(removed)).toEqual([
+      "Your Membership has ended",
+      "This account was removed after a long time out of the games. It can\u2019t become a member again.",
+    ]);
+    const html = render(removed, { game: game(false), participation: control(TAKING_PART) });
+    expect(html).toContain('data-card-state="removed"');
+    expect(html).not.toContain("game-block");
+    expect(html).not.toContain("Next game");
+    expect(html).not.toContain("cta-pill");
+    expect(html).not.toContain("Opt out of Polkadot membership");
+    expect(html).not.toContain("Win a dollar today");
+    expect(html).not.toContain("kicked out");
+  });
+
+  it("never says the words the standing retired", () => {
+    const gone = /paused|on pause|pauses|Caution|Miss all|stays as it is|pick up where you left off|until you play again|until you pass a game/;
+    const every = [notEnrolled, devicehood, candidate, states.finishingRegister(), states.finishingRing(), member, atRisk(), atRisk(SKIPPING),
+      states.memberOut(), states.memberRemovable(), suspended, states.restoring(), states.removed()];
+    for (const state of every) {
+      expect(render(state, { participation: control(TAKING_PART) }).replace(/<[^>]+>/g, " "), state.stage).not.toMatch(gone);
+    }
   });
 });
 
@@ -242,11 +356,11 @@ describe("MemberHomeScreen card", () => {
     const usernameClaim = { currentUsername: "marlow.42", onOpen: () => undefined };
     const html = render(member, { usernameClaim, game: game(false), hints: { enabled: true } });
     expect(html).toContain('data-hint="card"');
-    const person = render({ kind: "devicehood" }, { game: game(false), hints: { enabled: true } });
+    const person = render(devicehood, { game: game(false), hints: { enabled: true } });
     expect(person).toContain('data-hint="register"');
     expect(render(candidate)).toContain('data-hint="stripe"');
     // The device card has no progress line (card-looks/README.md), so no tip points at one.
-    expect(render({ kind: "devicehood", personhoodThreshold: 6 })).not.toContain('data-hint="stripe"');
+    expect(render(devicehood)).not.toContain('data-hint="stripe"');
     expect(html).not.toContain('role="tooltip"');
     expect(html).not.toContain("aria-describedby");
   });
@@ -258,56 +372,125 @@ describe("MemberHomeScreen card", () => {
   });
 });
 
-describe("MemberHomeScreen, the last-day sheet", () => {
-  // "Today" is wall-clock relative: pin midday so wall + 3h never crosses midnight.
-  beforeEach(() => { vi.useFakeTimers({ toFake: ["Date"] }); vi.setSystemTime(new Date(2026, 8, 17, 12)); });
-  afterEach(() => { vi.useRealTimers(); });
-  const today = (registered: boolean): CurrentGameResult => {
-    const wall = Math.floor(Date.now() / 1000);
-    const base = game(registered);
-    if (base.kind !== "game") throw new Error("fixture is a game");
-    return {
-      ...base,
-      gameDateSeconds: wall + 3 * HOUR,
-      registrationEndsSeconds: wall + HOUR,
-      playEndsSeconds: wall + HOUR + 300,
-      phase: { label: "registration", nextDeadlineSeconds: wall + HOUR, secondsRemaining: HOUR },
-    };
-  };
+describe("MemberHomeScreen, the sheet of a member at risk who sits the game out", () => {
+  const SHEET = 'class="caution-sheet"';
+  const TITLE = "Missing this game suspends your Membership";
+  const asked = { cautionSheet: { enabled: true, persist: false } } as const;
+  /** The home of a member at risk with this choice, their sign-up open. */
+  const home = (choice: Participation, extra: Partial<MemberHomeScreenProps> = {}, overrides: ReadOverrides = {}) =>
+    render(atRisk(choice, overrides), { game: game(false), participation: control(choice), ...asked, ...extra });
 
-  it("lays the sheet over a cautioned home on the day of the game", () => {
-    const html = render(caution, { game: today(false), cautionSheet: { enabled: true, persist: false } });
-    expect(html).toContain('class="caution-sheet"');
-    expect(html).toContain("Last game to keep your membership.");
-    expect(html).toContain("Not this week");
-    expect(html).toContain("today");
+  it.each<[string, Participation, string]>([
+    ["skips the game", SKIPPING, PLAY_AFTER_ALL],
+    ["opted out", OPTED_OUT, ILL_JOIN_AGAIN],
+  ])("lays the sheet over the home of a member at risk who %s, with one action and a way past", (_case, choice, button) => {
+    const html = home(choice);
+    expect(html).toContain(SHEET);
+    const sheet = html.slice(html.indexOf(SHEET));
+    expect(sheet).toContain(TITLE);
+    expect(sheet).toContain("Play this game to keep your Membership.");
+    expect((sheet.match(/<button[^>]*>[^<]*<\/button>/g) ?? []).map((b) => b.replace(/<[^>]+>/g, ""))).toEqual(["Take part again", "Not now"]);
+    // The block keeps its own way back, and says nothing under it: the sheet says it.
+    const block = html.slice(html.indexOf("game-block"), html.indexOf(SHEET));
+    expect(block).toContain(button.replace(/'/g, "&#x27;"));
+    expect(block).not.toContain("to keep your Membership");
+    expect(html).toContain('data-seat="sitting-out"');
   });
 
-  it("shows no sheet on other days, for other states, or when not asked", () => {
-    expect(render(caution, { cautionSheet: { enabled: true, persist: false } })).not.toContain('class="caution-sheet"');
-    expect(render(member, { game: today(true), cautionSheet: { enabled: true, persist: false } })).not.toContain('class="caution-sheet"');
-    expect(render(caution, { game: today(false) })).not.toContain('class="caution-sheet"');
+  it("raises no sheet for a member at risk who takes part: the block's edge and its line say it", () => {
+    const html = home(TAKING_PART);
+    expect(html).not.toContain(SHEET);
+    expect(html).not.toContain(TITLE);
+    expect(html).toContain("game-block is-at-risk");
+    expect(html).toContain("Play this game to keep your Membership.");
+  });
+
+  it("raises no sheet for a seated member with no choice on record, who gets I'll join again before sign-up opens", () => {
+    const open = home(NO_CHOICE);
+    expect(open).not.toContain(SHEET);
+    expect(open).toContain(ILL_BE_THERE);
+    const ahead = home(NO_CHOICE, { game: { kind: "no-game", gameIndex: 6, nextGame: { gameDateSeconds: now + DAY, registrationStartsSeconds: now + HOUR } } });
+    expect(ahead).not.toContain(SHEET);
+    expect(ahead).toContain(ILL_JOIN_AGAIN.replace(/'/g, "&#x27;"));
+    expect(ahead).toContain("Membership at risk");
+    // sitting out, so no line promises the game keeps it
+    expect(ahead).not.toContain("to keep your Membership");
+  });
+
+  it("raises no sheet for a member who is not at risk, whatever they chose", () => {
+    for (const choice of [SKIPPING, OPTED_OUT]) {
+      const html = render(states.member({}, choice), { game: game(false), participation: control(choice), ...asked });
+      expect(html).not.toContain(SHEET);
+    }
+  });
+
+  it("raises no sheet when not asked, with no choice to write to, or before a game they can act on", () => {
+    expect(render(atRisk(SKIPPING), { game: game(false), participation: control(SKIPPING) })).not.toContain(SHEET);
+    expect(render(atRisk(SKIPPING), { game: game(false), ...asked })).not.toContain(SHEET);
+    expect(home(SKIPPING, { game: { kind: "no-game", gameIndex: 6, nextGame: { gameDateSeconds: now + DAY, registrationStartsSeconds: now + HOUR } } })).not.toContain(SHEET);
+    expect(home(SKIPPING, { gamePending: true })).not.toContain(SHEET);
+  });
+
+  it("raises no sheet for a game taking part again cannot bring them into: they left it", () => {
+    const left = { seat: { list: "players", registration: "Unregistered" } } as const;
+    expect(home(TAKING_PART, {}, left)).not.toContain(SHEET);
+  });
+
+  it("raises no sheet for a member at risk who is out of the games: no miss is recorded there", () => {
+    const html = home(SKIPPING, {}, { seat: OUT, seatPath: "free" });
+    expect(html).not.toContain(SHEET);
+    expect(html).not.toContain("is-at-risk");
+  });
+
+  it("says today on the day of the game, on the sheet and under the card", () => {
+    // "Today" is wall-clock relative: pin midday so wall + 3h never crosses midnight.
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date(2026, 8, 17, 12));
+    try {
+      const wall = Math.floor(Date.now() / 1000);
+      const today: CurrentGameResult = {
+        ...(game(false) as Extract<CurrentGameResult, { kind: "game" }>),
+        gameDateSeconds: wall + 3 * HOUR,
+        registrationEndsSeconds: wall + HOUR,
+        playEndsSeconds: wall + HOUR + 300,
+        phase: { label: "registration", nextDeadlineSeconds: wall + HOUR, secondsRemaining: HOUR },
+      };
+      const html = home(SKIPPING, { game: today });
+      expect(html.slice(html.indexOf(SHEET))).toContain("Play today to keep your Membership.");
+      expect(html).toContain("Play today to keep it.");
+      expect(home(TAKING_PART, { game: today })).toContain("Play today to keep your Membership.");
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 
 describe("MemberHomeScreen vocabulary", () => {
   it("keeps the chain's words off every state", () => {
-    const states: HumanityCardState[] = [
-      { kind: "not-enrolled" },
-      { kind: "devicehood" },
+    const every: HumanityCardState[] = [
+      notEnrolled,
+      devicehood,
       candidate,
+      states.finishingRing(),
       member,
-      caution,
-      { kind: "suspended", reason: "attendance", tenureGames: 0 },
+      atRisk(),
+      states.memberOut(),
+      states.memberRemovable(),
+      suspended,
+      states.restoring(),
+      states.removed(),
     ];
-    const banned = /devicehood|personhood|\blite\b|score|wallet|meet in person|prize draws|\u2014/i;
-    for (const state of states) {
+    // "score" is the draft's own word for a suspended member (words-draft.md), and stays off everyone else.
+    const banned = /devicehood|personhood|\blite\b|wallet|meet in person|prize draws|\u2014/i;
+    const scoreless = (state: HumanityCardState) => state.stage !== "suspended";
+    for (const state of every) {
       const html = render(state);
       const text = html.replace(/<[^>]+>/g, " ");
-      expect(text, state.kind).not.toMatch(banned);
+      expect(text, state.stage).not.toMatch(banned);
+      if (scoreless(state)) expect(text, state.stage).not.toMatch(/score/i);
       // What a screen reader or a hover reads is copy too.
       const attributes = [...html.matchAll(/(?:aria-label|title)="([^"]*)"/g)].map((m) => m[1]).join(" | ");
-      expect(attributes, state.kind).not.toMatch(banned);
+      expect(attributes, state.stage).not.toMatch(banned);
     }
   });
 });
@@ -315,7 +498,7 @@ describe("MemberHomeScreen vocabulary", () => {
 describe("MemberHomeScreen, registering from here", () => {
   it("offers the first registration, and promises no sign-up on open", () => {
     const signUp = { register: () => undefined, registering: false, registeringLabel: null, error: null };
-    const html = render({ kind: "devicehood" }, { game: game(false), signUp });
+    const html = render(devicehood, { game: game(false), signUp });
     expect(html).not.toContain("when you open Humanity");
     expect(html).toContain(ILL_BE_THERE);
     expect(html).toContain('data-hint="register"');
@@ -325,7 +508,7 @@ describe("MemberHomeScreen, registering from here", () => {
   it("shows the chat card's busy face while the sign-up is in flight, whatever step it is on", () => {
     for (const registeringLabel of [null, "Getting your seat ready…"]) {
       const signUp = { register: () => undefined, registering: true, registeringLabel, error: null };
-      const html = render({ kind: "devicehood" }, { game: game(false), signUp });
+      const html = render(devicehood, { game: game(false), signUp });
       const block = html.slice(html.indexOf('class="card-block game-block'));
       expect(block).toContain(GOING);
       expect(block).not.toContain("Registering…");
@@ -341,12 +524,12 @@ describe("MemberHomeScreen, registering from here", () => {
       registeringLabel: null,
       error: "You cancelled the approval.",
     };
-    const html = render({ kind: "devicehood" }, { game: game(false), signUp });
+    const html = render(devicehood, { game: game(false), signUp });
     expect(html).toContain("You cancelled the approval.");
   });
 });
 
-describe("MemberHomeScreen, the caution deadline in calendar days", () => {
+describe("MemberHomeScreen, the game a member at risk must play, in calendar days", () => {
   // Thursday 17 September 2026, 10:00 local.
   const thursday = new Date(2026, 8, 17, 10).getTime() / 1000;
   const openOn = (gameDateSeconds: number, registered = false): CurrentGameResult =>
@@ -372,49 +555,42 @@ describe("MemberHomeScreen, the caution deadline in calendar days", () => {
   it("names the game's day by the calendar", () => {
     const saturday = new Date(2026, 8, 19, 19).getTime() / 1000;
     const weekday = new Date(saturday * 1000).toLocaleDateString(undefined, { weekday: "long" });
-    const later = renderAt(caution, saturday);
+    const later = renderAt(atRisk(), saturday);
     expect(later).toContain(`Play this ${weekday} to keep it.`);
+    expect(later).toContain("Play this game to keep your Membership.");
     // Tomorrow evening is 33 hours out, and still reads as tomorrow.
-    const tomorrow = renderAt(caution, new Date(2026, 8, 18, 19).getTime() / 1000);
-    expect(tomorrow).toContain("tomorrow");
+    const tomorrow = renderAt(atRisk(), new Date(2026, 8, 18, 19).getTime() / 1000);
     expect(tomorrow).toContain("Play tomorrow to keep it.");
-    expect(tomorrow).not.toContain('class="caution-sheet"');
+    expect(tomorrow).toContain("Play this game to keep your Membership.");
   });
 
-  it("raises the last-day sheet on the game's day, offering to register", () => {
-    const html = renderAt(caution, new Date(2026, 8, 17, 19).getTime() / 1000);
-    expect(html).toContain('class="caution-sheet"');
+  it("says today on the game's day, under the card and under the block", () => {
+    const html = renderAt(atRisk(), new Date(2026, 8, 17, 19).getTime() / 1000);
     expect(html).toContain("Play today to keep it.");
-    expect(html).toContain(`Today at ${formatGameTime(new Date(2026, 8, 17, 19).getTime() / 1000)}`);
-    expect(html).toContain("Last game to keep your membership.");
-    expect(html).toContain("Not this week");
+    expect(html).toContain("Play today to keep your Membership.");
+    expect(html).not.toContain('class="caution-sheet"');
   });
 
-  it("tells a member who already registered that they are registered", () => {
-    const html = renderAt(caution, new Date(2026, 8, 17, 19).getTime() / 1000, true);
-    const sheet = html.slice(html.indexOf('class="caution-sheet"'));
-    expect(sheet).toContain("Registered");
-    expect(sheet).not.toMatch(/>Register</);
+  it("says the same to a member who is already on the game", () => {
+    const html = renderAt(atRisk(), new Date(2026, 8, 17, 19).getTime() / 1000, true);
+    expect(html).toContain("Play today to keep your Membership.");
+    expect(html).toContain(GOING.replace(/'/g, "&#x27;"));
   });
 
-  it("raises no sheet for a member playing the same game", () => {
+  it("says nothing of it to a member in good standing playing the same game", () => {
     const html = renderAt(member, new Date(2026, 8, 17, 19).getTime() / 1000);
     expect(html).not.toContain("caution-sheet");
-  });
-
-  it("says when registration closes on the sheet", () => {
-    const html = renderAt(caution, new Date(2026, 8, 17, 19).getTime() / 1000);
-    expect(html).toContain("Registration closes in");
+    expect(html).not.toContain("to keep");
   });
 
   it("dates a game a week out rather than naming this week's weekday", () => {
     const nextThursday = new Date(2026, 8, 24, 19).getTime() / 1000;
-    const html = renderAt(caution, nextThursday);
-    expect(html).not.toMatch(/Play this /);
+    const html = renderAt(atRisk(), nextThursday);
+    expect(html).not.toMatch(/Play this [^g]/);
     expect(html).toMatch(/Play on [^<]+ to keep it\./);
   });
 
-  it("names no day once there is nothing left to act on", () => {
+  it("names no day once no game is ahead", () => {
     mocks.nowSeconds.mockReturnValue(thursday);
     try {
       const closed = {
@@ -422,8 +598,9 @@ describe("MemberHomeScreen, the caution deadline in calendar days", () => {
         registrationEndsSeconds: thursday - HOUR,
         playEndsSeconds: thursday - HOUR + 300,
       } as CurrentGameResult;
-      const html = render(caution, { game: closed, cautionSheet: { enabled: true, persist: false } });
+      const html = render(atRisk(), { game: closed, cautionSheet: { enabled: true, persist: false } });
       expect(html).toContain("Play the next game to keep it.");
+      expect(html).not.toContain("to keep your Membership");
       expect(html).not.toContain("caution-sheet");
     } finally {
       mocks.nowSeconds.mockImplementation(() => Math.floor(Date.now() / 1000));
@@ -435,23 +612,16 @@ describe("MemberHomeScreen, the suspended card", () => {
   it("punches the member's own card through, rather than fading it", () => {
     mocks.cardHidden = false;
     try {
-      const html = render({ kind: "suspended", reason: "attendance", tenureGames: 0 });
-      expect(html).toMatch(/class="idcard [^"]*\bhas-suspended\b/);
+      const html = render(suspended);
+      expect(html).toMatch(/class="idcard [^"]*\bhas-cut\b/);
       expect(html).toContain("--punch-mask:");
       expect(html).toContain('data-rank="fresh"');
-      expect(render(member)).not.toContain("has-suspended");
+      expect(render(member)).not.toContain("has-cut");
+      // A Membership that ended is cut the same way.
+      expect(render(states.removed())).toMatch(/class="idcard [^"]*\bhas-cut\b/);
     } finally {
       mocks.cardHidden = true;
     }
-  });
-
-  it("picks the paused line from whether the games already cover the way back", () => {
-    const suspended = { kind: "suspended", reason: "attendance", tenureGames: 0 } as const;
-    expect(render(suspended, { suspendedRecovery: "ready" })).toContain(
-      "Register for the next game to pick up where you left off.",
-    );
-    expect(render(suspended, { suspendedRecovery: "play" })).toContain("It can take more than one.");
-    expect(render(suspended)).toContain("Register for another game to restart your membership journey.");
   });
 });
 

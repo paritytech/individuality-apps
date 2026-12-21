@@ -12,6 +12,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { useCandidateOverlay, withCandidateOverlay } from "@features/card/hooks/use-candidate-overlay.ts";
 import {
+  toChainRow,
   toHumanityCardResult,
   type HumanityCardReadInputs,
   type RawParticipant,
@@ -42,19 +43,25 @@ function participant(overrides: Partial<RawParticipant> = {}): RawParticipant {
   };
 }
 
-function card(overrides: Partial<HumanityCardReadInputs> = {}) {
+/** The finalized card read: `rawParticipant` is the score row under the game account, none by default. */
+function card({ rawParticipant = null, ...overrides }: Partial<HumanityCardReadInputs> & { rawParticipant?: RawParticipant | null } = {}) {
   return toHumanityCardResult({
     primaryUsername: "Alice.dot",
     ownerAccount: "5Owner",
     gameAccount: "5Candidate",
-    rawParticipant: null,
+    standing: {
+      at: { hash: "0xf17a", number: 500, timestampMs: 1_800_000_000_000 },
+      row: rawParticipant === null ? null : toChainRow(rawParticipant),
+      // the finalized read sees the seat a finality delay after the sign-up
+      seat: rawParticipant === null ? { list: "none" } : { list: "players", registration: "Registered" },
+      ring: null,
+    },
+    rules: { personhoodThreshold: 6, absence: { allowedMisses: 5, window: 6 }, kickoutDelayBlocks: 1_000, blockTimeMs: null },
     litePerson: { ring_vrf_key: `0x${"ab".repeat(32)}`, method: { type: "Fee" } },
     membershipStanding: null,
     devicehoodRing: null,
     deviceKeyCheck: null,
     isUpgradedIdentity: false,
-    personhoodThreshold: 6,
-    absenceGraceRatio: "0x0506",
     ...overrides,
   });
 }
@@ -68,11 +75,10 @@ describe("withCandidateOverlay", () => {
 
   it("reads the participant at best as the card's", () => {
     const result = withCandidateOverlay(card(), participant({ score: 3, streak: { type: "Attended", value: 2 } }), null);
-    expect(result?.kind === "card" && result.state).toEqual({
-      kind: "candidate",
-      score: 3,
-      personhoodThreshold: 6,
-      gamesRemaining: 1,
+    expect(result?.kind === "card" && result.state).toMatchObject({
+      stage: "candidate",
+      progress: { score: 3, threshold: 6 },
+      gamesToMembership: 1,
     });
   });
 
@@ -82,11 +88,10 @@ describe("withCandidateOverlay", () => {
     ["landed for the chat", record("registered")],
   ])("shows a fresh candidate once Jollity's sign-up is %s", (_label, registration) => {
     const result = withCandidateOverlay(card(), null, registration);
-    expect(result?.kind === "card" && result.state).toEqual({
-      kind: "candidate",
-      score: 0,
-      personhoodThreshold: 6,
-      gamesRemaining: 3,
+    expect(result?.kind === "card" && result.state).toMatchObject({
+      stage: "candidate",
+      progress: { score: 0, threshold: 6 },
+      gamesToMembership: 3,
     });
   });
 
@@ -97,7 +102,7 @@ describe("withCandidateOverlay", () => {
 
   it("prefers the record at best over Jollity's sign-up", () => {
     const result = withCandidateOverlay(card(), participant({ score: 5 }), SENT);
-    expect(result?.kind === "card" && result.state.kind === "candidate" && result.state.score).toBe(5);
+    expect(result?.kind === "card" && result.state.stage === "candidate" && result.state.progress?.score).toBe(5);
   });
 
   it("never touches a card past candidate", () => {
@@ -132,11 +137,10 @@ describe("withCandidateOverlay", () => {
         last_attended_game: 1304,
       }),
     });
-    expect(finalized.kind === "card" && finalized.state).toEqual({
-      kind: "candidate",
-      score: 3,
-      personhoodThreshold: 6,
-      gamesRemaining: 1,
+    expect(finalized.kind === "card" && finalized.state).toMatchObject({
+      stage: "candidate",
+      progress: { score: 3, threshold: 6 },
+      gamesToMembership: 1,
     });
     const scoredAtBest = participant({
       score: 6,
@@ -147,12 +151,13 @@ describe("withCandidateOverlay", () => {
       last_attended_game: 1305,
     });
     const result = withCandidateOverlay(finalized, scoredAtBest, null);
-    expect(result?.kind === "card" && result.state).toEqual({
-      kind: "membership-ready",
+    // Cleared the threshold: finishing, its key still to be sent.
+    expect(result?.kind === "card" && result.state).toMatchObject({
+      stage: "finishing",
+      step: "register",
       activeWeeks: 3,
       lastAttendedGame: 1305,
-      attendanceHistory: 0b111,
-      window: 6,
+      recent: { history: 0b111, window: 6 },
       // The record at best has no tenure field, as on a runtime without it.
       tenureGames: null,
     });

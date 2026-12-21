@@ -8,8 +8,10 @@
  * a foot with how many are in at the left and where the player stands at the
  * right, then at most one button, full width. For a game that is over,
  * called off or shut: a small label over a line. Everything shown comes from
- * the chain read; which face it is comes from `weeklyGameFace`, and its words
- * from `weekly-game-words.ts`, the chat's own.
+ * the chain read; what the block shows is decided once for this home and the
+ * chat (`nextGame` of `@individuality/standing`, handed in as `block`), its
+ * leaf comes from `weeklyGameFace`, and its words from
+ * `weekly-game-words.ts`, the chat's own.
  *
  * The button does one of three things. I'll be there signs the game account
  * up from here (`useRegisterForGame`, through `onRegister`); Start playing
@@ -18,56 +20,53 @@
  * sign nothing. The game's actions are the game's amber; nothing else on the
  * home is.
  *
- * Where the player stands with the weekly games (`participation`) picks the
+ * Where the player stands, and their choice on the weekly games, pick the
  * face. A player who takes part, whom Jollity's chat signs up for every game,
  * reads You're going from the start; the home draws Opt out of Polkadot
  * membership beneath the block, one quiet line outside it (`TakeABreak`),
  * and the panel it opens is this block's other face: the block turns into
  * Take a break? and back, one object that grows or shrinks to what it asks
  * (`tray`, `Tray`).
- * The home may colour the block's edge for a caution deadline and add a line
+ * The home colours the block's edge for a member at risk and adds a line
  * under it. */
 import type { ReactNode, Ref } from "react";
+import type { NextGameBlock } from "@individuality/standing";
 
 import { RollingNumber } from "@features/card/components/RollingNumber.tsx";
 import { Tray } from "@features/card/components/Tray.tsx";
 import { openGame } from "@features/card/domain/game-link.ts";
 import { formatPlayerCount } from "@features/card/domain/game-schedule.ts";
 import {
-  gameAhead,
-  resolveWeeklyGameView,
   weeklyGameFace,
   type AheadFace,
   type AheadStatus,
   type LineFace,
 } from "@features/card/domain/weekly-game-view.ts";
 import * as words from "@features/card/domain/weekly-game-words.ts";
-import type { CurrentGameResult } from "@features/card/domain/current-game.ts";
 import type { ParticipationControl } from "@features/card/hooks/use-participation.ts";
 
 export interface WeeklyGameBlockProps {
-  game: CurrentGameResult | null;
-  pending: boolean;
-  unavailable: boolean;
+  /** What the block shows (`nextGame`), decided by the home with the standing, the game and the choice. */
+  block: NextGameBlock;
+  /** How many are in the game the block shows; null keeps the place empty. */
+  players?: number | null;
   /** The home's single wall-clock sample, in Unix seconds. */
   nowSeconds: number;
   /** A line under the block once the player is in, for the states that promise something. */
   confirmedNote?: string;
-  /** Caution colours the block's edge: a deadline, not a date. */
-  tone?: "caution";
+  /** At risk colours the block's edge: a warning, not a date. */
+  tone?: "at-risk";
   /** A line under the block in every state that names a game. */
   note?: string;
   /** Called whenever an action hands the person to the game. */
   onOpenGame?: () => void;
   /** Sign up from here. Called by I'll be there. */
   onRegister?: () => void;
-  /** True while the sign-up is being signed and lands. */
-  registering?: boolean;
   /** The safe error from a failed sign-up, shown under the button, which
    *  stays available to try again. `null` means nothing to show. */
   registerError?: string | null;
-  /** Where the player stands with the weekly games, and the acts that change
-   *  it; none draws the block as for a new player. */
+  /** The player's choice on the weekly games, and the acts that change it:
+   *  the take-part button writes through it. */
   participation?: ParticipationControl;
   /** Brings the block into view once it is drawn, as the chat card's opt-out line asks (`open=games`). */
   bringIntoView?: boolean;
@@ -77,8 +76,8 @@ export interface WeeklyGameBlockProps {
   tray?: { open: boolean; panel: ReactNode };
 }
 
-function Shell({ children, tone, focus }: { children: ReactNode; tone?: "caution"; focus?: Ref<HTMLElement> }) {
-  const className = tone === "caution" ? "card-block game-block is-caution" : "card-block game-block";
+function Shell({ children, tone, focus }: { children: ReactNode; tone?: "at-risk"; focus?: Ref<HTMLElement> }) {
+  const className = tone === "at-risk" ? "card-block game-block is-at-risk" : "card-block game-block";
   return (
     <section className={className} aria-label="Next game" ref={focus}>
       {children}
@@ -173,28 +172,21 @@ function Foot({ face }: { face: AheadFace }) {
 }
 
 export function WeeklyGameBlock({
-  game,
-  pending,
-  unavailable,
+  block,
+  players = null,
   nowSeconds,
   confirmedNote,
   tone,
   note,
   onOpenGame,
   onRegister,
-  registering = false,
   registerError = null,
   participation,
   bringIntoView = false,
   onBroughtIntoView,
   tray,
 }: WeeklyGameBlockProps) {
-  const view = resolveWeeklyGameView(game, pending, unavailable, nowSeconds);
-  const face = weeklyGameFace(view, nowSeconds, {
-    ...gameAhead(game, view),
-    participation: participation?.standing,
-    registering,
-  });
+  const face = weeklyGameFace(block, nowSeconds, players);
   const focus = bringIntoView
     ? (node: HTMLElement | null) => {
         if (node == null) return;
@@ -252,9 +244,9 @@ export function WeeklyGameBlock({
   // game the player is in while its sign-up is open, the other under every
   // game the player can still act on.
   const homeNote =
-    view.mode === "closed" || view.mode === "cancelled"
+    block.mode === "closed" || block.mode === "cancelled"
       ? null
-      : view.mode === "confirmed" && action?.kind !== "take-part"
+      : block.mode === "confirmed" && action?.kind !== "take-part"
         ? (confirmedNote ?? note)
         : note;
 
@@ -272,7 +264,6 @@ export function WeeklyGameBlock({
         )}
         {button}
         <Note text={error} />
-        {face.kind === "line" && <Note text={face.notice} />}
         <Note text={homeNote} />
       </Tray>
     </Shell>

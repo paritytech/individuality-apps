@@ -22,17 +22,15 @@ export interface JourneyStory {
  * ladder with nothing lit — the person has not stepped on it yet.
  */
 export function journeyStory(state: HumanityCardState): JourneyStory | null {
-  switch (state.kind) {
-    case "not-enrolled":
-      return { current: null };
-    case "devicehood":
-      return { current: 0 };
+  switch (state.stage) {
+    case "new":
+      return { current: state.devicehood ? 0 : null };
     case "candidate":
       return { current: 1 };
-    case "membership-ready":
+    case "finishing":
     case "member":
-    case "caution":
     case "suspended":
+    case "removed":
       return null;
   }
 }

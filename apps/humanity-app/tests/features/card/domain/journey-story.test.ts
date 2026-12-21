@@ -4,24 +4,28 @@
 import { describe, expect, it } from "vitest";
 
 import { journeyStory } from "@features/card/domain/journey-story.ts";
-import type { HumanityCardState } from "@humanity/shared/card/humanity-card-state.ts";
+import { cardStateTag } from "@humanity/shared/card/humanity-card-state.ts";
+
+import { state } from "../../../support/card-states.ts";
 
 describe("journeyStory", () => {
   it("lights the rung each early state stands on", () => {
-    expect(journeyStory({ kind: "not-enrolled" })).toEqual({ current: null });
-    expect(journeyStory({ kind: "devicehood" })).toEqual({ current: 0 });
-    expect(
-      journeyStory({ kind: "candidate", score: 2, personhoodThreshold: 5, gamesRemaining: 2 }),
-    ).toEqual({ current: 1 });
+    expect(journeyStory(state.notEnrolled())).toEqual({ current: null });
+    expect(journeyStory(state.devicehood())).toEqual({ current: 0 });
+    expect(journeyStory(state.candidate(2, 5))).toEqual({ current: 1 });
   });
 
-  it("hides the story once the person has arrived", () => {
-    const arrived: HumanityCardState[] = [
-      { kind: "membership-ready", activeWeeks: 1, lastAttendedGame: 4, attendanceHistory: 1, window: 8, tenureGames: 1 },
-      { kind: "member", activeWeeks: 1, lastAttendedGame: 4, attendanceHistory: 1, window: 8, tenureGames: 1 },
-      { kind: "caution", activeWeeks: 0, misses: 2, allowedMisses: 1, window: 8, lastAttendedGame: 4, attendanceHistory: 2, tenureGames: 1 },
-      { kind: "suspended", reason: "attendance", tenureGames: 0 },
+  it("hides the story once the person has arrived, whatever became of the Membership since", () => {
+    const arrived = [
+      state.finishingRegister(),
+      state.finishingRing(),
+      state.member(),
+      state.atRisk(),
+      state.memberOut(),
+      state.suspended(),
+      state.restoring(),
+      state.removed(),
     ];
-    for (const state of arrived) expect(journeyStory(state), state.kind).toBeNull();
+    for (const card of arrived) expect(journeyStory(card), cardStateTag(card)).toBeNull();
   });
 });

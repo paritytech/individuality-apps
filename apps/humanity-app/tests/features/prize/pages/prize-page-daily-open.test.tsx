@@ -53,6 +53,8 @@ const mocks = vi.hoisted(() => {
     claimCalls: [] as AirdropParticipation[],
     cardReady: true,
     dailyMounts: 0,
+    /** A member's card, set from the shared fixtures before the page mounts. */
+    card: {} as { state: unknown; snapshot: unknown },
   };
 });
 
@@ -67,8 +69,8 @@ vi.mock("@features/card/hooks/use-humanity-card.ts", () => ({
       accountAddress: ACCOUNT,
       primaryUsername: mocks.username,
       playerIdentities: { accountAddress: ACCOUNT },
-      state: { kind: "member", activeWeeks: 3, lastAttendedGame: 42, attendanceHistory: 0xff, window: 8 },
-      snapshot: { isUpgradedIdentity: false, participant: { recognition: "NotRecognized" } },
+      state: mocks.card.state,
+      snapshot: mocks.card.snapshot,
     },
     isPending: false,
     error: null,
@@ -144,6 +146,7 @@ import { __resetAutoClaimForTests } from "@features/airdrops/hooks/use-auto-clai
 import { WeeklyGameSession } from "@features/card/hooks/weekly-game-session.tsx";
 import { PrizePage } from "@features/prize/pages/PrizePage.tsx";
 import { HumanityActionSessionProvider } from "@shared/navigation/humanity-action-session.tsx";
+import { cardOf, read } from "../../../support/card-states.ts";
 import { __resetOpenScratchIntentForTests } from "@shared/navigation/open-scratch-intent.ts";
 
 /** A draw past registration whose winners are not drawn yet: no ticket. */
@@ -192,6 +195,8 @@ async function settle(): Promise<void> {
 
 beforeAll(() => {
   window.scrollTo = () => undefined;
+  const card = cardOf(read.member({ row: { streak: { tag: "Attended", count: 3 }, attendanceHistory: 0xff } }));
+  mocks.card = { state: card.state, snapshot: card.snapshot };
 });
 
 beforeEach(() => {

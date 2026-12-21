@@ -10,9 +10,9 @@ import { cardFaceKind, materialsFace } from "@humanity/shared/pocket/card-face.t
 import type { PocketFace } from "@humanity/shared/pocket/humanity-face.ts";
 
 const ART: CardArt = { art: "0x89504e47", qr: "0x89504e47" };
-const member: PocketFace = { name: "alice.01", state: { kind: "member", weeks: 3, tenureGames: null } };
-const caution: PocketFace = { name: "alice.01", state: { kind: "caution", misses: 1, allowedMisses: 3, tenureGames: null } };
-const suspended: PocketFace = { name: "alice.01", state: { kind: "suspended", tenureGames: null } };
+const member: PocketFace = { name: "alice.01", state: { stage: "member", mark: null, tenureGames: null } };
+const caution: PocketFace = { name: "alice.01", state: { stage: "member", mark: "at-risk", tenureGames: null } };
+const suspended: PocketFace = { name: "alice.01", state: { stage: "suspended", restoring: false, tenureGames: null } };
 
 describe("cardFaceKind", () => {
   const look = (face: PocketFace | null, hostDrawsMaterials: boolean, materialsFailed = false) =>

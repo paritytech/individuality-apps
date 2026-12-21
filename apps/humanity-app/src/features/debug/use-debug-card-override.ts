@@ -10,7 +10,7 @@ import type { ResolvedHumanityCard } from "@humanity/shared/card/humanity-card-d
 import type { HumanityCardQueryWithFinalized } from "@features/card/hooks/use-humanity-card.ts";
 import { DEBUG_PANEL } from "@humanity/shared/config/debug-panel.ts";
 
-import { scenarioSnapshot } from "./debug-scenarios.ts";
+import { scenarioSnapshot, scenarioStage } from "./debug-scenarios.ts";
 import { useDebugStore } from "./debug-store.ts";
 import { setDebugContext } from "@humanity/shared/telemetry/app-context.ts";
 
@@ -33,21 +33,21 @@ export function useDebugCardOverride(query: HumanityCardQueryWithFinalized): Hum
       kind: "card",
       usernameUpgradeSupported: liveCard?.usernameUpgradeSupported === true,
       // A numbered username for every state before Membership: a bare name
-      // is what upgrading grants, and `membership-ready` is precisely the
-      // state that has not been granted it yet.
+      // is what upgrading grants, and finishing is precisely the stage that
+      // has not been granted it yet.
       primaryUsername:
         liveCard?.primaryUsername ??
-        (scenario === "devicehood" || scenario === "membership-ready"
+        (scenario === "devicehood" || scenarioStage(scenario) === "finishing"
           ? "debug.42"
           : "debug.polkadot"),
       accountAddress: liveCard?.accountAddress ?? DEBUG_ACCOUNT,
       ownerAccount: liveCard?.ownerAccount ?? DEBUG_ACCOUNT,
-      participant: snapshot.participant,
+      participant: snapshot.chain.row?.participant ?? null,
       // Scenarios drive the state machine, not the Devicehood record; the
       // live one survives so its panel rows keep showing the real chain. The
-      // ring standings are the same deal — the scenario's `membershipRing`
-      // and `devicehoodRing` steer the state, while these rows keep
-      // reporting the real person.
+      // ring standings are the same deal: the scenario's `chain.ring` and
+      // `devicehoodRing` steer the state, while these rows keep reporting
+      // the real person.
       devicehood: liveCard?.devicehood ?? null,
       membershipStanding: liveCard?.membershipStanding ?? null,
       devicehoodRing: liveCard?.devicehoodRing ?? null,

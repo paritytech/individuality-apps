@@ -1,124 +1,163 @@
 // Copyright 2026 Parity Technologies (UK) Ltd.
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-/** Copy and tint for the Humanity card home screen.
- *  Every line is chain-truthful: no score, no promised game count, no dates.
- *  The ladder a person reads is person, candidate, member — never the
- *  chain's words (`CONTEXT.md` keeps those for code). */
+/** Copy and tint for the Humanity card home screen, switched on the card's
+ *  state: the stage and seat of `@individuality/standing`, with the card's
+ *  own split of a new person. Every line is chain-truthful: no score, no
+ *  promised game count, and a date only where the chain gives one, worded
+ *  "around". The ladder a person reads is person, candidate, member, never
+ *  the chain's words (`CONTEXT.md` keeps those for code).
+ *
+ *  The standing words are the ones the Jollity chat says for the same thing
+ *  (`.claude/plans/standing/words-draft.md` until the owner reviews them). */
+import { holdsMembership } from "@individuality/standing";
 import type { HumanityCardState } from "@humanity/shared/card/humanity-card-state.ts";
 import { heatRankForScore } from "./card-heat.ts";
-import type { SuspensionRecovery } from "./suspension-recovery.ts";
 
-/** Daily-dollar eligibility: runtime/personhood must permit claiming.
+/**
+ * Daily-dollar and prize eligibility: a person who still holds Membership may
+ * claim, whatever their seat (playing, sitting out, out of the games, or out
+ * long enough to be removed). Suspended and removed may not.
  *
- *  `membership-ready` is included because it was included before this state
- *  existed, not because the runtime is known to allow it — the claim needs a
- *  ring-VRF key in the Membership ring, which is the one thing this state
- *  lacks. If a claim from here is refused on chain, this predicate is the
- *  line to change. */
+ * Finishing is in, both steps, as before the stages had these names. The
+ * `ring` step holds Membership by the package's own rule (`holdsMembership`).
+ * The `register` step is included because it always was, not because the
+ * runtime is known to allow it: the claim needs a ring-VRF key in the
+ * Membership ring, which is the one thing this step lacks. If a claim from
+ * there is refused on chain, this predicate is the line to change.
+ */
 export function mayClaimDaily(state: HumanityCardState): boolean {
-  return (
-    state.kind === "member" ||
-    state.kind === "membership-ready" ||
-    state.kind === "caution"
-  );
+  return state.stage === "finishing" || holdsMembership(state);
+}
+
+/** Whether the seat is in `Game.ArchivedPlayers`: out of the games, or out long enough to be removed. */
+function archived(state: HumanityCardState): state is Extract<HumanityCardState, { seat: "out" | "removable" }> {
+  return "seat" in state && (state.seat === "out" || state.seat === "removable");
+}
+
+/**
+ * Whether a suspended member's restore is on its way: their score already
+ * qualifies and they still hold a seat among the players, so the home sends
+ * it by itself (`use-auto-register-personhood.ts`). One who qualifies but is
+ * out of the games signs up first.
+ */
+export function restoring(state: HumanityCardState): boolean {
+  return state.stage === "suspended" && state.restore === "ready" && (state.seat === "playing" || state.seat === "sitting-out");
 }
 
 /** The card's accessible name. Rank is material only, so nothing prints on
  *  the face; a screen reader still hears where the card stands, in the
- *  ladder's own words. Membership Ready reads as member: the person earned
- *  it, and the wait for the ring is not theirs to act on. */
+ *  ladder's own words. Finishing reads as member: the person earned it, and
+ *  the wait for the ring is not theirs to act on. */
 export function cardStatusLabel(state: HumanityCardState): string {
-  switch (state.kind) {
-    case "not-enrolled":
-      return "Not ready yet";
-    case "devicehood":
-      return "Person";
+  switch (state.stage) {
+    case "new":
+      return state.devicehood ? "Person" : "Not ready yet";
     case "candidate":
       return "Candidate";
-    case "membership-ready":
+    case "finishing":
     case "member":
-      return "Member";
-    case "caution":
-      return "Member, at risk";
+      if (state.seat === "removable") return "Member, can be removed";
+      if (state.seat === "out") return "Member, not playing";
+      return state.stage === "member" && state.atRisk === true ? "Member, at risk" : "Member";
     case "suspended":
-      return "Suspended";
+      return restoring(state) ? "Member, restoring" : "Member, suspended";
+    case "removed":
+      return "Membership ended";
   }
 }
 
-/** Home screen title copy, truthful per state. Members get none: the card
- *  and the rows under it say it all. */
+const CANNOT_REJOIN = "You can\u2019t rejoin the games on this account";
+
+/** Home screen title copy, truthful per state. Members in good standing get
+ *  none: the card and the rows under it say it all. */
 export function homeTitle(state: HumanityCardState): string | null {
-  switch (state.kind) {
-    case "not-enrolled":
-      return "Your card isn't ready yet";
-    case "devicehood":
-      return "Become a member";
+  switch (state.stage) {
+    case "new":
+      return state.devicehood ? "Become a member" : "Your card isn\u2019t ready yet";
     case "candidate":
-      return state.gamesRemaining === 1 ? "Almost a member" : "On your way";
-    case "membership-ready":
+      if (archived(state)) return state.comeBack === "closed" ? CANNOT_REJOIN : "Back at the start";
+      return state.gamesToMembership === 1 ? "Almost a member" : "On your way";
+    case "finishing":
     case "member":
-      return null;
-    case "caution":
-      return "Membership at risk";
+      if (archived(state)) {
+        if (state.comeBack === "closed") return CANNOT_REJOIN;
+        return state.seat === "removable" ? "Your Membership can be removed" : "You\u2019re out of the games";
+      }
+      return state.stage === "member" && state.atRisk === true ? "Membership at risk" : null;
     case "suspended":
-      return "Membership paused";
+      if (archived(state) && state.comeBack === "closed") return CANNOT_REJOIN;
+      return restoring(state) ? "Restoring your Membership\u2026" : "Membership suspended";
+    case "removed":
+      return "Your Membership has ended";
   }
 }
 
-/** Home screen subtitle copy, truthful per state. `when` is the next game's
- *  day as the caution line says it ("today", "tomorrow", "this Saturday"),
- *  when one is scheduled; the caution line names the day it can.
- *  `recovery` says whether a suspended member's games already cover the way
- *  back (`suspensionRecovery`); unknown keeps the general line. */
-export function homeSub(
-  state: HumanityCardState,
-  when: string | null = null,
-  recovery: SuspensionRecovery = "unknown",
-): string | null {
-  switch (state.kind) {
-    case "not-enrolled":
-      return "The Polkadot app sets it up. Reopen the app if this doesn't change.";
-    case "devicehood":
-      return "Play the weekly game to become a member.";
+/** What the subtitle is said with, beside the state. */
+export interface HomeSubContext {
+  /** The game an at-risk member must play, as the line says its day ("today", "tomorrow", "this Saturday"); null names none. */
+  when?: string | null;
+  /** The day from which a seat that is out can be removed, as "12 March"; null when the chain gives no date. */
+  removalDate?: string | null;
+}
+
+/** Home screen subtitle copy, truthful per state. */
+export function homeSub(state: HumanityCardState, { when = null, removalDate = null }: HomeSubContext = {}): string | null {
+  switch (state.stage) {
+    case "new":
+      return state.devicehood
+        ? "Play the weekly game to become a member."
+        : "The Polkadot app sets it up. Reopen the app if this doesn\u2019t change.";
     case "candidate":
-      return candidateSub(state.gamesRemaining);
-    case "membership-ready":
+      if (archived(state)) return state.comeBack === "closed" ? null : "Your progress reset. Play a game to start again.";
+      return candidateSub(state.gamesToMembership);
+    case "finishing":
     case "member":
+      if (archived(state)) return memberOutSub(state, removalDate);
+      if (state.stage === "member" && state.atRisk === true) {
+        return when == null ? "Play the next game to keep it." : `Play ${when} to keep it.`;
+      }
       return null;
-    case "caution":
-      return when == null ? "Play the next game to keep it." : `Play ${when} to keep it.`;
     case "suspended":
-      return suspendedSub(recovery);
+      return suspendedSub(state);
+    case "removed":
+      return "This account was removed after a long time out of the games. It can\u2019t become a member again.";
   }
 }
 
 /** Candidate subtitle: name silver when the next game reaches it, and keep
  *  playing otherwise.
  *
- *  `gamesRemaining` comes from the SDK, which counts the way the runtime
- *  scores: a game adds the *streak*, and the streak grows every week. This
- *  used to ask whether `score + 1` cleared the threshold, which is only the
- *  first game of a streak — so anyone on a run of two or more was told to
- *  keep playing on the very game that would have finished it. */
-function candidateSub(gamesRemaining: number): string {
-  return gamesRemaining === 1
+ *  The count is the SDK's (through the standing), which counts the way the
+ *  runtime scores: a game adds the *streak*, and the streak grows every
+ *  week. Null while the rules are unread: the general line. */
+function candidateSub(gamesToMembership: number | null): string {
+  return gamesToMembership === 1
     ? "One more game to go."
     : "Each game counts toward membership.";
 }
 
-/** Suspended subtitle. "ready" means the games already played clear the bar,
- *  so registering again is the whole way back; "play" means it takes more
- *  games, and the line says so rather than promising one. */
-function suspendedSub(recovery: SuspensionRecovery): string {
-  switch (recovery) {
-    case "ready":
-      return "Register for the next game to pick up where you left off.";
-    case "play":
-      return "Play the next game to start rebuilding. It can take more than one.";
-    case "unknown":
-      return "Register for another game to restart your membership journey.";
-  }
+/** A member who is out of the games: their Membership stands, and what keeps it. */
+function memberOutSub(state: Extract<HumanityCardState, { seat: "out" | "removable" }>, removalDate: string | null): string {
+  if (state.comeBack === "closed") return "Your Membership stands until it is removed.";
+  if (state.seat === "removable") return "Anyone can now end it. Play the next game to keep it.";
+  return removalDate == null
+    ? "Your Membership stands. Play a game soon to keep it."
+    : `Your Membership stands. Play a game before around ${removalDate} to keep it.`;
+}
+
+/**
+ * Suspended subtitle: the restore on its way, the sign-up that brings it, or
+ * the games it takes first. None for a suspension the score did not cause
+ * (`administrative`): no game and no restore of ours undoes it, so the home
+ * promises neither.
+ */
+function suspendedSub(state: Extract<HumanityCardState, { stage: "suspended" }>): string | null {
+  if (archived(state) && state.comeBack === "closed") return "Your Membership stays suspended.";
+  if (state.cause === "administrative") return null;
+  if (restoring(state)) return "Your score already qualifies.";
+  if (state.restore === "ready" && archived(state)) return "Sign up for the next game and your Membership is restored.";
+  return "Play games to rebuild your score. It can take more than one.";
 }
 
 /** What a first-timer reads under a registered seat. */
@@ -126,26 +165,27 @@ export function firstGameConfirmedNote(): string {
   return "Your card updates after you play.";
 }
 
-/** The line under a cautioned member's game block. */
-export const CAUTION_GAME_NOTE = "One game keeps your membership.";
+/** The line under the game block of a member at risk who takes part; `today` on the day of the game. */
+export function atRiskGameNote(today: boolean): string {
+  return today ? "Play today to keep your Membership." : "Play this game to keep your Membership.";
+}
 
 /** Ambient color for the home screen per state. */
 export function homeAmbient(state: HumanityCardState): string {
-  switch (state.kind) {
-    case "membership-ready":
+  switch (state.stage) {
+    case "finishing":
     case "member":
-      return "rgba(244,114,182,0.14)";
+      return state.stage === "member" && state.atRisk === true && !archived(state)
+        ? "rgba(200,140,40,0.14)"
+        : "rgba(244,114,182,0.14)";
     case "candidate": {
-      const rank = heatRankForScore(state.score, state.personhoodThreshold);
+      const rank = state.progress === null ? null : heatRankForScore(state.progress.score, state.progress.threshold);
       return rank?.ambient ?? "rgba(255,255,255,0.08)";
     }
-    case "caution":
-      return "rgba(200,140,40,0.14)";
     case "suspended":
+    case "removed":
       return "rgba(160,160,160,0.12)";
-    case "devicehood":
-    case "not-enrolled":
-    default:
+    case "new":
       return "rgba(180,190,210,0.10)";
   }
 }

@@ -23,9 +23,12 @@ import { resolveNetwork } from "@humanity/shared/chain/networks.ts";
  * `attendanceHistory` became null for a card with no participant record; a
  * v3 caution card would render a streak it does not carry. v5: the airdrop
  * standing joined the persisted families and the cache gained bigint/Binary
- * encoding.
+ * encoding. v6: the card's state became the shared standing
+ * (`@individuality/standing`: a stage and a seat in place of the card kinds)
+ * and its snapshot the chain standing it is derived from; a v5 card names a
+ * kind this build has no face for.
  */
-const PERSIST_SCHEMA_VERSION = 5;
+const PERSIST_SCHEMA_VERSION = 6;
 
 export const PERSIST_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
 

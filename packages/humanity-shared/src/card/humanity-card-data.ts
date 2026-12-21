@@ -1,13 +1,14 @@
 // Copyright 2026 Parity Technologies (UK) Ltd.
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+import type { ChainStanding, RingStanding, StandingRules } from "@individuality/standing";
+
 import {
-  decodeAbsenceGracePolicy,
   toPersonhoodParticipant,
+  type PersonhoodParticipant,
 } from "@humanity/shared/chain/individuality.ts";
 import {
   deriveHumanityCardState,
-  type HumanityCardParticipant,
   type HumanityCardSnapshot,
   type HumanityCardState,
 } from "@humanity/shared/card/humanity-card-state.ts";
@@ -20,16 +21,6 @@ import {
   type ReadOptions,
   type RingMembershipChain,
 } from "@humanity/shared/chain/ring-membership.ts";
-
-/**
- * Re-exported for the callers that decoded the policy here before the SDK
- * owned it. The SDK's decoder also enforces the runtime's own invariants
- * (`window <= 8`, `allowedMisses < window`), so a byte order swapped by a
- * metadata change fails loudly instead of silently disabling Caution for
- * everyone.
- */
-export { decodeAbsenceGracePolicy };
-export type { AbsenceGracePolicy } from "@humanity/shared/chain/individuality.ts";
 
 /** The raw `Score.Participants` value exactly as papi decodes it. */
 export interface RawStreak {
@@ -63,25 +54,20 @@ export interface RawParticipant {
   attended_games_while_recognized?: number | undefined;
 }
 
+/** The score row of a standing (`ChainStanding.row`): the participant as the SDK decodes it, and the tenure. */
+export type ChainRow = NonNullable<ChainStanding["row"]>;
+
 /**
- * Maps a raw PAPI participant to the frontend-shaped
- * `HumanityCardParticipant`.
+ * Maps a raw PAPI participant to the row a standing is derived from.
  *
- * The SDK's `toPersonhoodParticipant` does the decoding — including rejecting
+ * The SDK's `toPersonhoodParticipant` does the decoding, including rejecting
  * a streak or recognition variant a runtime upgrade added, which must fail
- * loudly rather than map to something plausible. Two fields are added on top
- * that the SDK drops: `has_ever_reached_personhood`, which the debug panel
- * reports, and `attended_games_while_recognized`, the tenure that ranks a
- * member's card.
+ * loudly rather than map to something plausible. The tenure
+ * (`attended_games_while_recognized`), which ranks a member's card, is added
+ * beside it, as the package's own read does.
  */
-export function toHumanityCardParticipant(
-  raw: RawParticipant,
-): HumanityCardParticipant {
-  return {
-    ...toPersonhoodParticipant(raw),
-    hasEverReachedPersonhood: raw.has_ever_reached_personhood,
-    attendedGamesWhileRecognized: attendedGamesWhileRecognized(raw),
-  };
+export function toChainRow(raw: RawParticipant): ChainRow {
+  return { participant: toPersonhoodParticipant(raw), tenureGames: attendedGamesWhileRecognized(raw) };
 }
 
 /**
@@ -96,6 +82,20 @@ function attendedGamesWhileRecognized(raw: RawParticipant): number | null {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= 0
     ? value
     : null;
+}
+
+/**
+ * The Membership ring's answer in the package's terms. `Included` is a slot,
+ * not a proof: a key reads as included only once the ring's root covers its
+ * position (`RingKeysStatus.included > ring_position`), as the package's own
+ * ring read rules, and as onboarding until then. Null when the ring was
+ * never asked.
+ */
+export function ringStandingOf(standing: PersonRingStanding | null): RingStanding | null {
+  if (standing == null) return null;
+  const { position, ring } = standing;
+  if (position.kind !== "included") return position.kind;
+  return ring != null && ring.includedKeys <= position.ringPosition ? "onboarding" : "included";
 }
 
 /** The raw `PeopleLite.LitePeople` value exactly as papi decodes it. */
@@ -301,10 +301,16 @@ export interface HumanityCardReadInputs {
   /** SS58-42 RFC-0022 candidate account (`dim2.<tld>` at the configured
    *  `GAME_ACCOUNT_INDEX`). */
   gameAccount: string;
-  /** The raw `Score.Participants` value for whoever signed up: the record under
-   *  `Account(game account)` on our road, or `Person(alias)` for a person who
-   *  took `Game.sign_up_with_alias`. `null` when neither key holds one. */
-  rawParticipant: RawParticipant | null;
+  /**
+   * What the chain holds at the card's block (`readChainStanding` of
+   * `@individuality/standing/chain`): the score row of whoever signed up
+   * (under `Account(game account)` on our road, or `Person(alias)` for a
+   * person who took `Game.sign_up_with_alias`), the game seat and the block.
+   * Its `ring` is replaced here by {@link membershipStanding}'s answer.
+   */
+  standing: ChainStanding;
+  /** The tier at that block, the constants and the block time (`standing-rules.ts`). */
+  rules: StandingRules;
   participantKey?: "account" | "person" | null;
   /** The `PeopleLite.LitePeople` value; presence marks a lite person, and the
    *  record itself says how they reached Devicehood. `null` also when there
@@ -315,10 +321,6 @@ export interface HumanityCardReadInputs {
    *  to a full person and must never render as lite. Feeds the username-claim
    *  flow and the debug panel; the state derivation does not read it. */
   isUpgradedIdentity: boolean;
-  /** `Score.PersonhoodThreshold`. */
-  personhoodThreshold: number;
-  /** Serialized `Score.AbsenceGraceRatio` (`0x` + four hex digits). */
-  absenceGraceRatio: string;
   /** Where this person's key stands with the Membership ring, when the chain
    *  can say — `null` when there was no ring key from the host and no account
    *  of theirs is bound to a personal id. See `ring-membership.ts`. */
@@ -350,7 +352,7 @@ export interface ResolvedHumanityCard {
    *  the Polkadot app's scanner resolves to a person. */
   ownerAccount: string | null;
   /** The resolved participant, null for lite/not-enrolled accounts. */
-  participant: HumanityCardParticipant | null;
+  participant: PersonhoodParticipant | null;
   /** The person's Devicehood record, null when the chain has none. Carried
    *  next to `snapshot` rather than inside it: the state is not derived from
    *  how Devicehood was reached, only from whether it was. */
@@ -372,8 +374,8 @@ export interface ResolvedHumanityCard {
   /** The account the weekly game is read and seated on. */
   playerIdentities: PlayerIdentities;
   /** The exact input `state` was derived from. Carried so a reader can tell
-   *  WHY a card is in its state — the threshold and grace policy are
-   *  otherwise only visible on the states that happen to quote them. */
+   *  WHY a card is in its state, and what the home derives the state from
+   *  again once it holds the player's choice. */
   snapshot: HumanityCardSnapshot;
 }
 
@@ -387,31 +389,28 @@ export function toHumanityCardResult(
     primaryUsername,
     ownerAccount,
     gameAccount,
-    rawParticipant,
+    standing,
+    rules,
     litePerson,
     isUpgradedIdentity,
-    personhoodThreshold,
-    absenceGraceRatio,
     membershipStanding,
     devicehoodRing,
     deviceKeyCheck,
   } = reads;
-  const participant =
-    rawParticipant == null ? null : toHumanityCardParticipant(rawParticipant);
+  const participant = standing.row?.participant ?? null;
   const devicehood = litePerson == null ? null : toDevicehood(litePerson);
   const snapshot: HumanityCardSnapshot = {
     isLitePerson: litePerson != null,
     isUpgradedIdentity,
-    participant,
-    personhoodThreshold,
-    policy: decodeAbsenceGracePolicy(absenceGraceRatio),
-    membershipRing: membershipStanding?.position ?? null,
+    chain: { ...standing, ring: ringStandingOf(membershipStanding) },
+    rules,
     devicehoodRing:
       devicehoodRing?.kind === "placed" ? devicehoodRing.standing.position : null,
+    ...(reads.participantKey === "person" ? { aliasRow: true } : {}),
   };
   return {
     kind: "card",
-    participantKey: reads.participantKey ?? (rawParticipant == null ? null : "account"),
+    participantKey: reads.participantKey ?? (participant == null ? null : "account"),
     primaryUsername,
     // An unregistered DotNS name leaves the candidate account as the only
     // one we hold, and the card is about the person, not about the name.

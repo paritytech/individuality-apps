@@ -7,14 +7,12 @@ import { skipToken, useQuery } from "@tanstack/react-query";
 
 import { useGameRegistration } from "@features/card/hooks/use-game-registration.ts";
 import {
-  toHumanityCardParticipant,
+  toChainRow,
+  type ChainRow,
   type RawParticipant,
   type ResolvedHumanityCard,
 } from "@humanity/shared/card/humanity-card-data.ts";
-import {
-  deriveHumanityCardState,
-  type HumanityCardParticipant,
-} from "@humanity/shared/card/humanity-card-state.ts";
+import { deriveHumanityCardState } from "@humanity/shared/card/humanity-card-state.ts";
 import type { HumanityCardResult } from "@humanity/shared/card/read-humanity-card.ts";
 import { CHAIN_READ_TIMEOUT_MS } from "@humanity/shared/chain/bounded-read.ts";
 import { getPeopleClient } from "@humanity/shared/chain/client.ts";
@@ -72,15 +70,15 @@ async function readParticipantAtBest(
  * none) leaves the finalized card alone, as do all states past candidate.
  */
 
-/** Overlay `participant` onto the card and re-derive its state. */
+/** Overlay the score row onto the card and re-derive its state. */
 function overlay(
   card: ResolvedHumanityCard,
-  participant: HumanityCardParticipant,
+  row: ChainRow,
 ): ResolvedHumanityCard {
-  const snapshot = { ...card.snapshot, participant };
+  const snapshot = { ...card.snapshot, chain: { ...card.snapshot.chain, row } };
   return {
     ...card,
-    participant,
+    participant: row.participant,
     participantKey: "account",
     snapshot,
     state: deriveHumanityCardState(snapshot),
@@ -93,18 +91,18 @@ export function withCandidateOverlay(
   registration: GameRegistration | null,
 ): HumanityCardResult | undefined {
   if (card?.kind !== "card") return card;
-  if (card.state.kind === "candidate") {
+  if (card.state.stage === "candidate") {
     const newer =
       bestParticipant != null &&
       (bestParticipant.last_attended_game ?? 0) > (card.participant?.lastAttendedGame ?? 0);
-    return newer ? overlay(card, toHumanityCardParticipant(bestParticipant)) : card;
+    return newer ? overlay(card, toChainRow(bestParticipant)) : card;
   }
-  if (card.state.kind !== "devicehood") return card;
+  if (card.state.stage !== "new" || !card.state.devicehood) return card;
   const wired = registration?.phase === "sent" || registration?.phase === "registered";
   const raw = bestParticipant ?? (wired ? FRESH_PARTICIPANT : null);
   if (raw == null) return card;
-  const overlaid = overlay(card, toHumanityCardParticipant(raw));
-  return overlaid.state.kind === "devicehood" ? card : overlaid;
+  const overlaid = overlay(card, toChainRow(raw));
+  return overlaid.state.stage === "new" ? card : overlaid;
 }
 
 /**
@@ -122,7 +120,7 @@ export function useCandidateOverlay(
   // sign-up, candidate right after a scored game.
   const overlayable =
     card?.kind === "card" &&
-    (card.state.kind === "devicehood" || card.state.kind === "candidate");
+    ((card.state.stage === "new" && card.state.devicehood) || card.state.stage === "candidate");
   const gameAccount =
     card?.kind === "card" ? card.playerIdentities.accountAddress : null;
   const watching = enabled && overlayable;

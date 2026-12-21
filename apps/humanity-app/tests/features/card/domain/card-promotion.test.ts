@@ -10,30 +10,14 @@ import {
 } from "@features/card/domain/card-promotion.ts";
 import type { HumanityCardState } from "@humanity/shared/card/humanity-card-state.ts";
 
-const candidate = (): HumanityCardState => ({
-  kind: "candidate",
-  score: 4,
-  personhoodThreshold: 8,
-  gamesRemaining: 1,
-});
-const membershipReady = (): HumanityCardState => ({
-  kind: "membership-ready",
-  activeWeeks: 1,
-  lastAttendedGame: 5,
-  attendanceHistory: 0,
-  window: 8,
-  tenureGames: 1,
-});
-const member = (): HumanityCardState => ({
-  kind: "member",
-  activeWeeks: 1,
-  lastAttendedGame: 5,
-  attendanceHistory: 0,
-  window: 8,
-  tenureGames: 1,
-});
-const notEnrolled = (): HumanityCardState => ({ kind: "not-enrolled" });
-const devicehood = (): HumanityCardState => ({ kind: "devicehood", personhoodThreshold: 8 });
+import { state } from "../../../support/card-states.ts";
+
+const candidate = (): HumanityCardState => state.candidate(4, 8);
+/** Cleared the threshold, the wait on `Score.register` and the ring: finishing. */
+const membershipReady = (): HumanityCardState => state.finishingRing();
+const member = (): HumanityCardState => state.member();
+const notEnrolled = (): HumanityCardState => state.notEnrolled();
+const devicehood = (): HumanityCardState => state.devicehood();
 
 describe("trackCardPromotion", () => {
   it("latches candidate → member", () => {
@@ -43,7 +27,7 @@ describe("trackCardPromotion", () => {
     expect(tracker.promotion).toEqual({ from: candidate(), to: member() });
   });
 
-  it("latches candidate → membership-ready, before the ring key lands", () => {
+  it("latches candidate → finishing, before the ring key lands", () => {
     // Clearing the threshold is the moment, as Jollity's results card has it.
     let tracker = createCardPromotionTracker();
     tracker = trackCardPromotion(tracker, candidate());
@@ -51,21 +35,21 @@ describe("trackCardPromotion", () => {
     expect(tracker.promotion).toEqual({ from: candidate(), to: membershipReady() });
   });
 
-  it("latches devicehood → membership-ready, a threshold cleared in one game", () => {
+  it("latches devicehood → finishing, a threshold cleared in one game", () => {
     let tracker = createCardPromotionTracker();
     tracker = trackCardPromotion(tracker, devicehood());
     tracker = trackCardPromotion(tracker, membershipReady());
     expect(tracker.promotion).toEqual({ from: devicehood(), to: membershipReady() });
   });
 
-  it("does not latch membership-ready → member: the threshold was the moment", () => {
+  it("does not latch finishing → member: the threshold was the moment", () => {
     let tracker = createCardPromotionTracker();
     tracker = trackCardPromotion(tracker, membershipReady());
     tracker = trackCardPromotion(tracker, member());
     expect(tracker.promotion).toBeNull();
   });
 
-  it("latches candidate → membership-ready → member once, at membership-ready", () => {
+  it("latches candidate → finishing → member once, at finishing", () => {
     let tracker = createCardPromotionTracker();
     tracker = trackCardPromotion(tracker, candidate());
     tracker = trackCardPromotion(tracker, membershipReady());

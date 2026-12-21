@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 /** useCardPromotion — one-shot celebration trigger for the person becoming a
- *  member: devicehood or candidate to membership-ready or member.
+ *  member: devicehood or candidate to finishing or member.
  *
  *  A thin React wrapper over the pure card-promotion tracker: it feeds the
  *  observed card state in and exposes the latched promotion plus a dismiss
@@ -29,7 +29,7 @@ export interface CardPromotionResult {
 }
 
 /** Observe the humanity card state (undefined while pending/unavailable) and
- *  latch the first move into membership-ready or member. */
+ *  latch the first move into finishing or member. */
 export function useCardPromotion(
   state: HumanityCardState | undefined,
 ): CardPromotionResult {

@@ -4,7 +4,7 @@
 
 /** The home's quiet line under the next game, outside the block: shown for a
  *  player who takes part or skips a game, and for no one else; its panel
- *  draws as many of the next games as the runtime's absence policy says, and
+ *  says what an answer costs, warning before a skip that would suspend, and
  *  the home makes room for it while it is open. */
 import { act, cleanup, fireEvent, render } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -18,7 +18,7 @@ vi.hoisted(() => {
 import { MemberHomeScreen } from "@features/card/components/MemberHomeScreen.tsx";
 import type { HumanityCardState } from "@humanity/shared/card/humanity-card-state.ts";
 import type { CurrentGameResult } from "@features/card/domain/current-game.ts";
-import { OPT_OUT, nextGamesLabel } from "@features/card/domain/take-a-break.ts";
+import { OPT_OUT, OPT_OUT_CAPTION, SKIP_CAPTION, SKIP_SUSPENDS_CAPTION } from "@features/card/domain/take-a-break.ts";
 import type { ParticipationControl } from "@features/card/hooks/use-participation.ts";
 import { useDebugStore } from "@features/debug/debug-store.ts";
 
@@ -27,8 +27,10 @@ vi.mock("@features/card/hooks/use-register-for-game.ts", () => ({
 }));
 vi.mock("qrcode", () => ({ toDataURL: () => Promise.resolve("data:image/png;base64,QR") }));
 
-const MEMBER: HumanityCardState = { kind: "member", activeWeeks: 4, lastAttendedGame: 42, attendanceHistory: 0xff, window: 8, tenureGames: 4 };
-const CAUTION: HumanityCardState = { kind: "caution", activeWeeks: 0, misses: 4, allowedMisses: 4, window: 8, lastAttendedGame: 38, attendanceHistory: 0x0f, tenureGames: 4 };
+import { OUT, REGISTERED, read, stateOf, type ReadOverrides } from "../../../support/card-states.ts";
+
+/** On the list of the game the chain runs, as `GAME` has them. */
+const ON_THE_LIST: ReadOverrides = { seat: REGISTERED };
 
 const NOW = Math.floor(Date.now() / 1000);
 const GAME: CurrentGameResult = {
@@ -56,11 +58,14 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-function home(standing: Participation, options: { state?: HumanityCardState; policy?: { allowedMisses: number } | null } = {}) {
+/** The home of a seated member (at risk when asked), their standing derived with the choice as the page derives it. */
+function home(standing: Participation, options: { atRisk?: boolean; seat?: ReadOverrides } = {}) {
   const participation: ParticipationControl = { standing, act: vi.fn(), acting: false, error: null };
+  const chain = options.atRisk === true ? read.atRisk(options.seat ?? ON_THE_LIST) : read.member(options.seat ?? ON_THE_LIST);
+  const state: HumanityCardState = stateOf(chain, standing);
   const view = render(
     <MemberHomeScreen
-      state={options.state ?? MEMBER}
+      state={state}
       accountAddress="5GrwvaEF5zXb26Fz9rcQpDWS57CtERHpNehXCPcNoHGKutQY"
       game={GAME}
       gamePending={false}
@@ -68,7 +73,6 @@ function home(standing: Participation, options: { state?: HumanityCardState; pol
       onOpenPrize={() => undefined}
       dailyPrizeAvailable
       participation={participation}
-      absencePolicy={options.policy}
     />,
   );
   return { view, participation };
@@ -114,7 +118,7 @@ describe("the quiet line under the next game", () => {
   });
 
   it("makes room while its panel is open, and takes the blocks below it out of reach", async () => {
-    const { view } = home({ state: "taking-part", game: "registered" }, { policy: { allowedMisses: 5 } });
+    const { view } = home({ state: "taking-part", game: "registered" });
     const column = view.getByTestId("humanity-home");
     const tile = view.getByRole("button", { name: /Win a dollar today/ });
     expect(column.classList.contains("is-asking")).toBe(false);
@@ -132,19 +136,27 @@ describe("the quiet line under the next game", () => {
     expect(tile.hasAttribute("inert")).toBe(false);
   });
 
-  it("draws one more of the next games than the runtime's allowed misses", () => {
-    const { view } = home({ state: "taking-part", game: "registered" }, { policy: { allowedMisses: 5 } });
-    expect(view.getByTestId("break-games").querySelectorAll(".break-game")).toHaveLength(6);
-    expect(view.container.textContent).toContain(nextGamesLabel(6));
-  });
+  const shownCaption = (view: ReturnType<typeof render>) => view.container.querySelector(".break-caption .is-on")?.textContent;
 
-  it("takes a cautioned card's own policy when the home is given none", () => {
-    const { view } = home({ state: "taking-part", game: "registered" }, { state: CAUTION });
-    expect(view.getByTestId("break-games").querySelectorAll(".break-game")).toHaveLength(5);
-  });
-
-  it("draws none without a policy", () => {
+  it("says a skip is a missed game, and an opt-out what missing leads to, without a number", () => {
     const { view } = home({ state: "taking-part", game: "registered" });
+    fireEvent.click(view.getByRole("button", { name: OPT_OUT }));
+    expect(shownCaption(view)).toBe(SKIP_CAPTION);
+    fireEvent.click(view.getByRole("radio", { name: /Opt out for now/ }));
+    expect(shownCaption(view)).toBe(OPT_OUT_CAPTION);
     expect(view.queryByTestId("break-games")).toBeNull();
+    expect(view.container.querySelector(".break-panel")?.textContent).not.toMatch(/Your next|Miss all|stays as it is|\d/);
+  });
+
+  it("warns a member at risk before a skip: this one missed game suspends", () => {
+    const { view } = home({ state: "taking-part", game: "registered" }, { atRisk: true });
+    fireEvent.click(view.getByRole("button", { name: OPT_OUT }));
+    expect(shownCaption(view)).toBe(SKIP_SUSPENDS_CAPTION);
+    expect(SKIP_SUSPENDS_CAPTION).toBe("Skipping this game suspends your Membership.");
+  });
+
+  it("offers no line where no miss is recorded: a member who is out of the games", () => {
+    const { view } = home({ state: "taking-part", game: "none" }, { seat: { row: { score: 0 }, seat: OUT, seatPath: "free" } });
+    expect(view.queryByRole("button", { name: OPT_OUT })).toBeNull();
   });
 });

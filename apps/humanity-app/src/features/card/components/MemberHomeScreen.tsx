@@ -11,6 +11,14 @@
  *  that have nothing to say return null. Everything shown comes from chain
  *  reads; no fake timestamps, balances, dates, or product data.
  *
+ *  What the next-game block shows, whether the opt-out line sits under it,
+ *  what missing the game costs and the game an at-risk member must play are
+ *  decided once for this home and the Jollity chat (`nextGame` of
+ *  `@individuality/standing`); this screen words and lays them out. A member
+ *  at risk who takes part sees the block's edge coloured and a line under
+ *  it; one who sits the game out (a skip or an opt-out) gets the sheet, once
+ *  per game (`AtRiskSheet`).
+ *
  *  Under the next game, for a player who takes part or skips a game, sits
  *  the quiet Opt out of Polkadot membership, which turns the next-game block
  *  itself into "Take a break?" (`TakeABreak`, `Tray`). The view never
@@ -21,13 +29,14 @@
  *  bottom of the screen (`.is-asking` in `home.css`). */
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { animate, stagger, type AnimationPlaybackControlsWithThen } from "motion";
+import { nextGame } from "@individuality/standing";
+import type { Participation } from "@individuality/shared-records";
 
 import { Screen } from "@shared/components/chrome.tsx";
 import { placeAt, showSettled, useReducedMotion } from "@shared/hooks/motion.ts";
 import { power3InOut, power3Out } from "@shared/motion/ease.ts";
-import type { HumanityCardState } from "@humanity/shared/card/humanity-card-state.ts";
+import { cardStateTag, type HumanityCardState } from "@humanity/shared/card/humanity-card-state.ts";
 import type { CurrentGameResult } from "@features/card/domain/current-game.ts";
-import type { SuspensionRecovery } from "@features/card/domain/suspension-recovery.ts";
 import type { RegisterForGameState } from "@features/card/hooks/use-register-for-game.ts";
 import type { ParticipationControl } from "@features/card/hooks/use-participation.ts";
 import { openGamesPending, settleOpenGames } from "@shared/navigation/open-scratch-intent.ts";
@@ -39,7 +48,7 @@ import { AttendanceRow } from "./AttendanceRow.tsx";
 import { WeeklyGameBlock } from "./WeeklyGameBlock.tsx";
 import { BreakPanel, OptOutLine } from "./TakeABreak.tsx";
 import { OnboardingHint } from "./OnboardingHint.tsx";
-import { CautionSheet } from "./CautionSheet.tsx";
+import { AtRiskSheet } from "./AtRiskSheet.tsx";
 import { openGame } from "@features/card/domain/game-link.ts";
 import {
   answerCautionSheet,
@@ -48,17 +57,16 @@ import {
 import { useOnboardingHint } from "@features/card/hooks/use-onboarding-hint.ts";
 import type { OnboardingHintId } from "@features/card/storage/onboarding-hints-store.ts";
 import { onboardingHintCopy } from "@features/card/domain/onboarding-hints.ts";
-import { resolveWeeklyGameView } from "@features/card/domain/weekly-game-view.ts";
-import { gamesToSuspension, offersBreak } from "@features/card/domain/take-a-break.ts";
-import { cautionDeadline } from "@features/card/domain/caution-deadline.ts";
+import { NEXT_GAME_RULES, playersOf, toGameRead } from "@features/card/domain/weekly-game-view.ts";
 import {
+  calendarDaysBetween,
+  formatAroundDate,
   formatGameDay,
-  formatGameTime,
   formatGameWeekday,
 } from "@features/card/domain/game-schedule.ts";
 import { useNowSeconds } from "@shared/hooks/use-now-seconds.ts";
 import {
-  CAUTION_GAME_NOTE,
+  atRiskGameNote,
   firstGameConfirmedNote,
   homeAmbient,
   homeSub,
@@ -72,7 +80,13 @@ interface UsernameClaimOffer {
   onOpen: () => void;
 }
 
+/** A fixture's choice: a player with no act on record. */
+const NO_CHOICE: Participation = { state: "new" };
+
 export interface MemberHomeScreenProps {
+  /** Where the player stands, derived with their choice on the weekly games
+   *  (`deriveHumanityCardState` with `participation`'s choice): the seat
+   *  reads playing or sitting out by it. */
   state: HumanityCardState;
   accountAddress: string;
   /** The connected user's primary DotNS username for the card's identity
@@ -100,20 +114,14 @@ export interface MemberHomeScreenProps {
   /** Whether this visit may show an onboarding hint, and whether what it
    *  shows is remembered (fixture screens keep it in memory). */
   hints?: { enabled: boolean; persist?: boolean; only?: OnboardingHintId };
-  /** Whether a cautioned member's last-day sheet may lay over the home, and
-   *  whether answering it is remembered (fixture screens do not). */
+  /** Whether the sheet of a member at risk who sits the game out may lay
+   *  over the home, and whether answering it is remembered (fixture screens
+   *  do not). */
   cautionSheet?: { enabled: boolean; persist?: boolean };
   /** The live registration session. Fixtures only draw the button. */
   signUp?: RegisterForGameState;
-  /** Where the player stands with the weekly games. Fixtures draw a new player. */
+  /** The player's choice on the weekly games. Fixtures draw a new player. */
   participation?: ParticipationControl;
-  /** The runtime's absence policy (`Score.AbsenceGraceRatio`), for how many
-   *  of the next games "Take a break?" draws; a cautioned card carries its
-   *  own, and without either the panel draws none. */
-  absencePolicy?: { allowedMisses: number } | null;
-  /** For a suspended member, whether their games already cover the way back;
-   *  picks the line under the card. */
-  suspendedRecovery?: SuspensionRecovery;
   /** Where the automatic `Score.register` stands, as one quiet line, or
    *  null when there is nothing to say (`useAutoRegisterPersonhood`). */
   membershipNote?: string | null;
@@ -150,8 +158,6 @@ export function MemberHomeScreen({
   cautionSheet = { enabled: false },
   signUp,
   participation,
-  absencePolicy = null,
-  suspendedRecovery = "unknown",
   membershipNote = null,
 }: MemberHomeScreenProps) {
   // The chat card's Opt out opens the home with its weekly games in view.
@@ -162,7 +168,9 @@ export function MemberHomeScreen({
   const entered = useRef(new WeakSet<Element>());
   const cardHidden = useDebugStore((state) => state.cardHidden);
   const reduced = useReducedMotion();
-  const kind = state.kind;
+  const stage = state.stage;
+  /** Set up by the Polkadot app: everyone but a new person the lite ring does not hold. */
+  const enrolled = state.stage !== "new" || state.devicehood;
   // A failed game read must not leave stale schedule labels behind: drop the
   // game entirely so the weekday and countdown go quiet and the weekly block
   // renders its unavailable state.
@@ -252,24 +260,29 @@ export function MemberHomeScreen({
     [],
   );
 
-  const early = kind === "not-enrolled" || kind === "devicehood" || kind === "candidate";
-  const showName = usernameClaim != null && kind === "member";
-  const gameView = resolveWeeklyGameView(shownGame, gamePending, gameUnavailable, now);
+  const early = stage === "new" || stage === "candidate";
+  const showName = usernameClaim != null && stage === "member";
+  // What the block shows, decided with the standing, the game and the choice.
+  const block = nextGame(
+    state,
+    toGameRead(gamePending ? null : shownGame, signUp?.registering === true),
+    participation?.standing ?? NO_CHOICE,
+    now,
+    NEXT_GAME_RULES,
+  );
   const register = () => {
-    if (gameView.mode === "registration-open") signUp?.register();
+    if (block.mode === "registration-open") signUp?.register();
     else openGame();
   };
 
   // The quiet line under the next game, and whether its panel is open.
-  const breakShown =
-    kind !== "not-enrolled" && participation != null && offersBreak(gameView.mode, participation.standing.state);
+  const breakShown = enrolled && participation != null && block.offersBreak;
   const [askingBreak, setAskingBreak] = useState(false);
   const asking = askingBreak && breakShown;
   // An answer that takes the line away (an opt-out) leaves nothing to reopen.
   useEffect(() => {
     if (!breakShown) setAskingBreak(false);
   }, [breakShown]);
-  const suspendAfter = gamesToSuspension(absencePolicy ?? (state.kind === "caution" ? state : null));
 
   // While the panel is open, the blocks below it fade out and take no taps,
   // and on a short screen the card does too; they come back as it closes.
@@ -304,50 +317,60 @@ export function MemberHomeScreen({
     {
       // Both point at the card, so neither has anything to point at while it is hidden.
       card: !cardHidden,
-      register:
-        kind !== "not-enrolled" &&
-        gameView.mode === "registration-open",
-      stripe:
-        !cardHidden &&
-        (kind === "candidate" || (kind === "devicehood" && state.personhoodThreshold != null)),
+      register: enrolled && block.mode === "registration-open",
+      stripe: !cardHidden && enrolled && early,
     },
     // Tips are for a newcomer; a member has seen this screen many times.
     { enabled: hints.enabled && early, persist: hints.persist ?? true, only: hints.only },
   );
 
-  // A cautioned member's deadline, in local calendar days from the real next
-  // game. On the last day of the grace window the game is today and it is
-  // the one that keeps the membership: one sheet per game, put away for good
-  // by either answer.
-  const caution =
-    kind === "caution"
-      ? cautionDeadline(shownGame, gamePending, gameUnavailable, now)
-      : null;
-  // The day the caution line names, by the same calendar as the sheet. No
-  // game the person can still act on names no day at all; a week or more
-  // out, the weekday alone would read as this week's, so it carries a date.
-  const cautionWhen =
-    caution == null
+  // The game ahead, in local calendar days from now: the one a member at
+  // risk must play to keep their Membership. The line under the card names
+  // its day; a week or more out, the weekday alone would read as this
+  // week's, so it carries a date. No game ahead names no day at all.
+  const mustPlay = block.mustPlay;
+  const aheadAt = block.face === "ahead" && block.game != null ? block.game.startAt : null;
+  const daysLeft = aheadAt == null ? null : Math.max(0, calendarDaysBetween(now, aheadAt));
+  const when =
+    aheadAt == null || daysLeft == null
       ? null
-      : caution.daysLeft === 0
+      : daysLeft === 0
         ? "today"
-        : caution.daysLeft === 1
+        : daysLeft === 1
           ? "tomorrow"
-          : caution.daysLeft < 7
-            ? `this ${formatGameWeekday(caution.gameDateSeconds)}`
-            : `on ${formatGameDay(caution.gameDateSeconds)}`;
+          : daysLeft < 7
+            ? `this ${formatGameWeekday(aheadAt)}`
+            : `on ${formatGameDay(aheadAt)}`;
+  // Around when a seat that is out can be removed, where the chain gives a date.
+  const removalAt = "seat" in state && state.seat === "out" ? (state.deadline?.aroundMs ?? null) : null;
+  const removalDate = removalAt == null ? null : formatAroundDate(removalAt);
+  // At risk and sitting the game out by their own choice (a skip or an
+  // opt-out): the sheet, once per game, put away for good by either answer.
+  // Not for a game taking part again cannot bring them into.
   const [sheetAnswered, setSheetAnswered] = useState<number | null>(() =>
     cautionSheet.persist === false ? null : readCautionSheetAnswered(),
   );
+  const satOutByChoice =
+    "seat" in state && state.seat === "sitting-out" && (state.why === "skipping" || state.why === "opted-out");
   const sheet =
-    cautionSheet.enabled && caution?.urgent === true && sheetAnswered !== caution.gameIndex
-      ? caution
+    cautionSheet.enabled &&
+    participation != null &&
+    mustPlay != null &&
+    mustPlay.sittingOut &&
+    mustPlay.savable &&
+    satOutByChoice &&
+    sheetAnswered !== mustPlay.gameIndex
+      ? mustPlay
       : null;
   const answerSheet = () => {
     if (sheet == null) return;
     if (cautionSheet.persist !== false) answerCautionSheet(sheet.gameIndex);
     setSheetAnswered(sheet.gameIndex);
   };
+  // Taking part: the block's edge and a line under the game, and no sheet.
+  const sittingOut = "seat" in state && state.seat === "sitting-out";
+  const atRiskNote =
+    block.tone === "at-risk" && aheadAt != null && !sittingOut ? atRiskGameNote(daysLeft === 0) : undefined;
 
   // The home's light sits on the one verb: the next-game block glows in the
   // card's colour instead of a wash pinned to the top of the screen.
@@ -360,7 +383,9 @@ export function MemberHomeScreen({
         ref={bodyRef}
         style={glow}
         data-testid="humanity-home"
-        data-card-state={state.kind}
+        data-card-state={cardStateTag(state)}
+        data-seat={"seat" in state ? state.seat : undefined}
+        data-at-risk={block.tone === "at-risk" ? "" : undefined}
       >
         {!cardHidden && (
           <div className="card-wrap" ref={cardWrapRef}>
@@ -381,7 +406,7 @@ export function MemberHomeScreen({
           </div>
         )}
 
-        <UnderCard title={homeTitle(state)} sub={homeSub(state, cautionWhen, suspendedRecovery)} />
+        <UnderCard title={homeTitle(state)} sub={homeSub(state, { when, removalDate })} />
 
         {/* Above the next game: finishing the membership is what this home
             is doing for the person right now. */}
@@ -391,18 +416,16 @@ export function MemberHomeScreen({
           </p>
         )}
 
-        {kind !== "not-enrolled" && (
+        {enrolled && (
           <WeeklyGameBlock
-            game={shownGame}
-            pending={gamePending}
-            unavailable={gameUnavailable}
+            block={block}
+            players={playersOf(shownGame, block)}
             nowSeconds={now}
-            confirmedNote={kind === "devicehood" ? firstGameConfirmedNote() : undefined}
-            tone={kind === "caution" ? "caution" : undefined}
-            note={kind === "caution" ? CAUTION_GAME_NOTE : undefined}
+            confirmedNote={stage === "new" ? firstGameConfirmedNote() : undefined}
+            tone={block.tone === "at-risk" ? "at-risk" : undefined}
+            note={atRiskNote}
             onOpenGame={() => hint.retireId("register")}
             onRegister={register}
-            registering={signUp?.registering}
             registerError={signUp?.error}
             participation={participation}
             bringIntoView={gamesAsked}
@@ -421,7 +444,7 @@ export function MemberHomeScreen({
                         game={shownGame}
                         nowSeconds={now}
                         control={participation}
-                        suspendAfter={suspendAfter}
+                        missCosts={block.missCosts}
                       />
                     ),
                   }
@@ -460,15 +483,13 @@ export function MemberHomeScreen({
         )}
       </div>
       {sheet != null && (
-        <CautionSheet
+        <AtRiskSheet
           key={sheet.gameIndex}
-          time={formatGameTime(sheet.gameDateSeconds)}
-          action={sheet.action}
-          closesIn={sheet.registrationCloses}
-          onGo={() => {
+          today={daysLeft === 0}
+          acting={participation?.acting}
+          onTakePart={() => {
             answerSheet();
-            hint.retireId("register");
-            register();
+            participation?.act("take-part");
           }}
           onLater={answerSheet}
         />

@@ -6,6 +6,7 @@ import { describe, expect, it } from "vitest";
 import {
   devCardFixture,
   devGameFixture,
+  devChoiceFixture,
   devUsernameClaimFixture,
   parsePrizeDemoState,
 } from "@features/prize/domain/prize-demo.ts";
@@ -14,10 +15,17 @@ const DEMO_STATES = [
   "not-enrolled",
   "devicehood",
   "candidate",
+  "finishing",
   "member",
-  "caution",
-  "caution-today",
+  "member-new",
+  "at-risk",
+  "at-risk-skipping",
+  "out",
+  "removable",
+  "promotion",
   "suspended",
+  "restoring",
+  "removed",
   "win",
   "miss",
   "live",
@@ -34,6 +42,8 @@ describe("parsePrizeDemoState", () => {
     expect(parsePrizeDemoState("home", true)).toBe("live");
     expect(parsePrizeDemoState("locked", true)).toBe("live");
     expect(parsePrizeDemoState("ready", true)).toBe("live");
+    // the ids of the builds before the standing
+    for (const retired of ["membership-ready", "caution", "caution-today"]) expect(parsePrizeDemoState(retired, true)).toBe("live");
     expect(parsePrizeDemoState("anything", true)).toBe("live");
     expect(parsePrizeDemoState(undefined, true)).toBe("live");
   });
@@ -51,15 +61,41 @@ describe("parsePrizeDemoState", () => {
 
 describe("devCardFixture", () => {
   it("yields the truthful no-card state for not-enrolled", () => {
-    expect(devCardFixture("not-enrolled").state.kind).toBe("not-enrolled");
+    expect(devCardFixture("not-enrolled").state).toMatchObject({ stage: "new", devicehood: false });
   });
 
   it("gives member fixtures an attended-streak activeWeeks", () => {
     const state = devCardFixture("member").state;
-    expect(state.kind).toBe("member");
-    if (state.kind === "member") {
+    expect(state.stage).toBe("member");
+    if (state.stage === "member") {
       expect(state.activeWeeks).toBeGreaterThan(0);
       expect(state.lastAttendedGame).toBe(42);
+    }
+  });
+
+  // The fixtures are the debug scenarios: each demo shows the standing its name says.
+  it.each([
+    ["devicehood", { stage: "new", devicehood: true }],
+    ["candidate", { stage: "candidate", seat: "playing", progress: { score: 4, threshold: 6 } }],
+    ["promotion", { stage: "candidate", progress: { score: 5, threshold: 6 } }],
+    ["finishing", { stage: "finishing", step: "ring" }],
+    ["member", { stage: "member", atRisk: false, seat: "playing" }],
+    ["member-new", { stage: "member", tenureGames: 0 }],
+    ["at-risk", { stage: "member", atRisk: true, seat: "playing" }],
+    ["at-risk-skipping", { stage: "member", atRisk: true, seat: "sitting-out", why: "skipping" }],
+    ["out", { stage: "member", seat: "out" }],
+    ["removable", { stage: "member", seat: "removable" }],
+    ["suspended", { stage: "suspended", restore: "play" }],
+    ["restoring", { stage: "suspended", restore: "ready", seat: "playing" }],
+    ["removed", { stage: "removed" }],
+  ] as const)("shows %s as its standing", (demo, standing) => {
+    expect(devCardFixture(demo).state).toMatchObject(standing);
+  });
+
+  it("hands a choice only to the demo that is about one", () => {
+    expect(devChoiceFixture("at-risk-skipping")).toEqual({ state: "skipping" });
+    for (const demo of ["member", "at-risk", "candidate", "suspended"] as const) {
+      expect(devChoiceFixture(demo), demo).toBeUndefined();
     }
   });
 });
@@ -68,7 +104,7 @@ describe("devGameFixture", () => {
   const REGISTERED_STATES = [
     "candidate",
     "member",
-    "caution",
+    "at-risk",
     "suspended",
   ] as const;
   const UNREGISTERED_STATES = ["not-enrolled", "devicehood"] as const;
@@ -102,10 +138,10 @@ describe("devGameFixture", () => {
     }
   });
 
-  it("puts the caution-today game later today with registration still open and no seat", () => {
+  it("puts the at-risk-skipping game later today with registration still open and no seat", () => {
     const now = Math.floor(Date.now() / 1000);
-    const game = devGameFixture("caution-today");
-    expect(devCardFixture("caution-today").state.kind).toBe("caution");
+    const game = devGameFixture("at-risk-skipping");
+    expect(devCardFixture("at-risk-skipping").state).toMatchObject({ stage: "member", atRisk: true });
     expect(game.kind).toBe("game");
     if (game.kind !== "game") return;
     expect(game.registered).toBe(false);
@@ -133,7 +169,7 @@ describe("devGameFixture", () => {
 describe("devUsernameClaimFixture", () => {
   it("offers the name upgrade to the member fixture alone", () => {
     expect(devUsernameClaimFixture("member-new")).toMatchObject({ currentUsername: "marlow.42" });
-    for (const demo of ["devicehood", "candidate", "member", "caution", "suspended", "win"] as const) {
+    for (const demo of ["devicehood", "candidate", "member", "at-risk", "suspended", "win"] as const) {
       expect(devUsernameClaimFixture(demo), demo).toBeUndefined();
     }
   });

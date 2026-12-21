@@ -8,7 +8,7 @@
 import { renderHook } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import type { RingPosition } from "@humanity/shared/chain/ring-membership.ts";
+import type { RingStanding } from "@individuality/standing";
 
 /** Jollity's record of a sign-up for `gameIndex`, fresh. */
 const record = (
@@ -18,7 +18,8 @@ const record = (
 ) => ({ gameIndex, phase, surface, at: Date.now(), attempt: 1 });
 
 const mocks = vi.hoisted(() => ({
-  membershipRing: null as RingPosition | null,
+  /** The Membership ring's answer, as the card's chain standing carries it. */
+  membershipRing: null as RingStanding | null,
   autoRegisterEnabled: [] as boolean[],
   game: { data: undefined, isPending: false, error: null, dataUpdatedAt: 0, errorUpdatedAt: 0 } as Record<string, unknown>,
   registration: null as {
@@ -39,8 +40,8 @@ vi.mock("@features/card/hooks/use-humanity-card.ts", () => ({
       kind: "card",
       primaryUsername: "marlow.12.paseo",
       accountAddress: "5GrwvaEF5zXb26Fz9rcQpDWS57CtERHpNehXCPcNoHGKutQY",
-      state: { kind: "member" },
-      snapshot: { membershipRing: mocks.membershipRing },
+      state: { stage: "member" },
+      snapshot: { chain: { ring: mocks.membershipRing } },
     },
     error: null,
     isPending: false,
@@ -87,14 +88,16 @@ afterEach(() => {
 
 describe("useAirdropPrizePageData, the draw sweep gate", () => {
   it("sweeps only a card whose key the people ring holds", () => {
-    mocks.membershipRing = { kind: "included", ringIndex: 0, ringPage: 0 } as RingPosition;
+    mocks.membershipRing = "included";
     renderHook(() => useAirdropPrizePageData(true));
     expect(mocks.autoRegisterEnabled.at(-1)).toBe(true);
   });
 
-  it.each<[string, RingPosition | null]>([
-    ["an onboarding key, not in the ring yet", { kind: "onboarding", queuePage: 0, queuedAtSeconds: 0 } as RingPosition],
-    ["a key the ring has no entry for", { kind: "absent" }],
+  it.each<[string, RingStanding | null]>([
+    // also a key whose slot the ring's root does not cover yet, which reads as onboarding
+    ["an onboarding key, not in the ring yet", "onboarding"],
+    ["a key the ring has no entry for", "absent"],
+    ["a suspended key", "suspended"],
     ["a lite-only card with no membership key", null],
   ])("never sweeps for %s", (_label, ring) => {
     mocks.membershipRing = ring;
@@ -103,7 +106,7 @@ describe("useAirdropPrizePageData, the draw sweep gate", () => {
   });
 
   it("never sweeps a fixture page, whatever the ring says", () => {
-    mocks.membershipRing = { kind: "included", ringIndex: 0, ringPage: 0 } as RingPosition;
+    mocks.membershipRing = "included";
     renderHook(() => useAirdropPrizePageData(false));
     expect(mocks.autoRegisterEnabled.at(-1)).toBe(false);
   });

@@ -6,9 +6,9 @@
  *  as it is under the chat's card: it is not part of playing the next game,
  *  only always there beneath it. The panel is not a block of its own: it is
  *  the next-game block's other face (`Tray`), so the block itself turns into
- *  the question, grows or shrinks to it, and turns back. The home decides who
- *  sees the line (`offersBreak`), holds whether the panel is open, and makes
- *  room while it is.
+ *  the question, grows or shrinks to it, and turns back. Who sees the line is
+ *  `nextGame`'s (`offersBreak` of `@individuality/standing`); the home holds
+ *  whether the panel is open, and makes room while it is.
  *
  *  The panel asks first, as the sheet did: skip the next game (the one
  *  `skipGameIndex` names, and not offered while the game is unread or the
@@ -17,13 +17,13 @@
  *  close mark, Keep playing, changes nothing. Each answer records exactly
  *  what the sheet's did.
  *
- *  A row of the next games shows what an answer costs, as many as miss in a
- *  row before Membership is suspended (`gamesToSuspension`, from the
- *  runtime's absence policy); without the policy it draws none and says it
- *  without a number. The motion is CSS (`home.css`), with a reduced-motion
- *  path that keeps the fades. */
-import { useEffect, useId, useRef, useState, type CSSProperties, type KeyboardEvent, type MouseEvent, type PointerEvent } from "react";
+ *  A caption under the title says what the picked answer costs, without a
+ *  number: a skip is a missed game, and for a member at risk it is the one
+ *  that suspends (`missCosts`). The motion is CSS (`home.css`), with a
+ *  reduced-motion path that keeps the fades. */
+import { useEffect, useId, useRef, useState, type KeyboardEvent, type MouseEvent, type PointerEvent } from "react";
 import type { ParticipationAct } from "@individuality/shared-records";
+import type { NextGameBlock } from "@individuality/standing";
 
 import type { CurrentGameResult } from "@features/card/domain/current-game.ts";
 import { skipGameIndex } from "@features/card/domain/weekly-game-view.ts";
@@ -38,13 +38,10 @@ import {
   OPT_OUT_FOR_NOW,
   OPT_OUT_FOR_NOW_SUB,
   PRESS_AGAIN,
-  SKIP_CAPTION,
   SKIP_NEXT_GAME,
   SKIP_NEXT_GAME_SUB,
-  SUSPENDED,
   TAKE_A_BREAK,
-  nextGamesLabel,
-  optOutCaption,
+  skipCaption,
   type BreakPick,
 } from "@features/card/domain/take-a-break.ts";
 
@@ -102,12 +99,12 @@ export interface BreakPanelProps {
   /** The home's single wall-clock sample, in Unix seconds. */
   nowSeconds: number;
   control: ParticipationControl;
-  /** Games missed in a row that suspend Membership; null when unread. */
-  suspendAfter: number | null;
+  /** What sitting the next game out costs (`nextGame`): picks the skip's caption. */
+  missCosts: NextGameBlock["missCosts"];
 }
 
 /** Take a break?: the next-game block's other face. */
-export function BreakPanel({ open, onClose, game, nowSeconds, control, suspendAfter }: BreakPanelProps) {
+export function BreakPanel({ open, onClose, game, nowSeconds, control, missCosts }: BreakPanelProps) {
   const titleId = useId();
   const heading = useRef<HTMLHeadingElement>(null);
   const skipped = skipGameIndex(game, nowSeconds);
@@ -148,28 +145,12 @@ export function BreakPanel({ open, onClose, game, nowSeconds, control, suspendAf
           </svg>
         </button>
       </div>
-      {suspendAfter != null && (
-        <>
-          <div className="card-label break-label">{nextGamesLabel(suspendAfter)}</div>
-          <div className="break-games" aria-hidden="true" data-testid="break-games">
-            {Array.from({ length: suspendAfter }, (_, i) => (
-              <span
-                key={i}
-                className={i === 0 ? "break-game is-next" : "break-game"}
-                data-off={pick === "out" || i === 0 ? "" : undefined}
-                style={{ "--i": i } as CSSProperties}
-              />
-            ))}
-            <span className="break-suspended">{SUSPENDED}</span>
-          </div>
-        </>
-      )}
       <div className="break-swap break-caption" aria-live="polite">
         <p className={pick === "skip" ? "is-on" : undefined} aria-hidden={pick !== "skip"}>
-          {SKIP_CAPTION}
+          {skipCaption(missCosts)}
         </p>
         <p className={pick === "out" ? "is-on" : undefined} aria-hidden={pick !== "out"}>
-          {suspendAfter == null ? OPT_OUT_CAPTION : optOutCaption(suspendAfter)}
+          {OPT_OUT_CAPTION}
         </p>
       </div>
       <div className="break-options" role="radiogroup" aria-label={TAKE_A_BREAK}>

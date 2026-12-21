@@ -2,9 +2,15 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 /** Demo parser for DEV-only card fixture states.
- *  Production always uses live chain data. */
+ *  Production always uses live chain data.
+ *
+ *  The card fixtures are the debug panel's scenarios (`debug-scenarios.ts`),
+ *  which are built from `@individuality/standing`'s own types and derived as
+ *  a live card is, so a demo cannot show a state the standing does not have. */
 import type { HumanityCardState } from "@humanity/shared/card/humanity-card-state.ts";
 import type { CurrentGameResult } from "@features/card/domain/current-game.ts";
+import type { Participation } from "@individuality/shared-records";
+import { scenarioChoice, scenarioState, type DebugScenarioId } from "@features/debug/debug-scenarios.ts";
 
 /** The closed set of DEV demo states for the card journey.
  *  home/locked are removed — all states are now live chain-driven. */
@@ -12,13 +18,17 @@ export type PrizeDemoState =
   | "not-enrolled"
   | "devicehood"
   | "candidate"
-  | "membership-ready"
+  | "finishing"
   | "member"
   | "member-new"
-  | "caution"
-  | "caution-today"
+  | "at-risk"
+  | "at-risk-skipping"
+  | "out"
+  | "removable"
   | "promotion"
   | "suspended"
+  | "restoring"
+  | "removed"
   | "win"
   | "miss"
   | "live";
@@ -27,13 +37,17 @@ const DEMO_STATES: Record<PrizeDemoState, true> = {
   "not-enrolled": true,
   devicehood: true,
   candidate: true,
-  "membership-ready": true,
+  finishing: true,
   member: true,
   "member-new": true,
-  caution: true,
-  "caution-today": true,
+  "at-risk": true,
+  "at-risk-skipping": true,
+  out: true,
+  removable: true,
   promotion: true,
   suspended: true,
+  restoring: true,
+  removed: true,
   win: true,
   miss: true,
   live: true,
@@ -55,16 +69,6 @@ export function parsePrizeDemoState(
 /** DEV-only fixture account. */
 const DEV_ACCOUNT = "15oF4uVJwmo4TdGW7VfQxNLavjCXviqxT9S1MgbjMNHr6Sp5";
 
-/** A member three weeks into a streak, one miss further back. */
-const MEMBER_FIXTURE: HumanityCardState = {
-  kind: "member",
-  activeWeeks: 3,
-  lastAttendedGame: 42,
-  attendanceHistory: 0b1111_0111,
-  window: 8,
-  tenureGames: 3,
-};
-
 export interface CardFixture {
   accountAddress: string;
   state: HumanityCardState;
@@ -72,112 +76,60 @@ export interface CardFixture {
   displayName: string;
 }
 
+/** The scenario a demo shows, with the panel's inputs for it: a candidate's score and threshold, a member's weeks and tenure. */
+interface DemoScenario {
+  id: DebugScenarioId;
+  candidate?: { score: number; threshold: number };
+  weeks?: number;
+  tenure?: number;
+  /** A name that still carries its number. */
+  numbered?: boolean;
+}
+
+const DEMO_SCENARIOS: Record<PrizeDemoState, DemoScenario> = {
+  "not-enrolled": { id: "not-enrolled", numbered: true },
+  devicehood: { id: "devicehood", numbered: true },
+  candidate: { id: "candidate", candidate: { score: 4, threshold: 6 }, numbered: true },
+  // Earned, and waiting on the ring.
+  finishing: { id: "finishing-ring", weeks: 2, tenure: 2 },
+  /** A member three weeks into a streak, one miss further back. */
+  member: { id: "member", weeks: 3, tenure: 3 },
+  // The moment of promotion: the candidate card about to turn silver.
+  promotion: { id: "candidate", candidate: { score: 5, threshold: 6 }, numbered: true },
+  // Just promoted: the card is silver, the name still carries its number,
+  // and the name is the next step. No ticket yet: the daily dollar comes
+  // with the name. No game attended as a member yet.
+  "member-new": { id: "member", weeks: 6, tenure: 0, numbered: true },
+  "at-risk": { id: "at-risk", tenure: 0 },
+  // At risk and skipping the game: the case that raises the sheet.
+  "at-risk-skipping": { id: "at-risk-skipping", tenure: 0 },
+  out: { id: "member-out", tenure: 3 },
+  removable: { id: "member-removable", tenure: 3 },
+  suspended: { id: "suspended", tenure: 0 },
+  restoring: { id: "suspended-restoring", tenure: 3 },
+  removed: { id: "removed" },
+  // These demo states don't produce a card fixture of their own.
+  win: { id: "member", weeks: 3, tenure: 3 },
+  miss: { id: "member", weeks: 3, tenure: 3 },
+  live: { id: "member", weeks: 3, tenure: 3 },
+};
+
 /** DEV fixture helper — returns a representative HumanityCardState + account.
  *  All values are fake and must never appear in production. */
 export function devCardFixture(demo: PrizeDemoState): CardFixture {
-  switch (demo) {
-    case "not-enrolled":
-      return { accountAddress: DEV_ACCOUNT, displayName: "marlow.42", state: { kind: "not-enrolled" } };
-    case "devicehood":
-      return {
-        accountAddress: DEV_ACCOUNT,
-        displayName: "marlow.42",
-        state: { kind: "devicehood", personhoodThreshold: 6 },
-      };
-    case "candidate":
-      return {
-        accountAddress: DEV_ACCOUNT,
-        displayName: "marlow.42",
-        state: {
-          kind: "candidate",
-          score: 4,
-          personhoodThreshold: 6,
-          gamesRemaining: 1,
-        },
-      };
-    case "membership-ready":
-      return {
-        accountAddress: DEV_ACCOUNT,
-        displayName: "marlow",
-        state: {
-          kind: "membership-ready",
-          activeWeeks: 2,
-          lastAttendedGame: 42,
-          // Two games into a record the runtime started at 0xFF.
-          attendanceHistory: 0xff,
-          window: 8,
-          tenureGames: 2,
-        },
-      };
-    case "member":
-      return {
-        accountAddress: DEV_ACCOUNT,
-        displayName: "marlow",
-        state: MEMBER_FIXTURE,
-      };
-    // The moment of promotion: the candidate card about to turn silver.
-    case "promotion":
-      return {
-        accountAddress: DEV_ACCOUNT,
-        displayName: "marlow.42",
-        state: { kind: "candidate", score: 6, personhoodThreshold: 6, gamesRemaining: 0 },
-      };
-    // Just promoted: the card is silver, the name still carries its number,
-    // and the name is the next step. No ticket yet — the daily dollar comes
-    // with the name.
-    case "member-new":
-      return {
-        accountAddress: DEV_ACCOUNT,
-        displayName: "marlow.42",
-        state: {
-          kind: "member",
-          activeWeeks: 6,
-          lastAttendedGame: 42,
-          // Six games since the record began; the runtime starts a record at
-          // 0xFF, so the two older bits are its fill, not games played.
-          attendanceHistory: 0xff,
-          window: 8,
-          // Just promoted: no game attended as a member yet.
-          tenureGames: 0,
-        },
-      };
-    case "caution":
-    case "caution-today":
-      return {
-        accountAddress: DEV_ACCOUNT,
-        displayName: "marlow",
-        state: {
-          kind: "caution",
-          activeWeeks: 0,
-          // Caution is projected: the misses already use up the allowance,
-          // so the next absence would cross it.
-          misses: 2,
-          allowedMisses: 2,
-          window: 8,
-          lastAttendedGame: 41,
-          // Two absences in the window, the latest game among them.
-          attendanceHistory: 0b1111_1010,
-          tenureGames: 0,
-        },
-      };
-    case "suspended":
-      return {
-        accountAddress: DEV_ACCOUNT,
-        displayName: "marlow",
-        // Attendance rather than the ring: the demo is about a player who
-        // stopped showing up, not about a key the chain threw out.
-        state: { kind: "suspended", reason: "attendance", tenureGames: 0 },
-      };
-    case "win":
-    case "miss":
-    case "live":
-      // These demo states don't produce a card fixture
-      return {
-        accountAddress: DEV_ACCOUNT,
-        displayName: "marlow",
-        state: MEMBER_FIXTURE,
-      };
-  }
+  const { id, candidate, weeks, tenure, numbered = false } = DEMO_SCENARIOS[demo];
+  return {
+    accountAddress: DEV_ACCOUNT,
+    displayName: numbered ? "marlow.42" : "marlow",
+    state: scenarioState(id, candidate, weeks, tenure),
+  };
+}
+
+/** DEV-only: the player's choice for the demos that are about one (the
+ *  skip of a member at risk); the others draw the block as for a new
+ *  player, with none. */
+export function devChoiceFixture(demo: PrizeDemoState): Participation | undefined {
+  return demo === "at-risk-skipping" ? scenarioChoice(DEMO_SCENARIOS[demo].id) : undefined;
 }
 
 /** DEV-only simulated current-game fixture (never used in live mode).
@@ -186,14 +138,14 @@ export function devCardFixture(demo: PrizeDemoState): CardFixture {
  *  appear in production. */
 export function devGameFixture(demo: PrizeDemoState): CurrentGameResult {
   const now = Math.floor(Date.now() / 1000);
-  if (demo === "caution-today") return cautionTodayGame(now);
+  if (demo === "at-risk-skipping") return todayGame(now);
   // Registration closes three hours out; the game is a week away.
   const registrationEndsSeconds = now + 3 * 3_600;
   const gameDateSeconds = now + 7 * 86_400;
   return {
     kind: "game",
     nextGame: null,
-    // The next game after the fixture card's lastAttendedGame (42).
+    // The next game after the fixture card's last attended game (42).
     gameIndex: 43,
     gameDateSeconds,
     registrationEndsSeconds,
@@ -209,10 +161,11 @@ export function devGameFixture(demo: PrizeDemoState): CurrentGameResult {
   };
 }
 
-/** DEV-only: the grace window's last game later today, not yet registered
- *  for — the case that raises the last-day sheet. The game sits two hours
- *  out, pulled in to stay on today's date late in the evening. */
-function cautionTodayGame(now: number): CurrentGameResult {
+/** DEV-only: a game later today whose sign-up is open and which the player
+ *  is not signed up for: the game a member at risk who skips is asked about.
+ *  It sits two hours out, pulled in to stay on today's date late in the
+ *  evening. */
+function todayGame(now: number): CurrentGameResult {
   const endOfDay = Math.floor(new Date(now * 1000).setHours(23, 59, 0, 0) / 1000);
   const gameDateSeconds = Math.max(now + 120, Math.min(now + 2 * 3_600, endOfDay));
   const registrationEndsSeconds = now + Math.floor((gameDateSeconds - now) / 2);

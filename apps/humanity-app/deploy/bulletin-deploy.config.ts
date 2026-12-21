@@ -121,8 +121,10 @@ export default {
  *  - `storage`: read this product's host storage, every key, read-only. A
  *    game's chat worker uses it to read the Daily Dollar registry
  *    (`humanity:daily-dollar:<owner>`) so a ticket scratched here does not
- *    show as unscratched there; without it the read is refused with
- *    AccessNotGranted.
+ *    show as unscratched there, the participation record
+ *    (`humanity.participation`), and the removed record (`humanity.removed`,
+ *    by which it knows a Membership ended); without it each read is refused
+ *    with AccessNotGranted, which the worker takes as no record.
  *
  * Keys are bare labels: the host appends the network's TLD, so `dim2.paseo`
  * would name a product that does not exist and grant nothing (the CLI rejects

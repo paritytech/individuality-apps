@@ -92,7 +92,7 @@ function blankArt(): Promise<PngHex> {
 
 /**
  * The back of `look`: its body and coat with no art, so no relief, mark or
- * print, and Suspended's punch, which goes through the card. Caution's tab
+ * print, and Suspended's punch, which goes through the card. The tab
  * stays on the front: its "!" would read backwards.
  */
 export function backLayers(look: CardLook, art: CardArt, nothing: PngHex): MaterialInstance[] {
@@ -101,7 +101,7 @@ export function backLayers(look: CardLook, art: CardArt, nothing: PngHex): Mater
   return [
     ...bodyLayer(design, bare),
     ...coatLayer(design),
-    ...(look.overlay === "suspended" ? overlayLayers(look, art) : []),
+    ...(look.overlay === "cut" ? overlayLayers(look, art) : []),
   ];
 }
 

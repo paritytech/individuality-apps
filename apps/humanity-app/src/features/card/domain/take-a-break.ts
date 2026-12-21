@@ -1,14 +1,18 @@
 // Copyright 2026 Parity Technologies (UK) Ltd.
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-/** The rules of the quiet line under the next-game block and the panel it
- *  opens ("Take a break?"), apart from the DOM so they stay unit-testable:
- *  who sees the line, how many of the next games the panel draws, and its
- *  words. What each answer writes is the participation records' business
- *  (`use-participation.ts`), not this module's. */
-import type { Participation } from "@individuality/shared-records";
-
-import type { WeeklyGameView } from "./weekly-game-view.ts";
+/** The words of the quiet line under the next-game block and of the panel it
+ *  opens ("Take a break?"), apart from the DOM so they stay unit-testable.
+ *  Who sees the line is `nextGame`'s (`offersBreak` of
+ *  `@individuality/standing`), and so is what sitting a game out costs
+ *  (`missCosts`), which picks the skip's caption here. What each answer
+ *  writes is the participation records' business (`use-participation.ts`),
+ *  not this module's.
+ *
+ *  The captions say what a missed game does without a number: how many
+ *  misses a member has left depends on their own record and on a tier that
+ *  moves, and the standing counts only the next one. */
+import type { NextGameBlock } from "@individuality/standing";
 
 export const OPT_OUT = "Opt out of Polkadot membership";
 export const TAKE_A_BREAK = "Take a break?";
@@ -20,12 +24,11 @@ export const HOLD_TO_OPT_OUT = "Hold to opt out";
 export const PRESS_AGAIN = "Press again to opt out";
 export const HOLD_HINT = "Press and hold, or press twice, to opt out.";
 export const KEEP_PLAYING = "Keep playing";
-export const SUSPENDED = "Suspended";
-export const SKIP_CAPTION = "One game off. Your Membership stays as it is, and you’re back in for the game after.";
-/** The opt-out's words when the runtime's absence policy is not read. */
-export const OPT_OUT_CAPTION = "Miss too many games in a row and your Membership is suspended, along with its benefits. You can opt back in anytime.";
-export const optOutCaption = (games: number) => `Miss all ${games} and your Membership is suspended, along with its benefits. You can opt back in anytime.`;
-export const nextGamesLabel = (games: number) => `Your next ${games} games`;
+export const SKIP_CAPTION = "One game off. It counts as a missed game, and you\u2019re back in for the game after.";
+/** The skip's words for a member at risk: this one missed game suspends. */
+export const SKIP_SUSPENDS_CAPTION = "Skipping this game suspends your Membership.";
+export const OPT_OUT_CAPTION =
+  "Every game you miss counts. Miss too many and you\u2019re out of the games, and later your Membership can end. You can opt back in anytime.";
 
 /** How long Hold to opt out is held before it counts. */
 export const HOLD_MS = 1_400;
@@ -33,25 +36,7 @@ export const HOLD_MS = 1_400;
 /** The two answers of the panel. */
 export type BreakPick = "skip" | "out";
 
-/**
- * Whether the quiet line shows under the block: for a player who takes part,
- * and for one who skips a game, so a full opt-out stays reachable. Never for
- * one who opted out, a new player, or one whose standing is unread. Only
- * while the block names a game ahead, where the line sat inside it before:
- * not while the game plays, is being scored, or is gone.
- */
-export function offersBreak(mode: WeeklyGameView["mode"], standing: Participation["state"] | undefined): boolean {
-  if (standing !== "taking-part" && standing !== "skipping" && standing !== "skipping-held") return false;
-  return mode === "no-game" || mode === "upcoming" || mode === "registration-open" || mode === "confirmed";
-}
-
-/**
- * The games missed in a row that suspend Membership: one more than
- * `Score.AbsenceGraceRatio` allows. Null when the policy is not read, or reads
- * as nothing a row of games can show, and the panel draws no games and says
- * it without a number.
- */
-export function gamesToSuspension(policy: { allowedMisses: number } | null | undefined): number | null {
-  if (policy == null || !Number.isInteger(policy.allowedMisses) || policy.allowedMisses < 0) return null;
-  return policy.allowedMisses + 1;
+/** The skip's caption for what sitting the next game out costs: the warning when it would suspend. */
+export function skipCaption(missCosts: NextGameBlock["missCosts"]): string {
+  return missCosts === "suspension" ? SKIP_SUSPENDS_CAPTION : SKIP_CAPTION;
 }

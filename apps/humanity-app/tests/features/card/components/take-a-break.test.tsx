@@ -11,6 +11,7 @@ import { Fragment, createElement, useState } from "react";
 import { act, cleanup, fireEvent, render } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Participation } from "@individuality/shared-records";
+import { nextGame, type NextGameBlock } from "@individuality/standing";
 
 vi.mock("@features/card/chain/participation-read.ts", () => ({ readParticipationRecords: vi.fn(), writeParticipationAct: vi.fn() }));
 
@@ -27,13 +28,13 @@ import {
   PRESS_AGAIN,
   SKIP_CAPTION,
   SKIP_NEXT_GAME,
+  SKIP_SUSPENDS_CAPTION,
   TAKE_A_BREAK,
-  gamesToSuspension,
-  nextGamesLabel,
-  offersBreak,
-  optOutCaption,
 } from "@features/card/domain/take-a-break.ts";
+import { NEXT_GAME_RULES, toGameRead } from "@features/card/domain/weekly-game-view.ts";
 import { PARTICIPATION_SAVE_FAILED, type ParticipationControl } from "@features/card/hooks/use-participation.ts";
+
+import { OUT, PLAYERS, read, REGISTERED as ON_THE_LIST, REMOVABLE, stateOf } from "../../../support/card-states.ts";
 
 const now = 1_800_000_000;
 const HOUR = 3_600;
@@ -65,7 +66,7 @@ function control(standing: Participation = TAKING_PART, overrides: Partial<Parti
 }
 
 /** The panel (the next-game block's other face) and the line under it, as the home holds them, open state included. */
-function Harness(props: { game: CurrentGameResult | null; control: ParticipationControl; suspendAfter: number | null }) {
+function Harness(props: { game: CurrentGameResult | null; control: ParticipationControl; missCosts: NextGameBlock["missCosts"] }) {
   const [open, setOpen] = useState(false);
   return createElement(
     Fragment,
@@ -75,8 +76,8 @@ function Harness(props: { game: CurrentGameResult | null; control: Participation
   );
 }
 
-function line(result: CurrentGameResult | null = REGISTERED, participation = control(), suspendAfter: number | null = 6) {
-  const view = render(createElement(Harness, { game: result, control: participation, suspendAfter }));
+function line(result: CurrentGameResult | null = REGISTERED, participation = control(), missCosts: NextGameBlock["missCosts"] = "a-miss") {
+  const view = render(createElement(Harness, { game: result, control: participation, missCosts }));
   const link = view.getByRole("button", { name: OPT_OUT });
   const panel = view.container.querySelector<HTMLElement>(".break-panel");
   if (panel == null) throw new Error("no panel");
@@ -108,57 +109,79 @@ afterEach(() => {
 });
 
 describe("who sees the line", () => {
-  it.each<[Participation["state"] | undefined, boolean]>([
-    ["taking-part", true],
-    ["skipping", true],
-    ["skipping-held", true],
-    ["opted-out", false],
-    ["opted-out-held", false],
-    ["new", false],
-    ["unknown", false],
-    [undefined, false],
-  ])("a player whose standing is %s: %s", (standing, shown) => {
-    expect(offersBreak("confirmed", standing)).toBe(shown);
-    expect(offersBreak("upcoming", standing)).toBe(shown);
+  /** Whether `nextGame` offers the line to a seated player with this choice, for this game. */
+  const offered = (choice: Participation, result: CurrentGameResult | null, seat = PLAYERS, nowSeconds = now) =>
+    nextGame(stateOf(read.member({ seat }), choice), toGameRead(result), choice, nowSeconds, NEXT_GAME_RULES).offersBreak;
+
+  it.each<[Participation, boolean]>([
+    [{ state: "taking-part", game: "registered" }, true],
+    [{ state: "skipping" }, true],
+    [{ state: "skipping-held" }, true],
+    [{ state: "opted-out" }, false],
+    [{ state: "opted-out-held" }, false],
+    [{ state: "new" }, false],
+    [{ state: "unknown" }, false],
+  ])("a player whose choice is %o: %s", (choice, shown) => {
+    expect(offered(choice, REGISTERED, ON_THE_LIST)).toBe(shown);
+    expect(offered(choice, UPCOMING)).toBe(shown);
   });
 
   it("only while the block names a game ahead", () => {
-    for (const mode of ["no-game", "upcoming", "registration-open", "confirmed"] as const) expect(offersBreak(mode, "taking-part")).toBe(true);
-    for (const mode of ["loading", "unavailable", "play-now", "results-pending", "closed", "cancelled", "unknown"] as const) expect(offersBreak(mode, "taking-part")).toBe(false);
+    const takingPart: Participation = { state: "taking-part", game: "registered" };
+    // no game listed, a game ahead, its sign-up open, and on its list
+    expect(offered(takingPart, { kind: "no-game", gameIndex: 6, nextGame: null })).toBe(true);
+    expect(offered(takingPart, UPCOMING)).toBe(true);
+    expect(offered(takingPart, game({ registered: false }))).toBe(true);
+    expect(offered(takingPart, REGISTERED, ON_THE_LIST)).toBe(true);
+    // unread, as the game plays, and once it is called off
+    expect(offered(takingPart, null)).toBe(false);
+    expect(offered(takingPart, game({ registered: true, registrationEndsSeconds: now - 1 }), ON_THE_LIST)).toBe(false);
+    expect(offered(takingPart, game({ phase: { label: "cancelling", nextDeadlineSeconds: null, secondsRemaining: null } }))).toBe(false);
+  });
+
+  it("never where no miss is recorded: a seat that is out of the games", () => {
+    const takingPart: Participation = { state: "taking-part", game: "none" };
+    expect(offered(takingPart, UPCOMING, OUT)).toBe(false);
+    expect(offered(takingPart, UPCOMING, REMOVABLE)).toBe(false);
   });
 });
 
-describe("how many games the panel draws", () => {
-  it("draws one more than the runtime's allowed misses, and none without the policy", () => {
-    expect(gamesToSuspension({ allowedMisses: 5 })).toBe(6);
-    expect(gamesToSuspension({ allowedMisses: 2 })).toBe(3);
-    expect(gamesToSuspension(null)).toBeNull();
-    expect(gamesToSuspension(undefined)).toBeNull();
-    expect(gamesToSuspension({ allowedMisses: Number.NaN })).toBeNull();
+describe("what an answer costs", () => {
+  // The words of .claude/plans/standing/words-draft.md, "Next-game block, tray, sheet".
+  it("says its captions as the draft has them", () => {
+    expect(SKIP_CAPTION).toBe("One game off. It counts as a missed game, and you\u2019re back in for the game after.");
+    expect(SKIP_SUSPENDS_CAPTION).toBe("Skipping this game suspends your Membership.");
+    expect(OPT_OUT_CAPTION).toBe(
+      "Every game you miss counts. Miss too many and you\u2019re out of the games, and later your Membership can end. You can opt back in anytime.",
+    );
   });
 
-  it.each([6, 3, 8])("draws %i games, and says so", (games) => {
-    const { view } = opened(REGISTERED, control(), games);
-    expect(view.getByTestId("break-games").querySelectorAll(".break-game")).toHaveLength(games);
-    expect(view.container.textContent).toContain(nextGamesLabel(games));
+  const captions = (view: ReturnType<typeof render>) =>
+    Array.from(view.container.querySelectorAll(".break-caption p")).map((caption) => caption.textContent);
+  const shownCaption = (view: ReturnType<typeof render>) => view.container.querySelector(".break-caption .is-on")?.textContent;
+
+  it.each<[NextGameBlock["missCosts"]]>([["a-miss"], ["nothing"], [null]])("says a skip is a missed game when missing costs %s", (missCosts) => {
+    const { view } = opened(REGISTERED, control(), missCosts);
+    expect(shownCaption(view)).toBe(SKIP_CAPTION);
+    expect(captions(view)).toEqual([SKIP_CAPTION, OPT_OUT_CAPTION]);
+  });
+
+  it("warns before a skip that would suspend, in place of the skip's words", () => {
+    const { view } = opened(REGISTERED, control(), "suspension");
+    expect(shownCaption(view)).toBe(SKIP_SUSPENDS_CAPTION);
+    expect(view.container.textContent).not.toContain(SKIP_CAPTION);
+    // the opt-out's words are the same whatever the next miss does
     fireEvent.click(radio(view, OPT_OUT_FOR_NOW));
-    expect(view.container.textContent).toContain(optOutCaption(games));
+    expect(shownCaption(view)).toBe(OPT_OUT_CAPTION);
   });
 
-  it("draws no games without the policy, and says it without a number", () => {
-    const { view } = opened(REGISTERED, control(), null);
-    expect(view.queryByTestId("break-games")).toBeNull();
-    expect(view.container.textContent).not.toMatch(/Your next/);
-    expect(view.container.textContent).toContain(OPT_OUT_CAPTION);
-    expect(view.container.textContent).not.toMatch(/\d/);
-  });
-
-  it("empties the next game for a skip, and every game for an opt-out", () => {
+  it("draws no row of games and counts none: what a miss does is said without a number", () => {
     const { view } = opened();
-    const off = () => Array.from(view.getByTestId("break-games").querySelectorAll(".break-game")).map((dot) => dot.hasAttribute("data-off"));
-    expect(off()).toEqual([true, false, false, false, false, false]);
+    expect(view.queryByTestId("break-games")).toBeNull();
+    expect(view.container.querySelector(".break-game, .break-suspended")).toBeNull();
+    expect(view.container.textContent).not.toMatch(/Your next|Miss all|\d/);
     fireEvent.click(radio(view, OPT_OUT_FOR_NOW));
-    expect(off()).toEqual([true, true, true, true, true, true]);
+    expect(shownCaption(view)).not.toMatch(/\d/);
   });
 });
 

@@ -22,16 +22,10 @@ vi.mock("@features/card/hooks/use-lite-username-upgrade.ts", () => ({
 }));
 
 import { useUsernameUpgradeAction } from "@features/card/hooks/use-username-upgrade-action.ts";
+import { cardOf, read } from "../../../support/card-states.ts";
 
 const ACCOUNT = "5GrwvaEF5zXb26Fz9rcQpDWS57CtERHpNehXCPcNoHGKutQY";
-const card = {
-  kind: "card",
-  usernameUpgradeSupported: true,
-  accountAddress: ACCOUNT,
-  primaryUsername: "marlow.42",
-  state: { kind: "member", activeWeeks: 3, lastAttendedGame: 42, attendanceHistory: 0xff, window: 8 },
-  snapshot: { isUpgradedIdentity: false, participant: { recognition: "NotRecognized" } },
-} as unknown as Parameters<typeof useUsernameUpgradeAction>[0];
+const card = cardOf(read.member(), { accountAddress: ACCOUNT, primaryUsername: "marlow.42" });
 
 beforeEach(() => {
   mocks.failed.mockReset();

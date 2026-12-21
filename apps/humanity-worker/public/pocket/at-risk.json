@@ -729,7 +729,7 @@
                   {
                     "tag": "String",
                     "value": {
-                      "text": "FRESH MEMBER"
+                      "text": "FRESH MEMBER \u00b7 AT RISK"
                     }
                   }
                 ]
@@ -823,6 +823,347 @@
           ],
           "props": {},
           "children": []
+        }
+      },
+      {
+        "tag": "Box",
+        "value": {
+          "modifiers": [
+            {
+              "tag": "FillWidth",
+              "value": true
+            },
+            {
+              "tag": "FillHeight",
+              "value": true
+            },
+            {
+              "tag": "Padding",
+              "value": {
+                "top": 58,
+                "end": 0,
+                "bottom": 0,
+                "start": 0
+              }
+            }
+          ],
+          "props": {
+            "contentAlignment": "TopEnd"
+          },
+          "children": [
+            {
+              "tag": "Box",
+              "value": {
+                "modifiers": [
+                  {
+                    "tag": "Width",
+                    "value": 32
+                  },
+                  {
+                    "tag": "Height",
+                    "value": 44
+                  },
+                  {
+                    "tag": "Background",
+                    "value": {
+                      "color": "FgPrimary",
+                      "shape": {
+                        "tag": "Rounded",
+                        "value": 5
+                      }
+                    }
+                  }
+                ],
+                "props": {},
+                "children": []
+              }
+            }
+          ]
+        }
+      },
+      {
+        "tag": "Box",
+        "value": {
+          "modifiers": [
+            {
+              "tag": "FillWidth",
+              "value": true
+            },
+            {
+              "tag": "FillHeight",
+              "value": true
+            },
+            {
+              "tag": "Padding",
+              "value": {
+                "top": 58,
+                "end": 0,
+                "bottom": 0,
+                "start": 0
+              }
+            }
+          ],
+          "props": {
+            "contentAlignment": "TopEnd"
+          },
+          "children": [
+            {
+              "tag": "Box",
+              "value": {
+                "modifiers": [
+                  {
+                    "tag": "Width",
+                    "value": 5
+                  },
+                  {
+                    "tag": "Height",
+                    "value": 44
+                  },
+                  {
+                    "tag": "Background",
+                    "value": {
+                      "color": "FgPrimary",
+                      "shape": {
+                        "tag": "Square"
+                      }
+                    }
+                  }
+                ],
+                "props": {},
+                "children": []
+              }
+            }
+          ]
+        }
+      },
+      {
+        "tag": "Box",
+        "value": {
+          "modifiers": [
+            {
+              "tag": "FillWidth",
+              "value": true
+            },
+            {
+              "tag": "FillHeight",
+              "value": true
+            },
+            {
+              "tag": "Padding",
+              "value": {
+                "top": 61,
+                "end": 0,
+                "bottom": 0,
+                "start": 0
+              }
+            }
+          ],
+          "props": {
+            "contentAlignment": "TopEnd"
+          },
+          "children": [
+            {
+              "tag": "Box",
+              "value": {
+                "modifiers": [
+                  {
+                    "tag": "Width",
+                    "value": 29
+                  },
+                  {
+                    "tag": "Height",
+                    "value": 38
+                  },
+                  {
+                    "tag": "Background",
+                    "value": {
+                      "color": "FgWarning",
+                      "shape": {
+                        "tag": "Rounded",
+                        "value": 3
+                      }
+                    }
+                  }
+                ],
+                "props": {},
+                "children": []
+              }
+            }
+          ]
+        }
+      },
+      {
+        "tag": "Box",
+        "value": {
+          "modifiers": [
+            {
+              "tag": "FillWidth",
+              "value": true
+            },
+            {
+              "tag": "FillHeight",
+              "value": true
+            },
+            {
+              "tag": "Padding",
+              "value": {
+                "top": 61,
+                "end": 0,
+                "bottom": 0,
+                "start": 0
+              }
+            }
+          ],
+          "props": {
+            "contentAlignment": "TopEnd"
+          },
+          "children": [
+            {
+              "tag": "Box",
+              "value": {
+                "modifiers": [
+                  {
+                    "tag": "Width",
+                    "value": 3
+                  },
+                  {
+                    "tag": "Height",
+                    "value": 38
+                  },
+                  {
+                    "tag": "Background",
+                    "value": {
+                      "color": "FgWarning",
+                      "shape": {
+                        "tag": "Square"
+                      }
+                    }
+                  }
+                ],
+                "props": {},
+                "children": []
+              }
+            }
+          ]
+        }
+      },
+      {
+        "tag": "Box",
+        "value": {
+          "modifiers": [
+            {
+              "tag": "FillWidth",
+              "value": true
+            },
+            {
+              "tag": "FillHeight",
+              "value": true
+            },
+            {
+              "tag": "Padding",
+              "value": {
+                "top": 73,
+                "end": 12,
+                "bottom": 0,
+                "start": 0
+              }
+            }
+          ],
+          "props": {
+            "contentAlignment": "TopEnd"
+          },
+          "children": [
+            {
+              "tag": "Box",
+              "value": {
+                "modifiers": [
+                  {
+                    "tag": "Width",
+                    "value": 4
+                  },
+                  {
+                    "tag": "Height",
+                    "value": 10
+                  },
+                  {
+                    "tag": "Opacity",
+                    "value": 230
+                  },
+                  {
+                    "tag": "Background",
+                    "value": {
+                      "color": "BgSurfaceMain",
+                      "shape": {
+                        "tag": "Rounded",
+                        "value": 2
+                      }
+                    }
+                  }
+                ],
+                "props": {},
+                "children": []
+              }
+            }
+          ]
+        }
+      },
+      {
+        "tag": "Box",
+        "value": {
+          "modifiers": [
+            {
+              "tag": "FillWidth",
+              "value": true
+            },
+            {
+              "tag": "FillHeight",
+              "value": true
+            },
+            {
+              "tag": "Padding",
+              "value": {
+                "top": 84,
+                "end": 12,
+                "bottom": 0,
+                "start": 0
+              }
+            }
+          ],
+          "props": {
+            "contentAlignment": "TopEnd"
+          },
+          "children": [
+            {
+              "tag": "Box",
+              "value": {
+                "modifiers": [
+                  {
+                    "tag": "Width",
+                    "value": 4
+                  },
+                  {
+                    "tag": "Height",
+                    "value": 4
+                  },
+                  {
+                    "tag": "Opacity",
+                    "value": 230
+                  },
+                  {
+                    "tag": "Background",
+                    "value": {
+                      "color": "BgSurfaceMain",
+                      "shape": {
+                        "tag": "Circle"
+                      }
+                    }
+                  }
+                ],
+                "props": {},
+                "children": []
+              }
+            }
+          ]
         }
       }
     ]

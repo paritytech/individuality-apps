@@ -2,20 +2,20 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 /**
- * The personhood section of the debug panel — the reason it exists.
+ * The personhood section of the debug panel: the reason it exists.
  *
- * The card's states now match the runtime's one for one, so `kind` can tell
- * a recognized person from one still waiting for a ring key. The label below
- * still reports the runtime's own view, in the runtime's own words: this is
- * the chain-facing surface, and `Lite person` or `Score.register` is what
- * someone debugging against the chain is looking for.
+ * The card's state is the shared standing (`@individuality/standing`): a
+ * stage, a seat and the at-risk flag. The rows below report it in those
+ * words, and beside it every chain fact it was derived from, in the chain's
+ * own words: this is the chain-facing surface, and `Lite person` or
+ * `Score.register` is what someone debugging against the chain is looking
+ * for.
  */
 import {
-  personhoodStateFor,
+  cardStateTag,
   type HumanityCardSnapshot,
   type HumanityCardState,
 } from "@humanity/shared/card/humanity-card-state.ts";
-import type { PersonhoodState } from "@humanity/shared/chain/individuality.ts";
 
 import type {
   DeviceKeyCheck,
@@ -46,41 +46,54 @@ function attendanceBits(history: number): string {
   return `${bits.join("")} (latest first)`;
 }
 
-/** The runtime's seven states, in runtime vocabulary.
- *
- *  The one case the runtime cannot describe is a Member the rings placed and
- *  the score has never recognised — the sudo faucet and every future DIM land
- *  exactly there, with a key in the ring and no participant record to explain
- *  it. Which recognition variant produced a `Member` is the panel's own
- *  `recognition` row, so nothing is lost by not repeating it here. */
-export function matrixLabel(
-  card: HumanityCardState,
-  state: PersonhoodState,
-): string {
-  if (
-    card.kind === "member" &&
-    (state.tag === "NotEnrolled" ||
-      state.tag === "Lite" ||
-      state.tag === "Candidate")
-  ) {
-    return "Member (ring inclusion, no Score recognition)";
+/**
+ * The standing in one line: the stage with what qualifies it, then the seat.
+ * The words are the package's own (`standing.ts` holds what each means).
+ */
+export function standingLabel(state: HumanityCardState): string {
+  const seat = "seat" in state ? `, seat ${seatLabel(state)}` : "";
+  switch (state.stage) {
+    case "new":
+      return state.devicehood ? "new (devicehood)" : "new (not enrolled)";
+    case "candidate":
+      return `candidate (${state.gamesToMembership ?? "?"} game(s) to go)${seat}`;
+    case "finishing":
+      return `finishing (step ${state.step}${state.step === "register" ? ": Score.register not in" : ": key not in the ring yet"})${seat}`;
+    case "member":
+      return `member (${state.origin === "games" ? "by the games" : "by another road"}${state.atRisk === true ? ", at risk" : ""})${seat}`;
+    case "suspended":
+      return `suspended (${state.cause}, restore ${state.restore ?? "not ours to send"})${seat}`;
+    case "removed":
+      return "removed (the Membership ended on this account)";
   }
-  switch (state.tag) {
-    case "NotEnrolled":
-      return "Not enrolled (empty)";
-    case "Lite":
-      return "Lite person (lite)";
-    case "Candidate":
-      return `Candidate (scoring, ${state.gamesRemaining} game(s) to go)`;
-    case "MembershipReady":
-      return "Membership ready (claim it — Score.register not called)";
-    case "Member":
-      return "Member (included)";
-    case "Caution":
-      return "Caution (at risk)";
-    case "Suspended":
-      return "Suspended (lost)";
+}
+
+function seatLabel(state: Extract<HumanityCardState, { seat: unknown }>): string {
+  switch (state.seat) {
+    case "sitting-out":
+      return `sitting-out (${state.why}${state.held ? ", held for this game" : ""})`;
+    case "out":
+    case "removable": {
+      const back = state.comeBack === null ? "" : `, come back ${state.comeBack}`;
+      const after = state.deadline === null ? "" : `, removable after block ${state.deadline.afterBlock}`;
+      return `${state.seat}${after}${back}`;
+    }
+    default:
+      return state.seat;
   }
+}
+
+/** The game seat as the chain stores it. */
+function seatRow(seat: HumanityCardSnapshot["chain"]["seat"]): DebugRow {
+  const value =
+    seat === undefined
+      ? MISSING
+      : seat.list === "players"
+        ? `Game.Players (${seat.registration})`
+        : seat.list === "archived"
+          ? `Game.ArchivedPlayers (${seat.archivedSince === null ? "unkickable" : `since block ${seat.archivedSince}`})`
+          : "none";
+  return { label: "game seat", value };
 }
 
 /**
@@ -332,8 +345,7 @@ function membershipRows(standing: PersonRingStanding | null): DebugRow[] {
 }
 
 /** Every personhood signal the card derived its state from, inputs included:
- *  the threshold and grace policy are otherwise invisible on the states that
- *  do not happen to quote them. */
+ *  the row, the seat, the ring and the rules it was judged by. */
 export function personhoodRows(
   state: HumanityCardState,
   snapshot: HumanityCardSnapshot,
@@ -342,11 +354,12 @@ export function personhoodRows(
   devicehoodRing: DevicehoodRingProbe | null = null,
   deviceKeyCheck: DeviceKeyCheck | null = null,
 ): DebugRow[] {
-  const { participant, personhoodThreshold, policy } = snapshot;
+  const { chain, rules } = snapshot;
+  const participant = chain.row?.participant ?? null;
   const rows: DebugRow[] = [
-    { label: "card state", value: state.kind },
-    { label: "matrix state", value: matrixLabel(state, personhoodStateFor(snapshot)) },
-    scoreRow(participant?.score ?? null, personhoodThreshold),
+    { label: "card state", value: cardStateTag(state) },
+    { label: "standing", value: standingLabel(state) },
+    scoreRow(participant?.score ?? null, rules.personhoodThreshold),
     { label: "recognition", value: participant?.recognition ?? MISSING },
     {
       label: "reached personhood",
@@ -359,16 +372,31 @@ export function personhoodRows(
           ? MISSING
           : bool(participant.hasEverReachedPersonhood),
     },
+    seatRow(chain.seat),
+    { label: "seat path", value: chain.seatPath ?? MISSING },
     { label: "lite person", value: bool(snapshot.isLitePerson) },
     ...devicehoodRows(devicehood),
     ...devicehoodRingRows(devicehoodRing),
     deviceKeyCheckRow(deviceKeyCheck),
     ...membershipRows(membershipStanding),
+    { label: "ring, as the standing reads it", value: chain.ring ?? "never asked" },
     { label: "upgraded identity", value: bool(snapshot.isUpgradedIdentity) },
     {
       label: "grace policy",
-      value: `${policy.allowedMisses} allowed misses / ${policy.window} game window`,
+      value:
+        rules.absence === null
+          ? "not set yet (the ratio is 0, 0)"
+          : `${rules.absence.allowedMisses} allowed misses / ${rules.absence.window} game window`,
     },
+    {
+      label: "kickout delay",
+      value: rules.kickoutDelayBlocks === null ? MISSING : `${rules.kickoutDelayBlocks} blocks`,
+    },
+    {
+      label: "block time",
+      value: rules.blockTimeMs === null ? "not measured yet" : `${Math.round(rules.blockTimeMs)} ms`,
+    },
+    { label: "read at", value: `block ${chain.at.number}` },
   ];
   if (participant != null) {
     rows.push(
@@ -385,18 +413,12 @@ export function personhoodRows(
         value: participant.lastAttendedGame?.toString() ?? MISSING,
       },
       // The tenure that ranks the card; missing on a runtime that does not
-      // keep the count, which the card reads as 0.
+      // keep the count, which the card reads as not known.
       {
         label: "games while recognised",
-        value: participant.attendedGamesWhileRecognized?.toString() ?? MISSING,
+        value: chain.row?.tenureGames?.toString() ?? MISSING,
       },
     );
-  }
-  if (state.kind === "caution") {
-    rows.push({
-      label: "projected misses",
-      value: `${state.misses} of ${state.allowedMisses} allowed (next absence)`,
-    });
   }
   return rows;
 }

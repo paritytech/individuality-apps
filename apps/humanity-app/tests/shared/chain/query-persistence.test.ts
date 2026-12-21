@@ -198,7 +198,7 @@ describe("query persistence", () => {
   it("scopes the cache key and buster to schema, network, and genesis hash", () => {
     const network = resolveNetwork(envConfig.chain.network);
     expect(PERSIST_KEY).toBe(
-      `humanity-prizes:query:v5-${network.key}-${network.peopleChain.genesisHash}`,
+      `humanity-prizes:query:v6-${network.key}-${network.peopleChain.genesisHash}`,
     );
     expect(persistOptions.buster).toBe(PERSIST_KEY);
     expect(persistOptions.maxAge).toBe(PERSIST_MAX_AGE_MS);
@@ -227,6 +227,8 @@ describe("dropRetiredCacheScopes", () => {
     storage.setItem(`humanity-prizes:last-card:v4-${scope}`, "{}");
     storage.setItem(`humanity-prizes:query:v5-${scope}`, "{}");
     storage.setItem(`humanity-prizes:last-card:v5-${scope}`, "{}");
+    storage.setItem(`humanity-prizes:query:v6-${scope}`, "{}");
+    storage.setItem(`humanity-prizes:last-card:v6-${scope}`, "{}");
     storage.setItem("humanity-prizes:debug", "{}");
     storage.setItem("humanity-prizes:network", "{}");
     // Per-device flags once keyed on the schema scope; they key on the
@@ -240,8 +242,9 @@ describe("dropRetiredCacheScopes", () => {
 
     expect([...storage.map.keys()].sort()).toEqual(
       [
-        `humanity-prizes:query:v5-${scope}`,
-        `humanity-prizes:last-card:v5-${scope}`,
+        // v5 held the card kinds from before the shared standing: gone with every older one.
+        `humanity-prizes:query:v6-${scope}`,
+        `humanity-prizes:last-card:v6-${scope}`,
         "humanity-prizes:debug",
         "humanity-prizes:network",
         `humanity-prizes:hints:${scope}`,

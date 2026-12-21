@@ -11,13 +11,18 @@ import { describe, expect, it, vi, beforeEach } from "vitest";
 import { createElement, isValidElement, type ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 
-import { WeeklyGameBlock } from "@features/card/components/WeeklyGameBlock.tsx";
+import { nextGame } from "@individuality/standing";
+
+import { WeeklyGameBlock, type WeeklyGameBlockProps } from "@features/card/components/WeeklyGameBlock.tsx";
+import { NEXT_GAME_RULES, playersOf, toGameRead } from "@features/card/domain/weekly-game-view.ts";
 import { navigateTo } from "@humanity/shared/chain/host-api.ts";
 import type { CurrentGameResult } from "@features/card/domain/current-game.ts";
 import { envConfig } from "@humanity/shared/config/env.ts";
 import { dim2Url, resolveNetwork } from "@humanity/shared/chain/networks.ts";
 import { formatCardLeaf } from "@features/card/domain/game-schedule.ts";
 import * as words from "@features/card/domain/weekly-game-words.ts";
+
+import { NO_CHOICE, state } from "../../../support/card-states.ts";
 
 vi.mock("@humanity/shared/chain/host-api.ts", () => ({
   navigateTo: vi.fn(() => Promise.resolve({ ok: true, value: undefined })),
@@ -75,6 +80,16 @@ function game(overrides: Partial<CurrentGameResult> = {}): CurrentGameResult {
   } as CurrentGameResult;
 }
 
+/**
+ * The block's props for a game, decided as the home decides them: for a
+ * person with no seat and no choice on record, the new player the block
+ * draws when nothing says otherwise. Null is a game that is unread.
+ */
+function blockProps(result: CurrentGameResult | null, nowSeconds = now, registering = false): WeeklyGameBlockProps {
+  const block = nextGame(state.devicehood(), toGameRead(result, registering), NO_CHOICE, nowSeconds, NEXT_GAME_RULES);
+  return { block, players: playersOf(result, block), nowSeconds };
+}
+
 function render(
   result: CurrentGameResult,
   registering = false,
@@ -82,14 +97,7 @@ function render(
   nowSeconds = now,
 ): string {
   return renderToStaticMarkup(
-    createElement(WeeklyGameBlock, {
-      game: result,
-      pending: false,
-      unavailable: false,
-      nowSeconds,
-      registering,
-      registerError,
-    }),
+    createElement(WeeklyGameBlock, { ...blockProps(result, nowSeconds, registering), registerError }),
   );
 }
 
@@ -99,16 +107,7 @@ function clickFirstButton(
   onRegister?: () => void,
   registering = false,
 ): void {
-  const button = findButton(
-    WeeklyGameBlock({
-      game: result,
-      pending: false,
-      unavailable: false,
-      nowSeconds,
-      onRegister,
-      registering,
-    }),
-  );
+  const button = findButton(WeeklyGameBlock({ ...blockProps(result, nowSeconds, registering), onRegister }));
   button?.onClick?.();
 }
 
@@ -259,14 +258,7 @@ describe("WeeklyGameBlock in for the game", () => {
 
 describe("WeeklyGameBlock unavailable and unknown states", () => {
   it("omits the block when the game read is unavailable", () => {
-    const html = renderToStaticMarkup(
-      createElement(WeeklyGameBlock, {
-        game: null,
-        pending: false,
-        unavailable: true,
-        nowSeconds: now,
-      }),
-    );
+    const html = renderToStaticMarkup(createElement(WeeklyGameBlock, blockProps(null)));
 
     expect(html).toBe("");
     expect(html).not.toContain("couldn");

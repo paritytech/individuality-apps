@@ -2,8 +2,10 @@
 // Copyright 2026 Parity Technologies (UK) Ltd.
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-/** The weekly-game block by where the player stands with the weekly games
- *  (`participation` in `@individuality/shared-records`), as the chat's card
+/** The weekly-game block by the player's choice on the weekly games
+ *  (`participation` in `@individuality/shared-records`), decided by
+ *  `nextGame` of `@individuality/standing` as the home hands it in, and
+ *  drawn as the chat's card
  *  draws it: a player who takes part reads You're going from the start, and
  *  I'll be there is only for one who never signed up, or whose sign-up the
  *  chat gave up on; no opt-out in the block (the home draws it beneath,
@@ -15,6 +17,7 @@ import { createElement } from "react";
 import { cleanup, fireEvent, render } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Participation } from "@individuality/shared-records";
+import { nextGame } from "@individuality/standing";
 
 vi.mock("@humanity/shared/chain/host-api.ts", () => ({
   navigateTo: vi.fn(() => Promise.resolve({ ok: true, value: undefined })),
@@ -33,7 +36,10 @@ import {
 } from "@features/card/domain/weekly-game-words.ts";
 import { OPT_OUT } from "@features/card/domain/take-a-break.ts";
 import type { CurrentGameResult } from "@features/card/domain/current-game.ts";
+import { NEXT_GAME_RULES, playersOf, toGameRead } from "@features/card/domain/weekly-game-view.ts";
 import { PARTICIPATION_SAVE_FAILED, type ParticipationControl } from "@features/card/hooks/use-participation.ts";
+
+import { NO_CHOICE, PLAYERS, read, REGISTERED as ON_THE_LIST, stateOf } from "../../../support/card-states.ts";
 
 const now = 1_800_000_000;
 const HOUR = 3_600;
@@ -63,12 +69,19 @@ function control(standing: Participation, overrides: Partial<ParticipationContro
   return { standing, act: vi.fn(), acting: false, error: null, ...overrides };
 }
 
+/**
+ * The block of a seated member for a game, decided as the home decides it:
+ * the standing derived with the choice (none on record for a fixture with no
+ * control), then `nextGame` over it.
+ */
 function block(result: CurrentGameResult, participation?: ParticipationControl, extra: Record<string, unknown> = {}) {
+  const choice = participation?.standing ?? NO_CHOICE;
+  const seat = result.kind === "game" && result.registered === true ? ON_THE_LIST : PLAYERS;
+  const decided = nextGame(stateOf(read.member({ seat }), choice), toGameRead(result), choice, now, NEXT_GAME_RULES);
   return render(
     createElement(WeeklyGameBlock, {
-      game: result,
-      pending: false,
-      unavailable: false,
+      block: decided,
+      players: playersOf(result, decided),
       nowSeconds: now,
       onRegister: vi.fn(),
       participation,
@@ -84,7 +97,9 @@ afterEach(cleanup);
 describe("WeeklyGameBlock by where the player stands", () => {
   it.each<[string, CurrentGameResult, Participation | undefined, string[], string[], string[]]>([
     ["a new player, while sign-up is open", OPEN, { state: "new" }, [], [ILL_BE_THERE], [OPT_OUT, ILL_JOIN_AGAIN]],
-    ["a player whose standing is not read yet", OPEN, { state: "unknown" }, [], [], [ILL_BE_THERE, OPT_OUT, ILL_JOIN_AGAIN]],
+    // Seated with no choice on record: sitting out, with the way in the same as after an opt-out.
+    ["a seated player with no choice on record, before sign-up opens", UPCOMING, { state: "new" }, [], [ILL_JOIN_AGAIN], [ILL_BE_THERE, OPT_OUT]],
+    ["a player whose choice is not read yet", OPEN, { state: "unknown" }, [], [], [ILL_BE_THERE, OPT_OUT, ILL_JOIN_AGAIN]],
     ["a fixture with no standing, on the game", REGISTERED, undefined, [GOING], [], [OPT_OUT]],
     ["a player who takes part, before the chat signs them up", OPEN, { state: "taking-part", game: "signing" }, [GOING], [], [ILL_BE_THERE, OPT_OUT]],
     ["a player who takes part, with no sign-up started yet", OPEN, { state: "taking-part", game: "none" }, [GOING], [], [ILL_BE_THERE]],

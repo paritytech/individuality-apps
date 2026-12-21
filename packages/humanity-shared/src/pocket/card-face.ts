@@ -14,8 +14,8 @@
  *   shows nothing about anyone, so it is right before anything is known.
  * - **Materials** (`card-looks/layers.ts`): the card is set up and the host
  *   draws materials (shaders), and has not reported them failing for this
- *   card. Every standing has a look (`card-looks/look.ts`), Caution and
- *   Suspended included. The worker draws the art first; until it lands the
+ *   card. Every standing has a look (`card-looks/look.ts`), at risk, suspended
+ *   and removed included. The worker draws the art first; until it lands the
  *   host keeps showing the face it has.
  * - **Flat** (`humanity-face.ts`): the card is set up, and the host draws no
  *   materials, or reported them failing (a material expired on Bulletin, say).
