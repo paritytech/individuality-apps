@@ -6,7 +6,7 @@ import type {
   HumanityCardSnapshot,
 } from "@humanity/shared/card/humanity-card-state.ts";
 import type { RingPosition } from "@humanity/shared/chain/ring-membership.ts";
-import { MEMBER_MATERIALS } from "@features/card/components/card-materials.ts";
+import { rankForGames, tenureRank } from "@humanity/shared/card-looks/tenure.ts";
 
 /** Included in the Membership ring, as the states past Membership are. */
 const INCLUDED: RingPosition = {
@@ -67,7 +67,10 @@ function participant(
     reachedPersonhood: false,
     hasEverReachedPersonhood: false,
     recognition: "NotRecognized",
+    newlyRecognized: false,
     lastAttendedGame: 42,
+    // No game attended while recognised: a candidate has none to count.
+    attendedGamesWhileRecognized: 0,
     ...overrides,
   };
 }
@@ -99,27 +102,31 @@ export function clampCandidateProgress(progress: CandidateProgress): CandidatePr
   return { score, threshold };
 }
 
-/** The first week of each member tier. The card looks the same from one to
- *  the next, so these are the only weeks worth picking. */
-export const MEMBER_TIER_WEEKS: readonly number[] = MEMBER_MATERIALS.map((tier) => tier.weeks);
-
-const FIRST_TIER_WEEKS = MEMBER_MATERIALS[0].weeks;
-
-/** Week 2, the first tier past fresh silver: the look the member scenarios
- *  had before their weeks could be picked. */
+/** The streak the member scenarios start at. */
 export const DEFAULT_MEMBER_WEEKS = 2;
 
-/** The first week of the tier `weeks` falls in; below the first tier is the first. */
+/** A year of weeks: enough streak for any line the home writes about it. */
+export const MAX_DEBUG_STREAK = 52;
+
+/** A whole streak of at least one week (a member has attended) and at most `MAX_DEBUG_STREAK`. */
 export function clampMemberWeeks(weeks: number): number {
   if (!Number.isFinite(weeks)) return DEFAULT_MEMBER_WEEKS;
-  return MEMBER_TIER_WEEKS.reduce((tier, start) => (weeks >= start ? start : tier), FIRST_TIER_WEEKS);
+  return Math.min(MAX_DEBUG_STREAK, Math.max(1, Math.round(weeks)));
 }
 
-/** The first week of the neighbouring tier, held at either end of the ramp. */
-export function stepMemberWeeks(weeks: number, step: 1 | -1): number {
-  const index = MEMBER_TIER_WEEKS.indexOf(clampMemberWeeks(weeks));
-  const next = Math.min(MEMBER_TIER_WEEKS.length - 1, Math.max(0, index + step));
-  return MEMBER_TIER_WEEKS[next] ?? FIRST_TIER_WEEKS;
+/**
+ * A member's tenure, the games attended while recognised that rank their card
+ * (`card-looks/tenure.ts`), the app's own and the Pocket's alike: a different
+ * number from the streak above, which only the home reads. Picked a rank at a
+ * time, since every game between two ranks draws the same card. It starts at
+ * the first rank with a colour of its own, so a member's card shows one.
+ */
+export const DEFAULT_TENURE_GAMES = tenureRank("returning").fromGames;
+
+/** The first game of the rank `games` falls in; below the first rank is the first. */
+export function clampTenureGames(games: number): number {
+  if (!Number.isFinite(games)) return DEFAULT_TENURE_GAMES;
+  return rankForGames(games).fromGames;
 }
 
 /** Creates a card-derivation input for a selectable debug state.
@@ -130,11 +137,14 @@ export function stepMemberWeeks(weeks: number, step: 1 | -1): number {
  *  Membership ring already settles the state, which is every scenario past
  *  Candidate. The candidate's score and threshold are the panel's, and so
  *  are a member's weeks, carried as the attendance streak because that is
- *  what the card counts weeks from. */
+ *  what the home counts weeks from, and a member's
+ *  tenure, carried as the record's games while recognised because that is
+ *  what ranks the card (Membership ready, Member, Caution and Suspended). */
 export function scenarioSnapshot(
   id: DebugScenarioId,
   candidate: CandidateProgress = DEFAULT_CANDIDATE_PROGRESS,
   memberWeeks: number = DEFAULT_MEMBER_WEEKS,
+  tenureGames: number = DEFAULT_TENURE_GAMES,
 ): HumanityCardSnapshot {
   switch (id) {
     case "not-enrolled":
@@ -178,6 +188,7 @@ export function scenarioSnapshot(
           streak: { tag: "Attended", count: memberWeeks },
           reachedPersonhood: true,
           hasEverReachedPersonhood: true,
+          attendedGamesWhileRecognized: tenureGames,
         }),
         personhoodThreshold: 10,
         policy: POLICY,
@@ -198,6 +209,7 @@ export function scenarioSnapshot(
           reachedPersonhood: true,
           hasEverReachedPersonhood: true,
           recognition: "Recognized",
+          attendedGamesWhileRecognized: tenureGames,
         }),
         personhoodThreshold: 10,
         policy: POLICY,
@@ -217,6 +229,7 @@ export function scenarioSnapshot(
           reachedPersonhood: true,
           hasEverReachedPersonhood: true,
           recognition: "Recognized",
+          attendedGamesWhileRecognized: tenureGames,
         }),
         personhoodThreshold: 10,
         policy: POLICY,
@@ -234,6 +247,7 @@ export function scenarioSnapshot(
           reachedPersonhood: true,
           hasEverReachedPersonhood: true,
           recognition: "Suspended",
+          attendedGamesWhileRecognized: tenureGames,
         }),
         personhoodThreshold: 10,
         policy: POLICY,

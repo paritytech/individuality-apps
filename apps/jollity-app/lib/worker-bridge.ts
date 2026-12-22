@@ -14,6 +14,8 @@
  * report that the player has been through them, and the card of that game
  * then shows the won ticket. The game screen adds that the report landed, so
  * a player who played and was not confirmed is not told they missed the game.
+ * The collectables screen adds which collectibles were in the Pocket book when
+ * the player closed it, and the worker mints those.
  * The worker reads the game and the player from the chain itself.
  *
  * A third key, `jollity.registration` (`GAME_REGISTRATION_KEY` in
@@ -33,32 +35,41 @@ const SEEN_KEY = "jollity.seen"
 const seenWrites = new Map<string, Promise<void>>()
 
 /**
- * Records that the player has been through one part of a game.
+ * Merges what one screen reports into the record of a game.
  *
- * It merges, so each screen reports its own part. Writes to one game queue up,
- * since two that overlap would each drop the part of the other.
+ * Writes to one game queue up, since two that overlap would each drop the part
+ * of the other.
  */
-export async function markSeen(gameIndex: number, part: "chest" | "draw" | "report"): Promise<void> {
+async function mergeSeen(gameIndex: number, report: (pocketed: string[]) => Record<string, unknown>): Promise<void> {
   const key = `${SEEN_KEY}:${gameIndex}`
   const write = async () => {
     try {
       const storage = await hostStorage()
       if (!storage) return
-      const stored = ((await storage.readJSON(key)) as { chest?: boolean; draw?: boolean; report?: boolean } | null) ?? {}
+      const stored = ((await storage.readJSON(key)) as { chest?: boolean; draw?: boolean; report?: boolean; pocketed?: unknown } | null) ?? {}
+      const pocketed: string[] = Array.isArray(stored.pocketed) ? stored.pocketed : []
       await storage.writeJSON(key, {
         chest: stored.chest === true,
         draw: stored.draw === true,
         ...(stored.report === true ? { report: true } : {}),
-        [part]: true,
+        ...(pocketed.length > 0 ? { pocketed } : {}),
+        ...report(pocketed),
       })
     } catch {
-      /* A lost write only costs the card its newer line. */
+      /* A lost write costs the card its newer line, or leaves the mint to wait a day after the award. */
     }
   }
   const queued = (seenWrites.get(key) ?? Promise.resolve()).then(write)
   seenWrites.set(key, queued)
   await queued
 }
+
+/** Records that the player has been through one part of a game. */
+export const markSeen = (gameIndex: number, part: "chest" | "draw" | "report"): Promise<void> => mergeSeen(gameIndex, () => ({ [part]: true }))
+
+/** Adds the credits in the Pocket book at a close to those of the closes before it. */
+export const markPocketed = (gameIndex: number, hashes: string[]): Promise<void> =>
+  mergeSeen(gameIndex, (pocketed) => ({ pocketed: [...new Set([...pocketed, ...hashes])] }))
 
 /**
  * Whether the chat card asked for the tutorial.

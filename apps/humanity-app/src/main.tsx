@@ -11,6 +11,7 @@ import { followHostTheme } from "@humanity/shared/theme/host-theme.ts";
 import { App } from "./app/App.tsx";
 import { cardLoad } from "@features/card/telemetry/card-load.ts";
 import { getPeopleClient } from "@humanity/shared/chain/client.ts";
+import { discoverHostGenesis } from "@humanity/shared/chain/host-genesis.ts";
 
 // After the logger, before anything that can fail: the Sentry sink is wired
 // into the logger and only reports once this has run.
@@ -36,8 +37,13 @@ void getPeopleClient()
   )
   .catch(() => {});
 
-createRoot(container).render(
-  <StrictMode>
-    <App />
-  </StrictMode>,
+// The host names the chains it serves before anything reads a genesis hash: a
+// reset network has moved on from the one this build carries. One host round
+// trip, capped at HOST_GENESIS_TIMEOUT_MS; without an answer the table stays.
+void discoverHostGenesis().then(() =>
+  createRoot(container).render(
+    <StrictMode>
+      <App />
+    </StrictMode>,
+  ),
 );

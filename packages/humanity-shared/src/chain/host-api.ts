@@ -40,6 +40,7 @@ export {
   type ContextualAlias,
   type DevicePermissionKind,
   type HexString,
+  type HostChainDiscovery,
   type HostPaymentBalanceSubscribeItem,
   type HostSubscription,
   type NotificationManager,
@@ -85,6 +86,9 @@ export const getPaymentManager: typeof sdk.getPaymentManager = () =>
 
 export const getHostProvider: typeof sdk.getHostProvider = (...args) =>
   traceHostCall("host.getHostProvider", () => sdk.getHostProvider(...args), args);
+
+export const getHostChainInfo: typeof sdk.getHostChainInfo = (...args) =>
+  traceHostCall("host.getHostChainInfo", () => sdk.getHostChainInfo(...args), args);
 
 export const navigateTo: typeof sdk.navigateTo = (...args) =>
   traceHostCall("host.navigateTo", () => sdk.navigateTo(...args), args);

@@ -88,8 +88,6 @@ export interface CollectablesView {
   unprovable: number
   /** Counts claims awarded but not yet mintable, because their tree has not reached Asset Hub. */
   pending: number
-  /** Counts claims already minted, which live in the Pocket rather than the collectables screen. */
-  claimed: number
   /** Says why the collectables screen could not be read, when it could not. */
   failed?: string
   /** The game shown is the last one the player attended (so an empty collectables screen
@@ -280,15 +278,13 @@ export async function readCollectables(
   const mine = claims.value.claims.filter(inGame)
   // an unprovable claim always carries a null hash, so the hash alone decides
   const held = mine.filter(
-    (claim): claim is Claim & { hash: string; state: CollectablesItem["state"] } =>
-      claim.hash !== null && claim.state !== "claimed",
+    (claim): claim is Claim & { hash: string; state: CollectablesItem["state"] } => claim.hash !== null,
   )
   const view: Omit<CollectablesView, "seed"> = {
     gameIndex,
     items: [],
     unprovable: mine.filter((claim) => claim.state === "unprovable").length,
     pending: mine.filter((claim) => claim.state === "earned" && claim.hash === null).length,
-    claimed: mine.filter((claim) => claim.state === "claimed").length,
   }
   const except = options.except
   const fresh = except ? held.filter((claim) => !except.has(claim.hash)) : held

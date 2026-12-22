@@ -720,9 +720,10 @@ const HINT_BOX_H_PX = HINT_PILL_H_PX + HINT_TAIL_H_PX
 const HINT_TAIL_BITE_PX = 9
 /** a pill never comes closer than this to the stage's side edge */
 const HINT_EDGE_PX = 8
-/** nor closer than this to the FRAME's top edge. A short screen centres the
- *  grid higher than a whole box fits above it, and a pill that rests off the
- *  frame is no cue at all — so the box holds here and the tail bites deeper */
+/** nor closer than this to the top edge of the FRAME, or to the bottom of what
+ *  the host draws over it. A short screen centres the grid higher than a whole
+ *  box fits above it, and a pill nobody can see is no cue at all, so the box
+ *  holds here and the tail bites deeper */
 const HINT_MIN_TOP_PX = 12
 /** the lift and the glow — the only colors a pill carries, so
  *  they live here and never in the component */
@@ -756,10 +757,9 @@ function hintAnchors({
   hostCenterX: number
 }): Record<string, string> {
   const rest = hostTop + HINT_TAIL_BITE_PX - HINT_BOX_H_PX
-  const top = Math.max(rest, HINT_MIN_TOP_PX - stageTop)
   return {
-    [HINT_TOP_VAR]: `${top}px`,
-    [HINT_LIFT_VAR]: `${Math.max(0, stageTop + top + HINT_BOX_H_PX)}px`,
+    [HINT_TOP_VAR]: `max(${rest}px, env(safe-area-inset-top, 0px) + ${HINT_MIN_TOP_PX - stageTop}px)`,
+    [HINT_LIFT_VAR]: `calc(var(${HINT_TOP_VAR}) + ${stageTop + HINT_BOX_H_PX}px)`,
     [HOST_CX_VAR]: `${hostCenterX}px`,
   }
 }

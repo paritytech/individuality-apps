@@ -169,6 +169,24 @@ When it is off, the panel, its `/debug` and `/status` routes and its stylesheet 
 bundle. When it is in, it opens with `Cmd`/`Ctrl`+`D`, or five quick taps in the top third of the
 screen.
 
+### The card
+
+The app's own card (shown when the debug panel's **Card** is set to *Shown*, for a host with no
+Pocket) is the Pocket card: the same look, from the same state, drawn with the same materials. Its
+look comes from [`card-looks`](../../packages/humanity-shared/src/card-looks/README.md) by the Pocket
+card's road (`toPocketFaceState`, then `lookOf`): a device card, a candidate's printed wordmark and
+progress line, a member's metal by tenure rank (never by the streak), Caution's tab and Suspended's
+punch. Where the page has WebGL2 it draws the materials on a canvas, lit by the tilt; otherwise, and
+while they load, a CSS card derived from the same look (`src/features/card/domain/card-look.ts`). The
+root says which (`data-render`, [`docs/test-ids.md`](docs/test-ids.md)). To change how a card looks,
+change `card-looks/designs.ts`, never the app.
+
+To see every look, pick the scenario, **Tenure** rank and candidate **Score** in the debug panel, and
+compare against `npm run humanity:card:gallery`. A headless browser needs SwiftShader for WebGL
+(`--use-gl=angle --use-angle=swiftshader --enable-unsafe-swiftshader --ignore-gpu-blocklist`);
+screenshots of the app's card belong under `.card-gallery/app/`, which is ignored with the rest of
+`.card-gallery/`.
+
 ## Build and check
 
 For the dedicated username flow, see [claiming a username against a local host](docs/username-claim-headless.md).
@@ -200,8 +218,11 @@ reports, per user story, and what it does not yet: [`docs/telemetry.md`](docs/te
 ### A reset previewnet
 
 Previewnet's genesis rotates on every reset, and `packages/humanity-shared/src/chain/networks.ts`
-carries the hashes of the last one it was checked against. To build for a reset previewnet
-before that table is updated, set `VITE_PEOPLE_GENESIS_HASH` and `VITE_ASSET_HUB_GENESIS_HASH`
+carries the hashes of the last one it was checked against. Inside a host those are only a
+fallback: the app and the worker ask the host which People chain and Asset Hub it serves
+before their first chain read (`packages/humanity-shared/src/chain/host-genesis.ts`) and
+follow its answer, so a reset needs no change here and no redeploy. Outside a host the table
+connects; to build for a reset previewnet before it is updated, set `VITE_PEOPLE_GENESIS_HASH` and `VITE_ASSET_HUB_GENESIS_HASH`
 (`0x` and 64 hex characters each). They replace the hosted network's hashes and keep its
 endpoints; a malformed value is reported and ignored, and both are ignored for `local`.
 

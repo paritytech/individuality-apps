@@ -384,6 +384,12 @@ export function personhoodRows(
         label: "last attended game",
         value: participant.lastAttendedGame?.toString() ?? MISSING,
       },
+      // The tenure that ranks the card; missing on a runtime that does not
+      // keep the count, which the card reads as 0.
+      {
+        label: "games while recognised",
+        value: participant.attendedGamesWhileRecognized?.toString() ?? MISSING,
+      },
     );
   }
   if (state.kind === "caution") {

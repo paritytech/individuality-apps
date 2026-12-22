@@ -72,7 +72,7 @@ export function DebugSheet({ onClose }: { onClose: () => void }) {
       aria-label="Debug logs"
       className="fixed inset-0 z-[999] flex flex-col bg-background/95 backdrop-blur-sm xl:inset-auto xl:right-3 xl:bottom-3 xl:h-[80vh] xl:w-[420px] xl:rounded-xl xl:border xl:border-border xl:shadow-2xl"
     >
-      <header className="flex items-center justify-between gap-2 border-b border-border px-3 py-2">
+      <header className="flex items-center justify-between gap-2 border-b border-border px-3 pt-[calc(0.5rem+env(safe-area-inset-top))] pb-2">
         <div className="min-w-0">
           <p className="text-sm font-semibold">Debug logs</p>
           <p className="truncate font-mono text-[10px] text-muted-foreground">
@@ -103,7 +103,7 @@ export function DebugSheet({ onClose }: { onClose: () => void }) {
         />
       ) : null}
 
-      <footer className="flex items-center gap-2 border-t border-border px-3 py-2">
+      <footer className="flex items-center gap-2 border-t border-border px-3 pt-2 pb-[calc(1rem+var(--docklet-inset))] docklet-glide">
         <Button size="sm" className="flex-1" onClick={() => void onCopy()}>
           Copy
         </Button>

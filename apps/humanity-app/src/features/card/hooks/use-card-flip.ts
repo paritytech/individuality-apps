@@ -16,7 +16,7 @@
  * from there.
  *
  * The root carries `data-dragging` while a drag is live, which pauses the
- * pointer light (`use-card-parallax.ts`); the two never touch the same
+ * pointer light (`use-card-surface.ts`); the two never touch the same
  * property. Reduced motion sets the angle rather than tweening it.
  */
 import { useCallback, useEffect, useRef, useState, type RefObject } from "react";

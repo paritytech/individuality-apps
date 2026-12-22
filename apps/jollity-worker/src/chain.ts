@@ -26,6 +26,7 @@ import {
   readCurrentGame,
   readPersonhoodState,
   readPrizeStatus,
+  toPlayerRegistrationState,
   type AirdropDraw,
   type ClaimChain,
   type CurrentGameResult,
@@ -36,10 +37,12 @@ import {
   type PersonhoodState,
   type PrizeStatusChain,
 } from "@parity/product-sdk-individuality"
-import type { NftsChain, NftsCreditsChain } from "@parity/product-sdk-nfts"
+import type { Claim, NftsChain, NftsCreditsChain } from "@parity/product-sdk-nfts"
+import type { CommonSignerTxCreator } from "@polkadot-api/signers-common"
 import type { SlotCollectable, SlotPrize, Votes } from "./card"
 import { chainGenesis, productAccount, signupAccountIndex, stashProduct } from "@jollity/protocol"
 import {
+  CollectablesReadError,
   JOLLITY_PICKS_KEY,
   STASH_PICKS_KEY,
   manifestPicture,
@@ -50,8 +53,10 @@ import {
 import { deriveAttendance, type AttendanceRow, type AttendanceView } from "@individuality/game-outcome"
 import { readGameCredits } from "@individuality/game-outcome/chain"
 import { CLAIM_RECOGNITIONS, prizeClaimEligibility, type ClaimStanding } from "@individuality/prize"
+import { recognizedPersonId, submitToBestBlock, type DispatchResult, type ParticipantRow, type PlayerRow } from "@individuality/people-chain"
 import { playEndsSeconds, registrationOpensSeconds } from "@individuality/shared-records"
 import type { WorkerHost } from "./host"
+import type { MintCall } from "./mint"
 import {
   CLOCK_OFFSET_KEY,
   CallDeadlineError,
@@ -147,6 +152,7 @@ function atBestBlock(client: PolkadotClient) {
     getFinalizedBlock: async () => (await client.getBestBlocks())[0]!,
     getBestBlocks: () => client.getBestBlocks(),
     getChainSpecData: () => client.getChainSpecData(),
+    getUnsafeApi: () => client.getUnsafeApi(),
   }
 }
 
@@ -305,6 +311,61 @@ export async function readCollectables(
   }
 }
 
+/**
+ * Every credit of the game account, or null when the read fails.
+ *
+ * Both chains are read at the best block, since the mint counts a claim done
+ * once a best block holds it: at the finalized block of Asset Hub a claim that
+ * just landed still reads as claimable and would be sent again.
+ */
+export async function readCredits(people: People, hub: PolkadotClient, address: string): Promise<Claim[] | null> {
+  const nfts = await import("@parity/product-sdk-nfts")
+  const claims = await nfts.getClaims(nftsChain(people, hub), { claimant: { tag: "Account", address }, individualityAt: "best", at: "best" })
+  return claims.ok ? claims.value.claims : null
+}
+
+/**
+ * The collection the collectables screen of the game deals a credit in, under
+ * the picks of Scarcity and then of Jollity, or null for a credit already
+ * minted and while it deals none or the collectables or the picks of Jollity
+ * cannot be read.
+ *
+ * Unread Scarcity picks count as none, since a host that grants no read of
+ * another product refuses them on every call.
+ */
+export async function readDealtCollection(
+  host: WorkerHost,
+  people: People,
+  hub: PolkadotClient,
+  address: string,
+  hash: string,
+  gameIndex: number,
+): Promise<number | null> {
+  const [view, jollity, stash] = await Promise.all([
+    readCollectablesPinned(nftsChain(people, hub), address, gameIndex, { loadArt: async () => "" }).catch((error: unknown) => {
+      if (error instanceof CollectablesReadError) return null
+      throw error
+    }),
+    host.storage.readJSON(JOLLITY_PICKS_KEY).then(
+      (picks) => ({ picks }),
+      () => null,
+    ),
+    host.storage.readProductJSON(stashProduct(), STASH_PICKS_KEY).catch(() => null),
+  ])
+  if (!view || !jollity) return null
+  const item = withPicks(view.items, parseCollectablesPicks(jollity.picks), parseCollectablesPicks(stash)).find((each) => each.hash === hash && each.state !== "claimed")
+  return item?.choices[0]?.collectionId ?? null
+}
+
+/** Sends one `NftClaims.claim` of the game account and resolves once a best block holds it, or rejects when `signal` aborts the watch. */
+export function submitMintClaim(hub: PolkadotClient, signer: CommonSignerTxCreator, call: MintCall, signal?: AbortSignal): Promise<DispatchResult> {
+  const api = hub.getUnsafeApi() as unknown as {
+    tx: { NftClaims: { claim(args: Record<string, unknown>): { createSubmitAndWatch(signer: CommonSignerTxCreator): Parameters<typeof submitToBestBlock>[0] } } }
+  }
+  const tx = api.tx.NftClaims.claim({ claimant: Enum("Account"), ...call, mint_to: AccountId().dec(call.mint_to) })
+  return submitToBestBlock(tx.createSubmitAndWatch(signer), signal)
+}
+
 let player: string | null = null
 
 /** The SS58 address the app plays as, or null while the host hands over no account. */
@@ -347,7 +408,7 @@ function toChainRead(result: CurrentGameResult, clockOffsetMs: number): ChainRea
       reportingEnds: game.reportingEnds,
       airdropsScheduled: game.airdropsScheduled,
       registered:
-        registration.tag === "Registered" ? true : registration.tag === "NotRegistered" ? false : null,
+        registration.tag === "Registered" ? true : registration.tag === "NotRegistered" || registration.tag === "Unregistered" ? false : null,
       drawOpen: null,
     },
     upcoming,
@@ -446,12 +507,12 @@ export async function readNameReady(people: People, address: string): Promise<bo
   try {
     const at = { at: "best" }
     const participant = (await people.api.query.Score?.Participants?.getValue(Enum("Account", address), at)) as
-      | { recognition?: { type?: string; value?: bigint } }
+      | Pick<ParticipantRow, "recognition">
       | undefined
-    const recognition = participant?.recognition
-    if (recognition?.type === "ExternallyRecognized") return true
-    if (recognition?.type !== "Recognized" || recognition.value === undefined) return false
-    const person = (await people.api.query.People?.People?.getValue(recognition.value, at)) as { key?: unknown } | undefined
+    if (participant?.recognition.type === "ExternallyRecognized") return true
+    const personId = participant ? recognizedPersonId(participant.recognition) : null
+    if (personId === null) return false
+    const person = (await people.api.query.People?.People?.getValue(personId, at)) as { key?: unknown } | undefined
     if (person?.key === undefined) return false
     const member = (await people.api.query.Members?.Members?.getValue(PEOPLE_RING, person.key, at)) as
       | { type?: string; value?: { ring_index: number; ring_position: number } }
@@ -478,7 +539,7 @@ export async function readNameReady(people: People, address: string): Promise<bo
 export async function readAttendance(people: People, address: string, running: RunningGame): Promise<(AttendanceView & { votes: Votes }) | null | undefined> {
   if (running.phase !== "reporting" && running.phase !== "settling") return null
   try {
-    const raw = (await people.api.query.Game?.Players?.getValue(Enum("Account", address), { at: "best" })) as RawAttendanceRow | undefined
+    const raw = (await people.api.query.Game?.Players?.getValue(Enum("Account", address), { at: "best" })) as PlayerRow | undefined
     const slot = { index: running.index, state: { type: running.phase === "settling" ? "PlayerProcess" : "Reporting" } }
     const row = raw && attendanceRow(raw)
     const view = deriveAttendance(running.index, slot, row)
@@ -537,20 +598,10 @@ export async function readPastGames(people: People, address: string): Promise<Pa
   }
 }
 
-/** `Game.Players` as the unsafe API decodes it, as far as the verdict reads it. */
-interface RawAttendanceRow {
-  registered: boolean
-  sent_report: boolean
-  yes_person: number
-  no_not_person: number
-  expected_max_vote_weight: number
-  early_attendance_enactment?: { attendance: boolean } | null
-}
-
-function attendanceRow(raw: RawAttendanceRow): AttendanceRow {
+function attendanceRow(raw: PlayerRow): AttendanceRow {
   const enacted = raw.early_attendance_enactment
   return {
-    registered: raw.registered,
+    registered: toPlayerRegistrationState(raw) === "Registered",
     sent_report: raw.sent_report,
     yes_person: Number(raw.yes_person),
     no_not_person: Number(raw.no_not_person),

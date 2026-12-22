@@ -53,6 +53,48 @@ describe("seen reporting works", () => {
     expect(host.values.get("jollity.seen:7")).toEqual({ chest: true, draw: true, report: true })
   })
 
+  it("joins the pieces of a second close with those of the first, and keeps them when another screen reports in between", async () => {
+    // Given
+    const { markPocketed, markSeen } = await import("./worker-bridge")
+
+    // When
+    await Promise.all([markPocketed(7, ["a", "b"]), markSeen(7, "draw"), markPocketed(7, ["b", "c"]), markSeen(7, "chest")])
+
+    // Then
+    expect(host.values.get("jollity.seen:7")).toEqual({ chest: true, draw: true, pocketed: ["a", "b", "c"] })
+  })
+
+  it("keeps the pieces of the first close when the second holds fewer", async () => {
+    // Given
+    const { markPocketed } = await import("./worker-bridge")
+    await markPocketed(7, ["a", "b"])
+
+    // When
+    await markPocketed(7, ["b"])
+
+    // Then
+    expect(host.values.get("jollity.seen:7")).toEqual({ chest: false, draw: false, pocketed: ["a", "b"] })
+  })
+
+  it("reads a stored close that lists no pieces as no list", async () => {
+    // Given
+    const { markPocketed, markSeen } = await import("./worker-bridge")
+    host.values.set("jollity.seen:7", { chest: true, draw: false, pocketed: true })
+
+    // When
+    await markSeen(7, "draw")
+
+    // Then
+    expect(host.values.get("jollity.seen:7")).toEqual({ chest: true, draw: true })
+
+    // When
+    host.values.set("jollity.seen:7", { chest: true, draw: false, pocketed: true })
+    await markPocketed(7, ["a"])
+
+    // Then
+    expect(host.values.get("jollity.seen:7")).toEqual({ chest: true, draw: false, pocketed: ["a"] })
+  })
+
   it("keeps both parts of two reports that overlap", async () => {
     // Given
     const { markSeen } = await import("./worker-bridge")

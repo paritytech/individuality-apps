@@ -139,6 +139,7 @@ const DEMO_FIXTURE = {
     lastAttendedGame: 42,
     attendanceHistory: 0b1110_1111,
     window: 8,
+    tenureGames: 3,
   },
 } as const;
 

@@ -12,9 +12,11 @@
 //   PR opened/synchronize/reopened previewnet starts, and its gate ends it
 //                                  green unless deployed sources changed
 //                                  (scripts/ci/changes.mjs) or deploy-preview
-//                                  is on. Paseo only when deploy-paseo is on.
+//                                  or testnet is on. Paseo only when deploy-paseo is on.
 //   PR labeled deploy-preview      previewnet, plus paseo when deploy-paseo is
 //                                  already on the PR
+//   PR labeled testnet             the same, and previewnet publishes the
+//                                  release name instead of the PR sandbox
 //   PR labeled deploy-paseo        the previewnet gate plus paseo
 //   PR labeled anything else       nothing: the job's `if` is false
 //
@@ -24,6 +26,7 @@
 
 export const PREVIEW_LABEL = "deploy-preview"
 export const PASEO_LABEL = "deploy-paseo"
+export const TESTNET_LABEL = "testnet"
 
 /** one row per network: the properties the deploy job reads off `matrix`, byte for byte deploy.yml's rows */
 export const LEGS = {
@@ -39,7 +42,7 @@ export function planLegs({ event, action = "", label = "", labels = [], network 
     return pick(n !== "paseo-next-v2", n !== "preview")
   }
   if (action === "labeled") {
-    if (label !== PREVIEW_LABEL && label !== PASEO_LABEL) return []
+    if (![PREVIEW_LABEL, PASEO_LABEL, TESTNET_LABEL].includes(label)) return []
     return pick(true, labels.includes(PASEO_LABEL))
   }
   return pick(true, labels.includes(PASEO_LABEL))

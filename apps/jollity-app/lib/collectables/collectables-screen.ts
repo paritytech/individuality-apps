@@ -30,9 +30,9 @@
  *      nothing after it ends on its reason. A wait that follows the voting
  *      notice keeps its Continue. One that comes before the notice is up
  *      waits as any other, on the collect and backstop waits.
- *  C6. Nothing for this game (in the Pocket already, too old to prove, or
- *      why it is empty; no player): the reason and Continue, and the payoff
- *      hears collectables-result.
+ *  C6. Nothing for this game (too old to prove, or why it is empty, or no
+ *      player): the reason and Continue, and the payoff hears
+ *      collectables-result.
  *  C7. Claims that come while the game settles (`came`) and the settle's own
  *      read (`settled`) are added by hash, never removed or reordered. The
  *      settle's read makes the collectables screen all in, and refreshes whether some could
@@ -55,12 +55,15 @@
  *  C11. The way on: Continue as soon as the vessel has opened; past the slow
  *      wait (C9), Continue even if it never opens.
  *  C12. Continue on the collectables screen: one that is all in is seen (mark-seen), and
- *      the album closes it into the Pocket; the album's end leaves
- *      (collectables-continue). On a nothing screen it leaves at once, seen unless
- *      there was no player. Pressed again after leaving, it leaves again (the
- *      host retries the hand-off). A hand-off the host refuses brings the
- *      album's Continue back (`refusals`), so there is always one to press.
- *  C13. A pick on a changeable piece is dealt and saved.
+ *      the album closes it into the Pocket. The pieces in the book at that
+ *      close are marked, all in or not (mark-pocketed), and the worker mints
+ *      those. The end of the album leaves (collectables-continue). On a nothing
+ *      screen it leaves at once, seen unless there was no player. Pressed
+ *      again after leaving, it leaves again (the host retries the hand-off). A
+ *      hand-off the host refuses brings the Continue of the album back (`refusals`),
+ *      so there is always one to press.
+ *  C13. A pick on a changeable piece is dealt and saved, until the album
+ *      closes. A minted piece is not changeable.
  *  C14. A stale epoch is inert; unmounted stops everything, and nothing
  *      after it acts.
  */
@@ -81,7 +84,7 @@ const SHOWN_PIECES = 10
 export const VOTING_NOTICE_MS = 10_000
 
 /** why there is nothing to collect this game */
-export type NothingWhy = CollectablesEmptyReason | "pocketed" | "pruned" | "no-identity"
+export type NothingWhy = CollectablesEmptyReason | "pruned" | "no-identity"
 
 /** a read, as the screen takes it */
 export type CollectablesAnswer =
@@ -174,6 +177,7 @@ export type CollectablesScreenCommand =
   | { kind: "rereads"; on: boolean }
   | { kind: "read-recovered" }
   | { kind: "mark-seen"; game: number }
+  | { kind: "mark-pocketed"; game: number; hashes: string[] }
   | { kind: "leave"; via: "collectables-continue" | "collectables-skip" }
   | { kind: "save-pick"; hash: string; collectionId: number }
   | { kind: "log"; message: string; data?: Record<string, unknown> }
@@ -227,7 +231,6 @@ export function classifyCollectables(view: CollectablesView | null): Collectable
   if (view.failed) return { kind: "waiting", game, failed: true }
   if (view.pending) return { kind: "waiting", game, failed: false }
   if (view.voting) return { kind: "waiting", game, failed: false, voting: true }
-  if (view.claimed) return { kind: "nothing", game, why: "pocketed" }
   if (view.unprovable) return { kind: "nothing", game, why: "pruned" }
   return { kind: "nothing", game, why: emptyReason(view) }
 }
@@ -258,7 +261,6 @@ function factsOf(state: CollectablesScreenState): Attrs | null {
     return collectablesFacts({ kind: "ready", gameIndex: state.game, seed: state.seed ?? "", items: state.claims, settling: state.settling })
   if (state.phase !== "nothing" || !state.why) return null
   if (state.why === "no-identity") return collectablesFacts({ kind: "no-identity" })
-  if (state.why === "pocketed") return collectablesFacts({ kind: "pocketed", gameIndex: state.game })
   if (state.why === "pruned") return collectablesFacts({ kind: "pruned", gameIndex: state.game, unprovable: 0 })
   return collectablesFacts({ kind: "empty", gameIndex: state.game, reason: state.why })
 }
@@ -450,7 +452,7 @@ export function collectablesScreenStep(state: CollectablesScreenState, event: Co
       if (state.phase !== "collecting" || !state.closing) return inert(state)
       return { state: { ...state, refusals: state.refusals + 1 }, commands: [] }
     case "pick": {
-      if (state.phase !== "collecting") return inert(state)
+      if (state.phase !== "collecting" || state.closing) return inert(state)
       const item = piecesOf(state)[event.index]
       if (!item || !canChangePick(item)) return inert(state)
       const hash = normalizeCreditHash(item.hash)
@@ -492,9 +494,15 @@ function cta(state: CollectablesScreenState): CollectablesScreenTransition {
     return { state, commands: [...(seen ? [{ kind: "mark-seen" as const, game: state.game! }] : []), { kind: "leave", via: "collectables-continue" }] }
   }
   if (state.phase !== "collecting" || state.closing || !wayOn(state)) return inert(state)
+  const closing = { ...state, closing: true }
+  if (state.game === null) return { state: closing, commands: [] }
+  const hashes = piecesOf(state).flatMap((item) => normalizeCreditHash(item.hash) ?? [])
   return {
-    state: { ...state, closing: true },
-    commands: state.allIn && state.game !== null ? [{ kind: "mark-seen", game: state.game }] : [],
+    state: closing,
+    commands: [
+      ...(state.allIn ? [{ kind: "mark-seen" as const, game: state.game }] : []),
+      ...(hashes.length > 0 ? [{ kind: "mark-pocketed" as const, game: state.game, hashes }] : []),
+    ],
   }
 }
 

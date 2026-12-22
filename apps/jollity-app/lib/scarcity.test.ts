@@ -546,16 +546,18 @@ describe("collectables screen reading of fresh and spent claims works", () => {
     expect(view.partial).toBe(true)
   })
 
-  it("counts a minted claim without dealing it into the collectables screen", async () => {
+  it("deals a minted claim like one still to mint, and leaves out one with no hash", async () => {
     // Given
-    creditsAre([credit({ hash: "0x07", state: "claimed" })])
+    creditsAre([credit({ hash: "0x07", state: "claimed" }), credit({ hash: "0x08" }), credit({ hash: null, state: "unprovable" })])
 
     // When
     const view = await readCollectables(chain, "5x", 92)
 
     // Then
-    expect(view.items).toEqual([])
-    expect(view.claimed).toBe(1)
+    expect(view.items.map((item) => [item.hash, item.state, item.name])).toEqual([
+      ["0x07", "claimed", "Tea"],
+      ["0x08", "claimable", "Tea"],
+    ])
   })
 })
 

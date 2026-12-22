@@ -22,11 +22,30 @@ describe("pocket face override", () => {
   });
 
   it("clears the slot when the panel goes back to chain", async () => {
-    await writePocketFaceOverride({ kind: "suspended" });
+    await writePocketFaceOverride({ kind: "suspended", tenureGames: null });
     await writePocketFaceOverride(null);
 
     expect(await readPocketFaceOverride()).toBeNull();
     expect(await (await getLocalKvStore()).get(POCKET_FACE_OVERRIDE_KEY)).toBeNull();
+  });
+
+  it("keeps a tenure that is a count of games and reads anything else as not known", async () => {
+    const store = await getLocalKvStore();
+    await store.setJSON(POCKET_FACE_OVERRIDE_KEY, { kind: "suspended", tenureGames: 52 });
+    expect(await readPocketFaceOverride()).toEqual({ kind: "suspended", tenureGames: 52 });
+    await store.setJSON(POCKET_FACE_OVERRIDE_KEY, { kind: "member", weeks: 2, tenureGames: 0 });
+    expect(await readPocketFaceOverride()).toEqual({ kind: "member", weeks: 2, tenureGames: 0 });
+
+    for (const tenureGames of ["52", -1, null]) {
+      await store.setJSON(POCKET_FACE_OVERRIDE_KEY, { kind: "member", weeks: 2, tenureGames });
+      expect(await readPocketFaceOverride()).toEqual({ kind: "member", weeks: 2, tenureGames: null });
+    }
+  });
+
+  it("reads a face stored before the tenure existed as one whose tenure is not known", async () => {
+    const store = await getLocalKvStore();
+    await store.setJSON(POCKET_FACE_OVERRIDE_KEY, { kind: "caution", misses: 1, allowedMisses: 2 });
+    expect(await readPocketFaceOverride()).toEqual({ kind: "caution", misses: 1, allowedMisses: 2, tenureGames: null });
   });
 
   it("reads a value that is not a face state as no override", async () => {

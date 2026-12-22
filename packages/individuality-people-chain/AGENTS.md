@@ -3,7 +3,8 @@
 The base the other `packages/individuality-*` packages build on: the People
 chain client types (`client.ts`), what a transaction is signed with and comes
 back as (`types.ts`), settling one at the best block and the pallet's error
-name of a failed dispatch (`submit.ts`), and the words of a host's failure
+name of a failed dispatch (`submit.ts`), the storage rows whose shape differs
+between the live runtimes (`rows.ts`), and the words of a host's failure
 (`host-failure.ts`). It depends on no other shared package.
 
 Rules, as for every `packages/individuality-*` package (root `AGENTS.md`,

@@ -56,6 +56,7 @@ const gameSeat =
     return {
       ...deriveSeat({ blockers, free, required, litePerson: facts.litePerson, bound: facts.bound }),
       registered: false,
+      unregisteredFromGame: false,
       open: true,
       required,
       requirement: { blockers } as unknown as GameSeat["requirement"],
