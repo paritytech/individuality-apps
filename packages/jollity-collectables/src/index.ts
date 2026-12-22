@@ -12,6 +12,7 @@
  */
 export * from "./collectables"
 export * from "./manifest"
+export * from "./names"
 export * from "./picks"
 export * from "./rarity"
 export * from "./with-picks"

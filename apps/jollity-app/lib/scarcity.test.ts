@@ -188,6 +188,32 @@ describe("collectables screen reading works", () => {
     expect(item).toMatchObject({ name: "Engineer", tier: "common", rarity: "common", collection: "Jobs" })
   })
 
+  // #262: Collectibles titles an item by its own name first, and the SDK hands an unnamed item its collection's name
+  it.each([
+    ["its own name", "Stage Actor", "Stage Actor"],
+    ["its archetype when its name is the collection's", "Jobs", "Actor"],
+  ])("names an item as Collectibles does: by %s", async (_rule, sdkName, shown) => {
+    // Given
+    creditsAre([credit({})])
+    sdk.getCollectionItems.mockImplementation(async (_chain: unknown, id: number) => {
+      const page = items(id)
+      if (id === 18) {
+        page.value.collection.items = [
+          { index: 0, name: sdkName, rarity: "common", attributes: { archetype: "actor", manifest: "m-actor" } },
+        ]
+      }
+      return page
+    })
+    sdk.previewClaim.mockResolvedValue({ ok: true, value: { at, previews: [mints(18, 0)] } })
+
+    // When
+    const [item] = (await readCollectables(chain, "5x", 92)).items
+
+    // Then
+    expect(item).toMatchObject({ name: shown, collection: "Jobs" })
+    expect(item!.choices[0]).toMatchObject({ name: shown })
+  })
+
   it("reads the collections at the block the credits were read at", async () => {
     // Given
     creditsAre([credit({})])
