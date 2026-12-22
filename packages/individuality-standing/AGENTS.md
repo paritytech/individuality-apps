@@ -9,13 +9,20 @@ chain side beside them:
   what triggers each and who submits it. Read it before changing a rule.
 - **`nextGame(standing, game, choice, nowSeconds, rules)`** (`next-game.ts`):
   what the next-game block shows for that standing, as decisions and no words.
-- **`restoreReadiness(standing, game, nowSeconds)`** (`restore.ts`): whether a
-  suspended Membership is restored now, as data the product acts on.
-  `nowSeconds` is the timestamp of the block the standing was read at, never
-  the device clock.
+- **`restoreReadiness(standing, signUpOnItsWay)`** (`restore.ts`): whether a
+  suspended Membership is restored now, as data the product acts on: as soon
+  as no sign-up of any surface is on its way.
+- **`missCost(standing, chain, rules)`** (`miss-cost.ts`): what one more
+  recorded miss costs, as numbers: a member's misses left before the one
+  that suspends, a candidate's or a suspended member's games before and
+  after it.
+- **`standingEffects(standing, choice)`** (`effects.ts`): what the choice
+  does where the player stands (the automatic sign-up and the reminders): a
+  removed Membership takes no part.
 - **`/chain`**: `readChainStanding` (the score row, the seat, the ring, the
   block's time and the tier, all at one block), `readMembershipRing`,
-  `readTier`, `readStandingConstants`, and `restoreMembershipTx`.
+  `readTier`, `readStandingConstants`, `restoreMembershipTx` and
+  `unregisterTx` (`Game.unregister`).
 
 ## Vocabulary
 
@@ -25,7 +32,7 @@ same thing ("paused" is not one of them).
 | Word | Means |
 | :-- | :-- |
 | **stage** | Where the Membership is: `new`, `candidate`, `finishing` (step `register`, then `ring`), `member`, `suspended` (restore `ready` or `play`), `removed`. `unknown` while the chain is unread. |
-| **seat** | Where the game seat is: `playing`, `sitting-out` (opted out, skipping, unregistered, or no choice on record), `out` (archived: no misses recorded), `removable` (archived past the kickout delay). `none` and `unread` beside them. |
+| **seat** | Where the game seat is: `playing`, `sitting-out` (opted out, skipping, unregistered, or the choice unread; a seat with no choice on record takes part), `out` (archived: no misses recorded), `removable` (archived past the kickout delay). `none` and `unread` beside them. |
 | **at risk** | A flag on a member: the next recorded miss suspends them. A projection of one miss, under the tier in force. |
 | **choice** | The player's word on the weekly games, `Participation` of `@individuality/shared-records`. It moves the seat between playing and sitting out, and nothing else. |
 | **tier** | `Score.PersonhoodThreshold` and `Score.AbsenceGraceRatio` as stored at the row's block. |
@@ -47,7 +54,9 @@ and still a member.
   (`optOut`, a key), and whether missing the game suspends. A surface that holds the moment of its
   game already hands it in (`nextGameAt`).
 - The guard of the restore, the one rule a surface says "Restoring" by
-  (`restoring`), and its transaction.
+  (`restoring`), and its transaction; the transaction that leaves a game.
+- What one more miss costs, in numbers (`missCost`), and what the choice
+  does where the player stands (`standingEffects`).
 - The reads behind all of it, at one block, and the policy of the two things
   kept between reads: the constants per `spec_version`
   (`constants-cache.ts`) and the block time (`block-time.ts`).
@@ -67,10 +76,38 @@ and still a member.
   `ChainStanding.seatPath`), the game (`GameRead`, mapped from each
   product's own current-game read), and a row under a personal alias.
 - **Signing.** The chat worker's automatic sign-up keeps its own rule and its
-  own window; `nextGame` only shows. Sending the restore, its backoff and its
-  record are Humanity's. A choice of `new` or `unknown` never reads as taking
-  part here, and must never sign there.
+  own window; `nextGame` only shows. Sending the restore, its backoff, its
+  record and its mark (`HUMANITY_RESTORE_KEY` of
+  `@individuality/shared-records`) are Humanity's, and so is sending
+  `Game.unregister` at a skip or an opt-out. A choice of `unknown` never
+  reads as taking part here, and must never sign there; a seat in
+  `Game.Players` with no choice on record (`new`) takes part (the
+  participation machine's `seated`), a parked seat never by itself.
 - **Devicehood**, which splits stage `new` for Humanity's card alone.
+
+## The account's transactions, in order
+
+The game account signs every transaction below on the participant origin,
+whose fee-free allowance takes one at a time and recovers over a few
+blocks (`OperationAllowedOneTimeExcess` and `ACCOUNT_PARTICIPANT_RECOVERY`,
+individuality-community `runtimes/next-people-paseo/src/lib.rs`). Where two
+could meet, the higher one goes first and the lower one waits:
+
+1. **The in-game report** (`Game.report`, Jollity's app). Never starved:
+   the app sends it again every 1.5 s while the report window is open
+   (`apps/jollity-app/lib/report-outbox.ts`), so nothing below it needs a
+   guard against it.
+2. **The restore** (`Score.register(None)`, Humanity, `restore.ts`). Sent
+   as soon as it passes, a sign-up window open or not; it waits only while a
+   sign-up of any surface is on its way, and marks itself on its way for
+   the chat worker (`HUMANITY_RESTORE_KEY`).
+3. **The first Membership claim** (`Score.register(key)`, Humanity).
+4. **The sign-up** (`Game.sign_up_*`, the chat worker or a tap). The
+   worker's automatic one holds while the restore's mark is open, and a few
+   blocks after it: a sign-up refused for the allowance (`Payment`) is
+   refused for good by the retry policy of `@individuality/sign-up`.
+5. **Leaving a game** (`Game.unregister`, Humanity, at the tap of a skip or
+   an opt-out). The player is there to try again.
 
 ## Never a number of its own
 
@@ -95,12 +132,17 @@ are as of `9a964d1a3d`), and delete the port if the SDK now exports it:
 | The next-miss projection: the history shifted by one missed game, then `misses > allowed_misses` | `src/misses.ts` | `pallets/score/src/lib.rs` 1296-1315, `pallets/score/src/types.rs` 47-60 |
 | The kickout guard: `now > archived_since + NonPlayingKickoutTime`, and `Unkickable` for an alias seat | `src/standing.ts` (`removalDeadline`) | `pallets/game/src/lib.rs` 1448-1472, `pallets/game/src/types.rs` 318-322 |
 | The restore guard: `Suspended(id)` and `reached_personhood \|\| score >= PersonhoodThreshold` | `src/standing.ts` (`restoreOf`), `src/restore.ts` | `pallets/score/src/lib.rs` 963-1007 |
+| No restore while parked: a suspended member on an archived seat reads restore "play", since a seat is parked only at score 0, the suspension clears `reached_personhood`, and `PersonhoodThreshold` is above 0 | `src/standing.ts` (`parked`) | `pallets/game/src/lib.rs` 3140-3160, `pallets/score/src/lib.rs` 1343-1347, the threshold schedule in `pallets/score/src/lib.rs` 111-150 |
+| One more recorded miss: the absence streak grows by one (or starts at one), the score loses it (saturating, not for an externally recognised row), the history shifts in an absent game; then the SDK's games count before and after | `src/miss-cost.ts` (`afterOneMiss`) | `pallets/score/src/lib.rs` 1281-1293, `pallets/score/src/types.rs` 47-50, 95-104 |
+| Leaving a game: `Game.unregister` with no arguments, only in `Registration` and while registered, on the participant origin's fee-free list | `src/chain/unregister-tx.ts` | `pallets/game/src/lib.rs` 1937-1977, `OperationAllowedOneTimeExcess` in `runtimes/next-people-paseo/src/lib.rs` |
 | The restore transaction: `Score.register` with no key | `src/chain/restore-tx.ts` | the same, and the participant origin's fee-free list in `runtimes/next-people-paseo/src/lib.rs` |
 | Ring coverage: `RingKeysStatus.included > ring_position` | `src/chain/ring.ts` | `pallets/members/src/lib.rs` |
 | The shapes read through the unsafe API: `Game.ArchivedPlayers`, `Members.Members`, `Score.AbsenceGraceRatio`, the constants `Game.NonPlayingKickoutTime` and `System.Version` | `src/chain/*.ts`, `@individuality/people-chain` `rows.ts` | the runtime metadata of each live network |
 
 `src/misses.test.ts` holds the projection to the SDK's Caution for every
-history and every window, so a change in the SDK's rule fails there first.
+history and every window, so a change in the SDK's rule fails there first;
+`src/miss-cost.test.ts` holds the one-miss step to one written from the
+pallet's lines.
 
 Rules, as for every `packages/individuality-*` package (root `AGENTS.md`,
 "Shared packages"):

@@ -17,8 +17,8 @@
  * - Humanity's record (`HUMANITY_PARTICIPATION_KEY`, in Humanity's storage):
  *   the player's last word in Humanity, out, back in, or skip one game (by
  *   its index), and when;
- * - the chain: the index of the game it runs, and whether it holds the
- *   player for it.
+ * - the chain: the index of the game it runs, whether it holds the player
+ *   for it, and whether it seats them among its players (`Game.Players`).
  *
  * Each product writes only its own record and reads the other's through a
  * storage grant, so neither can overwrite the other's word. The newest act
@@ -31,8 +31,10 @@
  * without its stamp does not parse.
  *
  *     state            derived from                                  automatic sign-up  reminders
- *     new              no act in either record                       no                 as the chain says
- *     taking-part      an act of taking part, newer than any out     yes                as the chain says
+ *     new              no act in either record, and no seat          no                 as the chain says
+ *     taking-part      an act of taking part, newer than any out,    yes                as the chain says
+ *                      or no act in either record and a seat in
+ *                      Game.Players (`seated`)
  *     opted-out        an out newer than every act, chain not holding no                 none
  *     opted-out-held   the same, and the chain holds them            no                 none
  *     skipping         a skip newer than every act, of the game the  no                 none
@@ -51,11 +53,20 @@
  *     skipping(-held) --the chain runs a later game-->           taking-part, with no write
  *
  * Jollity's record unread is unknown. Humanity's unread is unknown only for a
- * player Jollity saw take part: one it saw no act of is new, since Humanity
- * offers the opt-out to a player who takes part, and only a wiped Jollity
- * storage could hide one. So a host whose Humanity storage never answers
- * still reminds a new player as before, and a taking-part player's standing
- * waits for the answer.
+ * player Jollity saw take part, or one the chain seats: one it saw no act of,
+ * and with no seat, is new, since Humanity offers the opt-out to a player who
+ * takes part, and only a wiped Jollity storage could hide one. So a host
+ * whose Humanity storage never answers still reminds a new player as before,
+ * and a taking-part player's standing waits for the answer.
+ *
+ * A seat with no act on record is taking part (the owner's call of 22 Dec):
+ * a player the chain seats in `Game.Players` signed up for a game once, from
+ * before either record existed, so the automatic sign-up covers them, as it
+ * would had the worker seen that sign-up. It is derived, never written: a
+ * product hands the seat in (`seated`), and an opt-out or a skip in either
+ * record still wins over it as over any act. A seat that is unread is no
+ * seat, and a parked one (`Game.ArchivedPlayers`) is none either: coming back
+ * restarts the misses, so that stays the player's own tap.
  *
  * An automatic sign-up never changes the standing: it is the worker's, not an
  * act of the player's. The chain cannot take a sign-up back, so a player who
@@ -137,6 +148,12 @@ export interface ParticipationInput {
    * none. A surface drawing a later game passes that game's index.
    */
   runningIndex: number | undefined
+  /**
+   * Whether the chain seats the player in `Game.Players` (not archived): with
+   * no act in either record, a seat is taking part. Absent, null or false is
+   * no seat (unread, archived, or none).
+   */
+  seated?: boolean | null
 }
 
 /**
@@ -178,9 +195,10 @@ function newestIn(jollity: JollityParticipation | null | undefined, humanity: Hu
 }
 
 /** The standing the inputs say. */
-export function participation({ jollity, humanity, game, runningIndex }: ParticipationInput): Participation {
+export function participation({ jollity, humanity, game, runningIndex, seated }: ParticipationInput): Participation {
   if (jollity === undefined) return { state: "unknown" }
-  if (humanity === undefined) return newestIn(jollity, null) === -Infinity ? { state: "new" } : { state: "unknown" }
+  // a seat takes part unless Humanity says otherwise, so with Humanity unread it waits like an act does
+  if (humanity === undefined) return newestIn(jollity, null) === -Infinity && seated !== true ? { state: "new" } : { state: "unknown" }
   const inAt = newestIn(jollity, humanity)
   // an equal stamp goes to the opt-out or the skip, which sign nothing in the player's name
   const out = humanity !== null && humanity.choice !== "in" && humanity.at >= inAt ? humanity : null
@@ -188,7 +206,7 @@ export function participation({ jollity, humanity, game, runningIndex }: Partici
   if (out?.choice === "out") return { state: held ? "opted-out-held" : "opted-out" }
   if (out?.choice === "skip" && !(runningIndex !== undefined && runningIndex > out.game)) return { state: held ? "skipping-held" : "skipping" }
   // a skip that is over is an act of taking part
-  if (inAt === -Infinity && out === null) return { state: "new" }
+  if (inAt === -Infinity && out === null && seated !== true) return { state: "new" }
   return { state: "taking-part", game: takingPartGame(jollity, game) }
 }
 

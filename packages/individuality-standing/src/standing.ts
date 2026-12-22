@@ -24,7 +24,8 @@
  *                ring suspended (cause "administrative"). restore "ready" when
  *                qualified or score >= the threshold in force:
  *                Score.register(None) passes now, which can hold straight
- *                after the suspension. "play" when it takes games first.
+ *                after the suspension. "play" when it takes games first, and
+ *                always on an archived seat (`suspendedParkedPlays`).
  *     removed    the person's key suspended (or Humanity's removed record
  *                saying so) with no row, or with a NotRecognized one: a member
  *                or a suspended member who was kicked out or offboarded, and
@@ -36,11 +37,16 @@
  *
  *   seat (Game.Players, Game.ArchivedPlayers, the choice)
  *     playing      in Game.Players and taking part, or registered for the game
- *                  the chain runs with no word against it
+ *                  the chain runs with no word against it. A seat with no
+ *                  choice on record (`new`) takes part: the participation
+ *                  machine of @individuality/shared-records reads it so when
+ *                  handed the seat (`seated`), and this reads it the same for
+ *                  a caller that did not hand it in
  *     sitting-out  in Game.Players and opted out, skipping, Unregistered for
- *                  this game, or with no choice on record (a choice of new or
- *                  unknown is never read as taking part, and nothing signs for
- *                  it): every game played without them is a recorded miss
+ *                  this game (`Game.unregister`, whatever the choice), or
+ *                  with the choice unread (`unknown` is never read as taking
+ *                  part, and nothing signs for it): every game played without
+ *                  them is a recorded miss
  *     out          in Game.ArchivedPlayers: no misses recorded. The way back is
  *                  a sign-up, which the SDK routes; `comeBack` is "closed"
  *                  only when the SDK's seat path is `ineligible`, and this
@@ -181,8 +187,6 @@ export type SittingOutWhy =
   | "skipping"
   /** Left this game with `Game.unregister`: the chain takes no second sign-up for it. */
   | "unregistered"
-  /** No act of the player on record (`new`): nothing signs for them. */
-  | "no-choice"
   /** The choice is unread (`unknown`): nothing signs until it is known. */
   | "choice-unread"
 
@@ -264,7 +268,7 @@ export function playerStanding(
 
   switch (participant.recognition) {
     case "Suspended":
-      return { stage: "suspended", cause: "missed-games", restore: restoreOf(participant, rules), tenureGames, ...seat }
+      return { stage: "suspended", cause: "missed-games", restore: parked(seat) ? "play" : restoreOf(participant, rules), tenureGames, ...seat }
     case "ExternallyRecognized":
       if (chain.ring === "suspended") return { stage: "suspended", cause: "administrative", restore: null, tenureGames, ...seat }
       return { stage: "member", origin: "other", atRisk: false, tenureGames, recent: recentOf(participant, rules), ...seat }
@@ -304,6 +308,23 @@ function candidateProgress(
   }
 }
 
+/**
+ * A suspended member on an archived seat restores only by playing: the
+ * runtime makes "ready while parked" unreachable, by three rules
+ * (individuality-community at 9a964d1a3d):
+ *  - a seat is parked only at score 0 (pallets/game/src/lib.rs 3140-3160,
+ *    `ArchiveKickable` when `participant.score == 0`);
+ *  - the suspension clears `reached_personhood` (pallets/score/src/lib.rs
+ *    1343-1347), and no game is played while parked to set it again;
+ *  - `PersonhoodThreshold` is above 0, so score 0 is under it.
+ * So `Score.register(None)` cannot pass for a parked suspended member, and
+ * the restore reads "play" whatever the row says. Held in the SDK-bump
+ * checklist (../AGENTS.md).
+ */
+function parked(seat: Seat): boolean {
+  return seat.seat === "out" || seat.seat === "removable"
+}
+
 function restoreOf(participant: PersonhoodParticipant, rules: StandingRules | null): "ready" | "play" | null {
   if (participant.reachedPersonhood) return "ready"
   if (rules === null) return null
@@ -326,6 +347,8 @@ function seatOf(chain: ChainStanding, rules: StandingRules | null, choice: Parti
     return { seat: "out", deadline, comeBack }
   }
   const registered = seat.registration === "Registered"
+  // they left the game the chain runs, which takes no second sign-up for it: whatever the choice, they sit it out
+  if (seat.registration === "Unregistered") return { seat: "sitting-out", why: "unregistered", held: false }
   switch (choice.state) {
     case "opted-out":
     case "opted-out-held":
@@ -333,13 +356,12 @@ function seatOf(chain: ChainStanding, rules: StandingRules | null, choice: Parti
     case "skipping":
     case "skipping-held":
       return { seat: "sitting-out", why: "skipping", held: registered || choice.state === "skipping-held" }
+    // a seat with no choice on record takes part (the owner's call of 22 Dec)
     case "taking-part":
-      return seat.registration === "Unregistered" ? { seat: "sitting-out", why: "unregistered", held: false } : { seat: "playing" }
     case "new":
+      return { seat: "playing" }
     case "unknown":
-      if (registered) return { seat: "playing" }
-      if (seat.registration === "Unregistered") return { seat: "sitting-out", why: "unregistered", held: false }
-      return { seat: "sitting-out", why: choice.state === "new" ? "no-choice" : "choice-unread", held: false }
+      return registered ? { seat: "playing" } : { seat: "sitting-out", why: "choice-unread", held: false }
   }
 }
 

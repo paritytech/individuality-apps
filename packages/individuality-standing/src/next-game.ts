@@ -158,12 +158,6 @@ export interface NextGameRules {
    * records the player taking part again, and signs nothing.
    */
   joinAgainSignsUp: boolean
-  /**
-   * Whether the surface has a tap that records a seated player with no choice
-   * on record as taking part. Without one they see the game alone until the
-   * sign-up button is there.
-   */
-  takePartWithoutChoice: boolean
 }
 
 export type NextGameAction =
@@ -229,8 +223,9 @@ export interface NextGameBlock {
   /**
    * Which opt-out line sits under the block, null for none: `weekly-games`
    * for a player with no Membership to lose, who only leaves the games (new,
-   * a candidate, removed), `membership` for everyone else (finishing, a
-   * member, suspended, and while the chain is unread).
+   * a candidate), `membership` for everyone else (finishing, a member,
+   * suspended, and while the chain is unread). None for a removed
+   * Membership, which takes no automatic sign-up to opt out of.
    */
   optOut: "membership" | "weekly-games" | null
   /** Sitting the next game out suspends the Membership: a member at risk, on a seat the chain records misses for. */
@@ -259,13 +254,14 @@ function sittingOut(choice: Participation): Shown | null {
 
 type Seated = Extract<PlayerStanding, { seat: string }>
 
+/** A choice the automatic sign-up runs for. A seated player with no act on record reaches here as taking part already (`seated` of the participation machine). */
+const takesPart = (choice: Participation) => choice.state === "taking-part"
+
 const sitsOut = (standing: PlayerStanding, ...why: Extract<Seated, { seat: "sitting-out" }>["why"][]) =>
   "seat" in standing && standing.seat === "sitting-out" && why.includes(standing.why)
 
 function shown(standing: PlayerStanding, moment: NextGameMoment, choice: Participation, nowSeconds: number, rules: NextGameRules): Shown {
   const out = sittingOut(choice)
-  // a seated player with no act on record sits out too: the way in before sign-up opens is the same I'll join again
-  const unchosen = rules.takePartWithoutChoice && sitsOut(standing, "no-choice") ? JOIN_AGAIN : null
   switch (moment.mode) {
     case "unread":
     case "results-pending":
@@ -274,19 +270,20 @@ function shown(standing: PlayerStanding, moment: NextGameMoment, choice: Partici
     // No game listed: only the way back for a player who sits out.
     case "no-game":
     case "closed":
-      return { status: null, action: (out ?? unchosen ?? NOTHING).action }
+      return { status: null, action: (out ?? NOTHING).action }
     // Before sign-up opens there is no way in, only where the player stands.
     case "upcoming":
     case "unknown":
-      return out ?? unchosen ?? { status: choice.state === "taking-part" ? "going" : null, action: null }
+      return out ?? { status: takesPart(choice) ? "going" : null, action: null }
     case "registration-open": {
+      // they left this game, and the chain takes no second sign-up for it: no way back in until the next game
+      if (sitsOut(standing, "unregistered")) return { status: out?.status ?? null, action: null }
       if (choice.state === "unknown") return rules.signUpWhileChoiceUnread ? SIGN_UP : NOTHING
       if (out) return out === JOIN_AGAIN && rules.joinAgainSignsUp ? SIGN_UP_AGAIN : out
-      // they left this game, and the chain takes no second sign-up for it
-      if (sitsOut(standing, "unregistered")) return NOTHING
       const gaveUp = choice.state === "taking-part" && choice.game === "gave-up"
       const chatTries = moment.closesAt === undefined || nowSeconds < moment.closesAt - rules.closeMarginSeconds
-      const automatic = choice.state === "taking-part" && !gaveUp && chatTries
+      // a removed Membership takes no automatic sign-up (`standingEffects`)
+      const automatic = takesPart(choice) && standing.stage !== "removed" && !gaveUp && chatTries
       return moment.signingUp === true || automatic ? { status: "going", action: null } : SIGN_UP
     }
     case "confirmed":
@@ -369,18 +366,18 @@ function momentOf(game: GameRead | null | undefined, nowSeconds: number): NextGa
  *  - the sign-up button is for a player who never signed up, and for one
  *    whose sign-up the chat gave up on, or will not start in the last minute;
  *  - a player who opted out sees the block of one who never signed up, with
- *    I'll join again; one who skips reads so, with Play after all; a seated
- *    player with no choice on record gets I'll join again before sign-up
- *    opens where the surface can record it, and the sign-up button once it
- *    has;
+ *    I'll join again; one who skips reads so, with Play after all; once they
+ *    left the game (`Game.unregister`), neither, until the next game: the
+ *    chain takes no second sign-up for it. A seated player with no choice on
+ *    record takes part (the participation machine's `seated`);
  *  - no countdown: Live and Start playing from the join, ahead of the start.
  * On top of that the standing:
  *  - an archived seat that cannot come back on this account has no button,
  *    and no opt-out line, since no miss is recorded for it;
  *  - a removed Membership is offered no way back in: no sign-up and no I'll
- *    join again. It keeps Start playing for a game the chain holds it for,
- *    and the opt-out line while it still takes part, so the automatic sign-up
- *    can be stopped. With neither, and nowhere it stands, the block is hidden.
+ *    join again, and no automatic sign-up, so no going and no opt-out line.
+ *    It keeps Start playing for a game the chain holds it for. With nothing,
+ *    the block is hidden.
  */
 export function nextGame(
   standing: PlayerStanding,
@@ -403,13 +400,16 @@ export function nextGameAt(
   const out = archived(standing)
   const removed = standing.stage === "removed"
   const offered = out && standing.comeBack === "closed" ? NOTHING : shown(standing, moment, choice, nowSeconds, rules)
+  // a removed Membership is offered no way in, and reads going only for a game the chain holds it for
+  const held = moment.mode === "confirmed" || moment.mode === "play-now"
   const action = removed && offered.action?.does !== "start-playing" ? null : offered.action
-  const { status } = offered
+  const status = removed && !held ? null : offered.status
   const face = FACES[moment.mode]
-  const takesPart = choice.state === "taking-part" || choice.state === "skipping" || choice.state === "skipping-held"
-  // no Membership to lose: one who never held it, or whose Membership has ended. Unread reads as before, about the Membership.
-  const gamesOnly = standing.stage === "new" || standing.stage === "candidate" || removed
-  const optOut = takesPart && !out && BREAK_MODES.has(moment.mode) ? (gamesOnly ? "weekly-games" : "membership") : null
+  const inTheGames = takesPart(choice) || choice.state === "skipping" || choice.state === "skipping-held"
+  // no Membership to lose: one who never held it. Unread reads as before, about the Membership.
+  const gamesOnly = standing.stage === "new" || standing.stage === "candidate"
+  // a removed Membership takes no automatic sign-up, so there is none to opt out of
+  const optOut = inTheGames && !out && !removed && BREAK_MODES.has(moment.mode) ? (gamesOnly ? "weekly-games" : "membership") : null
   const tone: NextGameBlock["tone"] = out ? standing.seat : standing.stage === "member" && standing.atRisk === true ? "at-risk" : null
   return {
     mode: moment.mode,

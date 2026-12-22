@@ -97,6 +97,16 @@ describe("participation: every state from its inputs", () => {
     ["took part in the chat after the skip", { jollity: tookPart(9), humanity: skip(5, 7), game: held }, { state: "taking-part", game: "registered" }],
     ["skips after taking part in the chat", { jollity: tookPart(9), humanity: skip(12, 7), game: open }, { state: "skipping" }],
     ["an equal stamp goes to the skip", { jollity: tookPart(5), humanity: skip(5, 7), game: open }, { state: "skipping" }],
+    // a seat in Game.Players with no act on record takes part: derived, never written
+    ["no act, seated: taking part, the worker signs them up", { jollity: null, humanity: null, game: open, seated: true }, { state: "taking-part", game: "signing" }],
+    ["no act, seated, the chain holds them", { jollity: null, humanity: null, game: held, seated: true }, { state: "taking-part", game: "registered" }],
+    ["no act, seated, no game", { jollity: null, humanity: null, game: null, seated: true }, { state: "taking-part", game: "none" }],
+    ["no act, the seat unread or archived: new", { jollity: null, humanity: null, game: open, seated: null }, { state: "new" }],
+    ["no act, not seated: new", { jollity: null, humanity: null, game: open, seated: false }, { state: "new" }],
+    ["seated, opted out: the opt-out wins over the seat", { jollity: null, humanity: out(5), game: open, seated: true }, { state: "opted-out" }],
+    ["seated, skips the game", { jollity: null, humanity: skip(5, 7), game: open, seated: true }, { state: "skipping" }],
+    ["seated with Humanity's record unread: unknown, never signed for", { jollity: null, humanity: undefined, game: open, seated: true }, { state: "unknown" }],
+    ["seated with Jollity's record unread: unknown", { jollity: undefined, humanity: null, game: open, seated: true }, { state: "unknown" }],
   ]
   it.each(rows)("%s", (_, input, expected) => {
     expect(participation(read(input))).toEqual(expected)

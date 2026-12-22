@@ -6,7 +6,8 @@
  * their Membership, their game seat and whether the next miss suspends them
  * (./standing.ts, ./misses.ts), what the next-game block shows for it
  * (./next-game.ts), whether a suspended Membership is restored now
- * (./restore.ts), and the policy of the two things a product keeps between
+ * (./restore.ts), what one more miss costs (./miss-cost.ts), what the
+ * choice does where the player stands (./effects.ts), and the policy of the two things a product keeps between
  * reads: the pallet constants (./constants-cache.ts) and the block time
  * (./block-time.ts). Pure: the reads and the restore transaction are ./chain,
  * a subpath of its own.
@@ -27,6 +28,8 @@ export {
   type StandingRules,
 } from "./standing"
 export { nextMissSuspends } from "./misses"
+export { afterOneMiss, missCost, missesBeforeSuspension, type MissCost } from "./miss-cost"
+export { standingEffects } from "./effects"
 export {
   gameMoment,
   nextGame,

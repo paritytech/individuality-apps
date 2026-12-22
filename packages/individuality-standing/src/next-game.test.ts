@@ -8,7 +8,7 @@ import { gameMoment, nextGame, nextGameAt, type GameMode, type GameRead, type Ne
 import { playerStanding, type ChainSeat, type ChainStanding, type PlayerStanding, type StandingRules } from "./standing"
 
 const NOW = 1_800_000_000
-const RULES: NextGameRules = { closeMarginSeconds: 60, joinLeadSeconds: 60, signUpWhileChoiceUnread: false, joinAgainSignsUp: false, takePartWithoutChoice: true }
+const RULES: NextGameRules = { closeMarginSeconds: 60, joinLeadSeconds: 60, signUpWhileChoiceUnread: false, joinAgainSignsUp: false }
 const START = NOW + 3_600
 const NEXT = { startAt: START + 7 * 86_400 }
 
@@ -77,7 +77,7 @@ describe("what the block shows a seated player, by where the game stands and the
     { name: "before sign-up, taking part: going", game: beforeSignUp, choice: TAKING_PART, expected: ["going", null] },
     { name: "before sign-up, skipping: the way back", game: beforeSignUp, choice: { state: "skipping" }, expected: ["skipping", "play-after-all"] },
     { name: "before sign-up, opted out: the way back", game: beforeSignUp, choice: { state: "opted-out" }, expected: [null, "join-again"] },
-    { name: "before sign-up, seated with no choice on record: sitting out, with the way in", game: beforeSignUp, choice: { state: "new" }, expected: [null, "join-again"] },
+    { name: "before sign-up, seated with no choice handed in: taking part, so no button", game: beforeSignUp, choice: { state: "new" }, expected: [null, null] },
     { name: "before sign-up, the choice unread: no button", game: beforeSignUp, choice: { state: "unknown" }, expected: [null, null] },
 
     { name: "sign-up open, taking part: going before the chat's sign-up lands", game: game(), choice: taking("signing"), expected: ["going", null] },
@@ -125,13 +125,16 @@ describe("what the block shows a seated player, by where the game stands and the
     expect(nextGame(candidate({ state: "skipping" }), game(), { state: "skipping" }, NOW, signs).action).toEqual({ does: "take-part", reads: "play-after-all" })
   })
 
-  it("asks a seated player with no choice back in only where the surface can record it", () => {
-    const choice: Participation = { state: "new" }
-    const noTap = { ...RULES, takePartWithoutChoice: false }
-    for (const read of [{ kind: "none", lastIndex: 6, next: { startAt: START } }, { kind: "none", lastIndex: 6, next: null }] as GameRead[]) {
-      expect(shown(nextGame(candidate(choice), read, choice, NOW, RULES))).toEqual([null, "join-again"])
-      expect(shown(nextGame(candidate(choice), read, choice, NOW, noTap))).toEqual([null, null])
-    }
+  it("reads a seated player with no choice as taking part, once the participation machine is handed the seat: going, and the opt-out line", () => {
+    // what `participation` of @individuality/shared-records says of a seat with no act on record
+    const choice: Participation = { state: "taking-part", game: "signing" }
+    expect(nextGame(candidate({ state: "new" }), game(), choice, NOW, RULES)).toMatchObject({ status: "going", action: null, optOut: "weekly-games" })
+  })
+
+  it("takes Play after all and I'll join again away once the player left the open game: the chain takes no second sign-up", () => {
+    const left = (choice: Participation) => standingOf({ row: ROWS.member, seat: { list: "players", registration: "Unregistered" } }, choice)
+    expect(shown(nextGame(left({ state: "skipping" }), game(), { state: "skipping" }, NOW, RULES))).toEqual(["skipping", null])
+    expect(shown(nextGame(left({ state: "opted-out" }), game(), { state: "opted-out" }, NOW, { ...RULES, joinAgainSignsUp: true }))).toEqual([null, null])
   })
 
   it("decides the same from a moment handed in as from the game it was read off", () => {
@@ -196,10 +199,8 @@ describe("the opt-out line", () => {
     expect(nextGame(standingOf({ row: ROWS.member, seat: archived }, TAKING_PART), game(), TAKING_PART, NOW, RULES).optOut).toBeNull()
   })
 
-  it("stays in reach of a removed account that still takes part, so the automatic sign-up can be stopped", () => {
-    expect(nextGame({ stage: "removed" }, game(), TAKING_PART, NOW, RULES).optOut).toBe("weekly-games")
-    expect(nextGame({ stage: "removed" }, game(), { state: "skipping" }, NOW, RULES).optOut).toBe("weekly-games")
-    expect(nextGame({ stage: "removed" }, game(), { state: "opted-out" }, NOW, RULES).optOut).toBeNull()
+  it("is not offered to a removed Membership, which takes no automatic sign-up to opt out of", () => {
+    for (const choice of CHOICES) expect(nextGame({ stage: "removed" }, game(), choice, NOW, RULES).optOut).toBeNull()
   })
 })
 
@@ -222,12 +223,10 @@ describe("what the standing adds to the block", () => {
     expect(block).toMatchObject({ face: "ahead", status: "live", action: { does: "start-playing" }, note: "ended" })
   })
 
-  it("draws no block for a removed Membership that has stopped taking part", () => {
-    for (const choice of [{ state: "opted-out" }, { state: "new" }, { state: "unknown" }] as Participation[]) {
+  it("draws no block for a removed Membership the chain does not hold for a game, whatever the choice: it takes no part", () => {
+    for (const choice of CHOICES) {
       expect(nextGame({ stage: "removed" }, game(), choice, NOW, RULES), choice.state).toMatchObject({ face: "hidden", status: null, action: null, optOut: null })
     }
-    // one who still takes part sees the game, and the line that stops it
-    expect(nextGame({ stage: "removed" }, game(), TAKING_PART, NOW, RULES)).toMatchObject({ face: "ahead", status: "going", action: null, optOut: "weekly-games" })
   })
 
   it("keeps the sign-up for an archived player who can come back, in the tone of their seat", () => {

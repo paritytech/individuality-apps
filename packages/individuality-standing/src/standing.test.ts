@@ -181,7 +181,7 @@ function seatRows(rules: StandingRules): SeatRow[] {
     { name: "seated, taking part", seat: players("NotRegistered"), choice: TAKING_PART, expected: { seat: "playing" } },
     { name: "seated and registered, taking part", seat: players("Registered"), choice: TAKING_PART, expected: { seat: "playing" } },
     { name: "seated, left this game", seat: players("Unregistered"), choice: TAKING_PART, expected: sittingOut("unregistered") },
-    { name: "seated, no choice on record: sitting out, never taking part", seat: players("NotRegistered"), choice: { state: "new" }, expected: sittingOut("no-choice") },
+    { name: "seated, no choice on record: taking part (the owner's call of 22 Dec)", seat: players("NotRegistered"), choice: { state: "new" }, expected: { seat: "playing" } },
     { name: "seated, the choice unread: sitting out, never taking part", seat: players("NotRegistered"), choice: { state: "unknown" }, expected: sittingOut("choice-unread") },
     { name: "registered for this game with no choice on record: playing it", seat: players("Registered"), choice: { state: "new" }, expected: { seat: "playing" } },
     { name: "registered for this game, the choice unread: playing it", seat: players("Registered"), choice: { state: "unknown" }, expected: { seat: "playing" } },
@@ -189,7 +189,8 @@ function seatRows(rules: StandingRules): SeatRow[] {
     { name: "opted out", seat: players("NotRegistered"), choice: { state: "opted-out" }, expected: sittingOut("opted-out") },
     { name: "opted out, the chain still holding them", seat: players("Registered"), choice: { state: "opted-out-held" }, expected: sittingOut("opted-out", true) },
     { name: "opted out, the choice older than the registration", seat: players("Registered"), choice: { state: "opted-out" }, expected: sittingOut("opted-out", true) },
-    { name: "opted out and unregistered", seat: players("Unregistered"), choice: { state: "opted-out" }, expected: sittingOut("opted-out") },
+    { name: "opted out and unregistered: they left the game", seat: players("Unregistered"), choice: { state: "opted-out" }, expected: sittingOut("unregistered") },
+    { name: "skipping and unregistered: they left the game", seat: players("Unregistered"), choice: { state: "skipping" }, expected: sittingOut("unregistered") },
     { name: "skipping", seat: players("NotRegistered"), choice: { state: "skipping" }, expected: sittingOut("skipping") },
     { name: "skipping, the chain still holding them", seat: players("Registered"), choice: { state: "skipping-held" }, expected: sittingOut("skipping", true) },
 
@@ -272,17 +273,26 @@ describe.each(Object.entries(RULE_SETS))("a player's standing on the %s rules", 
           const standing = playerStanding({ ...stage.chain!, ...inputs }, rowRules, choice, seat.nowMs ?? NOW_MS)
           const candidate = playerStanding(chain({ row: rowsFor(rules).candidate, ...inputs }), rowRules, choice, seat.nowMs ?? NOW_MS)
           expect(seatPart(standing), `${stage.name} / ${seat.name} / ${choice.state}`).toEqual(seatPart(candidate))
-          expect(stagePart(standing), `${stage.name} / ${seat.name} / ${choice.state}`).toEqual(stagePart(stage.expected))
+          // the one exception: a parked suspended member restores only by playing (`parked` in ./standing.ts)
+          const parked = stage.expected.stage === "suspended" && stage.expected.cause === "missed-games" && seat.seat?.list === "archived" ? { restore: "play" } : {}
+          expect(stagePart(standing), `${stage.name} / ${seat.name} / ${choice.state}`).toEqual({ ...stagePart(stage.expected), ...parked })
         }
       }
     }
   })
 
-  it("never reads a choice of new or unknown as taking part while the chain holds no registration", () => {
-    for (const choice of [{ state: "new" }, { state: "unknown" }] as Participation[]) {
-      const standing = playerStanding(chain({ row: rowsFor(rules).member, seat: PLAYERS }), rules, choice, NOW_MS)
-      expect(seatPart(standing)?.seat).toBe("sitting-out")
+  it("never reads an unread choice as taking part while the chain holds no registration, and reads a seat with no choice as taking part", () => {
+    const of = (choice: Participation) => seatPart(playerStanding(chain({ row: rowsFor(rules).member, seat: PLAYERS }), rules, choice, NOW_MS))?.seat
+    expect(of({ state: "unknown" })).toBe("sitting-out")
+    expect(of({ state: "new" })).toBe("playing")
+  })
+
+  it("reads a parked suspended member's restore as play, whatever the row says: ready while parked is unreachable on the runtime", () => {
+    const rows = rowsFor(rules)
+    for (const seat of [{ list: "archived", archivedSince: AT.number - 10 }, { list: "archived", archivedSince: AT.number - rules.kickoutDelayBlocks! - 10 }] as ChainSeat[]) {
+      expect(playerStanding(chain({ row: rows.suspendedReady, seat }), rules, TAKING_PART, NOW_MS)).toMatchObject({ stage: "suspended", restore: "play" })
     }
+    expect(playerStanding(chain({ row: rows.suspendedReady }), rules, TAKING_PART, NOW_MS)).toMatchObject({ stage: "suspended", seat: "playing", restore: "ready" })
   })
 
   it("projects the risk for an archived member, whose history a new sign-up keeps", () => {
