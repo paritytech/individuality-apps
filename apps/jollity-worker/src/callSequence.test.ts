@@ -10973,6 +10973,76 @@ describe("the weekly sign-up keeps to the owner's rules on a phone that suspends
       expect(engine.register).not.toHaveBeenCalled()
     })
 
+    it("asks for the reminder of the game the card names at a Join ahead of its window, keeps it, and the worker's sign-up at the window asks nothing", async () => {
+      // Given: no game yet, the next one scheduled; the host holds a reminder once asked
+      const at = nowSeconds() + 2 * 3600
+      const chain = await withChain(onlyScheduled(at))
+      vi.mocked(chain.readGame).mockResolvedValue(onlyScheduled(at))
+      fresh(chain)
+      const engine = await signupEngineWith(async () => ({ ok: true }))
+      const host = signingHost()
+      vi.mocked(host.game.remindNextGame).mockResolvedValue("held")
+      const tick = await started(host)
+      const { press } = await gameCard(host, at)
+
+      // When: the Join ahead of the window
+      press("jollity.participation.join")
+
+      // Then: the host is asked at the tap, for that game, and the choice keeps the evidence
+      await vi.waitFor(() => expect(host.store.get(REMINDER_KEY)).toMatchObject({ gamePlayTime: at, outcome: "held" }))
+      expect(host.game.remindNextGame).toHaveBeenCalledTimes(1)
+      await vi.waitFor(() => expect(host.store.get(AUTO_KEY)).toMatchObject({ tookPartAt: expect.any(Number), hostHeld: true }))
+
+      // And: the polls before the chain creates the game keep the reminder
+      for (let beat = 0; beat < 3; beat++) await poll(tick, host)
+      expect(host.game.cancelNextGame).not.toHaveBeenCalled()
+      expect(host.store.get(REMINDER_KEY)).toMatchObject({ gamePlayTime: at, outcome: "held" })
+
+      // When: the chain opens the game
+      vi.mocked(chain.readGame).mockResolvedValue(chainRead({ running: running({ gamePlayTime: at, registrationEnds: at - 90 }) }))
+      await poll(tick, host)
+
+      // Then: the worker signs up, its silent gate passing on the held reminder, with no second ask
+      await vi.waitFor(() => expect(engine.register).toHaveBeenCalledTimes(1))
+      expect(host.game.remindNextGame).toHaveBeenCalledTimes(1)
+      expect(host.store.get(AUTO_KEY)).not.toMatchObject({ game: { stopped: expect.anything() } })
+      expect(host.game.cancelNextGame).not.toHaveBeenCalled()
+    })
+
+    it("keeps a refusal at a Join ahead of the window, and the worker's sign-up stops over it as after a tap's gate", async () => {
+      // Given: the player turns the alarms off when the host asks
+      const at = nowSeconds() + 2 * 3600
+      const chain = await withChain(onlyScheduled(at))
+      vi.mocked(chain.readGame).mockResolvedValue(onlyScheduled(at))
+      fresh(chain)
+      const engine = await signupEngineWith(async () => ({ ok: true }))
+      const host = signingHost()
+      vi.mocked(host.game.remindNextGame).mockImplementation(async (_startsAt, onError) => {
+        onError?.("HostFailure: alarms are turned off")
+        return "failed"
+      })
+      const tick = await started(host)
+      const { press } = await gameCard(host, at)
+
+      // When
+      press("jollity.participation.join")
+
+      // Then: asked at the tap, and once more as a tap's gate does; the refusal is recorded
+      await vi.waitFor(() => expect(host.game.remindNextGame).toHaveBeenCalledTimes(2))
+      await vi.waitFor(() => expect(host.store.get(REMINDER_KEY)).toMatchObject({ gamePlayTime: at, outcome: "failed", refused: "alarms" }))
+      await vi.waitFor(() => expect(host.store.get(AUTO_KEY)).toMatchObject({ tookPartAt: expect.any(Number) }))
+      expect(host.store.get(AUTO_KEY)).not.toHaveProperty("hostHeld")
+
+      // When: the chain opens the game
+      vi.mocked(chain.readGame).mockResolvedValue(chainRead({ running: running({ gamePlayTime: at, registrationEnds: at - 90 }) }))
+      await poll(tick, host)
+
+      // Then: the silent gate asks nothing over the refusal, and the try stops for the reminders
+      await vi.waitFor(() => expect(host.store.get(AUTO_KEY)).toMatchObject({ game: { stopped: "reminders" } }))
+      expect(engine.register).not.toHaveBeenCalled()
+      expect(host.game.remindNextGame).toHaveBeenCalledTimes(2)
+    })
+
     it("signs up at once while the window is open, as a tap's sign-up does, and records taking part", async () => {
       // Given
       const game = running()

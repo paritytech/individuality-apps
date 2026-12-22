@@ -84,6 +84,7 @@ import {
   joinAtMs,
   askUnderWay,
   reminderRefusal,
+  type GameReminderOutcome,
   type HostReminder,
   type HostReminderStore,
   type ReminderRefusal,
@@ -2784,6 +2785,10 @@ async function keepReminder(
   const running = read.running
   // Their word, not a read a block behind, so the cancel goes at once.
   if (optedOut) return cancelHostReminder(host, stored, running, "opted-out")
+  // A reminder asked for at a Join before the chain created its game stays
+  // until it does; then the game's own rules below take it over. It is not
+  // the reminder of the game the read is about, so it holds none of that.
+  if (aheadOfItsGame(stored, read)) return false
   const holds = (gamePlayTime: number) => stored?.outcome === "held" && stored.gamePlayTime === gamePlayTime
   const mayHold = (gamePlayTime: number) => possiblyHeld(stored) && stored!.gamePlayTime === gamePlayTime
   // A registration the chain could not read is not a sign-out, and cancelling
@@ -2891,6 +2896,99 @@ async function keepReminder(
  */
 function possiblyHeld(record: HostReminder | null | undefined): boolean {
   return record?.outcome === "held" || record?.outcome === "asking" || record?.outcome === "failed"
+}
+
+/**
+ * The next game, before the chain has created it: the one a Join ahead of
+ * its window asks the host's reminder for (`askReminderAhead`). Null while
+ * the chain runs that game already, or names none after the one it runs.
+ */
+function gameAhead(read: ChainRead | null): { gamePlayTime: number; startsAt: number } | null {
+  const next = read?.upcoming[0]
+  if (!read || !next || read.running?.gamePlayTime === next.gamePlayTime) return null
+  return { gamePlayTime: next.gamePlayTime, startsAt: next.gamePlayTime * 1000 - read.clockOffsetMs }
+}
+
+/**
+ * Whether the record is of a reminder the host may hold for the next game,
+ * which the chain has yet to create, and whose start is still ahead. Only a
+ * Join ahead of the window asks for one: every other ask is for the game the
+ * chain runs. The poll keeps it rather than cancel it as the reminder of a
+ * game the player is not on, so it is in place, with the evidence the silent
+ * gate needs, when the automatic sign-up runs. Should the schedule move that
+ * game, the record names a game the chain no longer lists, and the usual
+ * cancel takes it.
+ */
+function aheadOfItsGame(stored: HostReminder | null, read: ChainRead): boolean {
+  const ahead = gameAhead(read)
+  return ahead !== null && possiblyHeld(stored) && stored!.gamePlayTime === ahead.gamePlayTime && ahead.startsAt > Date.now()
+}
+
+/**
+ * Asks the host for the reminder of the next game at a Join tapped before the
+ * chain created it, with the player looking at the card, so the alarm, the
+ * calendar and the notifications are asked for at the tap. The automatic
+ * sign-up at the window then finds the reminder held (and `hostHeld` on the
+ * choice), and its silent gate passes without a prompt. The game is the one
+ * the chain lists next, at its scheduled start, which is the game the card
+ * names; once the chain creates it, `keepReminder` keeps it on that game as
+ * for any other. A refusal stays on the record, as at a tap's gate, so the
+ * automatic sign-up stops over it as it does today. Asks again once, as a
+ * tap's gate does, when the host gave up on the call or denied it.
+ */
+export function askReminderAhead(host: WorkerHost, read: ChainRead | null = latest): Promise<GameReminderOutcome | "unrecorded" | null> {
+  return oneAtATime(() => reminderAhead(host, read))
+}
+
+async function reminderAhead(host: WorkerHost, read: ChainRead | null): Promise<GameReminderOutcome | "unrecorded" | null> {
+  const ahead = gameAhead(read)
+  if (!ahead) return null
+  await answerUnderWay(host, ahead.gamePlayTime)
+  const store: HostReminderStore = {
+    read: () => within(host.storage.readJSON<HostReminder>(HOST_REMINDER_KEY)),
+    write: (record) => within(host.storage.writeJSON(HOST_REMINDER_KEY, record)),
+  }
+  const askOnce = async (retry: boolean) => {
+    const stored = await readJSON<HostReminder>(host, HOST_REMINDER_KEY)
+    // Without the record the poll could not keep the reminder, nor the gate read it.
+    if (stored === undefined) return "unrecorded" as const
+    if (stored?.outcome === "held" && stored.gamePlayTime === ahead.gamePlayTime) return "held" as const
+    let askError: string | undefined
+    const ask = (startsAt: number) => {
+      const asked = host.game.remindNextGame(startsAt, (text) => (askError = text))
+      return within(asked)
+        .then((outcome) => ({ outcome, refused: reminderRefusal(askError) }))
+        .catch((error) => {
+          askError = describeError(error)
+          // The host may hold the call while it asks the player, and hold the reminder after the deadline.
+          if (error instanceof CallDeadlineError) {
+            void asked.then(
+              (late) => {
+                if (late === "held") void oneAtATime(() => recordLateHold(host, read!, ahead.gamePlayTime, startsAt))
+              },
+              () => {},
+            )
+          }
+          return { outcome: "failed" as const }
+        })
+    }
+    const outcome = await askUnderClaim(ask, store, stored, ahead.gamePlayTime, joinAtMs(ahead.gamePlayTime))
+    chatCount(
+      "chat.reminder.ask",
+      { outcome, retry: String(retry), source: "join-ahead" },
+      { key: `${outcome}:join-ahead`, ...(askError ? { detail: { error: askError } } : {}) },
+    )
+    void workerLog.append(
+      host,
+      outcome === "held" ? "success" : outcome === "unsupported" ? "info" : "error",
+      `Game reminder asked at Join for the game at ${ahead.gamePlayTime} answered ${outcome}.`,
+    )
+    return outcome
+  }
+  let outcome = await askOnce(false)
+  if (outcome === "failed" || outcome === "denied") outcome = await askOnce(true)
+  if (outcome === "held") await noteHostHeld(host)
+  return outcome
 }
 
 /**
@@ -3198,19 +3296,23 @@ export async function takePartAgain(host: WorkerHost, by: "tap-sign-up" | "take-
 
 /**
  * Join the weekly game, a brand-new account's one tap on the card: it records
- * the player taking part, so the weekly sign-up is theirs from now on. The
- * worker's own sign-up asks the player nothing, so the phone's notifications,
- * which its gate needs, are asked for here (`askNotifications`, a tap before
- * the game takes sign-ups). The host's reminder can be asked for only once
- * the chain holds a game: should the worker's silent gate then still have to
- * ask, it stops for that game and the card offers Join the weekly game again,
- * whose tap signs up with the prompts in front of the player. Nothing while
- * the records are unread, or once the player takes part.
+ * the player taking part, so the weekly sign-up is theirs from now on, and no
+ * second tap is needed anywhere (the owner's call "A" of 22 Dec). In an open
+ * window the tap is a sign-up, whose own gate asks for the reminders. Before
+ * it (`ahead`), the worker's later sign-up may ask the player nothing, so
+ * everything its silent gate needs is asked for here, with the player looking
+ * at the card: the host's reminder of the game the card names
+ * (`askReminderAhead`), with the alarm, calendar and notification prompts the
+ * host brings, and the phone's notifications. A refusal stays on the record,
+ * and the automatic sign-up stops over it, as after a tap's gate. The choice
+ * is recorded only while the records are read and show none.
  */
-export async function joinTheGames(host: WorkerHost, askNotifications = false): Promise<void> {
+export async function joinTheGames(host: WorkerHost, ahead = false): Promise<void> {
   await loadAutoChoice(host)
   if (participationOf(latest).state === "new") await recordTookPart(host, "join")
-  if (askNotifications && notificationPermissionState !== "granted") await requestNotificationPermission(host)
+  if (!ahead) return
+  await askReminderAhead(host)
+  if (notificationPermissionState !== "granted") await requestNotificationPermission(host)
 }
 
 /**
