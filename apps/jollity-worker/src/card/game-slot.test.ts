@@ -1762,19 +1762,19 @@ describe("the card of a game ahead says where the player stands", () => {
     expect(said(next, { participation: skipping, standing: standingIn("member, at risk", skipping) })).toEqual([
       "Skipping this game",
       "Play after all",
-      "Missing this game suspends your Membership",
+      "Missing this game suspends your Membership.",
       cardCopy.OPT_OUT,
     ])
     // opted out: no opt-out line, and while the sign-up is open I'll join again signs up, as it always did
-    expect(said(next, { participation: optedOut, standing: standingIn("member, at risk", optedOut) })).toEqual(["I'll join again", "Missing this game suspends your Membership"])
+    expect(said(next, { participation: optedOut, standing: standingIn("member, at risk", optedOut) })).toEqual(["I'll join again", "Missing this game suspends your Membership."])
     const open = gameCardNode(register, { ...IDLE_UI, participation: optedOut, standing: standingIn("member, at risk", optedOut) }, now)
-    expect(strings(open).slice(ahead(START, now).length)).toEqual(["I'll join again", "Missing this game suspends your Membership"])
+    expect(strings(open).slice(ahead(START, now).length)).toEqual(["I'll join again", "Missing this game suspends your Membership."])
     expect(JSON.stringify(open)).toContain(ACTION_REGISTER)
   })
 
   it("tells a member at risk who left the open game what missing it does, with nothing to tap: the chain takes no second sign-up", () => {
     const left = { ...standingIn("member, at risk"), seat: "sitting-out" as const, why: "unregistered" as const, held: false }
-    expect(said(register, { participation: takingPart, standing: left })).toEqual(["Missing this game suspends your Membership", cardCopy.OPT_OUT])
+    expect(said(register, { participation: takingPart, standing: left })).toEqual(["Missing this game suspends your Membership.", cardCopy.OPT_OUT])
   })
 
   it("tells a seated player with no choice on record, or an unread one, to play, as Humanity does, with no button the chat cannot answer before the sign-up opens", () => {

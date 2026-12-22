@@ -451,6 +451,8 @@ function offTheSchedule(gamePlayTime: number, read: ChainRead | null, readBefore
   return read !== null && readBefore !== null && !lists(read, gamePlayTime) && !lists(readBefore, gamePlayTime)
 }
 
+/** The last read of where the player stands failed: the next tick reads it again, as when none was read yet. */
+let standingReadFailed = false
 let latest: (ChainRead & { nameSet: boolean; nameReady: boolean; standing?: StandingRead | null; gamesToMembership?: number | null }) | null = null
 let readBeforeLatest: ChainRead | null = null
 // A chain read can be consumed by the sign-up cleanup and the poll. Keep its
@@ -742,8 +744,10 @@ function renderGameCardHandler(
     const shown = unopened === null ? ui : { ...ui, notice: { text: unopened, tone: "fg.error" as const } }
     const participation = participationOf(latest, data.gamePlayTime)
     const standing = standingOf(latest, participation)
+    // the chain's clock, as the slot and the sign-up read it: the game's times are the chain's
+    const chainNowSeconds = Math.floor((Date.now() + (latest?.clockOffsetMs ?? 0)) / 1000)
     const node = toWire(
-      gameCardNode(slot, { ...shown, busy: shown.busy || cameraAsk !== undefined || registerReread !== undefined || signupAfterAsk, camera, participation, standing }, deviceNowSeconds(), {
+      gameCardNode(slot, { ...shown, busy: shown.busy || cameraAsk !== undefined || registerReread !== undefined || signupAfterAsk, camera, participation, standing }, chainNowSeconds, {
         docked,
         slide: slideRegister,
         nameSet: latest?.nameSet ?? false,
@@ -805,7 +809,8 @@ function renderGameCardHandler(
   let humanityReadFailed = false
   const readHumanityRecord = async () => {
     try {
-      humanityRecord = await humanityStore.read()
+      // a card waits on Humanity's storage a few seconds at most, and draws without its record past them
+      humanityRecord = await within(humanityStore.read(), SIDE_READ_MS)
       humanityReadFailed = false
     } catch (error) {
       if (!humanityReadFailed) chatCount("chat.card.humanity_record_failed", {}, { once: true, detail: { error: describeError(error) } })
@@ -936,6 +941,8 @@ function renderGameCardHandler(
         void takePartAgain(host)
         return
       case ACTION_OPEN_GAME:
+        // a player who sits a live game out, still on its list, plays it after all with this tap (`nextGame`)
+        void takePartAgain(host)
         opening(openGame(host), cardCopy.openFailed("Jollity"))
         return
       case ACTION_TUTORIAL:
@@ -996,8 +1003,16 @@ function standingOf(read: typeof latest, choice: Participation): PlayerStanding 
 // Humanity's removed record, which only Humanity writes: it holds the
 // person's key and sees a Membership removed, where the worker cannot.
 function humanityRemoved(host: WorkerHost) {
-  return removedStore(async () => ({ readJSON: (key) => within(host.storage.readProductJSON<unknown>(personhoodProduct(), key)) }))
+  return removedStore(async () => ({ readJSON: (key) => within(host.storage.readProductJSON<unknown>(personhoodProduct(), key), SIDE_READ_MS) }))
 }
+
+/**
+ * How long a host read beside the standing's chain read may take: Humanity's
+ * removed record and the prover's answer for the seat path. Each falls back
+ * to none on its own, so a host whose storage or prover never answers still
+ * has a standing.
+ */
+const SIDE_READ_MS = 5_000
 
 /**
  * One read of where the player stands, with what the chain cannot tell the
@@ -1006,11 +1021,13 @@ function humanityRemoved(host: WorkerHost) {
  * player and their score row is gone (`removedBefore`). A removed record the
  * host refuses or that got no answer counts as none: the worker's memory
  * still holds what it saw. `stored` is the worker's Membership record, which
- * also holds the block the block time is measured from.
+ * also holds the block the block time is measured from. Only the chain read
+ * is under the call deadline, and throws past it; the reads beside it have
+ * their own short ones (`SIDE_READ_MS`).
  */
 async function readStandingOf(host: WorkerHost, people: People, address: string, stored: unknown): Promise<StandingRead | null> {
   const record = stored === undefined ? null : sanitizeMembershipRecord(stored)
-  const read = await readPlayerStanding(people, address, (genesis, at) => record && blockBefore(record, genesis, at))
+  const read = await within(readPlayerStanding(people, address, (genesis, at) => record && blockBefore(record, genesis, at)))
   if (!read) return null
   const remembered = record !== null && removedBefore(record, read.genesis, read.chain.row?.participant.recognition ?? null, read.chain.at)
   const removed =
@@ -1038,7 +1055,8 @@ async function seatPathOf(host: WorkerHost, people: People, address: string): Pr
   try {
     const engine = signupEngine(people)
     // the SDK's `holdsLiteKey` reads the prover alone, of all a sign-up's capabilities
-    const litePerson = await within(engine.holdsLiteKey({ personhood: host.accounts.personhood() } as Parameters<SignupEngine["holdsLiteKey"]>[0]))
+    const litePerson = await within(engine.holdsLiteKey({ personhood: host.accounts.personhood() } as Parameters<SignupEngine["holdsLiteKey"]>[0]), SIDE_READ_MS)
+    // a chain read, under the call deadline as the standing's own is
     return (await within(engine.seat(address, { litePerson }))).path
   } catch (error) {
     chatCount("chat.standing.seat_path_read_failed", {}, { once: true, detail: { error: describeError(error) } })
@@ -1061,6 +1079,7 @@ async function postMembershipNews(host: WorkerHost, address: string, read: Stand
     standing,
     claimable: standing.stage === "member" && !nameSet,
     block: { number: read.chain.at.number, timestampMs: read.chain.at.timestampMs },
+    history: read.chain.row?.participant.attendanceHistory ?? null,
   })
   if (!(await tryWriteJSON(host, membershipKey(address), record))) return
   for (const { line } of owed) {
@@ -1438,10 +1457,14 @@ export async function tick(host: WorkerHost, autoClaim?: AutoClaim): Promise<voi
     setChatGame(read.running?.index)
     gameReadFailing = false
     stage = "settle"
-    const stale = latest?.member == null || beat % MEMBER_EVERY_TICKS === 1
+    const stale = latest?.member == null || standingReadFailed || beat % MEMBER_EVERY_TICKS === 1
     // The worker's Membership record, read with the standing: it says what the chain cannot (a Membership removed).
     const membershipStored = address && stale ? await readJSON<unknown>(host, membershipKey(address)) : undefined
-    const standing = address && stale ? await within(readStandingOf(host, people, address, membershipStored)) : (latest?.standing ?? null)
+    const freshStanding = address && stale ? await readStandingOf(host, people, address, membershipStored) : null
+    // A read that failed keeps the last one: a Membership seen removed stays
+    // removed for the weekly sign-up, and only a fresh read posts its news.
+    const standing = freshStanding ?? latest?.standing ?? null
+    if (address && stale) standingReadFailed = freshStanding === null
     // the SDK's own member rule, which the membership going into a game is kept by
     const member = standing ? standing.member : null
     const nameRead = !latest?.nameSet && member === true && stale ? await readNameSet(host, async () => people) : null
@@ -1505,9 +1528,9 @@ export async function tick(host: WorkerHost, autoClaim?: AutoClaim): Promise<voi
       // A member whose name could not be read waits for the next read, so the
       // news never offers a claim to someone who already has their name.
       // A new member hears of it with the name to claim, so the news waits for the ring too.
-      if (stale && standing !== null && (!standing.member || nameSet || (nameRead === false && nameReady))) {
+      if (freshStanding !== null && (!freshStanding.member || nameSet || (nameRead === false && nameReady))) {
         stage = "membership"
-        await postMembershipNews(host, address, standing, nameSet, membershipStored)
+        await postMembershipNews(host, address, freshStanding, nameSet, membershipStored)
       }
     }
   } catch (e) {
@@ -3089,7 +3112,10 @@ async function keepParticipation(host: WorkerHost, read: ChainRead): Promise<num
   // a seated player with no act on record takes part by the seat, and may opt out in Humanity at any time
   const noWord = autoChoice === null && humanityChoice === null && seatedNow() !== true
   const sought = Date.now() < humanityChoiceSoughtUntil
-  await refreshHumanityChoice(host, sought ? 0 : noWord ? Infinity : HUMANITY_CHOICE_POLL_MS)
+  const refreshed = refreshHumanityChoice(host, sought ? 0 : noWord ? Infinity : HUMANITY_CHOICE_POLL_MS)
+  // The first poll holds every card: it waits on Humanity's record a few
+  // seconds at most, and the read lands for a later poll when it answers.
+  await (firstPollDone ? refreshed : within(refreshed, SIDE_READ_MS).catch(() => undefined))
   const standing = participationOf(read)
   const running = read.running
   const out = sittingOut(standing)
@@ -3331,7 +3357,13 @@ async function autoTryStands(host: WorkerHost, claimed: AutoSignupGame, at: "sig
   return open()
 }
 
-/** Whether the player takes part by their seat alone: no act of theirs in either record. */
+/**
+ * Whether the player takes part by their seat alone: no act of theirs in either
+ * record. The participation machine's `bySeat` is the same test and one more,
+ * no try of the worker's on record for the game, which is about the surfaces'
+ * own button; at the send the worker's try is always on record, so it would
+ * never ask the seat again here.
+ */
 function bySeatAlone(): boolean {
   return !autoChoice?.tookPartAt && humanityChoice?.choice !== "in" && humanityChoice?.choice !== "skip"
 }
@@ -3444,25 +3476,41 @@ async function readHumanityRegistration(host: WorkerHost): Promise<GameRegistrat
   }
 }
 
+/** How long the poll waits on Humanity's restore mark before it holds the sign-up for this poll. */
+const RESTORE_MARK_READ_MS = 5_000
+/**
+ * How long Humanity's storage may leave the mark unanswered before it reads
+ * as none: a few polls. A host that never answers would otherwise hold the
+ * sign-up while the card says the player is going.
+ */
+const RESTORE_MARK_SILENCE_MS = 60_000
+/** Since when every read of the mark went unanswered; null while the last one answered. */
+let restoreMarkSilentSince: number | null = null
+
 /**
  * Whether Humanity's restore of this account's Membership is on its way, or
  * went out a few blocks ago (its live restore mark, `HUMANITY_RESTORE_KEY`):
- * the automatic sign-up holds meanwhile, since the two share the account's
- * one-at-a-time fee-free allowance. Undefined when Humanity storage did not
- * answer; a read the host refuses counts as none, as for the other records.
- * Read on the chain of the latest standing read, or on any while there is
- * none, which only holds.
+ * the automatic sign-up holds meanwhile, since the two share the account.
+ * Undefined when Humanity storage did not answer, until it has not answered
+ * for `RESTORE_MARK_SILENCE_MS`, and then none; a read the host refuses
+ * counts as none, as for the other records. Read on the chain of the latest
+ * standing read, or on any while there is none, which only holds.
  */
-/** How long the poll waits on Humanity's restore mark before it holds the sign-up for this poll. */
-const RESTORE_MARK_READ_MS = 5_000
-
 async function restoreOnItsWay(host: WorkerHost, address: string, deadlineMs?: number): Promise<boolean | undefined> {
   const genesis = latest?.standing?.genesis
   try {
     const store = restoreMarkStore(async () => ({ readJSON: (key) => within(host.storage.readProductJSON<unknown>(personhoodProduct(), key), deadlineMs) }))
-    return (await store.read({ account: address, ...(genesis ? { genesis } : {}) })) !== null
+    const open = (await store.read({ account: address, ...(genesis ? { genesis } : {}) })) !== null
+    restoreMarkSilentSince = null
+    return open
   } catch (error) {
-    return isProductStorageRefused(error) ? false : undefined
+    if (isProductStorageRefused(error)) {
+      restoreMarkSilentSince = null
+      return false
+    }
+    const now = Date.now()
+    restoreMarkSilentSince ??= now
+    return now - restoreMarkSilentSince >= RESTORE_MARK_SILENCE_MS ? false : undefined
   }
 }
 

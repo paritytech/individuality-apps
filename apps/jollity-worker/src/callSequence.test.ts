@@ -329,6 +329,11 @@ async function renderHandler(host: WorkerHost): Promise<RenderHandler> {
 const beats: ReturnType<typeof setInterval>[] = []
 const startBeat = globalThis.setInterval
 let beatSpy: MockInstance<typeof setInterval>
+// A worker a test started keeps timers of its own (the pill's edge, a
+// welcome's pause): one left running ticks into the tests after it.
+const timeouts: ReturnType<typeof setTimeout>[] = []
+const startTimeout = globalThis.setTimeout
+let timeoutSpy: MockInstance<typeof setTimeout>
 
 beforeEach(() => {
   vi.resetModules()
@@ -338,11 +343,18 @@ beforeEach(() => {
     beats.push(beat)
     return beat
   }) as typeof setInterval)
+  timeoutSpy = vi.spyOn(globalThis, "setTimeout").mockImplementation(((...args: Parameters<typeof setTimeout>) => {
+    const timeout = startTimeout(...args)
+    timeouts.push(timeout)
+    return timeout
+  }) as typeof setTimeout)
 })
 
 afterEach(() => {
   for (const beat of beats.splice(0)) clearInterval(beat)
+  for (const timeout of timeouts.splice(0)) clearTimeout(timeout)
   beatSpy.mockRestore()
+  timeoutSpy.mockRestore()
 })
 
 const docked = (gamePlayTime: number) => ({ card: { messageType: "jollity.gamecard", payload: encPayload({ gamePlayTime }) } })
@@ -9564,7 +9576,7 @@ describe("Humanity's Membership news in the room works", () => {
     expect(host.store.get(RECORD_KEY)).toMatchObject({ stage: "candidate", announced: [] })
   })
 
-  it("says a membership is suspended once, to a record of the version before, and keeps what that announced", async () => {
+  it("meets a membership suspended by then quietly, on a record of the version before, and keeps what that announced (the baseline after deploy)", async () => {
     // Given
     const host = welcomedHost()
     host.store.set(RECORD_KEY, { version: 1, standing: "member", claimable: false, restoredPending: false, announced: ["membership"] })
@@ -9576,7 +9588,7 @@ describe("Humanity's Membership news in the room works", () => {
     await tick(host)
 
     // Then
-    expect(membershipPosts(host)).toEqual([{ text: "Your Membership is suspended. Play games to rebuild your score and it comes back.", status: "suspended" }])
+    expect(membershipPosts(host)).toEqual([])
     expect(host.store.get(RECORD_KEY)).toMatchObject({ version: 2, stage: "suspended", announced: ["membership", "suspended"] })
   })
 
@@ -9632,6 +9644,43 @@ describe("Humanity's Membership news in the room works", () => {
     const card = JSON.stringify(send.mock.calls.at(-1)![0])
     expect(card).toContain("Your Membership has ended.")
     for (const offer of [cardCopy.ILL_BE_THERE, cardCopy.ILL_JOIN_AGAIN, cardCopy.SLIDE_TO_REGISTER]) expect(card).not.toContain(offer)
+  })
+
+  it("reads where the player stands though Humanity's storage and the prover never answer, and takes neither silence for a removal or a seat path", async () => {
+    // Given: a member out of the games, on a host whose cross-product storage and prover never answer
+    const host = welcomedHost()
+    vi.mocked(host.storage.readProductJSON).mockImplementation((() => new Promise(() => {})) as never)
+    const game = running()
+    const chain = await withChain(...Array.from({ length: 8 }, () => chainRead({ running: game })))
+    vi.mocked(chain.readPlayerStanding).mockResolvedValue(standingRead("member, out of the games"))
+    const engine = await signupEngineWith(async () => ({ ok: true }))
+    engine.holdsLiteKey.mockReturnValue(new Promise(() => {}) as never)
+
+    // When: the worker starts and polls, its reads beside the chain's giving up after a few seconds each
+    await import("./index")
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
+    const send = vi.fn()
+    try {
+      const started = renderHandler(host)
+      let handler: RenderHandler | undefined
+      void started.then((value) => (handler = value))
+      for (let step = 0; step < 50 && handler === undefined; step++) await vi.advanceTimersByTimeAsync(10)
+      // well inside the call deadline: the removed record's and the choice's reads gave up, the standing is read
+      await vi.advanceTimersByTimeAsync(15_000)
+      // a card waits on Humanity's record a few seconds at most
+      handler!({ messageId: "m-silent", messageType: "jollity.gamecard", payload: encPayload({ gamePlayTime: game.gamePlayTime }) }, send, () => () => {})
+      await vi.advanceTimersByTimeAsync(6_000)
+    } finally {
+      vi.useRealTimers()
+    }
+    await flush()
+
+    // Then: the card shows the standing the chain gave
+    expect(engine.seat).not.toHaveBeenCalled()
+    const card = JSON.stringify(send.mock.calls.at(-1)![0])
+    expect(card).toContain(cardCopy.OUT_OF_GAMES)
+    expect(card).not.toContain("Your Membership has ended.")
+    expect(card).not.toContain(cardCopy.CANNOT_REJOIN)
   })
 
   it("reads the SDK's seat path for an archived seat, so the card of an account with no way back says so and offers no sign-up, as Humanity does", async () => {
@@ -10754,6 +10803,38 @@ describe("the weekly sign-up signs the player up from the poll", () => {
 
       // Then
       await vi.waitFor(() => expect(engine.register).toHaveBeenCalledTimes(1))
+    })
+
+    it("holds its sign-up while Humanity's storage leaves the restore's mark unanswered, and reads it as none after a minute of that", async () => {
+      // Given: the player takes part, game 7 open; every read of the mark fails without an answer
+      const game = running()
+      await withChain(...Array.from({ length: 6 }, () => chainRead({ running: game })))
+      const engine = await signupEngineWith(async () => ({ ok: true }))
+      const host = signingHost()
+      host.store.set(AUTO_KEY, ON)
+      const reads = vi.mocked(host.storage.readProductJSON).getMockImplementation()!
+      vi.mocked(host.storage.readProductJSON).mockImplementation((async (product: string, key: string) => {
+        if (key === RESTORE_KEY) throw new Error("No answer within 5000ms.")
+        return reads(product, key)
+      }) as never)
+      vi.useFakeTimers({ toFake: ["Date"] })
+      try {
+        // When
+        const tick = await started(host)
+        await poll(tick, host)
+
+        // Then: held, as the card's going is only a while
+        expect(engine.register).not.toHaveBeenCalled()
+
+        // When: a minute of silence later
+        vi.setSystemTime(Date.now() + 61_000)
+        await poll(tick, host)
+
+        // Then
+        await vi.waitFor(() => expect(engine.register).toHaveBeenCalledTimes(1))
+      } finally {
+        vi.useRealTimers()
+      }
     })
 
     it("gives a try withdrawn for the restore back, with a short wait", async () => {

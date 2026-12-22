@@ -7,7 +7,7 @@
  * shows counts as the player taking part, and what one try leaves for the next.
  */
 import { describe, expect, it } from "vitest"
-import type { GameRegistration, Participation } from "@individuality/shared-records"
+import { participation, type GameRegistration, type Participation } from "@individuality/shared-records"
 import {
   AUTO_SIGNUP_BACKOFF_MS,
   AUTO_SIGNUP_CLOSE_MARGIN_MS,
@@ -22,6 +22,7 @@ import {
   type AutoSignupInput,
   type AutoSignupRecord,
 } from "./auto-signup"
+import type { PlayerStanding } from "@individuality/standing"
 import type { ChainRead, RunningGame } from "./chain"
 
 const NOW = 1_800_000_000_000
@@ -63,7 +64,8 @@ const record = (phase: GameRegistration["phase"], surface: GameRegistration["sur
 })
 
 /** The one state that acts: taking part, the window open, the player out, nothing on its way. */
-const acting: AutoSignupInput = { standing: TAKING_PART, choice: ON, read: read(), nowMs: NOW, record: null, humanity: null, restoring: false, signup: { kind: "idle" } }
+const MEMBER = { stage: "member" } as PlayerStanding
+const acting: AutoSignupInput = { standing: TAKING_PART, membership: MEMBER, choice: ON, read: read(), nowMs: NOW, record: null, humanity: null, restoring: false, signup: { kind: "idle" } }
 const decide = (overrides: Partial<AutoSignupInput>) => autoSignupDecision({ ...acting, ...overrides })
 const tried = (game: Partial<AutoSignupRecord["game"]> & { tries: number }): AutoSignupRecord => ({ ...ON, game: { index: 7, retryAt: 0, ...game } })
 
@@ -82,7 +84,9 @@ describe("the weekly sign-up decides", () => {
     ["the standing is unknown", { standing: { state: "unknown" } }, "unread"],
     ["Jollity's record could not be read", { choice: undefined }, "unread"],
     // the owner's call of 22 Dec: a removed Membership takes no automatic sign-up
-    ["the Membership was removed", { membership: { stage: "removed" } }, "off"],
+    ["the Membership was removed", { membership: { stage: "removed" } as PlayerStanding }, "off"],
+    // a Membership never read may be removed: nothing is signed in its name
+    ["where the player stands on the chain was never read", { membership: undefined }, "unread"],
     // the chain
     ["the chain could not be read", { read: null }, "no-read"],
     ["no game is scheduled", { read: read(null) }, "no-game"],
@@ -335,4 +339,22 @@ describe("the stored record", () => {
       expect(parseAutoSignup(stored)).toBeNull()
     },
   )
+})
+
+describe("a skip made after a game's sign-up closed", () => {
+  // Humanity names the game after the shut one (skipGameIndex of
+  // apps/humanity-app/src/features/card/domain/weekly-game-view.ts): the
+  // player is already missing game 7, and sits out 8.
+  const skip = { choice: "skip" as const, at: 1, game: 8 }
+  const standingAt = (index: number) =>
+    participation({ jollity: ON, humanity: skip, game: { index, registered: false, open: true }, runningIndex: index, seated: true })
+
+  it("keeps the worker from signing the player up for the next game", () => {
+    expect(standingAt(8)).toEqual({ state: "skipping" })
+    expect(decide({ standing: standingAt(8), read: read(game({ index: 8 })) })).toEqual({ act: "wait", why: "off" })
+  })
+
+  it("takes part again from the game after it", () => {
+    expect(decide({ standing: standingAt(9), read: read(game({ index: 9 })) })).toMatchObject({ act: "sign-up", gameIndex: 9 })
+  })
 })

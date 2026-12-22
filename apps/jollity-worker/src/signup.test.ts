@@ -2215,6 +2215,26 @@ describe("a sign-up nobody tapped for (the weekly sign-up)", () => {
     expect(end).toMatchObject({ outcome: "sent" })
   })
 
+  it("asks whether an automatic sign-up still stands only once its registering record is in storage, so a restore read after it sees it", async () => {
+    // Given: host storage that takes its time with the record
+    const engine = fakeEngine(facts(["AlreadyPlaying"]))
+    const host = fakeHost()
+    const order: string[] = []
+    vi.mocked(host.storage.writeJSON).mockImplementation(async (key: string, value: unknown) => {
+      await new Promise((resolve) => setTimeout(resolve, 20))
+      if (key === GAME_REGISTRATION_KEY) order.push(`stored:${(value as { phase?: string } | null)?.phase ?? "none"}`)
+      host.store.set(key, value)
+    })
+    const { signup } = signupWith(engine, host)
+
+    // When
+    await signup.register(7, { source: "auto", stillWanted: (at) => (order.push(`checked:${at}`), true) })
+
+    // Then
+    expect(order.indexOf("stored:registering")).toBeGreaterThanOrEqual(0)
+    expect(order.indexOf("stored:registering")).toBeLessThan(order.indexOf("checked:signer"))
+  })
+
   it("never checks a tap against the seat's game", async () => {
     // Given
     const engine = fakeEngine(facts(["AlreadyPlaying"]))

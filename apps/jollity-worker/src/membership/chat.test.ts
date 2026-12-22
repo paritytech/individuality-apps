@@ -34,6 +34,7 @@ function tick(record: MembershipRecord, situation: Situation, seen: Seen = {}) {
     standing,
     claimable: seen.claimable === true,
     block: { number: chain.at.number, timestampMs: chain.at.timestampMs },
+    history: chain.row?.participant.attendanceHistory ?? null,
   })
   return { record: next, posted: owed.map(({ kind }) => kind), lines: owed.map(({ line }) => line) }
 }
@@ -84,8 +85,12 @@ describe("membership news", () => {
     expect(record.announced).toContain("membership")
   })
 
-  it("tells someone first met while suspended that they are", () => {
-    expect(tick(emptyMembershipRecord(), "suspended, needs games").posted).toEqual(["suspended"])
+  it("says nothing to someone first met while suspended (the baseline speaks only of out and removable), and tells one suspended since", () => {
+    const met = tick(emptyMembershipRecord(), "suspended, needs games")
+    expect(met.posted).toEqual([])
+    expect(met.record.announced).toContain("suspended")
+    expect(tick(met.record, "suspended, needs games").posted).toEqual([])
+    expect(tick(metAsMember(), "suspended, needs games").posted).toEqual(["suspended"])
   })
 
   it("says a restore is ready once, and opens Humanity for it, which alone may sign for the person", () => {
@@ -132,6 +137,24 @@ describe("membership news", () => {
     const safe = tick(atRisk.record, "member")
     expect(safe.posted).toEqual([])
     expect(tick(safe.record, "member, at risk").posted).toEqual(["at-risk"])
+  })
+
+  it("does not warn again when only the tier moved, with no game recorded since the warning", () => {
+    const atRisk = tick(metAsMember(), "member, at risk").record
+    const relaxed = { ...RULES, absence: { allowedMisses: 7, window: 8 } }
+    const eased = tick(atRisk, "member, at risk", { rules: relaxed })
+    expect(playerStanding(SITUATIONS["member, at risk"], relaxed, TAKING_PART, NOW_MS)).toMatchObject({ atRisk: false })
+    expect(eased.posted).toEqual([])
+    expect(tick(eased.record, "member, at risk").posted).toEqual([])
+    // a record from before the byte was kept arms as it did
+    const unknown = tick({ ...atRisk, atRiskHistory: null }, "member, at risk", { rules: relaxed }).record
+    expect(tick(unknown, "member, at risk").posted).toEqual(["at-risk"])
+  })
+
+  it("warns a member restored a moment ago, the key still waiting on the ring, as a member at risk", () => {
+    const suspended = tick(metAsMember(), "suspended, needs games").record
+    const restored = tick(suspended, "member, at risk", { chain: { ...SITUATIONS["member, at risk"], ring: "onboarding" } })
+    expect(restored.posted).toEqual(["at-risk"])
   })
 
   it("keeps the warning it gave while the rules are unread, and gives none", () => {
@@ -262,7 +285,10 @@ describe("the first observation is a quiet baseline", () => {
     const suspended = sanitizeMembershipRecord({ version: 1, standing: "suspended", claimable: false, restoredPending: false, announced: ["membership", "suspended"] })
     expect(tick(suspended, "suspended, needs games").posted).toEqual([])
     const member = sanitizeMembershipRecord({ version: 1, standing: "member", claimable: false, restoredPending: false, announced: ["membership"] })
-    expect(tick(member, "suspended, needs games").posted).toEqual(["suspended"])
+    // the version before names no stage: its first read is the quiet baseline, and the one after it speaks
+    const baseline = tick(member, "member")
+    expect(baseline.posted).toEqual([])
+    expect(tick(baseline.record, "suspended, needs games").posted).toEqual(["suspended"])
     // the one line the move to the baseline can cost: a return that landed across the two versions
     expect(tick(suspended, "member").posted).toEqual([])
   })

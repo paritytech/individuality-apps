@@ -179,6 +179,8 @@ export interface Signup {
 export const SIGNUP_STEP_DEADLINE_MS = 30_000
 export const SIGNER_DEADLINE_MS = 60_000
 const HANDOFF_MARKER_WAIT_MS = 2_000
+/** How long an automatic sign-up waits for its `registering` record to land before it asks whether it is still wanted; a storage that never answers holds it no longer. */
+const RECORD_WRITE_WAIT_MS = 5_000
 /**
  * How long a sign-up nobody tapped for may take from its submit to its
  * broadcast. A tap's signing is not bounded, since the player may be reading
@@ -412,6 +414,12 @@ export function createSignup(dependencies: SignupDependencies): Signup {
   // The store writes one record after the other, so a slow write of the tap never lands after the end.
   const store = registrationStore(host)
   let marked: GameRegistration | null = null
+  // The last record write, settled either way: an automatic sign-up asks
+  // whether it is still wanted (the restore's mark among it) only once its
+  // `registering` record is in storage, so Humanity, which reads that record
+  // after writing its mark, sees one or the other (@individuality/shared-records
+  // restore-mark.ts).
+  let written: Promise<void> = Promise.resolve()
   // Fixed at the tap and carried by every record of the attempt, so the marker of
   // a finished attempt matches whichever phase the storage holds.
   let attemptId = 0
@@ -420,12 +428,12 @@ export function createSignup(dependencies: SignupDependencies): Signup {
     if (marked?.phase === phase && marked.gameIndex === gameIndex) return
     const record: GameRegistration = { gameIndex, phase, surface: "chat", at: Date.now(), attempt: attemptId, ...(reason ? { reason } : {}) }
     marked = record
-    void store.write(record)
+    written = store.write(record).catch(() => undefined)
   }
   /** Clears the record: the sign-up is nobody's to show any more. */
   const unmark = () => {
     marked = null
-    void store.write(null)
+    written = store.write(null).catch(() => undefined)
   }
 
   const show = (next: SignupState) => {
@@ -588,6 +596,7 @@ export function createSignup(dependencies: SignupDependencies): Signup {
   const withdrawn = async (trace: Trace, gameIndex: number, at: "signer" | "send", seat?: GameSeat): Promise<SignupState | null> => {
     if (!trace.auto) return null
     const moved = seat !== undefined && (seat.requirement?.gameIndex !== gameIndex || !seat.open)
+    if (!moved && trace.stillWanted) await within(written, RECORD_WRITE_WAIT_MS).catch(() => undefined)
     if (!moved && (!trace.stillWanted || (await trace.stillWanted(at)))) return null
     return withdraw(trace, gameIndex, moved ? "game-moved" : "not-wanted")
   }

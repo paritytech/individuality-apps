@@ -21,8 +21,8 @@
  * was made later than it, which on one chain cannot be.
  *
  * The first observation on a chain is a quiet baseline: what it finds already
- * so is marked without a line, except that a suspended member, and a member
- * who is out of the games or can be removed, is told once. A record of the
+ * so is marked without a line, except that a member who is out of the games
+ * or can be removed is told once (the owner's call: those two alone). A record of the
  * version before keeps all it announced and starts from that baseline.
  *
  * Pure module: types, parsing of untrusted storage, the fold and the tree.
@@ -65,6 +65,8 @@ export interface MembershipObservation {
   claimable: boolean
   /** The block the standing was read at: a later run measures the block time from the oldest, and a lower one is a chain that started over. */
   block?: BlockSample
+  /** The score row's attendance byte; absent or null with no row. A game recorded changes it, a tier change does not. */
+  history?: number | null
 }
 
 type SeenStage = Exclude<PlayerStanding["stage"], "unknown">
@@ -88,6 +90,12 @@ export interface MembershipRecord {
   block: BlockSample | null
   /** The newest block seen on `genesis`: a lower one made later is a chain that started over. Null on a record from before it was kept. */
   newest: BlockSample | null
+  /**
+   * The attendance byte when the `at-risk` line was said: the line is armed
+   * again only once a game is recorded since, so a tier change alone never
+   * says it twice. Null when unknown, or the line is not said.
+   */
+  atRiskHistory: number | null
   announced: MembershipMessageKind[]
 }
 
@@ -95,7 +103,7 @@ const KINDS: readonly MembershipMessageKind[] = ["membership", "claim", "suspend
 const STAGES: readonly SeenStage[] = ["new", "candidate", "finishing", "member", "suspended", "removed"]
 
 export function emptyMembershipRecord(): MembershipRecord {
-  return { version: MEMBERSHIP_RECORD_VERSION, genesis: null, stage: null, held: false, claimable: false, restoredPending: false, resetPending: false, block: null, newest: null, announced: [] }
+  return { version: MEMBERSHIP_RECORD_VERSION, genesis: null, stage: null, held: false, claimable: false, restoredPending: false, resetPending: false, block: null, newest: null, atRiskHistory: null, announced: [] }
 }
 
 const count = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value)
@@ -130,6 +138,7 @@ export function sanitizeMembershipRecord(raw: unknown): MembershipRecord {
     resetPending: value.resetPending === true && stage === "new",
     block: stage === null ? null : blockOf(value.block),
     newest: stage === null ? null : blockOf(value.newest),
+    atRiskHistory: count(value.atRiskHistory) && Array.isArray(value.announced) && value.announced.includes("at-risk") ? value.atRiskHistory : null,
     announced: Array.isArray(value.announced) ? KINDS.filter((kind) => (value.announced as unknown[]).includes(kind)) : [],
   }
 }
@@ -193,7 +202,8 @@ function holding(standing: PlayerStanding, resetPending: boolean): Partial<Recor
   const ready = standing.stage === "suspended" && standing.cause === "missed-games" ? (standing.restore === null ? null : standing.restore === "ready") : false
   return {
     // only a seat the chain records misses for: an out member hears of it once they play again
-    "at-risk": standing.stage === "member" ? (seated ? standing.atRisk : archived ? false : null) : false,
+    // a key waiting on the ring after a restore is suspended by a miss as a member is
+    "at-risk": standing.stage === "member" || standing.stage === "finishing" ? (seated ? standing.atRisk : archived ? false : null) : false,
     out: member ? (seat === "out" ? true : seated ? false : null) : false,
     removable: member ? (seat === "removable" ? true : seated || seat === "out" ? false : null) : false,
     suspended: standing.stage === "suspended",
@@ -205,8 +215,8 @@ function holding(standing: PlayerStanding, resetPending: boolean): Partial<Recor
   }
 }
 
-/** What the baseline marks without a line where it already holds: every state but a suspension, and a member's out and removable. */
-const QUIET_AT_BASELINE: readonly MembershipMessageKind[] = ["at-risk", "restore-ready", "removed", "candidate-reset"]
+/** What the baseline marks without a line where it already holds: every state but a member's out and removable. */
+const QUIET_AT_BASELINE: readonly MembershipMessageKind[] = ["suspended", "at-risk", "restore-ready", "removed", "candidate-reset"]
 
 /**
  * The lines owed for the record as it stands, in posting order. A
@@ -285,7 +295,10 @@ export function foldMembership(record: MembershipRecord, observed: MembershipObs
   let announced = [...before.announced]
   // at the baseline only a member is met as one: a key still waiting on the ring hears the congratulation once it is in
   if ((previous === null && standing.stage === "member") || (member && previous === "suspended")) announced = withKind(announced, "membership")
-  for (const kind of KINDS) if (holds[kind] === false) announced = announced.filter((each) => each !== kind)
+  const history = observed.history ?? null
+  // at risk no longer by a tier change alone, no game recorded since it was said: not said again
+  const tierOnly = (kind: MembershipMessageKind) => kind === "at-risk" && history !== null && before.atRiskHistory === history
+  for (const kind of KINDS) if (holds[kind] === false && !tierOnly(kind)) announced = announced.filter((each) => each !== kind)
   if (previous !== null && previous !== "suspended" && standing.stage === "suspended") announced = announced.filter((kind) => kind !== "restored")
   if (previous === null) for (const kind of QUIET_AT_BASELINE) if (holds[kind] === true) announced = withKind(announced, kind)
 
@@ -306,10 +319,13 @@ export function foldMembership(record: MembershipRecord, observed: MembershipObs
     resetPending,
     block: older,
     newest: newer,
+    atRiskHistory: before.atRiskHistory,
     announced,
   }
   const owed = owedLines(next, standing, holds)
   for (const { kind } of owed) next = sent(next, kind)
+  const saidBefore = before.announced.includes("at-risk") && before.atRiskHistory !== null && next.announced.includes("at-risk")
+  next = { ...next, atRiskHistory: next.announced.includes("at-risk") ? (saidBefore ? before.atRiskHistory : history) : null }
   return { record: next, owed }
 }
 

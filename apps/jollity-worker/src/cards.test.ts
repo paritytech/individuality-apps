@@ -1131,7 +1131,7 @@ describe("the weekly sign-up on the card", () => {
   })
 
   it("shows a player who opted out while on the list no line and no way in but I'll join again, which signs nothing", () => {
-    for (const [slot, now] of [[registered, PLAY - 86_400], [starting, PLAY - 30], [starting, PLAY + 10]] as const) {
+    for (const [slot, now] of [[registered, PLAY - 86_400]] as const) {
       const node = gameCardNode(slot, { ...IDLE_UI, participation: HELD }, now)
       expect(strings(node)).toContain(cardCopy.ILL_JOIN_AGAIN)
       expect(strings(node)).not.toContain(cardCopy.PLAY_AFTER_ALL)
@@ -1160,13 +1160,24 @@ describe("the weekly sign-up on the card", () => {
     expect(participationActions(ahead)).toEqual(["jollity.participation.take-part", "jollity.participation.opt-out"])
     expect(underCard(ahead)).not.toBeNull()
     expect(strings(underCard(ahead)?.card ?? ahead)).not.toContain(cardCopy.OPT_OUT)
-    for (const [slot, now] of [[registered, PLAY - 86_400], [starting, PLAY - 30], [starting, PLAY + 10]] as const) {
+    for (const [slot, now] of [[registered, PLAY - 86_400]] as const) {
       const node = gameCardNode(slot, { ...IDLE_UI, participation: SKIPPING_HELD }, now)
       expect(strings(node)).toEqual(expect.arrayContaining([cardCopy.SKIPPING, cardCopy.PLAY_AFTER_ALL]))
       expect(strings(node)).not.toContain(cardCopy.ILL_JOIN_AGAIN)
       expect(strings(node)).not.toContain(cardCopy.GOING)
       expect(strings(node)).not.toContain(cardCopy.START_PLAYING)
       expect(actions(node)).toEqual(slot === registered ? ["jollity.participation.take-part", "jollity.participation.opt-out"] : ["jollity.participation.take-part"])
+    }
+  })
+
+  it("offers a player the chain still holds for a game that is on Start playing, opted out or skipping, which takes part again as it opens the game", () => {
+    // live from a minute before its start, as for a player who is in
+    for (const [participation, now] of [[HELD, PLAY - 30], [HELD, PLAY + 10], [SKIPPING_HELD, PLAY - 30], [SKIPPING_HELD, PLAY + 10]] as const) {
+      const node = gameCardNode(starting, { ...IDLE_UI, participation }, now)
+      expect(strings(node)).toEqual(expect.arrayContaining([cardCopy.LIVE_NOW, cardCopy.START_PLAYING]))
+      expect(strings(node)).not.toContain(cardCopy.ILL_JOIN_AGAIN)
+      expect(strings(node)).not.toContain(cardCopy.PLAY_AFTER_ALL)
+      expect(actions(node)).toEqual(["jollity.open"])
     }
   })
 

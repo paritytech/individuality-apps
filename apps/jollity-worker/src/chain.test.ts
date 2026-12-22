@@ -770,7 +770,8 @@ describe("outcome reading works", () => {
     const suspended = await after({ tag: "Suspended", ...grace })
 
     // Then: the stored standing survives storage, and says the same under the rules of a later read
-    expect(inGrace.outcome).toMatchObject({ results: null, standing: { at: { ...BEST, timestampMs: 1_800_000_000_000 }, ring: "included", seat: { list: "players" } } })
+    // the ring is not walked for a past game: the lines read the row and the seat
+    expect(inGrace.outcome).toMatchObject({ results: null, standing: { at: { ...BEST, timestampMs: 1_800_000_000_000 }, ring: null, seat: { list: "players" } } })
     expect(inGrace.standing).toMatchObject({ stage: "member", atRisk: false })
     expect(lastMiss.standing).toMatchObject({ stage: "member", atRisk: true })
     expect(suspended.standing).toMatchObject({ stage: "suspended", cause: "missed-games" })

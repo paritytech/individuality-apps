@@ -210,7 +210,7 @@ export function tookPartSeen(
 export type AutoSignupWait =
   /** the standing is not taking part: new, opted out, skipping the game, or a removed Membership */
   | "off"
-  /** the standing is unknown: a record could not be read, or did not parse */
+  /** the standing is unknown: a record could not be read, or did not parse, or where the player stands on the chain was never read */
   | "unread"
   /** the chain could not be read */
   | "no-read"
@@ -250,8 +250,12 @@ export type AutoSignupDecision = { act: "sign-up"; gameIndex: number; tries: num
 export interface AutoSignupInput {
   /** Where the player stands with the weekly games (@individuality/shared-records). */
   standing: Participation
-  /** Where the player stands on the People chain (@individuality/standing); absent while unread. */
-  membership?: PlayerStanding
+  /**
+   * Where the player stands on the People chain (@individuality/standing),
+   * the last one read; undefined while it never was, which signs nothing: a
+   * removed Membership takes no part, and an unread one may be removed.
+   */
+  membership: PlayerStanding | undefined
   /** Humanity's restore is on its way or just went out (a live restore mark); undefined when the mark could not be read. */
   restoring: boolean | undefined
   /** The worker's stored record, for the tries of the game at hand. */
@@ -273,6 +277,7 @@ export function autoSignupDecision(input: AutoSignupInput): AutoSignupDecision {
   const { choice, read, signup } = input
   if (input.standing.state === "unknown" || choice === undefined) return wait("unread")
   if (!standingEffects(input.membership, input.standing).autoSignUp) return wait("off")
+  if (input.membership === undefined) return wait("unread")
   if (read === null) return wait("no-read")
   const running = read.running
   if (running === null) return wait("no-game")

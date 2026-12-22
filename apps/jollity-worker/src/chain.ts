@@ -545,16 +545,6 @@ const sdkMember = (state: PersonhoodState | null) => state?.tag === "Member" || 
 const gamesLeft = (state: PersonhoodState | null) => (state?.tag === "Candidate" && state.gamesRemaining > 0 ? state.gamesRemaining : null)
 
 /**
- * Where the player stands, or null when a read fails. The ring is walked from
- * the personal id on the row (`ring: "walk"`), since the worker holds no key
- * of the person: `included` only under a root that covers the key
- * (`RingKeysStatus.included > ring_position`).
- *
- * `blockBefore` hands back a block an earlier run of the worker saw on the
- * chain of that genesis, if it kept one and the read at `at` is of that same
- * chain, so the block time is measured from the first read of this run.
- */
-/**
  * Whether the chain seats the player in `Game.Players` at the best block,
  * read now: the one fact a seat-only consent to the automatic sign-up rests
  * on, which the poll's standing read (every few ticks, and carried across a
@@ -569,6 +559,16 @@ export async function readSeatNow(people: People, address: string): Promise<bool
   }
 }
 
+/**
+ * Where the player stands, or null when a read fails. The ring is walked from
+ * the personal id on the row (`ring: "walk"`), since the worker holds no key
+ * of the person: `included` only under a root that covers the key
+ * (`RingKeysStatus.included > ring_position`).
+ *
+ * `blockBefore` hands back a block an earlier run of the worker saw on the
+ * chain of that genesis, if it kept one and the read at `at` is of that same
+ * chain, so the block time is measured from the first read of this run.
+ */
 export async function readPlayerStanding(
   people: People,
   address: string,
@@ -846,7 +846,9 @@ function kept(game: SeenGame): Pick<StoredOutcome, "gameIndex" | "registered" | 
  * for the group either. It is null when a read fails.
  */
 export async function readOutcome(people: People, address: string, game: SeenGame): Promise<StoredOutcome | null> {
-  const read = await readChainStanding(people.client, { account: address, at: "best", ring: "walk" }).catch(() => null)
+  // The ring is not walked for a past game: its lines read the row and the
+  // seat, and the poll's own standing read walks it for the player now.
+  const read = await readChainStanding(people.client, { account: address, at: "best", ring: "skip" }).catch(() => null)
   if (!read) return null
   const { standing } = read
   const state = sdkState(standing.row, read.tier)

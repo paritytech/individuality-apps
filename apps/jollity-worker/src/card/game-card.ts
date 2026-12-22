@@ -68,7 +68,7 @@ import { aheadBlock, NEXT_GAME_RULES, payoff, type Ahead, type AheadSlot, type G
 import { claimRefusalWords } from "@jollity/protocol"
 import { type ClaimFailure } from "@individuality/prize"
 import type { Participation } from "@individuality/shared-records"
-import { holdsMembership, type NextGameBlock, type NextGameNote, type PlayerStanding } from "@individuality/standing"
+import { atRiskNow, holdsMembership, type NextGameBlock, type NextGameNote, type PlayerStanding } from "@individuality/standing"
 
 /** The transient state of a card, whether a tap is in flight and the notice under it. */
 export interface CardUi {
@@ -344,7 +344,7 @@ function missedLines(slot: Extract<GameSlot, { kind: "missed" }>, now?: PlayerSt
     const shown = member || played ? verdict : copy.MISSED_OR_FAILED
     return now?.stage === "removed" ? [shown] : [shown, ...sentences(copy.OUT_OF_GAMES)]
   }
-  if (member) return after?.stage === "member" && after.atRisk === true ? [verdict, copy.AT_RISK_LINE] : [verdict]
+  if (member) return after != null && atRiskNow(after) ? [verdict, copy.AT_RISK_LINE] : [verdict]
   return candidateMissedLines(slot.gamesToMembership, played)
 }
 

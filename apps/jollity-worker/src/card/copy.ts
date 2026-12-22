@@ -166,7 +166,7 @@ export const PLAY_THIS_GAME = "Play this game to keep your Membership."
 /** The same on the day of the game. */
 export const PLAY_TODAY = "Play today to keep your Membership."
 /** The same place, for a member at risk who sits the game out by a skip or an opt-out, or left it. */
-export const MISSING_SUSPENDS = "Missing this game suspends your Membership"
+export const MISSING_SUSPENDS = "Missing this game suspends your Membership."
 /**
  * The same place, for a member at risk not in the game the chain runs, whose
  * sign-up has shut: the card shows the game after it. Names the shut game by
