@@ -57,6 +57,7 @@ const settle = (ms = 0) =>
     await vi.advanceTimersByTimeAsync(ms);
   });
 
+// Hosts read `shown` as `covered` (see card-face.ts), so `true` covers the card.
 const calls = () => mocks.setFaceShown.mock.calls.map(([request]) => request.shown);
 
 beforeEach(() => {
@@ -74,11 +75,11 @@ describe("useCardFaceHidden", () => {
   it("hides the face on open and brings it back on unmount", async () => {
     const { unmount } = renderHook(() => useCardFaceHidden(true));
     await settle();
-    expect(calls()).toEqual([false]);
+    expect(calls()).toEqual([true]);
 
     unmount();
     await settle();
-    expect(calls()).toEqual([false, true]);
+    expect(calls()).toEqual([true, false]);
   });
 
   it("brings the face back when it turns inactive", async () => {
@@ -88,7 +89,7 @@ describe("useCardFaceHidden", () => {
     await settle();
     rerender({ active: false });
     await settle();
-    expect(calls()).toEqual([false, true]);
+    expect(calls()).toEqual([true, false]);
   });
 
   it("sends nothing more on a re-render with active unchanged", async () => {
@@ -99,7 +100,7 @@ describe("useCardFaceHidden", () => {
     rerender({ active: true });
     rerender({ active: true });
     await settle(FACE_RETRY_MS * 2);
-    expect(calls()).toEqual([false]);
+    expect(calls()).toEqual([true]);
   });
 
   it("asks nothing while inactive", async () => {
@@ -114,15 +115,15 @@ describe("useCardFaceHidden", () => {
     const first = renderHook(() => useCardFaceHidden(true));
     const second = renderHook(() => useCardFaceHidden(true));
     await settle();
-    expect(calls()).toEqual([false]);
+    expect(calls()).toEqual([true]);
 
     first.unmount();
     await settle();
-    expect(calls()).toEqual([false]);
+    expect(calls()).toEqual([true]);
 
     second.unmount();
     await settle();
-    expect(calls()).toEqual([false, true]);
+    expect(calls()).toEqual([true, false]);
   });
 
   it("hands the hold from one surface to the next without the face coming back", async () => {
@@ -133,11 +134,11 @@ describe("useCardFaceHidden", () => {
     outgoing.unmount();
     const incoming = renderHook(() => useCardFaceHidden(true));
     await settle();
-    expect(calls()).toEqual([false]);
+    expect(calls()).toEqual([true]);
 
     incoming.unmount();
     await settle();
-    expect(calls()).toEqual([false, true]);
+    expect(calls()).toEqual([true, false]);
   });
 
   it("releases a hold only once, however often its release is called", async () => {
@@ -146,10 +147,10 @@ describe("useCardFaceHidden", () => {
     a();
     a();
     await settle();
-    expect(calls()).toEqual([false]);
+    expect(calls()).toEqual([true]);
     b();
     await settle();
-    expect(calls()).toEqual([false, true]);
+    expect(calls()).toEqual([true, false]);
   });
 
   it.each([
@@ -164,10 +165,10 @@ describe("useCardFaceHidden", () => {
     mocks.setFaceShown.mockResolvedValue(result);
     const { unmount } = renderHook(() => useCardFaceHidden(true));
     await settle(FACE_RETRY_MS * 4);
-    expect(calls()).toEqual([false]);
+    expect(calls()).toEqual([true]);
     unmount();
     await settle();
-    expect(calls()).toEqual([false, true]);
+    expect(calls()).toEqual([true, false]);
   });
 
   it("does nothing without a host API, and does not throw", async () => {
@@ -185,20 +186,20 @@ describe("useCardFaceHidden", () => {
     await settle();
     unmount();
     await settle();
-    expect(calls()).toEqual([false, true]);
+    expect(calls()).toEqual([true, false]);
   });
 
   it("retries once after UserMoving, and only once", async () => {
     mocks.setFaceShown.mockResolvedValue(err(domain("UserMoving")));
     renderHook(() => useCardFaceHidden(true));
     await settle();
-    expect(calls()).toEqual([false]);
+    expect(calls()).toEqual([true]);
 
     await settle(FACE_RETRY_MS);
-    expect(calls()).toEqual([false, false]);
+    expect(calls()).toEqual([true, true]);
 
     await settle(FACE_RETRY_MS * 4);
-    expect(calls()).toEqual([false, false]);
+    expect(calls()).toEqual([true, true]);
   });
 
   it("drops a pending retry when the surface closes first", async () => {
@@ -207,7 +208,7 @@ describe("useCardFaceHidden", () => {
     await settle();
     unmount();
     await settle(FACE_RETRY_MS * 2);
-    expect(calls()).toEqual([false, true]);
+    expect(calls()).toEqual([true, false]);
   });
 
   it("does not re-hide when a hide answers UserMoving after the surface released", async () => {
@@ -217,11 +218,11 @@ describe("useCardFaceHidden", () => {
     await settle();
     unmount();
     await settle();
-    expect(calls()).toEqual([false, true]);
+    expect(calls()).toEqual([true, false]);
 
     hide.resolve(err(domain("UserMoving")));
     await settle(FACE_RETRY_MS * 4);
-    expect(calls()).toEqual([false, true]);
+    expect(calls()).toEqual([true, false]);
   });
 
   it("retries only the latest hide when two in-flight hides both answer UserMoving", async () => {
@@ -240,17 +241,17 @@ describe("useCardFaceHidden", () => {
     await settle();
     const b = renderHook(() => useCardFaceHidden(true));
     await settle();
-    expect(calls()).toEqual([false, true, false]);
+    expect(calls()).toEqual([true, false, true]);
 
     first.resolve(err(domain("UserMoving")));
     second.resolve(err(domain("UserMoving")));
     await settle(FACE_RETRY_MS);
     // One retry, for the hide that is still current.
-    expect(calls()).toEqual([false, true, false, false]);
+    expect(calls()).toEqual([true, false, true, true]);
 
     // The user drags the face back; nothing hides it again.
     await settle(FACE_RETRY_MS * 4);
-    expect(calls()).toEqual([false, true, false, false]);
+    expect(calls()).toEqual([true, false, true, true]);
     b.unmount();
   });
 });
