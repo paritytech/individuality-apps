@@ -28,9 +28,16 @@ describe("the Jollity chat link", () => {
 
   it("opens the DIM2 product's chat on each network, by its suffix", () => {
     const decode = (url: string) => Buffer.from(new URL(url).searchParams.get("chatId")!, "hex").toString("utf8");
-    expect(jollityChatUrl(NETWORKS["paseo-next-v2"])).toMatch(/^polkadotapp:\/\/chat\?chatId=[0-9A-F]+$/);
+    expect(jollityChatUrl(NETWORKS["paseo-next-v2"])).toMatch(/^polkadotapp:\/\/chat\?chatId=[0-9A-F]+&id=[^&]+&force=true$/);
     expect(decode(jollityChatUrl(NETWORKS["paseo-next-v2"]))).toBe(`ChatExtension:ProductBot_dim2.paseo:${PASEO_ROOM}`);
     expect(decode(jollityChatUrl(NETWORKS.previewnet))).toBe(`ChatExtension:ProductBot_dim2.testnet:${PREVIEWNET_ROOM}`);
+  });
+
+  it("carries the same chat for iOS: the bare product id, the room, and force", () => {
+    const params = (url: string) => new URL(url).searchParams;
+    expect(params(jollityChatUrl(NETWORKS["paseo-next-v2"])).get("id")).toBe(`1:dim2.paseo:${PASEO_ROOM}`);
+    expect(params(jollityChatUrl(NETWORKS.previewnet)).get("id")).toBe(`1:dim2.testnet:${PREVIEWNET_ROOM}`);
+    expect(params(jollityChatUrl(NETWORKS.previewnet)).get("force")).toBe("true");
   });
 
   it("uses the product the worker runs in and the room source it registers its room with", () => {

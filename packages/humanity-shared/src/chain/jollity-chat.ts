@@ -21,8 +21,12 @@
  * host keys the room on and which never changes). Nothing here names a
  * network's genesis: the suffix is the network's.
  *
- * Android opens the link; iOS is unverified, and the host may refuse it
- * (`navigateTo` needs the OpenUrl permission for a `polkadotapp://` link).
+ * iOS reads the same chat from other parameters (its `ChatOpenService`):
+ * `id=1:<extension>:<room>`, where the extension of a product's bot is the
+ * bare product id, and a required `force`, which opens the chat at once. Each
+ * host ignores the other's parameters, so one link carries both. The host may
+ * still refuse it (`navigateTo` needs the OpenUrl permission for a
+ * `polkadotapp://` link).
  */
 import { Blake2256, str } from "@polkadot-api/substrate-bindings";
 import { candidateProductDomain, type NetworkConfig } from "./networks.ts";
@@ -53,5 +57,5 @@ export function chatIdHex(extensionId: string, roomId: string): string {
 export function jollityChatUrl(network: NetworkConfig): string {
   const product = candidateProductDomain(network);
   const room = chatRoomId(product, JOLLITY_ROOM_SOURCE);
-  return `polkadotapp://chat?chatId=${chatIdHex(`ProductBot_${product}`, room)}`;
+  return `polkadotapp://chat?chatId=${chatIdHex(`ProductBot_${product}`, room)}&id=1:${product}:${room}&force=true`;
 }
