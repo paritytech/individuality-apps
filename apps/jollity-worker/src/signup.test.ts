@@ -15,6 +15,7 @@ import { BIND_TIMEOUT_MS, communicationKeyFrom, communicationKeyRecord, type Bin
 import {
   AUTO_SEND_FRESH_MS,
   AUTO_SIGN_DEADLINE_MS,
+  BIND_RETRY_WAITS_MS,
   createSignup,
   LANDING_WAIT_MS,
   reportInterruptedSignup,
@@ -647,44 +648,138 @@ describe("sign-up from the chat fails", () => {
     }
   })
 
-  it("leaves a notice and sends nothing when the bind fails for the moment", async () => {
-    // Given
-    const engine = fakeEngine(facts(["AliasNotBound"]))
-    engine.bind.mockRejectedValue(new Error("the pool dropped the transaction"))
-    const { signup } = signupWith(engine, fakeHost({ liteKey: async () => KEY }))
+  describe("a bind that fails for the moment", () => {
+    /** Runs the sign-up under fake timers through every wait of the bind's retries. */
+    const throughRetries = async (signingUp: Promise<unknown>, extraMs = 0) => {
+      for (const wait of BIND_RETRY_WAITS_MS) await vi.advanceTimersByTimeAsync(wait)
+      await vi.advanceTimersByTimeAsync(extraMs)
+      await signingUp
+    }
+    beforeEach(() => {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
+    })
+    afterEach(() => {
+      vi.useRealTimers()
+    })
+    /** A bind refused for the moment as Stale, as the SDK hands it back. */
+    const stale: BindResult = { kind: "refused", permanent: false, refusal: "pool", code: "Stale", detail: "lite bind failed: Stale" } as unknown as BindResult
 
-    // When
-    await signup.register(7)
+    it("reads the seat again after a Stale bind, and goes on to the sign-up when its own transaction landed", async () => {
+      // Given: the bind is refused as Stale, but the seat now holds the binding
+      const engine = fakeEngine(facts(["AliasNotBound"]))
+      engine.bind.mockResolvedValue(stale)
+      engine.seat.mockImplementationOnce(async (_address, { litePerson }) => seatOf(facts(["AliasNotBound"]), litePerson))
+      engine.seat.mockImplementation(async (_address, { litePerson }) => seatOf(facts([]), litePerson))
+      const { signup } = signupWith(engine, fakeHost({ liteKey: async () => KEY }))
 
-    // Then
-    expect(engine.register).not.toHaveBeenCalled()
-    expect(signup.state()).toEqual({ kind: "failed", gameIndex: 7, notice: cardCopy.SIGN_UP_FAILED })
-  })
+      // When
+      await throughRetries(signup.register(7))
 
-  it("aborts a bind that runs past its deadline, so it sends nothing more and the next tap cannot put a second one in flight", async () => {
-    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
-    try {
+      // Then
+      expect(engine.bind).toHaveBeenCalledTimes(1)
+      expect(engine.register).toHaveBeenCalledTimes(1)
+      expect(signup.state()).toEqual({ kind: "sent", gameIndex: 7 })
+    })
+
+    it("binds again after a Stale bind that left the seat unbound, and signs up once it lands", async () => {
+      // Given
+      const engine = fakeEngine(facts(["AliasNotBound"]))
+      engine.bind.mockResolvedValueOnce(stale).mockResolvedValueOnce({ kind: "bound" } as BindResult)
+      const { signup } = signupWith(engine, fakeHost({ liteKey: async () => KEY }))
+
+      // When
+      await throughRetries(signup.register(7))
+
+      // Then
+      expect(engine.bind).toHaveBeenCalledTimes(2)
+      expect(engine.register).toHaveBeenCalledTimes(1)
+      expect(signup.state()).toEqual({ kind: "sent", gameIndex: 7 })
+    })
+
+    it("leaves a notice and sends nothing when the bind keeps failing, and no weekly sign-up takes it on", async () => {
+      // Given
+      const engine = fakeEngine(facts(["AliasNotBound"]))
+      engine.bind.mockRejectedValue(new Error("the pool dropped the transaction"))
+      const { signup } = signupWith(engine, fakeHost({ liteKey: async () => KEY }))
+
+      // When
+      await throughRetries(signup.register(7))
+
+      // Then
+      expect(engine.bind).toHaveBeenCalledTimes(BIND_RETRY_WAITS_MS.length + 1)
+      expect(engine.register).not.toHaveBeenCalled()
+      expect(signup.state()).toEqual({ kind: "failed", gameIndex: 7, notice: cardCopy.SIGN_UP_FAILED })
+    })
+
+    it("hands a tap whose bind keeps failing to the weekly sign-up, which the card then reads as the worker's", async () => {
+      // Given: the weekly sign-up takes the game over
+      const engine = fakeEngine(facts(["AliasNotBound"]))
+      engine.bind.mockResolvedValue(stale)
+      const handOver = vi.fn(() => true)
+      const { signup } = signupWith(engine, fakeHost({ liteKey: async () => KEY }), undefined, undefined, { handOver })
+
+      // When
+      await throughRetries(signup.register(7))
+
+      // Then
+      expect(handOver).toHaveBeenCalledWith(7)
+      expect(signup.state()).toEqual({ kind: "failed", gameIndex: 7, notice: cardCopy.SIGN_UP_FAILED, auto: true })
+    })
+
+    it("never hands over a signing the player declined", async () => {
+      // Given
+      const engine = fakeEngine(facts(["AliasNotBound"]))
+      engine.bind.mockRejectedValue(new Error("Transaction signing was rejected."))
+      const handOver = vi.fn(() => true)
+      const { signup } = signupWith(engine, fakeHost({ liteKey: async () => KEY }), undefined, undefined, { handOver })
+
+      // When
+      await throughRetries(signup.register(7))
+
+      // Then: no second bind over a decline, and the notice stays the player's
+      expect(engine.bind).toHaveBeenCalledTimes(1)
+      expect(handOver).not.toHaveBeenCalled()
+      expect(signup.state()).toEqual({ kind: "failed", gameIndex: 7, notice: cardCopy.SIGN_UP_FAILED })
+    })
+
+    it("stops binding once the window closed, and says so", async () => {
+      // Given
+      const engine = fakeEngine(facts(["AliasNotBound"]))
+      engine.bind.mockResolvedValue(stale)
+      engine.seat.mockImplementationOnce(async (_address, { litePerson }) => seatOf(facts(["AliasNotBound"]), litePerson))
+      engine.seat.mockImplementation(async (_address, { litePerson }) => ({ ...seatOf(facts(["AliasNotBound"]), litePerson), open: false }))
+      const { signup } = signupWith(engine, fakeHost({ liteKey: async () => KEY }))
+
+      // When
+      await throughRetries(signup.register(7))
+
+      // Then
+      expect(engine.bind).toHaveBeenCalledTimes(1)
+      expect(engine.register).not.toHaveBeenCalled()
+      expect(signup.state()).toEqual({ kind: "failed", gameIndex: 7, notice: cardCopy.REGISTRATION_CLOSED_NOTICE })
+    })
+
+    it("aborts every bind that runs past its deadline, so none sends anything more, and the next tap cannot put a second one in flight", async () => {
       // Given: a bind whose watch never settles
       const engine = fakeEngine(facts(["AliasNotBound"]))
-      let signal: AbortSignal | undefined
+      const signals: AbortSignal[] = []
       engine.bind.mockImplementation((_capabilities: unknown, options?: { signal?: AbortSignal }) => {
-        signal = options?.signal
+        signals.push(options!.signal!)
         return new Promise<BindResult>(() => {})
       })
       const { signup } = signupWith(engine, fakeHost({ liteKey: async () => KEY }))
 
       // When
       const signingUp = signup.register(7)
-      await vi.advanceTimersByTimeAsync(BIND_TIMEOUT_MS)
+      for (let bind = 0; bind <= BIND_RETRY_WAITS_MS.length; bind++) await vi.advanceTimersByTimeAsync(BIND_TIMEOUT_MS + (BIND_RETRY_WAITS_MS[bind] ?? 0))
       await signingUp
 
       // Then
-      expect(signal?.aborted).toBe(true)
+      expect(signals).toHaveLength(BIND_RETRY_WAITS_MS.length + 1)
+      expect(signals.every((signal) => signal.aborted)).toBe(true)
       expect(engine.register).not.toHaveBeenCalled()
       expect(signup.state()).toEqual({ kind: "failed", gameIndex: 7, notice: cardCopy.SIGN_UP_FAILED })
-    } finally {
-      vi.useRealTimers()
-    }
+    })
   })
 
   it("leaves a notice rather than take a lite person for nobody when the host cannot list the keys", async () => {

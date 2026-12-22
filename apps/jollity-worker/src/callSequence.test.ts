@@ -11043,6 +11043,48 @@ describe("the weekly sign-up keeps to the owner's rules on a phone that suspends
       expect(host.game.remindNextGame).toHaveBeenCalledTimes(2)
     })
 
+    it("hands a Join whose bind keeps failing for the moment to the weekly sign-up, which signs, and says nothing of the failure", async () => {
+      // Given: a lite person in the open window, whose bind is refused as Stale for the whole of the tap
+      const game = running()
+      const chain = await withChain(...Array.from({ length: 6 }, () => chainRead({ running: game })))
+      vi.mocked(chain.readGame).mockResolvedValue(chainRead({ running: game }))
+      fresh(chain)
+      const engine = await signupEngineWith(async () => ({ ok: true }))
+      engine.holdsLiteKey.mockResolvedValue(true)
+      const unbound = { path: "free", ready: false, registered: false, open: true, required: null, requirement: { gameIndex: game.index, blockers: [{ tag: "AliasNotBound" }] }, funds: { free: 0n, deposit: 0n, estimatedFee: 0n, decimals: 10, symbol: "PAS" } }
+      engine.seat.mockResolvedValue(unbound)
+      const stale = { kind: "refused", permanent: false, refusal: "pool", code: "Stale", detail: "lite bind failed: Stale" }
+      engine.bind.mockResolvedValueOnce(stale).mockResolvedValueOnce(stale).mockResolvedValueOnce(stale).mockResolvedValue({ kind: "bound" })
+      const host = signingHost()
+      const tick = await started(host)
+      const { press, card } = await gameCard(host, game.gamePlayTime)
+      fakeClock()
+      try {
+        // When: the Join, whose three binds fail
+        press("jollity.participation.join")
+        for (let step = 0; step < 6; step++) await vi.advanceTimersByTimeAsync(5_000)
+
+        // Then: no word of the failure, the card stays on going, and the act is recorded
+        expect(engine.bind).toHaveBeenCalledTimes(3)
+        expect(engine.register).not.toHaveBeenCalled()
+        expect(host.store.get(AUTO_KEY)).toMatchObject({ tookPartAt: expect.any(Number) })
+        expect(card()).not.toContain("Couldn't sign you up")
+        expect(card()).toContain("You're going")
+
+        // When: the next poll
+        void tick(host)
+        for (let step = 0; step < 6; step++) await vi.advanceTimersByTimeAsync(10_000)
+
+        // Then: the weekly sign-up binds and signs the player up
+        expect(engine.bind).toHaveBeenCalledTimes(4)
+        expect(engine.register).toHaveBeenCalledTimes(1)
+        expect(host.store.get(AUTO_KEY)).toMatchObject({ game: { index: game.index, tries: 1, signedUp: true } })
+        expect(card()).not.toContain("Couldn't sign you up")
+      } finally {
+        vi.useRealTimers()
+      }
+    }, 20_000)
+
     it("signs up at once while the window is open, as a tap's sign-up does, and records taking part", async () => {
       // Given
       const game = running()

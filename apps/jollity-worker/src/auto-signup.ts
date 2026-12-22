@@ -56,6 +56,14 @@ export const AUTO_SIGNUP_TRIES = 3
 /** The wait after the first failed try, doubled after each one after it. */
 export const AUTO_SIGNUP_BACKOFF_MS = 5 * 60_000
 /**
+ * The last try of a game starts at least this long before the window's close
+ * margin: a wait that would run past it is cut short to it, so a try that
+ * failed for the moment late in a short window still gets its next one. A
+ * tap that failed for the moment is handed to the automatic sign-up only
+ * while that much is left (`takesOverFailedTap`).
+ */
+export const AUTO_SIGNUP_LAST_TRY_LEAD_MS = 2 * 60_000
+/**
  * The wait after a try withdrawn because Humanity's restore was on its way:
  * a few blocks, the restore's own `sent` mark holding the rest. The try is
  * given back, since nothing was refused.
@@ -306,8 +314,32 @@ export function autoSignupDecision(input: AutoSignupInput): AutoSignupDecision {
   if (game?.stopped) return wait("stopped")
   if (game?.open) return wait("cut-short")
   if (game && game.tries >= AUTO_SIGNUP_TRIES) return wait("stopped")
-  if (game && input.nowMs < game.retryAt) return wait("backoff")
+  // a wait that would run past the last try is cut to it, so the window is not missed
+  if (game && input.nowMs < Math.min(game.retryAt, lastTryAt(read, running))) return wait("backoff")
   return { act: "sign-up", gameIndex: running.index, tries: game?.tries ?? 0 }
+}
+
+/** Device-clock milliseconds by which the last try of the running game starts. */
+function lastTryAt(read: ChainRead, running: NonNullable<ChainRead["running"]>): number {
+  return running.registrationEnds * 1000 - read.clockOffsetMs - AUTO_SIGNUP_CLOSE_MARGIN_MS - AUTO_SIGNUP_LAST_TRY_LEAD_MS
+}
+
+/**
+ * Whether the worker's own sign-up takes over a tap's sign-up for the game
+ * that failed for the moment (a deadline, a host hiccup, a bind that kept
+ * failing): the player takes part (`takesPart`, the standing's automatic
+ * sign-up), the records are read, the chain runs that game in its window
+ * with time for a try left, and the worker has not given up on it. Then the
+ * tap's failure is no word to the player: the poll signs them up, and the
+ * card stays on going (owner's call, 22 Dec: retry and recover, never just
+ * show an error).
+ */
+export function takesOverFailedTap(takesPart: boolean, read: ChainRead | null, choice: AutoSignupRecord | null | undefined, gameIndex: number, nowMs: number): boolean {
+  const running = read?.running
+  if (!takesPart || choice === undefined || !read || !running || running.index !== gameIndex || running.phase !== "registration") return false
+  if (nowMs >= lastTryAt(read, running)) return false
+  const game = choice?.game?.index === gameIndex ? choice.game : undefined
+  return !game?.stopped && (game?.tries ?? 0) < AUTO_SIGNUP_TRIES
 }
 
 /**

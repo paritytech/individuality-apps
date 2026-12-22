@@ -156,6 +156,7 @@ import {
   afterTry,
   autoSignupDecision,
   claimTry,
+  takesOverFailedTap,
   cutShort,
   parseAutoSignup,
   tookPartSeen,
@@ -4009,6 +4010,7 @@ function signupFor(host: WorkerHost): Signup {
     nameUnowned: () => nameGateFor(host).unowned(),
     linkName: () => nameGateFor(host).request("register"),
     log: (kind, text) => void workerLog.append(host, kind, text),
+    handOver: (gameIndex) => takesOverFailedTap(effectsOf(latest).autoSignUp, latest, autoChoice, gameIndex, Date.now()),
   })
 }
 

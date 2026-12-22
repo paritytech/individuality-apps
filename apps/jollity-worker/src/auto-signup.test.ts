@@ -11,6 +11,7 @@ import { participation, type GameRegistration, type Participation } from "@indiv
 import {
   AUTO_SIGNUP_BACKOFF_MS,
   AUTO_SIGNUP_CLOSE_MARGIN_MS,
+  AUTO_SIGNUP_LAST_TRY_LEAD_MS,
   AUTO_SIGNUP_RESTORE_WAIT_MS,
   AUTO_SIGNUP_TRIES,
   afterTry,
@@ -18,6 +19,7 @@ import {
   claimTry,
   cutShort,
   parseAutoSignup,
+  takesOverFailedTap,
   tookPartSeen,
   type AutoSignupInput,
   type AutoSignupRecord,
@@ -144,6 +146,42 @@ describe("the weekly sign-up decides", () => {
     ["the chain clock runs behind the device's", { read: read(game({ registrationEnds: NOW / 1000 + 30 }), { clockOffsetMs: -10 * 60_000 }) }, 0],
   ])("signs up when %s", (_case, overrides, tries) => {
     expect(decide(overrides)).toEqual({ act: "sign-up", gameIndex: 7, tries })
+  })
+})
+
+describe("the weekly sign-up keeps its tries inside the window", () => {
+  /** A window that closes so soon that the try's wait would run past it. */
+  const short = read(game({ registrationEnds: NOW / 1000 + 4 * 60 }))
+  const lastTry = NOW + 4 * 60_000 - AUTO_SIGNUP_CLOSE_MARGIN_MS - AUTO_SIGNUP_LAST_TRY_LEAD_MS
+
+  it("cuts a wait that would run past the window to the last try", () => {
+    const choice = tried({ tries: 1, retryAt: NOW + AUTO_SIGNUP_BACKOFF_MS })
+    expect(decide({ read: short, choice, nowMs: lastTry - 1 })).toEqual({ act: "wait", why: "backoff" })
+    expect(decide({ read: short, choice, nowMs: lastTry })).toEqual({ act: "sign-up", gameIndex: 7, tries: 1 })
+  })
+
+  it("keeps the whole wait while the window has room for it", () => {
+    expect(decide({ choice: tried({ tries: 1, retryAt: NOW + AUTO_SIGNUP_BACKOFF_MS }), nowMs: NOW + 60_000 })).toEqual({ act: "wait", why: "backoff" })
+  })
+})
+
+describe("the weekly sign-up takes over a tap that failed for the moment", () => {
+  it("while the player takes part, the records are read and the window has room for a try", () => {
+    expect(takesOverFailedTap(true, read(), ON, 7, NOW)).toBe(true)
+    expect(takesOverFailedTap(true, read(), null, 7, NOW)).toBe(true)
+  })
+
+  it.each<[string, boolean, ChainRead | null, AutoSignupRecord | null | undefined, number]>([
+    ["the player does not take part", false, read(), ON, 7],
+    ["the record could not be read", true, read(), undefined, 7],
+    ["the chain is unread", true, null, ON, 7],
+    ["the tap was for another game", true, read(), ON, 8],
+    ["the game is past its sign-up", true, read(game({ phase: "shuffle" })), ON, 7],
+    ["the window has no room for a try", true, read(game({ registrationEnds: NOW / 1000 + 60 })), ON, 7],
+    ["the worker gave up on the game", true, read(), tried({ tries: 1, stopped: "declined" }), 7],
+    ["every try is spent", true, read(), tried({ tries: AUTO_SIGNUP_TRIES }), 7],
+  ])("never when %s", (_case, takesPart, chain, choice, gameIndex) => {
+    expect(takesOverFailedTap(takesPart, chain, choice, gameIndex, NOW)).toBe(false)
   })
 })
 

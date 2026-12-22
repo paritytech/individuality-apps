@@ -83,7 +83,12 @@ export type SignupState =
   | { kind: "busy"; gameIndex: number; step: SignupStep }
   /** On the wire, so the card shows the player registered before the chain does. */
   | { kind: "sent"; gameIndex: number }
-  /** `needs` names what the player has to allow or set up before a tap can sign up. `auto` marks a sign-up the worker started without a tap. */
+  /**
+   * `needs` names what the player has to allow or set up before a tap can
+   * sign up. `auto` marks a failure the worker's own sign-up takes on from:
+   * one it started without a tap, or a tap's that failed for the moment and
+   * was handed to it (`handOver`).
+   */
   | { kind: "failed"; gameIndex: number; notice: string; needs?: SignupNeed; auto?: true }
 
 /** What a gate of the sign-up can wait on the player for: the reminders, the
@@ -123,6 +128,13 @@ export interface SignupDependencies {
    *  for. Never part of the sign-up itself. */
   linkName?: () => void
   log?: (kind: "info" | "error", text: string) => void
+  /**
+   * Whether the worker's own sign-up takes over the game when a tap's
+   * sign-up for it failed for the moment (`takesOverFailedTap` of
+   * ./auto-signup.ts). The failure then reads as the worker's (`auto`), which
+   * neither stops the poll's try nor shows to a player who takes part.
+   */
+  handOver?: (gameIndex: number) => boolean
 }
 
 /** Who started a sign-up: the player's tap (the default), or the poll for a player who takes part every week (./auto-signup.ts). */
@@ -197,6 +209,16 @@ export const AUTO_SIGN_DEADLINE_MS = 3 * 60_000
  * than a storage call's own deadline, so only a freeze trips it.
  */
 export const AUTO_SEND_FRESH_MS = 60_000
+
+/**
+ * The waits before a bind that failed for the moment goes again: a stale or
+ * future nonce, a deadline, a host hiccup. The seat is read again after each
+ * wait first, since a bind refused as Stale usually lost only its resend: its
+ * own transaction, with the same nonce, landed. A bind refused for good is
+ * never tried again (the lite route closes), and one the player declined
+ * neither. Short, so a tap's sign-up still lands while the player looks on.
+ */
+export const BIND_RETRY_WAITS_MS = [3_000, 10_000] as const
 
 /** The key the host derives the communication identifier of every sign-up from. */
 
@@ -619,6 +641,21 @@ export function createSignup(dependencies: SignupDependencies): Signup {
     return endJourney(trace, "withdrawn", { kind: "idle", unsettled: gameIndex }, { "signup.stage": trace.stage, "signup.withdrawn": "broadcast" }, undefined, true)
   }
 
+  /**
+   * The failed state of a sign-up that failed for the moment. A tap's is
+   * handed to the worker's own sign-up when it takes the game over
+   * (`handOver`), and then reads as the worker's: the poll tries again, and
+   * the card says nothing of it to a player who takes part.
+   */
+  const failedForNow = (trace: Trace, gameIndex: number, notice: string): SignupState & { kind: "failed" } => {
+    if (!trace.auto && dependencies.handOver?.(gameIndex) === true) {
+      trace.journey.set({ "signup.handed_over": "auto" })
+      dependencies.log?.("info", `The sign-up for game ${gameIndex} failed for the moment: the weekly sign-up takes it on.`)
+      return { kind: "failed", gameIndex, notice, auto: true }
+    }
+    return { kind: "failed", gameIndex, notice }
+  }
+
   const signUp = async (gameIndex: number, trace: Trace): Promise<SignupState> => {
     const { journey } = trace
     const advance = (step: SignupStep) => {
@@ -639,12 +676,10 @@ export function createSignup(dependencies: SignupDependencies): Signup {
       // Not a failure of the sign-up itself: chat.register.blocked says why.
       journey.markSad(blockedReason)
       trace.endReason = blockedReason
-      return endJourney(
-        trace,
-        "blocked",
-        { kind: "failed", gameIndex, notice: blocked, ...(blockedNeed && { needs: blockedNeed }) },
-        { "signup.stage": "reminders" },
-      )
+      // A block with a need is the player's to answer; one without is a
+      // gate that could not finish (a read, an answer that never came).
+      const failed = blockedNeed ? { kind: "failed" as const, gameIndex, notice: blocked, needs: blockedNeed } : failedForNow(trace, gameIndex, blocked)
+      return endJourney(trace, "blocked", failed, { "signup.stage": "reminders" })
     }
     if (dependencies.nameInPlace) {
       // the name link, run in the background, is usually done by now; a
@@ -663,7 +698,7 @@ export function createSignup(dependencies: SignupDependencies): Signup {
         dependencies.log?.("error", "The name is not linked yet: nothing signed, the link goes on in the background.")
         journey.markSad("name-not-linked")
         trace.endReason = "name-not-linked"
-        return endJourney(trace, "blocked", { kind: "failed", gameIndex, notice: cardCopy.SIGN_UP_FAILED }, { "signup.stage": "name" })
+        return endJourney(trace, "blocked", failedForNow(trace, gameIndex, cardCopy.SIGN_UP_FAILED), { "signup.stage": "name" })
       }
     }
     const offBeforeSigner = await withdrawn(trace, gameIndex, "signer")
@@ -709,10 +744,43 @@ export function createSignup(dependencies: SignupDependencies): Signup {
     journey.set({ "signup.bind": "none" })
     if (seat.path === "free" && !seat.ready && person) {
       advance("bind")
-      const bound = await bind(engine, capabilities)
+      // A bind that failed for the moment is not the end of the sign-up: the
+      // seat is read again, since the bind may have landed (a Stale refusal
+      // is most often its own transaction landing first), and it binds again
+      // while it did not, a few times, while the window is open and the
+      // weekly sign-up still stands.
+      let bound: "bound" | "closed" | "landed" | undefined
+      for (let failures = 0; bound === undefined; ) {
+        try {
+          bound = await bind(engine, capabilities)
+        } catch (error) {
+          const detail = describeError(error)
+          if (failures === BIND_RETRY_WAITS_MS.length || signupFailureReason(detail, "bind") === "signing-refused") throw error
+          const wait = BIND_RETRY_WAITS_MS[failures]!
+          failures += 1
+          journey.set({ "signup.bind_retries": String(failures), "signup.bind_error": maskedReason(detail) })
+          chatCount("chat.signup.bind_retry", { "signup.source": sourceOf(trace), retry: String(failures) })
+          dependencies.log?.("info", `The bind failed for the moment (${detail}): the seat is read again in ${wait / 1000} s.`)
+          await new Promise((resolve) => setTimeout(resolve, wait))
+          const now = await readSeat(engine, address, person).catch(() => null)
+          if (now?.registered) return endJourney(trace, "sent", { kind: "sent", gameIndex }, { "signup.landed_by": "already-registered" })
+          if (now?.open === false) {
+            reportSignupFailure("window-closed", "free", detail, sourceOf(trace))
+            return endJourney(trace, "closed", { kind: "failed", gameIndex, notice: cardCopy.REGISTRATION_CLOSED_NOTICE }, { "signup.stage": "window-closed" })
+          }
+          if (now?.path === "free" && now.ready) {
+            seat = now
+            bound = "landed"
+            break
+          }
+          const offBeforeRebind = await withdrawn(trace, gameIndex, "signer", now ?? undefined)
+          if (offBeforeRebind) return offBeforeRebind
+        }
+      }
       journey.set({ "signup.bind": bound })
       trace.stage = "route"
-      seat = bound === "bound" ? { ...seat, ready: true } : await readSeat(engine, address, false)
+      if (bound === "bound") seat = { ...seat, ready: true }
+      else if (bound === "closed") seat = await readSeat(engine, address, false)
     }
     trace.route = seat.path
     journey.set({ "signup.route": seat.path })
@@ -866,8 +934,12 @@ export function createSignup(dependencies: SignupDependencies): Signup {
       const closed = permanent === "closed"
       const reason = closed ? "window-closed" : signupFailureReason(result.error, "register")
       reportSignupFailure(reason, route, result.error, sourceOf(trace))
-      const notice = closed ? cardCopy.REGISTRATION_CLOSED_NOTICE : cardCopy.SIGN_UP_FAILED
-      return endJourney(trace, closed ? "closed" : "failed", { kind: "failed", gameIndex, notice }, { "signup.stage": reason, ...expectedAttrs(reason) })
+      // Refused for good, or declined, is the player's to know; anything else failed for the moment.
+      const next =
+        closed ? { kind: "failed" as const, gameIndex, notice: cardCopy.REGISTRATION_CLOSED_NOTICE }
+        : permanent !== null || reason === "signing-refused" ? { kind: "failed" as const, gameIndex, notice: cardCopy.SIGN_UP_FAILED }
+        : failedForNow(trace, gameIndex, cardCopy.SIGN_UP_FAILED)
+      return endJourney(trace, closed ? "closed" : "failed", next, { "signup.stage": reason, ...expectedAttrs(reason) })
     }
   }
 
@@ -923,7 +995,9 @@ export function createSignup(dependencies: SignupDependencies): Signup {
         dependencies.log?.("error", `The sign-up from the chat failed: ${messageOf(error)}`)
         const reason = signupFailureReason(text, trace.stage)
         reportSignupFailure(reason, trace.route ?? "unknown", describeErrorChain(error), sourceOf(trace))
-        await endJourney(trace, "failed", { kind: "failed", gameIndex, notice: cardCopy.SIGN_UP_FAILED }, { "signup.stage": reason, ...expectedAttrs(reason) })
+        // a throw is a deadline or a host's hiccup, unless the player declined the signing
+        const next = reason === "signing-refused" ? { kind: "failed" as const, gameIndex, notice: cardCopy.SIGN_UP_FAILED } : failedForNow(trace, gameIndex, cardCopy.SIGN_UP_FAILED)
+        await endJourney(trace, "failed", next, { "signup.stage": reason, ...expectedAttrs(reason) })
       }
       return trace.end ?? null
     },
