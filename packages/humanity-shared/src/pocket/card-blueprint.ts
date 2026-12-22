@@ -25,9 +25,10 @@
  * of the generated `blueprint.json` and `blueprint-*` images
  * (`AssetPinnedPocketCards` in `trinity-user-agents`) and draw it until the
  * worker first draws, so the card does not change when the worker takes over.
- * After a change here, copy the new files there. Until an app release carries
- * them, the app draws its old copy first, and its old image for any file that
- * kept its name.
+ * After a change here, copy the new files there; until an app release carries
+ * them, the app draws its old copy first. Give a changed image a new name: the
+ * app finds these images by path, so one that keeps its name can go on showing
+ * the old picture.
  *
  * Built from the layouts both hosts draw alike, as the flat card is
  * (`humanity-face.ts`): Boxes that name their alignment, padding only on nodes

@@ -54,7 +54,7 @@ archive — where a published `pocket.cards[].preview` path resolves from. No bu
 ## Publishing it
 
 The Polkadot app pins a `humanity` card for the `peopl` product on its own, drawn from a face bundled
-with the app: the dark "Humanity / Proof of personhood" placeholder. A host asks this worker to draw
+with the app: a copy of the blueprint. A host asks this worker to draw
 the card only once the worker's record on `worker.<label>.<tld>` lists it, which is the worker entry in
 `apps/humanity-app/deploy/bulletin-deploy.config.ts`:
 
