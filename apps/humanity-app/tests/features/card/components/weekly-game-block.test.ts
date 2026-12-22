@@ -167,10 +167,17 @@ describe("WeeklyGameBlock faces", () => {
     expect(foot.indexOf('class="game-players"')).toBeLessThan(foot.indexOf('class="game-status"'));
   });
 
-  it("keeps the place of a count it does not know, the foot one height", () => {
-    const html = render(game());
+  it("keeps the place of a count it does not know beside where the player stands, the foot one height", () => {
+    const html = render(game({ registered: true }));
     expect(html).toContain('<span class="game-players" data-empty=""></span>');
+    expect(html).toContain(words.GOING);
     expect(html).not.toContain("sr-only");
+  });
+
+  it("leaves out a foot with neither a count nor where the player stands, which would read as loading", () => {
+    const html = render(game());
+    expect(html).not.toContain("game-foot");
+    expect(html).toContain("game-leaf");
   });
 
   it("draws before sign-up opens the game after the last, numbered on from it, with no button", () => {

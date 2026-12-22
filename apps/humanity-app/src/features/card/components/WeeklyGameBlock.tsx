@@ -6,7 +6,7 @@
  * game ahead: Next game and its number, a calendar leaf (the month and the
  * year on its band, the weekday over the day and the start under Starts at),
  * a foot with how many are in at the left and where the player stands at the
- * right, then at most one button, full width. For a game that is over,
+ * right (left out when it holds neither), then at most one button, full width. For a game that is over,
  * called off or shut: a small label over a line. Everything shown comes from
  * the chain read; what the block shows is decided once for this home and the
  * chat (`nextGame` of `@individuality/standing`, handed in as `block`), its
@@ -22,7 +22,9 @@
  *
  * Where the player stands, and their choice on the weekly games, pick the
  * face. A player who takes part, whom Jollity's chat signs up for every game,
- * reads You're going from the start; the home draws Opt out of Polkadot
+ * reads You're going from the moment the block names the game, before its
+ * sign-up opens and before the chat's sign-up landed, with no sign-up button
+ * unless the chat gave up or the window is in its last minute; the home draws Opt out of Polkadot
  * membership beneath the block, one quiet line outside it (`TakeABreak`),
  * and the panel it opens is this block's other face: the block turns into
  * Take a break? and back, one object that grows or shrinks to what it asks
@@ -151,8 +153,13 @@ const STATUS_WORDS: Record<AheadStatus, string> = {
   skipping: words.SKIPPING,
 };
 
-/** How many are in at the left, where the player stands at the right; one height whatever it holds. */
+/**
+ * How many are in at the left, where the player stands at the right; one
+ * height whatever it holds. With neither it is not drawn: an empty row reads
+ * as one still loading.
+ */
 function Foot({ face }: { face: AheadFace }) {
+  if (face.players == null && face.status == null) return null;
   return (
     <div className="game-foot">
       <span className="game-players" data-empty={face.players == null ? "" : undefined}>

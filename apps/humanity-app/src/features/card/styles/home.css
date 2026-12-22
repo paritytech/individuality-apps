@@ -77,7 +77,8 @@
 .game-leaf-big { margin-top: 5px; font: 800 34px/1 var(--font-head); letter-spacing: -0.02em; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .game-leaf-big.is-word { letter-spacing: -0.03em; }
 
-/* The foot: one height whatever it holds, set in to the leaf's content. */
+/* The foot: one height whatever it holds, set in to the leaf's content; not
+   drawn when it holds nothing. */
 .game-foot {
   display: flex; justify-content: flex-end; align-items: center; gap: 10px;
   height: 18px; margin-top: 2px; padding: 0 15px;

@@ -65,10 +65,10 @@
  * before either record existed, so the automatic sign-up covers them, as it
  * would had the worker seen that sign-up. It is derived, never written: a
  * product hands the seat in (`seated`), and an opt-out or a skip in either
- * record still wins over it as over any act. Until Jollity's record holds a
- * try of the worker's for the game the chain runs, such a standing is marked
- * `bySeat`: nothing yet shows a worker will sign them up, so the surfaces
- * keep their sign-up button. A seat that is unread is no
+ * record still wins over it as over any act. The surfaces read such a player
+ * as going, as any who takes part, before the worker's sign-up landed (the
+ * owner's call of 22 Dec, after the iPhone test: no sign-up concepts for a
+ * player the automatic sign-up covers). A seat that is unread is no
  * seat, and a parked one (`Game.ArchivedPlayers`) is none either: coming back
  * restarts the misses, so that stays the player's own tap.
  *
@@ -170,14 +170,7 @@ export type TakingPartGame = "none" | "signing" | "registered" | "signed-up-auto
 export type Participation =
   | { state: "unknown" }
   | { state: "new" }
-  /**
-   * `bySeat`: taking part by the seat alone (no act in either record), while
-   * Jollity's record holds no try of the worker's for the game the chain
-   * runs. Nothing yet shows that a worker will sign them up (a host may run
-   * none, or give it no storage), so a surface keeps its own sign-up on
-   * offer; the worker still signs them up.
-   */
-  | { state: "taking-part"; game: TakingPartGame; bySeat?: true }
+  | { state: "taking-part"; game: TakingPartGame }
   | { state: "opted-out" }
   | { state: "opted-out-held" }
   | { state: "skipping" }
@@ -220,9 +213,7 @@ export function participation({ jollity, humanity, game, runningIndex, seated }:
   if (out?.choice === "skip" && !(runningIndex !== undefined && runningIndex > out.game)) return { state: held ? "skipping-held" : "skipping" }
   // a skip that is over is an act of taking part
   if (inAt === -Infinity && out === null && seated !== true) return { state: "new" }
-  const taking: Participation = { state: "taking-part", game: takingPartGame(jollity, game) }
-  // by the seat alone, and no try of the worker's for this game on record yet
-  return inAt === -Infinity && out === null && (game === null || jollity?.game?.index !== game.index) ? { ...taking, bySeat: true } : taking
+  return { state: "taking-part", game: takingPartGame(jollity, game) }
 }
 
 /**

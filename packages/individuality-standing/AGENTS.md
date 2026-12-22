@@ -61,6 +61,16 @@ and still a member.
   kept between reads: the constants per `spec_version`
   (`constants-cache.ts`) and the block time (`block-time.ts`).
 
+**Going, optimistically.** A player who takes part reads going from the moment the
+block names the game (before its window opens, while it is open, once the
+chain holds them), with the opt-out line under it, before the worker's
+sign-up has landed: no sign-up concepts for a player the automatic sign-up
+covers (the owner's call of 22 Dec). The sign-up button comes back only
+at a real failure: the worker gave up on the game, or the last minute
+before its window closes with the chain still not holding them. A skip or
+an opt-out acts at once: recorded, and `Game.unregister` where the chain
+already holds them; otherwise the worker never signs.
+
 ## What stays per product
 
 - **Words, looks and layout.** Nothing here returns a sentence, a colour or a
@@ -82,10 +92,8 @@ and still a member.
   `Game.unregister` at a skip or an opt-out. A choice of `unknown` never
   reads as taking part here, and must never sign there; a seat in
   `Game.Players` with no choice on record (`new`) takes part (the
-  participation machine's `seated`), a parked seat never by itself. Taking
-  part by the seat alone (`bySeat`) keeps the sign-up button until the
-  worker's try for the game is on record, and the worker reads the seat
-  afresh before it signs by it.
+  participation machine's `seated`), a parked seat never by itself, and the
+  worker reads the seat afresh before it signs by it.
 - **Devicehood**, which splits stage `new` for Humanity's card alone.
 
 ## The account's transactions, in order

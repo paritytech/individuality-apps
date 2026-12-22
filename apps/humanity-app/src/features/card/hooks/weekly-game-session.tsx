@@ -20,8 +20,8 @@ export function WeeklyGameSession({ enabled, register, prepareForTap = true, chi
   const card = cardQuery.signedInCard;
   const game = enabled ? data.observedGame : null;
   const seat = register && enabled ? card?.playerIdentities.accountAddress ?? null : null;
-  // A seat in Game.Players with no choice on record takes part (`bySeat`: the
-  // sign-up button stays until the worker's try is on record). The seat is
+  // A seat in Game.Players with no choice on record takes part, and reads as
+  // going like any player who does. The seat is
   // read from `signedInCard`, which is only a card fetched since this mount, so
   // a card from an earlier session's cache says nothing of it; within the
   // session it is as old as the card's last poll, and the worker reads the

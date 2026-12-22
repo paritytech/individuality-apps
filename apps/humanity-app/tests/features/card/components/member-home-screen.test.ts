@@ -40,7 +40,7 @@ import type { CurrentGameResult } from "@features/card/domain/current-game.ts";
 import { formatAroundDate, formatCardClock } from "@features/card/domain/game-schedule.ts";
 import type { ParticipationControl } from "@features/card/hooks/use-participation.ts";
 import type { LeaveGameControl } from "@features/card/hooks/use-leave-game.ts";
-import { LEAVE_GAME, LEAVE_GAME_FAILED, LEAVE_GAME_OWED, LEAVE_GAME_RETRY } from "@features/card/domain/take-a-break.ts";
+import { LEAVE_GAME, LEAVE_GAME_FAILED, LEAVE_GAME_OWED, LEAVE_GAME_RETRY, OPT_OUT } from "@features/card/domain/take-a-break.ts";
 import { GOING, ILL_BE_THERE, ILL_JOIN_AGAIN, PLAY_AFTER_ALL } from "@features/card/domain/weekly-game-words.ts";
 import { TAKE_PART_AGAIN } from "@features/card/components/AtRiskSheet.tsx";
 
@@ -537,14 +537,13 @@ describe("MemberHomeScreen, registering from here", () => {
     expect(html).not.toMatch(/Reserve|seat/i);
   });
 
-  it("keeps I'll be there for a seated member taking part by the seat alone, until the worker's try is on record", () => {
+  it("tells a seated member who takes part they are going, before any sign-up landed, with the opt-out under it, and no sign-up button", () => {
     const signUp = { register: () => undefined, registering: false, registeringLabel: null, error: null };
-    const bySeat = render(member, { game: game(false), signUp, participation: control({ state: "taking-part", game: "none", bySeat: true }) });
-    expect(bySeat).toContain(ILL_BE_THERE);
-    expect(bySeat).not.toContain(GOING);
-    // the worker's try counted for the game: the sign-up is its to send
-    const signing = render(member, { game: game(false), signUp, participation: control({ state: "taking-part", game: "signing" }) });
-    expect(signing).not.toContain(ILL_BE_THERE);
+    // a seat with no act on record takes part; the worker has not tried this game yet
+    const html = render(member, { game: game(false), signUp, participation: control({ state: "taking-part", game: "none" }) });
+    expect(html).toContain(GOING);
+    expect(html).not.toContain(ILL_BE_THERE);
+    expect(html).toContain(OPT_OUT);
   });
 
   it("shows the chat card's busy face while the sign-up is in flight, whatever step it is on", () => {

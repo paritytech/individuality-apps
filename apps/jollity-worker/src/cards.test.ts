@@ -1181,6 +1181,27 @@ describe("the weekly sign-up on the card", () => {
     }
   })
 
+  it("leaves out the foot of a card that has neither a count nor where the player stands, and keeps it for one who is going", () => {
+    // the players column of the foot, pinned to its width
+    const hasFoot = (node: RenderNode): boolean => {
+      if (node.tag === "String" || node.tag === "Nil" || node.tag === "Button" || node.tag === "Text") return false
+      const pinned = (node.value as { modifiers?: { tag: string; value: unknown }[] }).modifiers?.some((m) => m.tag === "width" && m.value === 116) === true
+      return pinned || node.value.children.some(hasFoot)
+    }
+    const signsUp = gameCardNode(open, { ...IDLE_UI, participation: OUT }, PLAY - 86_400)
+    expect(strings(signsUp)).toContain(cardCopy.ILL_JOIN_AGAIN)
+    expect(hasFoot(signsUp)).toBe(false)
+    const going = gameCardNode(open, { ...IDLE_UI, participation: takingPart("signing") }, PLAY - 86_400)
+    expect(strings(going)).toContain(cardCopy.GOING)
+    expect(hasFoot(going)).toBe(true)
+  })
+
+  it("tells a player who takes part they are going before the window opens, with the opt-out under it", () => {
+    const node = gameCardNode(opening, { ...IDLE_UI, participation: takingPart("none") }, PLAY - 86_400)
+    expect(strings(node)).toEqual(expect.arrayContaining([cardCopy.GOING, cardCopy.OPT_OUT]))
+    expect(strings(node)).not.toContain(cardCopy.ILL_BE_THERE)
+  })
+
   it("keeps the camera line beside it", () => {
     const node = gameCardNode(registered, { ...IDLE_UI, camera: "off", participation: takingPart("registered") }, PLAY - 86_400)
     expect(strings(node)).toEqual(expect.arrayContaining([cardCopy.CAMERA_OFF, cardCopy.OPT_OUT]))

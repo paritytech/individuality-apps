@@ -98,13 +98,11 @@ describe("participation: every state from its inputs", () => {
     ["skips after taking part in the chat", { jollity: tookPart(9), humanity: skip(12, 7), game: open }, { state: "skipping" }],
     ["an equal stamp goes to the skip", { jollity: tookPart(5), humanity: skip(5, 7), game: open }, { state: "skipping" }],
     // a seat in Game.Players with no act on record takes part: derived, never written
-    // a seat in Game.Players with no act on record takes part: derived, never written, and
-    // `bySeat` until the worker's record shows a try of its own for the game the chain runs
-    ["no act, seated: taking part by the seat", { jollity: null, humanity: null, game: open, seated: true }, { state: "taking-part", game: "signing", bySeat: true }],
-    ["no act, seated, the chain holds them", { jollity: null, humanity: null, game: held, seated: true }, { state: "taking-part", game: "registered", bySeat: true }],
-    ["no act, seated, no game", { jollity: null, humanity: null, game: null, seated: true }, { state: "taking-part", game: "none", bySeat: true }],
+    ["no act, seated: taking part by the seat", { jollity: null, humanity: null, game: open, seated: true }, { state: "taking-part", game: "signing" }],
+    ["no act, seated, the chain holds them", { jollity: null, humanity: null, game: held, seated: true }, { state: "taking-part", game: "registered" }],
+    ["no act, seated, no game", { jollity: null, humanity: null, game: null, seated: true }, { state: "taking-part", game: "none" }],
     [
-      "no act, seated, the worker tried this game: no longer by the seat alone",
+      "no act, seated, the worker tried this game",
       { jollity: { game: { index: 7 } }, humanity: null, game: open, seated: true },
       { state: "taking-part", game: "signing" },
     ],
@@ -114,12 +112,12 @@ describe("participation: every state from its inputs", () => {
       { state: "taking-part", game: "signed-up-automatically" },
     ],
     [
-      "no act, seated, a try of an earlier game on record: by the seat",
+      "no act, seated, a try of an earlier game on record",
       { jollity: { game: { index: 6 } }, humanity: null, game: open, seated: true },
-      { state: "taking-part", game: "signing", bySeat: true },
+      { state: "taking-part", game: "signing" },
     ],
-    ["an act of taking part is never by the seat", { jollity: tookPart(1), humanity: null, game: open, seated: true }, { state: "taking-part", game: "signing" }],
-    ["a skip that is over is never by the seat", { jollity: null, humanity: skip(5, 6), game: open, seated: true }, { state: "taking-part", game: "signing" }],
+    ["an act of taking part, seated", { jollity: tookPart(1), humanity: null, game: open, seated: true }, { state: "taking-part", game: "signing" }],
+    ["a skip that is over, seated", { jollity: null, humanity: skip(5, 6), game: open, seated: true }, { state: "taking-part", game: "signing" }],
     ["no act, the seat unread or archived: new", { jollity: null, humanity: null, game: open, seated: null }, { state: "new" }],
     ["no act, not seated: new", { jollity: null, humanity: null, game: open, seated: false }, { state: "new" }],
     ["seated, opted out: the opt-out wins over the seat", { jollity: null, humanity: out(5), game: open, seated: true }, { state: "opted-out" }],

@@ -128,18 +128,30 @@ describe("what the block shows a seated player, by where the game stands and the
     expect(nextGame(candidate({ state: "skipping" }), game(), { state: "skipping" }, NOW, signs).action).toEqual({ does: "take-part", reads: "play-after-all" })
   })
 
-  it("keeps the sign-up button for a player taking part by the seat alone, until the worker's try for the game is on record", () => {
-    // what `participation` of @individuality/shared-records says of a seat with no act on record
-    const bySeat: Participation = { state: "taking-part", game: "signing", bySeat: true }
-    // a host may run no worker, or give it no storage: nothing shows anyone will sign for them
-    expect(nextGame(candidate(bySeat), game(), bySeat, NOW, RULES)).toMatchObject({ status: null, action: { does: "sign-up", reads: "be-there" }, optOut: "weekly-games" })
-    expect(shown(nextGame(candidate(bySeat), { kind: "none", lastIndex: 6, next: { startAt: START } }, bySeat, NOW, RULES))).toEqual([null, null])
-    // the worker's try for this game is on record: the participation drops `bySeat`, and the chat signs them up
-    const tried: Participation = { state: "taking-part", game: "signing" }
-    expect(nextGame(candidate(tried), game(), tried, NOW, RULES)).toMatchObject({ status: "going", action: null, optOut: "weekly-games" })
-    // on the list all the same: live, as anyone
-    const on: Participation = { state: "taking-part", game: "registered", bySeat: true }
-    expect(shown(nextGame(candidate(on), game({ registered: true, phase: "shuffle" }), on, START - 60, RULES))).toEqual(["live", "start-playing"])
+  it("reads a player who takes part as going, with the opt-out under it, from the moment the block names the game: no sign-up concepts for them (the owner's call of 22 Dec)", () => {
+    // a seat with no act on record reads as taking part, with no try of the worker's on record yet
+    const signing: Participation = { state: "taking-part", game: "signing" }
+    const none: Participation = { state: "taking-part", game: "none" }
+    const blocks = [
+      // before the window opens
+      nextGame(candidate(none), { kind: "none", lastIndex: 6, next: { startAt: START } }, none, NOW, RULES),
+      // the running game played, the next one ahead
+      nextGame(candidate(none), game({ phase: "reporting", registered: true }), none, START + 600, RULES),
+      // open, the worker's sign-up not landed yet
+      nextGame(candidate(signing), game(), signing, NOW, RULES),
+      // the chain holds them
+      nextGame(candidate(signing), game({ registered: true }), signing, NOW, RULES),
+    ]
+    for (const block of blocks) expect(block).toMatchObject({ status: "going", action: null, optOut: "weekly-games" })
+    expect(blocks.map((block) => block.mode)).toEqual(["upcoming", "upcoming", "registration-open", "confirmed"])
+  })
+
+  it("offers the sign-up button to a player who takes part only at a real failure: the worker gave up, or the last minute before the window closes", () => {
+    const signing: Participation = { state: "taking-part", game: "signing" }
+    const gaveUp: Participation = { state: "taking-part", game: "gave-up" }
+    expect(shown(nextGame(candidate(gaveUp), game(), gaveUp, NOW, RULES))).toEqual([null, "be-there"])
+    expect(shown(nextGame(candidate(signing), game(), signing, START - 300 - 60, RULES))).toEqual([null, "be-there"])
+    expect(shown(nextGame(candidate(signing), game(), signing, START - 300 - 61, RULES))).toEqual(["going", null])
   })
 
   it("takes Play after all and I'll join again away once the player left the open game: the chain takes no second sign-up", () => {

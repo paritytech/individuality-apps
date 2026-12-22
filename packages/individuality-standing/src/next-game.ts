@@ -254,16 +254,16 @@ function sittingOut(choice: Participation): Shown | null {
 
 type Seated = Extract<PlayerStanding, { seat: string }>
 
-/** A choice the automatic sign-up runs for. A seated player with no act on record reaches here as taking part already (`seated` of the participation machine). */
-const takesPart = (choice: Participation) => choice.state === "taking-part"
-
 /**
- * A choice a surface may count on a worker for: taking part, and not by the
- * seat alone while no try of the worker's for this game is on record
- * (`bySeat`). Such a player keeps the sign-up button: a host may run no
- * worker, or give it no storage, and nothing would sign them up.
+ * A choice the automatic sign-up runs for. A seated player with no act on
+ * record reaches here as taking part already (`seated` of the participation
+ * machine). Such a player reads going from the moment the block names the
+ * game, before the worker's sign-up landed: the surfaces show no sign-up
+ * concepts to a player the automatic sign-up covers (the owner's call of
+ * 22 Dec), only a real failure (`gave-up`, or the last minute before the
+ * sign-up closes).
  */
-const signedForThem = (choice: Participation) => takesPart(choice) && !(choice.state === "taking-part" && choice.bySeat === true)
+const takesPart = (choice: Participation) => choice.state === "taking-part"
 
 const sitsOut = (standing: PlayerStanding, ...why: Extract<Seated, { seat: "sitting-out" }>["why"][]) =>
   "seat" in standing && standing.seat === "sitting-out" && why.includes(standing.why)
@@ -282,7 +282,7 @@ function shown(standing: PlayerStanding, moment: NextGameMoment, choice: Partici
     // Before sign-up opens there is no way in, only where the player stands.
     case "upcoming":
     case "unknown":
-      return out ?? { status: signedForThem(choice) ? "going" : null, action: null }
+      return out ?? { status: takesPart(choice) ? "going" : null, action: null }
     case "registration-open": {
       // they left this game, and the chain takes no second sign-up for it: no way back in until the next game
       if (sitsOut(standing, "unregistered")) return { status: out?.status ?? null, action: null }
@@ -291,7 +291,7 @@ function shown(standing: PlayerStanding, moment: NextGameMoment, choice: Partici
       const gaveUp = choice.state === "taking-part" && choice.game === "gave-up"
       const chatTries = moment.closesAt === undefined || nowSeconds < moment.closesAt - rules.closeMarginSeconds
       // a removed Membership takes no automatic sign-up (`standingEffects`)
-      const automatic = signedForThem(choice) && standing.stage !== "removed" && !gaveUp && chatTries
+      const automatic = takesPart(choice) && standing.stage !== "removed" && !gaveUp && chatTries
       return moment.signingUp === true || automatic ? { status: "going", action: null } : SIGN_UP
     }
     case "confirmed":
@@ -371,11 +371,16 @@ function momentOf(game: GameRead | null | undefined, nowSeconds: number): NextGa
 
 /**
  * What the block shows. For a game ahead:
- *  - a player who takes part reads going from the start, before the chat's
- *    sign-up for them has landed, and so does one whose own sign-up is on its
- *    way;
+ *  - a player who takes part (a seated one with no act on record included)
+ *    reads going from the moment the block names the game, before the
+ *    window opens and before the chat's sign-up for them has landed, and so
+ *    does one whose own sign-up is on its way: no sign-up concepts for a
+ *    player the automatic sign-up covers;
  *  - the sign-up button is for a player who never signed up, and for one
- *    whose sign-up the chat gave up on, or will not start in the last minute;
+ *    whose sign-up the chat gave up on, or will not start in the last minute,
+ *    which are real failures, not a delay;
+ *  - the opt-out line (and through it, skip) sits under every block of a
+ *    game ahead the player takes part in, before its window opens included;
  *  - a player who opted out sees the block of one who never signed up, with
  *    I'll join again; one who skips reads so, with Play after all; once they
  *    left the game (`Game.unregister`), neither, until the next game: the

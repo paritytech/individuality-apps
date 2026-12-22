@@ -860,7 +860,8 @@ const DAY_HALF = 100
 const TIME_HALF = 140
 const RULE_HEIGHT = 52
 // The foot keeps its height whatever it says, and each side its width, so
-// nothing moves when the count arrives. It is set in by the inset of the
+// nothing moves when the count arrives (a foot with nothing to say at all is
+// left out). It is set in by the inset of the
 // leaf, so its ends line up with what the leaf holds. The status fits
 // "Skipping this game", and the players "12,480 playing", at body.medium.
 const FOOT_HEIGHT = 24
@@ -987,20 +988,22 @@ function takePartPill(reads: "play-after-all" | "join-again", ui: CardUi): Rende
 /**
  * The card of a game ahead, as the design has it: Next game and its number
  * on top, the calendar leaf, the foot with how many are in at the left and
- * where the player stands at the right, then the button where there is one,
+ * where the player stands at the right (left out when it holds neither),
+ * then the button where there is one,
  * and the lines of a notice under it. No countdown: the pill of the host is
  * the one.
  */
 function aheadCard(slot: Ahead, startAt: number, nowSeconds: number, face: AheadFace): RenderNode {
   const foot = face.foot ?? []
+  // A foot with neither a count nor where the player stands is left out: an empty row reads as one still loading.
+  const counts = face.status !== null || slot.players !== undefined
   return column(
     [
       aheadHead(slot.number),
       spacer(12),
       leaf(startAt, nowSeconds),
-      spacer(12),
       // the game is on from the join, a minute ahead of the start, whoever looks
-      aheadFoot(face.status, slot.players, nowSeconds >= startAt - NEXT_GAME_RULES.joinLeadSeconds),
+      ...(counts ? [spacer(12), aheadFoot(face.status, slot.players, nowSeconds >= startAt - NEXT_GAME_RULES.joinLeadSeconds)] : []),
       ...(face.action ? [spacer(14), face.action] : []),
       ...(foot.length > 0 ? [column(foot, [fill, { tag: "padding", value: [face.footPadding ?? 12, 0, 0, 0] }], { horizontalAlignment: "start" })] : []),
     ],
