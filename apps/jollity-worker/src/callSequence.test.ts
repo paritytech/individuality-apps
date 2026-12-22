@@ -9970,6 +9970,28 @@ describe("the weekly sign-up signs the player up from the poll", () => {
     expect(humanityStorage(host).get(HUMANITY_KEY)).toEqual(skip)
   })
 
+  it.each([
+    ["is over, so the player is going", 5, cardCopy.GOING, cardCopy.SKIPPING],
+    ["names the game to come, so it holds", 8, cardCopy.SKIPPING, cardCopy.GOING],
+  ])("reads a skip between games against the game to come: one that %s", async (_, game, says, saysNot) => {
+    // Given: game 7 has settled and the chain runs none until the sign-up of game 8 opens
+    const gamePlayTime = running().gamePlayTime + 7 * 86_400
+    const upcoming = [{ gamePlayTime, registrationStarts: gamePlayTime - 3600, registrationEnds: gamePlayTime - 90, reportingEnds: gamePlayTime + 3600 }]
+    await withChain(...Array.from({ length: 3 }, () => chainRead({ running: null, upcoming, lastIndex: 7 })))
+    const host = signingHost()
+    host.store.set(AUTO_KEY, ON)
+    humanityStorage(host).set(HUMANITY_KEY, { choice: "skip", at: 2, game })
+    const tick = await started(host)
+
+    // When
+    await poll(tick, host)
+
+    // Then
+    const { card } = await gameCard(host, gamePlayTime)
+    expect(card()).toContain(says)
+    expect(card()).not.toContain(saysNot)
+  })
+
   it("takes a player back in who signed up in the app after opting out, and signs them up for the next game", async () => {
     // Given: the player opted out, the poll saw them off the list of game 7, then the app signs them up for it
     const out = running()

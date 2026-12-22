@@ -79,8 +79,8 @@
  *
  * A skip names the one game sat out. It holds while the chain runs that game
  * or an earlier one, and while the chain read is unread; once the chain runs
- * a later game it is over and the player takes part, though nobody wrote a
- * word. A skip signs nothing and takes nothing off the chain.
+ * a later game, or runs none and a later one is next, it is over and the
+ * player takes part, though nobody wrote a word. A skip signs nothing and takes nothing off the chain.
  *
  * Everything here is pure and depends on no product and no SDK.
  */
@@ -156,9 +156,10 @@ export interface ParticipationInput {
   /** Null while the chain runs no game the player could still be in. */
   game: ParticipationGame | null
   /**
-   * The index of the game the chain runs, whatever its phase, which ends a
-   * skip of an earlier one; undefined while it is unread or the chain runs
-   * none. A surface drawing a later game passes that game's index.
+   * The index of the game the chain runs, whatever its phase, or between
+   * games of the one to come, which ends a skip of an earlier one; undefined
+   * while it is unread. A surface drawing a later game passes that game's
+   * index.
    */
   runningIndex: number | undefined
   /**

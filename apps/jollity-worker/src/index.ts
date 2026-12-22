@@ -3127,13 +3127,18 @@ function effectsOf(read: ChainRead | null): ParticipationEffects {
 /**
  * The game index a skip is read against: the game the chain runs, whatever
  * its phase, or for the card of the game after it, that one's, since indices
- * are sequential and a card is drawn only for those two. Undefined while the
- * chain is unread or runs no game, which keeps a skip on.
+ * are sequential and a card is drawn only for those two. Between games it is
+ * the game to come, so a skip of one that is over stays over (for the card of
+ * the game that just ended, that game). Undefined while the chain is unread
+ * or ran no game yet, which keeps a skip on.
  */
 export function standingIndex(read: ChainRead | null, gamePlayTime?: number): number | undefined {
-  const running = read?.running
-  if (!running) return undefined
-  return gamePlayTime !== undefined && gamePlayTime > running.gamePlayTime ? running.index + 1 : running.index
+  if (!read) return undefined
+  const { running, lastIndex, upcoming } = read
+  if (running) return gamePlayTime !== undefined && gamePlayTime > running.gamePlayTime ? running.index + 1 : running.index
+  if (lastIndex == null) return undefined
+  const ended = gamePlayTime !== undefined && !upcoming.some((game) => game.gamePlayTime === gamePlayTime)
+  return ended ? lastIndex : lastIndex + 1
 }
 
 /** The game the chain runs as the standing reads it, from its registration until its play ends; null for another card's game. */

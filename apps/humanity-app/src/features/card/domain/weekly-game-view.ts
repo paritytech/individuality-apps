@@ -174,11 +174,12 @@ export function weeklyGameFace(block: NextGameBlock, nowSeconds: number, players
 
 /**
  * The game index a skip is read against: the game the chain runs, or the one
- * after it while the block shows that one in its place. Undefined while the
- * game is unread or the chain runs none, which keeps a skip on, as the chat
- * does.
+ * after it while the block shows that one in its place. Between games it is
+ * the game to come, so a skip of one that is over stays over. Undefined while
+ * the game is unread, which keeps a skip on, as the chat does.
  */
 export function participationIndex(game: CurrentGameResult | null | undefined, nowSeconds: number): number | undefined {
+  if (game?.kind === "no-game") return game.gameIndex + 1;
   if (game?.kind !== "game") return undefined;
   return gameMoment(toGameRead(game), nowSeconds).game?.index ?? game.gameIndex;
 }

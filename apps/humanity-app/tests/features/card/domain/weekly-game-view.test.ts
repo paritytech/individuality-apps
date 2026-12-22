@@ -444,7 +444,12 @@ describe("the game a skip names", () => {
     for (const read of [shut({ nextGame: next }), shut({ registered: null, nextGame: next }), shut({ registered: true, nextGame: next }), game(), played]) {
       expect(skipGameIndex(read, now)).toBeGreaterThanOrEqual(participationIndex(read, now) ?? 0);
     }
-    expect(participationIndex({ kind: "no-game", gameIndex: 6, nextGame: next }, now)).toBeUndefined();
     expect(participationIndex(null, now)).toBeUndefined();
+  });
+
+  it("is read against the game to come between games, so a skip of one that is over stays over", () => {
+    const between = { kind: "no-game", gameIndex: 6, nextGame: next } as const;
+    expect(participationIndex(between, now)).toBe(7);
+    expect(participationIndex(between, now)).toBe(skipGameIndex(between, now));
   });
 });
