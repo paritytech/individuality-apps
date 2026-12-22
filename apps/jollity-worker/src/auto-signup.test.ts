@@ -325,6 +325,8 @@ describe("one try leaves", () => {
     const last = { ...closed, open: true as const }
     expect(afterTry(undefined, last, { outcome: "failed", reason: "register" })).toEqual({ ...closed, stopped: "tries-spent" })
     expect(afterTry(undefined, last, { outcome: "sent", broadcast: true, confirmed: true })).toEqual({ ...closed, signedUp: true })
+    // a withdrawn last try too, or the card reads going with no try left
+    expect(afterTry(undefined, last, { outcome: "withdrawn" })).toEqual({ ...closed, stopped: "tries-spent" })
   })
 })
 

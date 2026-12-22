@@ -400,9 +400,10 @@ export function afterTry(before: AutoSignupGame | undefined, claimed: AutoSignup
   // a submit given up on before its broadcast is kept off the wire, but the
   // worker still takes no chance on it
   if (end.broadcast || end.reason === "sign-deadline") return { ...ended, stopped: "unconfirmed" }
-  // the player opted out in the middle, which the standing already says
-  if (end.outcome === "withdrawn") return ended
-  const stop = stopFor(end)
+  // a withdrawn try stops nothing by itself (an opt-out in the middle is what
+  // the standing already says), but the last one still ends the game, or the
+  // card would read going for a game no try is left for
+  const stop = end.outcome === "withdrawn" ? null : stopFor(end)
   if (stop) return { ...ended, stopped: stop }
   return ended.tries >= AUTO_SIGNUP_TRIES ? { ...ended, stopped: "tries-spent" } : ended
 }

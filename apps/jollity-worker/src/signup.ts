@@ -641,19 +641,36 @@ export function createSignup(dependencies: SignupDependencies): Signup {
     return endJourney(trace, "withdrawn", { kind: "idle", unsettled: gameIndex }, { "signup.stage": trace.stage, "signup.withdrawn": "broadcast" }, undefined, true)
   }
 
+  /** Whether the worker's own sign-up takes over the game of a tap that failed for the moment (`handOver`). */
+  const takenOver = (trace: Trace, gameIndex: number): boolean => !trace.auto && dependencies.handOver?.(gameIndex) === true
+
   /**
    * The failed state of a sign-up that failed for the moment. A tap's is
-   * handed to the worker's own sign-up when it takes the game over
-   * (`handOver`), and then reads as the worker's: the poll tries again, and
-   * the card says nothing of it to a player who takes part.
+   * handed to the worker's own sign-up when it takes the game over, and then
+   * reads as the worker's: the poll tries again, and the card says nothing of
+   * it to a player who takes part, whatever the step that failed had to say.
    */
   const failedForNow = (trace: Trace, gameIndex: number, notice: string): SignupState & { kind: "failed" } => {
-    if (!trace.auto && dependencies.handOver?.(gameIndex) === true) {
-      trace.journey.set({ "signup.handed_over": "auto" })
-      dependencies.log?.("info", `The sign-up for game ${gameIndex} failed for the moment: the weekly sign-up takes it on.`)
-      return { kind: "failed", gameIndex, notice, auto: true }
+    if (!takenOver(trace, gameIndex)) return { kind: "failed", gameIndex, notice }
+    trace.journey.set({ "signup.handed_over": "auto" })
+    dependencies.log?.("info", `The sign-up for game ${gameIndex} failed for the moment: the weekly sign-up takes it on.`)
+    return { kind: "failed", gameIndex, notice: cardCopy.SIGN_UP_FAILED, auto: true }
+  }
+
+  /**
+   * How a send that failed for the moment ends. One that never went out is
+   * the worker's to try again at once (`failedForNow`). One that did may
+   * still land, though the chain does not show the player yet, so nothing
+   * signs beside it: its sent record stands, which holds the weekly sign-up
+   * off the game until it lapses, and the poll says the rest.
+   */
+  const endFailedSend = (trace: Trace, gameIndex: number, reason: string): Promise<SignupState> => {
+    if (trace.wired && takenOver(trace, gameIndex)) {
+      trace.journey.set({ "signup.handed_over": "after-broadcast" })
+      dependencies.log?.("info", `The sign-up for game ${gameIndex} went out and may still land: the weekly sign-up waits for it.`)
+      return leaveToPoll(trace, gameIndex, reason, true)
     }
-    return { kind: "failed", gameIndex, notice }
+    return endJourney(trace, "failed", failedForNow(trace, gameIndex, cardCopy.SIGN_UP_FAILED), { "signup.stage": reason, ...expectedAttrs(reason) })
   }
 
   const signUp = async (gameIndex: number, trace: Trace): Promise<SignupState> => {
@@ -935,10 +952,8 @@ export function createSignup(dependencies: SignupDependencies): Signup {
       const reason = closed ? "window-closed" : signupFailureReason(result.error, "register")
       reportSignupFailure(reason, route, result.error, sourceOf(trace))
       // Refused for good, or declined, is the player's to know; anything else failed for the moment.
-      const next =
-        closed ? { kind: "failed" as const, gameIndex, notice: cardCopy.REGISTRATION_CLOSED_NOTICE }
-        : permanent !== null || reason === "signing-refused" ? { kind: "failed" as const, gameIndex, notice: cardCopy.SIGN_UP_FAILED }
-        : failedForNow(trace, gameIndex, cardCopy.SIGN_UP_FAILED)
+      if (permanent === null && reason !== "signing-refused") return endFailedSend(trace, gameIndex, reason)
+      const next = { kind: "failed" as const, gameIndex, notice: closed ? cardCopy.REGISTRATION_CLOSED_NOTICE : cardCopy.SIGN_UP_FAILED }
       return endJourney(trace, closed ? "closed" : "failed", next, { "signup.stage": reason, ...expectedAttrs(reason) })
     }
   }
@@ -996,8 +1011,8 @@ export function createSignup(dependencies: SignupDependencies): Signup {
         const reason = signupFailureReason(text, trace.stage)
         reportSignupFailure(reason, trace.route ?? "unknown", describeErrorChain(error), sourceOf(trace))
         // a throw is a deadline or a host's hiccup, unless the player declined the signing
-        const next = reason === "signing-refused" ? { kind: "failed" as const, gameIndex, notice: cardCopy.SIGN_UP_FAILED } : failedForNow(trace, gameIndex, cardCopy.SIGN_UP_FAILED)
-        await endJourney(trace, "failed", next, { "signup.stage": reason, ...expectedAttrs(reason) })
+        if (reason === "signing-refused") await endJourney(trace, "failed", { kind: "failed", gameIndex, notice: cardCopy.SIGN_UP_FAILED }, { "signup.stage": reason, ...expectedAttrs(reason) })
+        else await endFailedSend(trace, gameIndex, reason)
       }
       return trace.end ?? null
     },

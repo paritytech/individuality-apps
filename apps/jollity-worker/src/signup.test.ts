@@ -1200,7 +1200,7 @@ describe("a sign-up that fails after the broadcast reads the chain before it is 
   afterEach(() => resetTelemetry())
   const journeys = () => telemetryRecords(sent, "journey.game-signup", "transaction")
 
-  async function run(register: (options: RegisterOptions) => Promise<RegisterResult>, after: ReturnType<typeof facts> | null, seatReads?: "fail" | "not-in", from: RegisterFrom = {}) {
+  async function run(register: (options: RegisterOptions) => Promise<RegisterResult>, after: ReturnType<typeof facts> | null, seatReads?: "fail" | "not-in", from: RegisterFrom = {}, extra: Partial<SignupDependencies> = {}) {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
     try {
       const engine = fakeEngine(facts(["AlreadyPlaying"]), register)
@@ -1208,7 +1208,7 @@ describe("a sign-up that fails after the broadcast reads the chain before it is 
       if (after) engine.seat.mockResolvedValue(seatOf(after))
       else if (seatReads === "not-in") engine.seat.mockResolvedValue(seatOf(facts(["AlreadyPlaying"])))
       else engine.seat.mockRejectedValue(new Error("read failed"))
-      const { signup, linkName, host } = signupWith(engine)
+      const { signup, linkName, host } = signupWith(engine, undefined, undefined, undefined, extra)
       const signingUp = signup.register(7, from)
       await vi.advanceTimersByTimeAsync(60_000)
       const end = await signingUp
@@ -1443,6 +1443,39 @@ describe("a sign-up that fails after the broadcast reads the chain before it is 
     expect(signup.state()).toMatchObject({ kind: "failed" })
     expect(linkName).not.toHaveBeenCalled()
     expect(journeys()[0]!.tags).toMatchObject({ "journey.outcome": "failed", "signup.stage": "register" })
+  })
+
+  it.each([
+    ["a failed result", async (options: RegisterOptions): Promise<RegisterResult> => (options.onBroadcast!(), { ok: false, error: "Tracking stopped" })],
+    ["a rejection", async (options: RegisterOptions): Promise<RegisterResult> => (options.onBroadcast!(), Promise.reject(new Error("the host's chain connection dropped")))],
+  ])("holds the weekly sign-up off a tap that went out and is not on the chain yet, by its sent record, after %s", async (_name, register) => {
+    // Given: the weekly sign-up would take the game over
+    const { signup, host, engine } = await run(register, facts(["AlreadyPlaying"]), undefined, {}, { handOver: () => true })
+    await flush()
+
+    // Then: nothing failed for the player, and the record says one is on its way
+    expect(signup.state()).toEqual({ kind: "idle", unsettled: 7 })
+    expect(host.store.get(GAME_REGISTRATION_KEY)).toMatchObject({ phase: "sent", gameIndex: 7 })
+    expect(engine.register).toHaveBeenCalledTimes(1)
+  })
+
+  it("hands over a tap that failed before it went out", async () => {
+    const { signup } = await run(async () => ({ ok: false, error: "Tracking stopped" }), facts(["AlreadyPlaying"]), undefined, {}, { handOver: () => true })
+    await flush()
+    expect(signup.state()).toEqual({ kind: "failed", gameIndex: 7, notice: cardCopy.SIGN_UP_FAILED, auto: true })
+  })
+
+  it("says nothing of its own for a reminder step it hands over, and keeps the word of one the player must answer", async () => {
+    const gate = (needs?: "notifications"): SignupDependencies["remindersInPlace"] => async (blocked) => {
+      blocked("reminder-unanswered", needs)
+      return "The reminder was not answered."
+    }
+    const over = signupWith(fakeEngine(facts([])), undefined, gate(), undefined, { handOver: () => true }).signup
+    await over.register(7)
+    expect(over.state()).toEqual({ kind: "failed", gameIndex: 7, notice: cardCopy.SIGN_UP_FAILED, auto: true })
+    const theirs = signupWith(fakeEngine(facts([])), undefined, gate("notifications"), undefined, { handOver: () => true }).signup
+    await theirs.register(7)
+    expect(theirs.state()).toEqual({ kind: "failed", gameIndex: 7, notice: "The reminder was not answered.", needs: "notifications" })
   })
 
   it.each([
