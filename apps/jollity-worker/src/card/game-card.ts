@@ -764,14 +764,17 @@ function cameraFoot(busy: boolean): RenderNode {
  */
 function withOptOut(node: RenderNode, offered: NextGameBlock["optOut"], busy: boolean): RenderNode {
   if (offered === null) return node
-  // No gap of its own: the button over the line is taller than the line, and
-  // that is the distance to the card, close enough to read as its line.
+  // No gap of its own: the line's own height (`OPT_OUT_LINE_HEIGHT`) is the
+  // distance to the card, close as Humanity's line under its block.
   return column([node, quietLink(offered === "membership" ? copy.OPT_OUT : copy.OPT_OUT_GAMES, ACTION_OPT_OUT, busy)], [fill], { horizontalAlignment: "center" })
 }
 /**
  * A centred line in the quietest ink that takes a tap across the whole row: a
  * clear button over the line, whose label of spaces reaches past its ends, as
- * iOS takes a tap only where a clear button draws its label.
+ * iOS takes a tap only where a clear button draws its label. The row is held
+ * to `OPT_OUT_LINE_HEIGHT`, not the button's own height, so the line sits
+ * just under the card rather than half a button below it. (The chat's text
+ * has no underline, so the line cannot wear Humanity's.)
  */
 function quietLink(line: string, action: string, busy: boolean): RenderNode {
   return box(
@@ -779,10 +782,12 @@ function quietLink(line: string, action: string, busy: boolean): RenderNode {
       column([text(line, { style: "body.small.regular", color: "fg.tertiary" })], [fill], { horizontalAlignment: "center" }),
       button(ACTION_TAP_AREA, action, "text", { enabled: !busy }),
     ],
-    [fill],
+    [fill, height(OPT_OUT_LINE_HEIGHT)],
     "center",
   )
 }
+/** The height of the opt-out line: a small line of text and a few points either side of it. */
+const OPT_OUT_LINE_HEIGHT = 28
 /**
  * A picture and a line at the left, and a word that takes a tap at the right edge when there is one.
  *

@@ -93,7 +93,8 @@ export const HUMANITY_PARTICIPATION_KEY = "humanity.participation"
 
 /**
  * The value of the `open` parameter of a link to Humanity's card that brings
- * the weekly games, and the opt-out, into view: the chat's Opt out sends it.
+ * the weekly games into view with Take a break? already open on them: the
+ * chat's Opt out sends it, so the person does not tap Opt out a second time.
  */
 export const HUMANITY_OPEN_GAMES = "games"
 

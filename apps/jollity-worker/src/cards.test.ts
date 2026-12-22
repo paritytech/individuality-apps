@@ -1023,6 +1023,8 @@ describe("the weekly sign-up on the card", () => {
     expect(strings(split.card)).toContain(cardCopy.GOING)
     if (split.line.tag !== "Box") return
     expect(split.line.value.props.contentAlignment).toBe("center")
+    // held to a line's height, not the button's, so it sits just under the card
+    expect(split.line.value.modifiers).toContainEqual({ tag: "height", value: 28 })
     const lineColumn = split.line.value.children.find((child) => child.tag === "Column")
     expect(lineColumn?.tag === "Column" && lineColumn.value.props.horizontalAlignment).toBe("center")
     const find = (n: RenderNode): RenderNode | undefined => {

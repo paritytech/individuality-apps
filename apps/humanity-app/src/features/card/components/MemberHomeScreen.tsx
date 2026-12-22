@@ -152,6 +152,8 @@ const BLOCK_RISE = {
 const BLOCK_TIMING = { duration: 0.55, ease: power3Out };
 /** Too short for the card beside an open "Take a break?": it fades out and gives up its height. */
 const SHORT_SCREEN = "(max-height: 760px)";
+/** How long a page opened from the chat's opt-out line waits for its line before it stops asking for Take a break?. */
+const BREAK_ASK_WAIT_MS = 15_000;
 
 export function MemberHomeScreen({
   state,
@@ -174,8 +176,10 @@ export function MemberHomeScreen({
   leave,
   missCost = null,
 }: MemberHomeScreenProps) {
-  // The chat card's Opt out opens the home with its weekly games in view.
+  // The chat card's Opt out opens the home with its weekly games in view, and
+  // Take a break? already open on them, so the tap there is not asked again.
   const [gamesAsked, setGamesAsked] = useState(openGamesPending);
+  const [breakAsked, setBreakAsked] = useState(gamesAsked);
   const cardWrapRef = useRef<HTMLDivElement>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
   /** Blocks the entrance moved into place; one mounting later fades in alone. */
@@ -339,6 +343,20 @@ export function MemberHomeScreen({
   useEffect(() => {
     if (!breakShown) setAskingBreak(false);
   }, [breakShown]);
+  // Opened from the chat's opt-out line: Take a break? opens as soon as the
+  // line it belongs to is offered. A line not offered by then (a standing
+  // with nothing to opt out of) drops the ask, so it never opens later on its own.
+  const breakReady = breakShown && participation != null;
+  useEffect(() => {
+    if (!breakAsked) return;
+    if (breakReady) {
+      setAskingBreak(true);
+      setBreakAsked(false);
+      return;
+    }
+    const giveUp = setTimeout(() => setBreakAsked(false), BREAK_ASK_WAIT_MS);
+    return () => clearTimeout(giveUp);
+  }, [breakAsked, breakReady]);
 
   // While the panel is open, the blocks below it fade out and take no taps,
   // and on a short screen the card does too; they come back as it closes.

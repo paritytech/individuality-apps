@@ -4,7 +4,7 @@
 /**
  * What the page was opened to, from the Pocket card's links: the scratch
  * (`pocketScratchDeeplink`, `https://<product>?card=humanity&open=scratch`),
- * or the weekly games, where the chat card's Opt out leads
+ * or the weekly games with Take a break? open, where the chat card's Opt out leads
  * (`open=games`, `HUMANITY_OPEN_GAMES` in `@individuality/shared-records`).
  *
  * Read once, the first time it is asked, and taken out of the address bar so a
