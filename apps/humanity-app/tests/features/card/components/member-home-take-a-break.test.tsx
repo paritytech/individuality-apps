@@ -22,6 +22,8 @@ import { LEAVE_GAME_OWED, LEAVE_GAME_RETRY, OPT_OUT, OPT_OUT_CAPTION, SKIP_CAPTI
 import type { LeaveGameControl } from "@features/card/hooks/use-leave-game.ts";
 import type { ParticipationControl } from "@features/card/hooks/use-participation.ts";
 import { useDebugStore } from "@features/debug/debug-store.ts";
+import { TAKE_PART_AGAIN } from "@features/card/components/AtRiskSheet.tsx";
+import { SKIP_NEXT_GAME } from "@features/card/domain/take-a-break.ts";
 
 vi.mock("@features/card/hooks/use-register-for-game.ts", () => ({
   useRegisterForGame: () => ({ register: () => undefined, registering: false, registeringLabel: null, error: null }),
@@ -170,5 +172,39 @@ describe("a game the player sits out while the chain still holds them for it", (
     expect(view.container.querySelector("section.game-block")?.textContent).toContain(LEAVE_GAME_OWED);
     fireEvent.click(view.getByRole("button", { name: LEAVE_GAME_RETRY }));
     expect(leave.leave).toHaveBeenCalledExactlyOnceWith(7);
+  });
+});
+
+describe("a member at risk who skips after the panel warned them", () => {
+  it("is not asked again by the sheet right after the skip is saved", async () => {
+    const open = { ...GAME, registered: false } as CurrentGameResult;
+    const element = (standing: Participation, participation: ParticipationControl) => (
+      <MemberHomeScreen
+        state={stateOf(read.atRisk(ON_THE_LIST), standing)}
+        accountAddress="5GrwvaEF5zXb26Fz9rcQpDWS57CtERHpNehXCPcNoHGKutQY"
+        game={open}
+        gamePending={false}
+        gameUnavailable={false}
+        onOpenPrize={() => undefined}
+        dailyPrizeAvailable
+        participation={participation}
+        atRiskSheet={{ enabled: true, persist: false }}
+      />
+    );
+    const taking: Participation = { state: "taking-part", game: "none" };
+    const participation: ParticipationControl = { standing: taking, act: vi.fn(async () => true), acting: false, error: null };
+    const view = render(element(taking, participation));
+    fireEvent.click(view.getByRole("button", { name: OPT_OUT }));
+    fireEvent.click(view.getByRole("button", { name: SKIP_NEXT_GAME }));
+    await act(async () => {});
+    expect(participation.act).toHaveBeenCalledExactlyOnceWith({ skip: 7 });
+    // the skip read back: a sit-out the sheet would otherwise ask about
+    const skipping: Participation = { state: "skipping" };
+    view.rerender(element(skipping, { ...participation, standing: skipping }));
+    expect(view.queryByRole("button", { name: TAKE_PART_AGAIN })).toBeNull();
+    // and without the panel's answer, the sheet asks
+    cleanup();
+    const fresh = render(element(skipping, { ...participation, standing: skipping }));
+    expect(fresh.queryByRole("button", { name: TAKE_PART_AGAIN })).not.toBeNull();
   });
 });

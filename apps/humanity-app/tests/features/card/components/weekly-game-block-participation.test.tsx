@@ -110,11 +110,12 @@ describe("WeeklyGameBlock by where the player stands", () => {
     ["a player who opted out", OPEN, { state: "opted-out" }, [], [ILL_JOIN_AGAIN], [ILL_BE_THERE, OPT_OUT]],
     ["a player who opted out, before sign-up opens", UPCOMING, { state: "opted-out" }, [], [ILL_JOIN_AGAIN], [ILL_BE_THERE]],
     ["a player who opted out while on the list", REGISTERED, { state: "opted-out-held" }, [], [ILL_JOIN_AGAIN], [OPT_OUT]],
-    ["a player who opted out while on the list, as the game plays", PLAYING, { state: "opted-out-held" }, [], [ILL_JOIN_AGAIN], [START_PLAYING, OPT_OUT]],
+    // once the game is live, a player still on its list may play it after all, with one tap
+    ["a player who opted out while on the list, as the game plays", PLAYING, { state: "opted-out-held" }, [LIVE_NOW], [START_PLAYING], [ILL_JOIN_AGAIN, OPT_OUT]],
     ["a player who skips the next game", OPEN, { state: "skipping" }, [SKIPPING], [PLAY_AFTER_ALL], [ILL_BE_THERE, OPT_OUT, ILL_JOIN_AGAIN]],
     ["a player who skips the next game, before sign-up opens", UPCOMING, { state: "skipping" }, [SKIPPING], [PLAY_AFTER_ALL], [ILL_BE_THERE]],
     ["a player who skips the next game while on the list", REGISTERED, { state: "skipping-held" }, [SKIPPING], [PLAY_AFTER_ALL], [OPT_OUT]],
-    ["a player who skips the next game while on the list, as the game plays", PLAYING, { state: "skipping-held" }, [SKIPPING], [PLAY_AFTER_ALL], [START_PLAYING, OPT_OUT]],
+    ["a player who skips the next game while on the list, as the game plays", PLAYING, { state: "skipping-held" }, [LIVE_NOW], [START_PLAYING], [PLAY_AFTER_ALL, OPT_OUT]],
   ])("draws %s", (_case, result, standing, lines, shown, hidden) => {
     const view = block(result, standing && control(standing));
     for (const line of lines) expect(view.container.textContent).toContain(line);
@@ -173,6 +174,20 @@ describe("WeeklyGameBlock by where the player stands", () => {
     fireEvent.click(view.getByRole("button", { name: label }));
     expect(participation.act).toHaveBeenCalledExactlyOnceWith(act);
     expect(onRegister).not.toHaveBeenCalled();
+  });
+
+  it.each<[string, Participation, boolean]>([
+    ["opted out", { state: "opted-out-held" }, true],
+    ["skipping", { state: "skipping-held" }, true],
+    ["taking part", { state: "taking-part", game: "registered" }, false],
+  ])("records taking part again when a player %s while on the list starts playing the live game", (_case, standing, records) => {
+    const participation = control(standing);
+    const onOpenGame = vi.fn();
+    const view = block(PLAYING, participation, { onOpenGame });
+    fireEvent.click(view.getByRole("button", { name: `${START_PLAYING}, open the game` }));
+    expect(onOpenGame).toHaveBeenCalledOnce();
+    if (records) expect(participation.act).toHaveBeenCalledExactlyOnceWith("take-part");
+    else expect(participation.act).not.toHaveBeenCalled();
   });
 
   it("holds the way back while the choice is saved, and says a choice that was not saved under it", () => {

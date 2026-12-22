@@ -96,10 +96,12 @@ export interface HomeSubContext {
    * `missed-game-suspends`). Null when no such game.
    */
   shutAt?: string | null;
+  /** The player left the game an at-risk member must play (`Game.unregister`): it can only be missed now. */
+  left?: boolean;
 }
 
 /** Home screen subtitle copy, truthful per state. */
-export function homeSub(state: HumanityCardState, { when = null, removalDate = null, shutAt = null }: HomeSubContext = {}): string | null {
+export function homeSub(state: HumanityCardState, { when = null, removalDate = null, shutAt = null, left = false }: HomeSubContext = {}): string | null {
   switch (state.stage) {
     case "new":
       return state.devicehood
@@ -111,9 +113,12 @@ export function homeSub(state: HumanityCardState, { when = null, removalDate = n
     case "finishing":
     case "member":
       if (archived(state)) return memberOutSub(state, removalDate);
-      if (state.stage === "member" && state.atRisk === true) {
+      // a key waiting on the ring after a restore is suspended by a miss as a member is
+      if (state.atRisk === true) {
         // the chat's card says the same of the same game
         if (shutAt !== null) return `You\u2019re not in the ${shutAt} game. Missing it suspends your Membership.`;
+        // off the game's list: it can no longer be played, only missed (the chat's MISSING_SUSPENDS)
+        if (left) return "Missing this game suspends your Membership.";
         return when == null ? "Play the next game to keep it." : `Play ${when} to keep it.`;
       }
       return null;
@@ -139,7 +144,8 @@ function candidateSub(gamesToMembership: number | null): string {
 /** A member who is out of the games: their Membership stands, and what keeps it. */
 function memberOutSub(state: Extract<HumanityCardState, { seat: "out" | "removable" }>, removalDate: string | null): string {
   if (state.comeBack === "closed") return "Your Membership stands until it is removed.";
-  if (state.seat === "removable") return "Anyone can now end it. Play the next game to keep it.";
+  // the chat's word: "Anyone can now remove your Membership."
+  if (state.seat === "removable") return "Anyone can now remove it. Play the next game to keep it.";
   return removalDate == null
     ? "Your Membership stands. Play a game soon to keep it."
     : `Your Membership stands. Play a game before around ${removalDate} to keep it.`;

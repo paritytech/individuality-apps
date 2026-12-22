@@ -177,16 +177,23 @@ export function participationIndex(game: CurrentGameResult | null | undefined, n
   return gameMoment(toGameRead(game), nowSeconds).game?.index ?? game.gameIndex;
 }
 
+/** Modes in which the block shows the running game though the player can no longer play it. */
+const GONE_BY: ReadonlySet<string> = new Set(["closed", "cancelled", "results-pending"]);
+
 /**
- * The game Skip the next game sits out, picked at the tap: the game the chain
- * runs while its play time is ahead, otherwise the one after it (indices are
- * sequential). Undefined while the game is unread, when there is no skip to
- * offer.
+ * The game Skip the next game sits out, picked at the tap: the game the
+ * block shows, by the same moment `nextGame` decides it at (`gameMoment`),
+ * so a skip names the game the block names. The game the chain runs gives
+ * way to the one after it (indices are sequential) once the player can no
+ * longer play it: shut without them, called off or played. Undefined while
+ * the game is unread, when there is no skip to offer.
  */
 export function skipGameIndex(game: CurrentGameResult | null | undefined, nowSeconds: number): number | undefined {
   if (game?.kind === "no-game") return game.gameIndex + 1;
   if (game?.kind !== "game") return undefined;
-  return game.phase.label !== "cancelling" && nowSeconds < game.gameDateSeconds ? game.gameIndex : game.gameIndex + 1;
+  const moment = gameMoment(toGameRead(game), nowSeconds);
+  const index = moment.game?.index ?? game.gameIndex;
+  return moment.game?.running === true && GONE_BY.has(moment.mode) ? index + 1 : index;
 }
 
 /**

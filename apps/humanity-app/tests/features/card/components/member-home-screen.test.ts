@@ -42,6 +42,7 @@ import type { ParticipationControl } from "@features/card/hooks/use-participatio
 import type { LeaveGameControl } from "@features/card/hooks/use-leave-game.ts";
 import { LEAVE_GAME, LEAVE_GAME_FAILED, LEAVE_GAME_OWED, LEAVE_GAME_RETRY } from "@features/card/domain/take-a-break.ts";
 import { GOING, ILL_BE_THERE, ILL_JOIN_AGAIN, PLAY_AFTER_ALL } from "@features/card/domain/weekly-game-words.ts";
+import { TAKE_PART_AGAIN } from "@features/card/components/AtRiskSheet.tsx";
 
 import {
   NO_CHOICE,
@@ -269,7 +270,7 @@ describe("MemberHomeScreen, the standing in words", () => {
   it("tells a member whose seat can be removed that anyone can now end it", () => {
     expect(under(states.memberRemovable())).toEqual([
       "Your Membership can be removed",
-      "Anyone can now end it. Play the next game to keep it.",
+      "Anyone can now remove it. Play the next game to keep it.",
     ]);
   });
 
@@ -752,7 +753,7 @@ describe("MemberHomeScreen, end-to-end hooks", () => {
 
 describe("MemberHomeScreen, leaving a game the chain holds the player for", () => {
   const leave = (overrides: Partial<LeaveGameControl> = {}): LeaveGameControl => ({ leave: vi.fn(), leaving: false, error: null, gameIndex: null, left: false, ...overrides });
-  const COST = { stage: "member", suspends: false, missesLeft: 2 } as const;
+  const COST = { stage: "member", suspends: false, missesLeft: 2, then: "suspended" } as const;
   const LEAVE_WORDS = "You can miss 2 more before your Membership is suspended.";
 
   it("words Take a break? as leaving the game while its sign-up is open and the player is on its list", () => {
@@ -779,6 +780,37 @@ describe("MemberHomeScreen, leaving a game the chain holds the player for", () =
     expect(render(member, { game: game(true), participation: control({ state: "skipping-held" }), leave: leave({ error: LEAVE_GAME_FAILED, gameIndex: 6 }) })).not.toContain(LEAVE_GAME_FAILED);
     // back in after all: the failure no longer stands
     expect(render(member, { game: game(true), participation: control(TAKING_PART), leave: failed })).not.toContain(LEAVE_GAME_FAILED);
+  });
+
+  it("warns a member restored a moment ago, the key still waiting on the ring, as a member at risk: the pallet suspends them the same way", () => {
+    const restored = stateOf(read.atRisk({ ring: "onboarding" }), TAKING_PART);
+    expect(restored).toMatchObject({ stage: "finishing", step: "ring", atRisk: true });
+    const html = render(restored, { game: game(false), participation: control(TAKING_PART) });
+    expect(html).toMatch(/under-card-sub">Play [^<]+ to keep it\./);
+    expect(html).toMatch(/game-block is-at-risk/);
+    // what a miss costs is a member's
+    expect(render(restored, { game: game(true), participation: control(TAKING_PART), leave: leave(), missCost: { stage: "member", suspends: true } })).toContain(
+      "Missing this game suspends your Membership.",
+    );
+  });
+
+  it("offers an at-risk member no way back into a game they are leaving, while the leave is on its way and once it landed", () => {
+    const held = { state: "skipping-held" } as const;
+    const sheet = { atRiskSheet: { enabled: true, persist: false } } as const;
+    // no leave of theirs: the sheet and Play after all ask them back in
+    const asked = render(atRisk(held), { game: game(true), participation: control(held), leave: leave(), ...sheet });
+    expect(asked).toContain(TAKE_PART_AGAIN);
+    expect(asked).toContain(PLAY_AFTER_ALL);
+    // on its way, landed with the game read before it, and landed with the game read after it and the card not yet
+    for (const [read, standing, leaving] of [
+      [game(true), held, leave({ leaving: true, gameIndex: 7 })],
+      [game(true), held, leave({ left: true, gameIndex: 7 })],
+      [game(false), { state: "skipping" }, leave({ left: true, gameIndex: 7 })],
+    ] as const) {
+      const html = render(atRisk(standing), { game: read, participation: control(standing), leave: leaving, ...sheet });
+      expect(html).not.toContain(TAKE_PART_AGAIN);
+      expect(html).not.toContain(PLAY_AFTER_ALL);
+    }
   });
 
   it("offers the leave again under the failure, and under a sit-out the chain still holds", () => {

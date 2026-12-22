@@ -21,8 +21,9 @@ export interface LeaveGameControl {
 
 /**
  * Leaving a game the chain holds the player for, at the tap of a skip or an
- * opt-out (`leave-game.ts`). Once it is in a block the game is read again, so
- * the block shows the player off its list.
+ * opt-out (`leave-game.ts`). Once it is in a block the game and the card are
+ * read again, so the block shows the player off its list (the card's seat
+ * reads `Unregistered`).
  */
 export function useLeaveGame(): LeaveGameControl {
   const queryClient = useQueryClient();
@@ -35,6 +36,7 @@ export function useLeaveGame(): LeaveGameControl {
     },
     onSettled: () => {
       void queryClient.invalidateQueries({ queryKey: ["chain", "current-game"] });
+      void queryClient.invalidateQueries({ queryKey: ["chain", "humanity-card"] });
     },
   });
   return {

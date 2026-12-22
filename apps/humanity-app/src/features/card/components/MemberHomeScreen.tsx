@@ -292,16 +292,21 @@ export function MemberHomeScreen({
 
   // The quiet line under the next game, and whether its panel is open.
   const optOut = showsGame && participation != null ? block.optOut : null;
-  // The game the chain holds the player for while its sign-up is open: a
-  // skip or an opt-out takes them off its list, which is final for it.
-  const heldOpen =
-    scheduled != null && scheduled.registered === true && scheduled.phase.label === "registration" && now < scheduled.registrationEndsSeconds
-      ? scheduled.gameIndex
-      : null;
+  // The game the chain holds the player for while its sign-up is open, as
+  // the block names it (`confirmed`): a skip or an opt-out takes them off its
+  // list, which is final for it.
+  const heldOpen = block.mode === "confirmed" ? (block.game?.index ?? null) : null;
   const leaving =
     leave != null && heldOpen !== null
-      ? { caption: leaveGameCaption(missCost), onLeave: () => leave.leave(heldOpen) }
+      ? { caption: leaveGameCaption(missCost, block.missSuspends), onLeave: () => leave.leave(heldOpen) }
       : null;
+  // A leave on its way, or landed before the game and the card are read
+  // again: the chain takes no second sign-up for that game, so nothing here
+  // offers to take part in it (Play after all, the sheet's Take part).
+  const leftGame = (index: number | null | undefined) =>
+    leave != null && index != null && leave.gameIndex === index && (leave.leaving || leave.left);
+  const shownBlock =
+    leftGame(block.game?.index) && block.action?.does === "take-part" ? { ...block, action: null } : block;
   // The player sits that game out and the chain still holds them for it: a
   // leave that failed, or a sign-up that landed after the skip. The line says
   // so and offers the leave again, until one is on its way or done.
@@ -392,13 +397,16 @@ export function MemberHomeScreen({
     mustPlay != null &&
     mustPlay.sittingOut &&
     mustPlay.savable &&
+    !leftGame(mustPlay.gameIndex) &&
     sheetAnswered !== mustPlay.gameIndex
       ? mustPlay
       : null;
+  const putSheetAway = (gameIndex: number) => {
+    if (atRiskSheet.persist !== false) answerAtRiskSheet(gameIndex);
+    setSheetAnswered(gameIndex);
+  };
   const answerSheet = () => {
-    if (sheet == null) return;
-    if (atRiskSheet.persist !== false) answerAtRiskSheet(sheet.gameIndex);
-    setSheetAnswered(sheet.gameIndex);
+    if (sheet != null) putSheetAway(sheet.gameIndex);
   };
   // The line under the game: `nextGame` says which.
   const note = leaveError ?? (block.note == null ? undefined : (gameNote(block.note) ?? undefined));
@@ -437,7 +445,7 @@ export function MemberHomeScreen({
           </div>
         )}
 
-        <UnderCard title={homeTitle(state)} sub={homeSub(state, { when, removalDate, shutAt: aheadShut })} />
+        <UnderCard title={homeTitle(state)} sub={homeSub(state, { when, removalDate, shutAt: aheadShut, left: mustPlay != null && (!mustPlay.savable || leftGame(mustPlay.gameIndex)) })} />
 
         {/* Above the next game: finishing the membership is what this home
             is doing for the person right now. */}
@@ -449,7 +457,7 @@ export function MemberHomeScreen({
 
         {showsGame && (
           <WeeklyGameBlock
-            block={block}
+            block={shownBlock}
             players={playersOf(shownGame, block)}
             nowSeconds={now}
             confirmedNote={stage === "new" ? firstGameConfirmedNote() : undefined}
@@ -479,6 +487,10 @@ export function MemberHomeScreen({
                         kind={optOut}
                         missSuspends={block.missSuspends}
                         leaving={leaving}
+                        // the panel warned of the suspension already: the sheet does not ask again right after
+                        onAnswered={() => {
+                          if (block.missSuspends && block.mustPlay != null) putSheetAway(block.mustPlay.gameIndex);
+                        }}
                       />
                     ),
                   }

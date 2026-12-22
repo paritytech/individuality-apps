@@ -22,7 +22,7 @@ export type OptOutKind = NonNullable<NextGameBlock["optOut"]>;
 
 /** The line for a player whose Membership the misses put at stake. */
 export const OPT_OUT = "Opt out of Polkadot membership";
-/** The line for a player with no Membership to lose: a new person, a candidate, an account whose Membership has ended. */
+/** The line for a player who never held a Membership: a new person or a candidate. (A removed Membership is offered no opt-out line: `optOut` is null for it.) */
 export const OPT_OUT_GAMES = "Opt out of the weekly games";
 export const TAKE_A_BREAK = "Take a break?";
 export const SKIP_NEXT_GAME = "Skip the next game";
@@ -50,6 +50,7 @@ export const LEAVE_GAME = "You can\u2019t join this game later, and it counts as
 export const LEAVE_GAME_FAILED = "We couldn\u2019t take you off this game. You\u2019re still signed up for it.";
 /** Said under the block when the player sits the game out and the chain still holds them for it: a sign-up that landed after the skip. */
 export const LEAVE_GAME_OWED = "You\u2019re still signed up for this game.";
+const MISS_SUSPENDS = "Missing this game suspends your Membership.";
 /** The tap under either line that takes the player off the game. */
 export const LEAVE_GAME_RETRY = "Take me off this game";
 
@@ -57,10 +58,12 @@ export const LEAVE_GAME_RETRY = "Take me off this game";
  * The caption of either answer while the chain holds the player for the game
  * whose sign-up is open: they cannot join it again, it counts as a miss, and
  * what that miss costs, where the standing counts it (null: the rules
- * unread, or nothing to count).
+ * unread, or nothing to count), or that it suspends where the block says so
+ * (`missSuspends`) without a count.
  */
-export function leaveGameCaption(cost: MissCost | null): string {
-  const then = costOf(cost);
+export function leaveGameCaption(cost: MissCost | null, missSuspends = false): string {
+  // the block may know the miss suspends where the count has no number (an unread history)
+  const then = costOf(cost) ?? (missSuspends ? MISS_SUSPENDS : null);
   return then === null ? LEAVE_GAME : `${LEAVE_GAME} ${then}`;
 }
 
@@ -68,7 +71,14 @@ function costOf(cost: MissCost | null): string | null {
   if (cost === null) return null;
   switch (cost.stage) {
     case "member":
-      if (cost.suspends) return "Missing this game suspends your Membership.";
+      if (cost.suspends) return MISS_SUSPENDS;
+      // at a score of 0 the chain takes the seat out of the games, which may come before any suspension
+      if ("out" in cost) return "That miss takes you out of the games.";
+      if (cost.then === "out") {
+        return cost.missesLeft === 0
+          ? "Missing another game then takes you out of the games."
+          : `You can miss ${cost.missesLeft} more before you\u2019re out of the games.`;
+      }
       return cost.missesLeft === 0
         ? "Missing another game then suspends your Membership."
         : `You can miss ${cost.missesLeft} more before your Membership is suspended.`;

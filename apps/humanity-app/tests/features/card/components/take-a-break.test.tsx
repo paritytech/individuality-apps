@@ -272,6 +272,12 @@ describe("the panel", () => {
     ["the game the chain runs, while its play is ahead", REGISTERED, 7],
     ["the game after it, once it is played", PLAYED, 8],
     ["the game after the last, while the chain runs none", UPCOMING, 7],
+    // not on the running game's list, its sign-up shut: the block shows the next game, and so does the skip
+    [
+      "the next game the block shows, the running one shut without the player",
+      game({ registered: false, registrationEndsSeconds: now - 60, phase: { label: "shuffle", nextDeadlineSeconds: now + HOUR, secondsRemaining: HOUR }, nextGame: NEXT }),
+      8,
+    ],
   ])("records a skip of %s with one tap, and closes", (_case, result, index) => {
     const { view, panel, participation } = opened(result);
     fireEvent.click(view.getByRole("button", { name: SKIP_NEXT_GAME }));
@@ -370,15 +376,30 @@ describe("Hold to opt out", () => {
 describe("leaving a game the chain holds the player for, its sign-up open", () => {
   it("says it is final for the game and a miss, with what the miss costs where the standing counts it", () => {
     expect(LEAVE_GAME).toBe("You can\u2019t join this game later, and it counts as a miss.");
-    expect(leaveGameCaption({ stage: "member", suspends: false, missesLeft: 2 })).toBe(
+    expect(leaveGameCaption({ stage: "member", suspends: false, missesLeft: 2, then: "suspended" })).toBe(
       "You can\u2019t join this game later, and it counts as a miss. You can miss 2 more before your Membership is suspended.",
     );
     expect(leaveGameCaption({ stage: "member", suspends: true })).toBe(
       "You can\u2019t join this game later, and it counts as a miss. Missing this game suspends your Membership.",
     );
     // the miss after this one is the one that suspends
-    expect(leaveGameCaption({ stage: "member", suspends: false, missesLeft: 0 })).toBe(
+    expect(leaveGameCaption({ stage: "member", suspends: false, missesLeft: 0, then: "suspended" })).toBe(
       "You can\u2019t join this game later, and it counts as a miss. Missing another game then suspends your Membership.",
+    );
+    // the block knows the miss suspends, the count has no number
+    expect(leaveGameCaption(null, true)).toBe(
+      "You can\u2019t join this game later, and it counts as a miss. Missing this game suspends your Membership.",
+    );
+    expect(leaveGameCaption(null)).toBe("You can\u2019t join this game later, and it counts as a miss.");
+    // a low score reaches 0 first: the chain takes the seat out of the games, the Membership stands
+    expect(leaveGameCaption({ stage: "member", suspends: false, missesLeft: 4, then: "out" })).toBe(
+      "You can\u2019t join this game later, and it counts as a miss. You can miss 4 more before you\u2019re out of the games.",
+    );
+    expect(leaveGameCaption({ stage: "member", suspends: false, missesLeft: 0, then: "out" })).toBe(
+      "You can\u2019t join this game later, and it counts as a miss. Missing another game then takes you out of the games.",
+    );
+    expect(leaveGameCaption({ stage: "member", suspends: false, out: true })).toBe(
+      "You can\u2019t join this game later, and it counts as a miss. That miss takes you out of the games.",
     );
     expect(leaveGameCaption({ stage: "candidate", games: 3, gamesAfterMiss: 5 })).toBe(
       "You can\u2019t join this game later, and it counts as a miss. Membership then takes 5 games instead of 3.",
@@ -398,7 +419,7 @@ describe("leaving a game the chain holds the player for, its sign-up open", () =
   const leavingHarness = (saved: () => Promise<boolean> = async () => true) => {
     const onLeave = vi.fn();
     const participation = control(TAKING_PART, { act: vi.fn(saved) });
-    const caption = leaveGameCaption({ stage: "member", suspends: false, missesLeft: 2 });
+    const caption = leaveGameCaption({ stage: "member", suspends: false, missesLeft: 2, then: "suspended" });
     const view = render(createElement(Harness, { game: REGISTERED, control: participation, missSuspends: false, kind: "membership", leaving: { caption, onLeave } }));
     fireEvent.click(view.getByRole("button", { name: OPT_OUT }));
     return { view, onLeave, participation, caption };

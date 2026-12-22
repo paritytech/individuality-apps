@@ -14,6 +14,7 @@ const mocks = vi.hoisted(() => ({
   watchTransactionSubmission: vi.fn(),
   resolveGameAccount: vi.fn(),
   unregister: vi.fn(() => ({ kind: "game-unregister" })),
+  lock: null as Promise<unknown> | null,
 }));
 
 vi.mock("@humanity/shared/chain/individuality.ts", async (importOriginal) => ({
@@ -34,14 +35,15 @@ vi.mock("@humanity/shared/chain/client.ts", () => ({
 }));
 vi.mock("@humanity/shared/identity/game-account.ts", () => ({ resolveGameAccount: mocks.resolveGameAccount }));
 vi.mock("@features/card/chain/game-account-submission.ts", () => ({
-  withGameAccountSubmission: (_account: string, submit: (signal: AbortSignal) => Promise<unknown>) => submit(new AbortController().signal),
+  withGameAccountSubmission: (_account: string, submit: (signal: AbortSignal) => Promise<unknown>) =>
+    (mocks.lock = submit(new AbortController().signal)),
   guardedAccountSigner: (signer: unknown) => signer,
 }));
 vi.mock("@humanity/shared/logging/logger.ts", () => ({
   loggerFor: () => ({ error: vi.fn(), info: vi.fn(), warning: vi.fn(), debug: vi.fn() }),
 }));
 
-import { leaveGame } from "@features/card/chain/leave-game.ts";
+import { ALLOWANCE_RECOVERY_MS, leaveGame } from "@features/card/chain/leave-game.ts";
 
 const BEST = { hash: "0xbe57", number: 500, parent: "0xbe56" };
 const ACCOUNT = "5GrwvaEF5zXb26Fz9rcQpDWS57CtERHpNehXCPcNoHGKutQY";
@@ -93,5 +95,30 @@ describe("leaveGame", () => {
   it("is no leave while the chain has not shown it in a block", async () => {
     mocks.watchTransactionSubmission.mockResolvedValueOnce({ status: "unknown", txHash: "0xun", detail: "the stream closed" });
     await expect(leaveGame(7)).resolves.toMatchObject({ kind: "failed", detail: expect.stringContaining("the stream closed") });
+  });
+
+  it("answers at once, and holds the account's lock while the allowance the leave spent recovers", async () => {
+    vi.useFakeTimers();
+    try {
+      mocks.watchTransactionSubmission.mockImplementationOnce(async (_tx, _signer, _extra, options: { onBroadcast: (hash: string) => void }) => {
+        options.onBroadcast("0xun");
+        return { status: "bestBlock", txHash: "0xun", events: [] };
+      });
+      await expect(leaveGame(7)).resolves.toEqual({ kind: "left", txHash: "0xun" });
+      let released = false;
+      void mocks.lock?.then(() => { released = true; });
+      await vi.advanceTimersByTimeAsync(ALLOWANCE_RECOVERY_MS - 1);
+      expect(released).toBe(false);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(released).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("holds nothing when nothing went out", async () => {
+    mocks.readCurrentGame.mockResolvedValue(running("Shuffle"));
+    await leaveGame(7);
+    await expect(mocks.lock).resolves.toMatchObject({ kind: "not-held" });
   });
 });

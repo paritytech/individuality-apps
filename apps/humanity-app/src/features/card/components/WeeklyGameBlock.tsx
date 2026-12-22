@@ -219,6 +219,9 @@ export function WeeklyGameBlock({
           className="cta-pill is-game"
           onClick={() => {
             onOpenGame?.();
+            // a player who sits this live game out, still on its list, plays it after all (`nextGame`)
+            const standing = participation?.standing.state;
+            if (standing === "skipping-held" || standing === "opted-out-held") void participation?.act("take-part");
             openGame();
           }}
           aria-label={`${action.label}, open the game`}

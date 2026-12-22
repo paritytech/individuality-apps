@@ -7,8 +7,12 @@
  * game's sign-up is still open.
  *
  * Signed as the restore is: by the game account, the signer wrapped in
- * `withScoreParticipant`, so it rides the participant origin's fee-free
- * allowance, under the account's submission lock. It is final for that game:
+ * `withScoreParticipant`, under the account's submission lock. Unlike the
+ * restore it pays its fee (no `Pays::No`), so the participant origin keeps
+ * what it spent of the account's allowance, and a transaction of the account
+ * in the next block or so is refused (`Payment`); the lock is held a little
+ * longer once it went out (`ALLOWANCE_RECOVERY_MS`), so a restore, a claim or
+ * a sign-up of this app waits behind it. It is final for that game:
  * the chain takes no second sign-up for it, the game still counts as a miss,
  * and the draw entries stay. It is the last of the account's transactions
  * (`packages/individuality-standing/AGENTS.md`, "The account's transactions,
@@ -40,6 +44,17 @@ const logger = loggerFor("card", "leave-game");
 const SIGNING_TIMEOUT_MS = 60_000;
 const FINALITY_TIMEOUT_MS = 120_000;
 
+/**
+ * How long the account's submission lock stays held after a leave went out.
+ * The participant origin's allowance has no headroom: the next transaction is
+ * valid only once the usage is back at zero, and it recovers three cents a
+ * relay block (`ACCOUNT_PARTICIPANT_RECOVERY`, individuality-community
+ * runtimes/next-people-paseo/src/lib.rs), while `Game.unregister` uses well
+ * under one (its weight and its length, at `WeightToFee` and a millicent a
+ * byte). Two relay blocks, with room.
+ */
+export const ALLOWANCE_RECOVERY_MS = 15_000;
+
 export type LeaveGameOutcome =
   /** In a block: the chain no longer holds the player for the game. */
   | { kind: "left"; txHash: string }
@@ -70,7 +85,9 @@ async function heldFor(
   return null;
 }
 
-async function submit(candidate: GameAccount, client: PolkadotClient, signal: AbortSignal): Promise<string> {
+async function submit(
+  candidate: GameAccount, client: PolkadotClient, signal: AbortSignal, onBroadcast: () => void,
+): Promise<string> {
   // The typed descriptors may predate the call: it is built on the unsafe API's shape.
   const tx = unregisterTx(client.getUnsafeApi() as unknown as UnregisterApi<Parameters<typeof watchTransactionSubmission>[0]>);
   const submission = await watchTransactionSubmission(
@@ -84,7 +101,10 @@ async function submit(candidate: GameAccount, client: PolkadotClient, signal: Ab
       signingFailureMessage: "Game.unregister was not signed",
       finalityFailureMessage: "Game.unregister failed on chain",
       finalityTimeoutMs: FINALITY_TIMEOUT_MS,
-      onBroadcast: (txHash) => logger.info("Game.unregister broadcast: {txHash}", { txHash }),
+      onBroadcast: (txHash) => {
+        onBroadcast();
+        logger.info("Game.unregister broadcast: {txHash}", { txHash });
+      },
     },
   );
   logger.info("Game.unregister {status} {txHash}", { status: submission.status, txHash: submission.txHash });
@@ -95,20 +115,42 @@ async function submit(candidate: GameAccount, client: PolkadotClient, signal: Ab
   return submission.txHash;
 }
 
+async function leaveUnderLock(
+  candidate: GameAccount, gameIndex: number, signal: AbortSignal, onBroadcast: () => void,
+): Promise<LeaveGameOutcome> {
+  const { api, client } = await getPeopleClient();
+  const notHeld = await heldFor(client, api, candidate.address, gameIndex, signal);
+  if (notHeld !== null) {
+    logger.info("Game.unregister not sent: {detail}", { detail: notHeld });
+    return { kind: "not-held", detail: notHeld };
+  }
+  return { kind: "left", txHash: await submit(candidate, client, signal, onBroadcast) };
+}
+
 /** Takes the player off `gameIndex`'s list, if the chain still holds them for it with its sign-up open. Never throws. */
 export async function leaveGame(gameIndex: number): Promise<LeaveGameOutcome> {
   try {
     const candidate = await resolveGameAccount();
     if (candidate == null) return { kind: "failed", detail: "the game account did not resolve" };
-    return await withGameAccountSubmission(candidate.address, async (signal) => {
-      const { api, client } = await getPeopleClient();
-      const notHeld = await heldFor(client, api, candidate.address, gameIndex, signal);
-      if (notHeld !== null) {
-        logger.info("Game.unregister not sent: {detail}", { detail: notHeld });
-        return { kind: "not-held", detail: notHeld };
+    // The answer comes as soon as the chain gave it; the lock is held on
+    // after a broadcast while the allowance recovers.
+    const answered = Promise.withResolvers<LeaveGameOutcome>();
+    const held = withGameAccountSubmission(candidate.address, async (signal) => {
+      let broadcast = false;
+      try {
+        const outcome = await leaveUnderLock(candidate, gameIndex, signal, () => { broadcast = true; });
+        answered.resolve(outcome);
+        return outcome;
+      } catch (error) {
+        answered.reject(error);
+        throw error;
+      } finally {
+        if (broadcast) await new Promise((resolve) => setTimeout(resolve, ALLOWANCE_RECOVERY_MS));
       }
-      return { kind: "left", txHash: await submit(candidate, client, signal) };
     });
+    // Its outcome travels through `answered`; a lock that never came, through the race.
+    held.catch(() => undefined);
+    return await Promise.race([answered.promise, held]);
   } catch (error) {
     const detail =
       error instanceof TransactionSubmissionError ? error.detail : submissionDetail(error) || describeError(error);

@@ -64,6 +64,8 @@ describe("homeTitle and homeSub", () => {
     expect(homeSub(atRisk, { when: "today" })).toBe("Play today to keep it.");
     expect(homeSub(atRisk, { when: "tomorrow" })).toBe("Play tomorrow to keep it.");
     expect(homeSub(atRisk)).toBe("Play the next game to keep it.");
+    // off the game's list: only a miss is left, as the chat says it
+    expect(homeSub(atRisk, { when: "today", left: true })).toBe("Missing this game suspends your Membership.");
     // The same for one who sits the game out: the sheet, not the line, asks them.
     expect(line(state.atRisk({}, SKIPPING))).toEqual(["Membership at risk", "Play the next game to keep it."]);
   });
@@ -81,7 +83,7 @@ describe("homeTitle and homeSub", () => {
   it("tells a member who can be removed that anyone can end it now", () => {
     expect(line(state.memberRemovable(), { removalDate: "12 March" })).toEqual([
       "Your Membership can be removed",
-      "Anyone can now end it. Play the next game to keep it.",
+      "Anyone can now remove it. Play the next game to keep it.",
     ]);
   });
 

@@ -111,10 +111,12 @@ export interface BreakPanelProps {
   /** Set while the chain holds the player for the game whose sign-up is
    *  open: either answer then takes them off its list, which `caption` says. */
   leaving?: { caption: string; onLeave: () => void } | null;
+  /** Called once an answer is saved: the home puts away what the answer already settled. */
+  onAnswered?: () => void;
 }
 
 /** Take a break?: the next-game block's other face. */
-export function BreakPanel({ open, onClose, game, nowSeconds, control, kind, missSuspends, leaving = null }: BreakPanelProps) {
+export function BreakPanel({ open, onClose, game, nowSeconds, control, kind, missSuspends, leaving = null, onAnswered }: BreakPanelProps) {
   const titleId = useId();
   const heading = useRef<HTMLHeadingElement>(null);
   const skipped = skipGameIndex(game, nowSeconds);
@@ -138,7 +140,9 @@ export function BreakPanel({ open, onClose, game, nowSeconds, control, kind, mis
     onClose();
     const leave = leaving?.onLeave;
     void control.act(act).then((saved) => {
-      if (saved) leave?.();
+      if (!saved) return;
+      leave?.();
+      onAnswered?.();
     });
   };
   const onKeyDown = (event: KeyboardEvent) => {
