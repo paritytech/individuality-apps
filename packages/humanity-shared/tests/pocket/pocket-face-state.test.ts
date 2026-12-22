@@ -44,12 +44,17 @@ describe("toPocketFaceState", () => {
 
   it("hands the tenure to the face of every stage that holds or held Membership", () => {
     expect(toPocketFaceState(member())).toEqual({ stage: "member", tenureGames: 26, mark: null });
-    const finishing = { stage: "finishing", step: "ring", reachedPersonhood: true, tenureGames: 8, seat: "playing", activeWeeks: 3, lastAttendedGame: 42, recent: null } as const;
+    const finishing = { stage: "finishing", step: "ring", reachedPersonhood: true, tenureGames: 8, seat: "playing", activeWeeks: 3, lastAttendedGame: 42, recent: null, atRisk: false } as const;
     // The wait on the ring is not the player's: the card is a member's already.
     expect(toPocketFaceState(finishing)).toEqual({ stage: "member", tenureGames: 8, mark: null });
     expect(toPocketFaceState(suspended())).toEqual({ stage: "suspended", tenureGames: 13, restoring: false });
     // The row is gone with the Membership.
     expect(toPocketFaceState({ stage: "removed" })).toEqual({ stage: "removed", tenureGames: null });
+  });
+
+  it("marks a member whose key waits on the ring after a restore at risk, as a member", () => {
+    const finishing = { stage: "finishing", step: "ring", reachedPersonhood: true, tenureGames: 8, seat: "playing", activeWeeks: 3, lastAttendedGame: 42, recent: null, atRisk: true } as const;
+    expect(toPocketFaceState(finishing)).toEqual({ stage: "member", tenureGames: 8, mark: "at-risk" });
   });
 
   it("marks a member by the seat first, then by the risk", () => {

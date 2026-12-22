@@ -33,7 +33,8 @@ export function pocketFaceOf(card: Pick<ResolvedHumanityCard, "primaryUsername" 
 function markOf(state: Extract<HumanityCardState, { stage: "member" | "finishing" }>): MemberMark | null {
   if (state.seat === "removable") return "removable";
   if (state.seat === "out") return "out";
-  return state.stage === "member" && state.atRisk === true ? "at-risk" : null;
+  // a key still waiting on the ring after a restore is at risk as a member is
+  return state.atRisk === true ? "at-risk" : null;
 }
 
 /**
