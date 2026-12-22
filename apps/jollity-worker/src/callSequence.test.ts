@@ -23,7 +23,7 @@ import { footerMessageId, ProductStorageRefused, type ActionListener, type Rende
 import { decPayload, encPayload, type GameCardData, type IntroData } from "./renderer"
 import { BOT_ICON, ROOM_ICON, UNSEEN, WORKER_HEARTBEAT_KEY, type Scheduled, type SeenGame, type StoredOutcome } from "./state"
 import { decodeTelemetryEnvelope, telemetryRecords, type TelemetryRecord } from "./testing/telemetry-envelope"
-import { GENESIS, standingRead } from "./testing/standing"
+import { GENESIS, SITUATIONS as STANDING_SITUATIONS, standingRead } from "./testing/standing"
 
 /** Whether a frame is the card before sign-up opens: Next game over the leaf of its date, with no button to sign up and no word on the player. */
 function isNextGameAhead(frame: unknown): boolean {
@@ -213,7 +213,8 @@ async function withChain(...reads: ChainRead[]) {
   for (const read of [chain.readGame, chain.readPastGames, chain.readPrize, chain.readClaimed, chain.readOutcome, chain.readAttendance, chain.readEarned, chain.readCollectables, chain.connectAssetHub, chain.readCredits, chain.readDealtCollection, chain.submitMintClaim]) vi.mocked(read).mockReset()
   vi.mocked(chain.connect).mockResolvedValue({} as never)
   vi.mocked(chain.playerAddress).mockResolvedValue(ADDRESS)
-  vi.mocked(chain.readPlayerStanding).mockReset().mockResolvedValue(standingRead("candidate", { gamesToMembership: null }))
+  // the seat unread, so a player with no act on record is new to the weekly games (a seat would take part)
+  vi.mocked(chain.readPlayerStanding).mockReset().mockResolvedValue(standingRead("candidate", { gamesToMembership: null, chain: { ...STANDING_SITUATIONS.candidate, seat: undefined } }))
   vi.mocked(chain.connectAssetHub).mockResolvedValue(null)
   vi.mocked(chain.readPastGames).mockResolvedValue(pastGames([], null))
   for (const read of reads) vi.mocked(chain.readGame).mockResolvedValueOnce(read)
@@ -284,7 +285,7 @@ async function peopleHolding(consumer: { full_username: Uint8Array | null; lite_
   }
   const chain = await withChain(...Array.from({ length: 8 }, () => chainRead({ running: null })))
   vi.mocked(chain.connect).mockResolvedValue({ client: { getUnsafeApi: () => ({ query }) } } as never)
-  vi.mocked(chain.readPlayerStanding).mockResolvedValue(standingRead(member ? "member" : "candidate", { gamesToMembership: null }))
+  vi.mocked(chain.readPlayerStanding).mockResolvedValue((member ? standingRead("member", { gamesToMembership: null }) : standingRead("candidate", { gamesToMembership: null, chain: { ...STANDING_SITUATIONS.candidate, seat: undefined } })))
   return query
 }
 

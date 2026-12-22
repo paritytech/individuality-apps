@@ -280,15 +280,14 @@ export type AheadSlot = Extract<GameSlot, { kind: "next" | "register" | "registe
  * chat signs a player up without knowing their choice where storage gives
  * none (the iOS release runtime), so the sign-up button shows while the
  * choice is unread. While the sign-up is open its I'll join again signs up,
- * as I'll be there does, and it has no tap that records a seated player with
- * no choice as taking part.
+ * as I'll be there does. A seated player with no choice on record takes part
+ * already (the participation machine's `seated`).
  */
 export const NEXT_GAME_RULES: NextGameRules = {
   closeMarginSeconds: AUTO_SIGNUP_CLOSE_MARGIN_MS / 1000,
   joinLeadSeconds: JOIN_LEAD_S,
   signUpWhileChoiceUnread: true,
   joinAgainSignsUp: true,
-  takePartWithoutChoice: false,
 }
 
 /** What the card knows of the player beside its slot. */

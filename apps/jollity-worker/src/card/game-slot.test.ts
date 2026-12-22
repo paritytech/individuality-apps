@@ -4,7 +4,7 @@
 import { describe, expect, it, vi } from "vitest"
 import { aheadBlock, gameSlot, payoff, type GameResults } from "./game-slot"
 import { galleryLayout, gameCardNode, IDLE_UI, resultsCard } from "./game-card"
-import { formatGameDate, formatGameLeaf, isSameDay } from "./format"
+import { formatClock, formatGameDate, formatGameLeaf, isSameDay } from "./format"
 import { openFailed } from "./copy"
 import {
   ACTION_OPEN_GAME,
@@ -1781,7 +1781,8 @@ describe("the card of a game ahead says where the player stands", () => {
     // sitting out by no act of theirs: the worker may sign them up all the same, so the line says which game counts
     for (const choice of [{ state: "new" }, { state: "unknown" }] as const) {
       const standing = standingIn("member, at risk", choice)
-      expect(standing).toMatchObject({ seat: "sitting-out" })
+      // a seat with no choice on record takes part; an unread choice sits out
+      expect(standing).toMatchObject({ seat: choice.state === "new" ? "playing" : "sitting-out" })
       expect(said(next, { participation: choice, standing })).toEqual(["Play this game to keep your Membership."])
       expect(said(register, { participation: choice, standing })).toEqual(["I'll be there", "Play this game to keep your Membership."])
     }
@@ -1789,7 +1790,7 @@ describe("the card of a game ahead says where the player stands", () => {
     expect(strings(gameCardNode({ kind: "closed", startAt: START }, { ...IDLE_UI, participation: { state: "new" }, standing: standingIn("member, at risk", { state: "new" }) }, START - 30))).toEqual([
       "Next game",
       "Not scheduled yet",
-      cardCopy.MISSED_TODAY_SUSPENDS,
+      cardCopy.missedGameSuspends(formatClock(START)),
     ])
   })
 
@@ -1799,15 +1800,17 @@ describe("the card of a game ahead says where the player stands", () => {
     const ui = { participation: takingPart, standing: standingIn("member, at risk") }
     const tail = (at: number, slot: Parameters<typeof gameCardNode>[0] = closed) => strings(gameCardNode(slot, { ...IDLE_UI, ...ui }, at)).slice(ahead(after, at).length)
     // going for the game after, and never told to play it to keep the Membership: the running game decides
-    expect(tail(START - 30)).toEqual(["You're going", "You're not in today's game. Missing it suspends your Membership.", cardCopy.OPT_OUT])
-    expect(tail(START - 86_400)).toEqual(["You're going", "You're not in the current game. Missing it suspends your Membership.", cardCopy.OPT_OUT])
+    // named by its start, the same on its day and across midnight
+    const shutLine = `You're not in the ${formatClock(START)} game. Missing it suspends your Membership.`
+    expect(tail(START - 30)).toEqual(["You're going", shutLine, cardCopy.OPT_OUT])
+    expect(tail(START - 86_400)).toEqual(["You're going", shutLine, cardCopy.OPT_OUT])
     // whatever the choice
     for (const choice of [{ state: "skipping" }, { state: "opted-out" }] as const) {
-      expect(strings(gameCardNode(closed, { ...IDLE_UI, participation: choice, standing: standingIn("member, at risk", choice) }, START - 30))).toContain(cardCopy.MISSED_TODAY_SUSPENDS)
+      expect(strings(gameCardNode(closed, { ...IDLE_UI, participation: choice, standing: standingIn("member, at risk", choice) }, START - 30))).toContain(cardCopy.missedGameSuspends(formatClock(START)))
     }
     expect(tail(START - 30)).not.toContain(cardCopy.PLAY_THIS_GAME)
     // a member in good standing reads no such line
-    expect(strings(gameCardNode(closed, { ...IDLE_UI, participation: takingPart, standing: standingIn("member") }, START - 30))).not.toContain(cardCopy.MISSED_TODAY_SUSPENDS)
+    expect(strings(gameCardNode(closed, { ...IDLE_UI, participation: takingPart, standing: standingIn("member") }, START - 30))).not.toContain(cardCopy.missedGameSuspends(formatClock(START)))
   })
 
   it("hands the shut game on with its own number, one less than the game after it shows", () => {
@@ -1863,11 +1866,13 @@ describe("the card of a game ahead says where the player stands", () => {
     expect(JSON.stringify(gameCardNode(register, { ...IDLE_UI, standing }, now, { slide: true }))).not.toContain(ACTION_REGISTER)
   })
 
-  it("keeps the opt-out in reach of a removed account the worker still signs up, in the words of one who only leaves the games", () => {
+  it("offers a removed account no going, no button and no opt-out: it takes no automatic sign-up (the owner's call of 22 Dec)", () => {
     const standing = standingIn("removed")
-    expect(said(next, { participation: takingPart, standing })).toEqual(["You're going", "Your Membership has ended.", cardCopy.OPT_OUT_GAMES])
-    expect(said(register, { participation: takingPart, standing })).toEqual(["You're going", "Your Membership has ended.", cardCopy.OPT_OUT_GAMES])
-    expect(said(next, { participation: { state: "skipping" }, standing })).toEqual(["Skipping this game", "Your Membership has ended.", cardCopy.OPT_OUT_GAMES])
+    for (const participation of [takingPart, { state: "skipping" } as const]) {
+      expect(said(next, { participation, standing })).toEqual(said(next, { participation: { state: "opted-out" }, standing }))
+      expect(said(register, { participation, standing })).not.toContain(cardCopy.OPT_OUT_GAMES)
+      expect(said(register, { participation, standing })).not.toContain("You're going")
+    }
   })
 
   it("keeps Start playing for a removed account the chain holds for the running game", () => {
@@ -1878,7 +1883,7 @@ describe("the card of a game ahead says where the player stands", () => {
   it("words the opt-out line by what the player has to lose", () => {
     const line = (situation: Parameters<typeof standingIn>[0]) => said(next, { participation: takingPart, standing: standingIn(situation) }).at(-1)
     for (const situation of ["member", "member, at risk", "finishing, about to register", "finishing, waiting on the ring", "suspended, needs games"] as const) expect(line(situation), situation).toBe("Opt out of Polkadot membership")
-    for (const situation of ["new", "candidate", "removed"] as const) expect(line(situation), situation).toBe("Opt out of the weekly games")
+    for (const situation of ["new", "candidate"] as const) expect(line(situation), situation).toBe("Opt out of the weekly games")
   })
 
   it("says nothing of the standing while the chain is unread, and guesses no warning while the rules are", () => {

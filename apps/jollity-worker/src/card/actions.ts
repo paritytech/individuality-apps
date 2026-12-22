@@ -11,6 +11,8 @@ export const ACTION_REGISTER = "jollity.register"
 export const ACTION_OPEN_GAME = "jollity.open"
 export const ACTION_TUTORIAL = "jollity.tutorial"
 export const ACTION_USERNAME = "jollity.username"
+/** Opens the Humanity card, which alone may sign for the person (the restore of a suspended Membership). */
+export const ACTION_OPEN_HUMANITY = "jollity.open-humanity"
 /** Opens the collectibles of the player in the stash product. */
 export const ACTION_STASH = "jollity.stash"
 /** Asks the host for the camera again, which iOS answers without a prompt once it was declined. */

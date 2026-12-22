@@ -74,7 +74,7 @@ const BEFORE: Record<Situation, Situation> = {
   "member, can be removed": "member, out of the games",
   "suspended, needs games": "member, at risk",
   "suspended, restore ready": "suspended, needs games",
-  "suspended, restore ready, out of the games": "suspended, needs games",
+  "suspended, parked": "suspended, needs games",
   "suspended by another road": "member",
   removed: "member, can be removed",
 }

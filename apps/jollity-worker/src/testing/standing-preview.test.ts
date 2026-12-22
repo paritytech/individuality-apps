@@ -32,15 +32,16 @@ describe("the preview of the chat's standing words", () => {
       "member, can be removed": ["removable"],
       "suspended, needs games": ["suspended"],
       "suspended, restore ready": ["restore-ready"],
-      "suspended, restore ready, out of the games": ["restore-sign-up"],
+      "suspended, parked": [],
       "suspended by another road": ["suspended"],
       removed: ["removed"],
     })
   })
 
-  it("offers a removed account no sign-up on any card, and the way to stop the automatic one", () => {
-    expect(previewOf("removed").join("\n")).not.toMatch(/I'll be there|I'll join again|Play after all/)
-    expect(previewOf("removed").join("\n")).toContain("takes part: You're going | Your Membership has ended. | Opt out of the weekly games")
+  it("offers a removed account no sign-up and no opt-out on any card, and going only for a game the chain holds it for: it takes no automatic sign-up", () => {
+    const preview = previewOf("removed")
+    expect(preview.join("\n")).not.toMatch(/I'll be there|I'll join again|Play after all|Opt out/)
+    for (const line of preview.filter((each) => each.includes("You're going"))) expect(line).toMatch(/^\s*signed up,/)
     expect(standingPreview()).toContain("== removed ==")
   })
 })

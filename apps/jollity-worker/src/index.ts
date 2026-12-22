@@ -33,6 +33,7 @@ import {
   ACTION_TURN_ON_CAMERA,
   ACTION_TUTORIAL,
   ACTION_USERNAME,
+  ACTION_OPEN_HUMANITY,
   ACTION_STASH,
   ACTION_NOTIFICATION_SETTINGS,
   ACTION_OPT_OUT,
@@ -96,15 +97,15 @@ import {
   liveGameRegistration,
   parseHumanityParticipation,
   participation,
-  participationEffects,
   removedStore,
+  restoreMarkStore,
   sittingOut,
   type HumanityParticipation,
   type Participation,
   type ParticipationEffects,
   type ParticipationGame,
 } from "@individuality/shared-records"
-import { playerStanding, type ChainStanding, type PlayerStanding } from "@individuality/standing"
+import { playerStanding, standingEffects, type ChainStanding, type PlayerStanding } from "@individuality/standing"
 import {
   spaPage,
   ANNOUNCED_KEY,
@@ -1101,6 +1102,8 @@ function renderMembershipHandler(
       }, MEMBERSHIP_RECHECK_MS)
     : null
   const unsubscribe = onAction((actionId) => {
+    // the restore: only Humanity may sign for the person
+    if (actionId === ACTION_OPEN_HUMANITY && shown.humanity) return void navigate(host, humanityPocketLink(), "the Membership restore on the Humanity card", "peopl")
     if (actionId !== ACTION_USERNAME || claimed) return
     void navigate(host, humanityPocketLink(), "the member name on the Humanity card", "peopl")
   })
@@ -1495,7 +1498,7 @@ export async function tick(host: WorkerHost, autoClaim?: AutoClaim): Promise<voi
     if (address) {
       for (const game of games) await settleOutcome(host, people, address, read, game, autoClaim)
       stage = "auto-signup"
-      await keepAutoSignup(host, latest, records, hostReminds)
+      await keepAutoSignup(host, latest, records, hostReminds, address)
       stage = "backfill"
       await backfillPastGames(host, people, address, read)
       // After the game cards, so the news of a game lands under its result.
@@ -2963,7 +2966,27 @@ function storeAutoChoice(host: WorkerHost, next: AutoSignupRecord): Promise<bool
  * runs, or for the card of the game that starts at `gamePlayTime`.
  */
 function participationOf(read: ChainRead | null, gamePlayTime?: number): Participation {
-  return participation({ jollity: autoChoice, humanity: humanityChoice, game: participationGame(read, gamePlayTime), runningIndex: standingIndex(read, gamePlayTime) })
+  return participation({ jollity: autoChoice, humanity: humanityChoice, game: participationGame(read, gamePlayTime), runningIndex: standingIndex(read, gamePlayTime), seated: seatedNow() })
+}
+
+/**
+ * Whether the latest standing read seats the player in `Game.Players`: with
+ * no act on record, a seat takes part (the owner's call of 22 Dec). Null
+ * while the seat is unread, which is no seat.
+ */
+function seatedNow(): boolean | null {
+  const seat = latest?.standing?.chain.seat
+  return seat === undefined ? null : seat.list === "players"
+}
+
+/**
+ * What the player's choice does where they stand (@individuality/standing's
+ * `standingEffects`): a removed Membership takes no automatic sign-up and no
+ * reminder, whatever the choice says.
+ */
+function effectsOf(read: ChainRead | null): ParticipationEffects {
+  const choice = participationOf(read)
+  return standingEffects(standingOf(latest, choice), choice)
 }
 
 /**
@@ -2996,7 +3019,7 @@ export function participationGame(read: ChainRead | null, gamePlayTime?: number,
  * for the reminder, and the sign-up takes part again once it lands.
  */
 function remindersOf(read: ChainRead, byHandGame: number | null): ParticipationEffects["reminders"] {
-  const reminders = participationEffects(participationOf(read)).reminders
+  const reminders = effectsOf(read).reminders
   const index = read.running?.index
   const tapJoining = joiningGame !== null && !autoTryRunning && index === joiningGame
   return reminders === "none" && (tapJoining || (byHandGame !== null && index === byHandGame)) ? "follow-chain" : reminders
@@ -3150,7 +3173,7 @@ async function noteHostHeld(host: WorkerHost): Promise<void> {
  * the registration records are the ones the poll already has, and only the
  * one state that acts calls anything.
  */
-async function keepAutoSignup(host: WorkerHost, read: ChainRead, records: SignUpView["records"], hostReminds: boolean): Promise<void> {
+async function keepAutoSignup(host: WorkerHost, read: ChainRead, records: SignUpView["records"], hostReminds: boolean, address: string): Promise<void> {
   // An unreadable record stays undefined, so nothing below writes over it or acts.
   await loadAutoChoice(host)
   // A write that failed, an act of the player's or the count of a try, goes
@@ -3173,8 +3196,13 @@ async function keepAutoSignup(host: WorkerHost, read: ChainRead, records: SignUp
     if (autoChoiceDirty) return
   }
   const state = chatSignup?.state() ?? { kind: "idle" as const }
+  const choice = participationOf(read)
+  // Humanity's restore mark is read only where a sign-up could go: a game open to it that the chain does not hold the player for
+  const open = read.running?.phase === "registration" && read.running.registered === false
   const decision = autoSignupDecision({
-    standing: participationOf(read),
+    standing: choice,
+    membership: standingOf(latest, choice),
+    restoring: open ? await restoreOnItsWay(host, address) : false,
     choice: autoChoice,
     read,
     nowMs: Date.now(),
@@ -3185,7 +3213,7 @@ async function keepAutoSignup(host: WorkerHost, read: ChainRead, records: SignUp
   // A claim on its way signs with the same account: the sign-up waits for the
   // next poll, since two at once take one nonce and one of them is lost.
   if (decision.act === "sign-up" && chatClaims?.busy()) return
-  if (decision.act === "sign-up" && chatSignup && autoChoice !== undefined) void autoSignUp(host, chatSignup, decision.gameIndex, autoChoice)
+  if (decision.act === "sign-up" && chatSignup && autoChoice !== undefined) void autoSignUp(host, chatSignup, decision.gameIndex, autoChoice, address)
 }
 
 /**
@@ -3196,16 +3224,16 @@ async function keepAutoSignup(host: WorkerHost, read: ChainRead, records: SignUp
  * The count sets the wait before the next try at once, so a poll while it is
  * being written waits, and the sign-up's own busy state holds the polls after.
  */
-async function autoSignUp(host: WorkerHost, signup: Signup, gameIndex: number, choice: AutoSignupRecord | null): Promise<void> {
+async function autoSignUp(host: WorkerHost, signup: Signup, gameIndex: number, choice: AutoSignupRecord | null, address: string): Promise<void> {
   autoTryRunning = true
   try {
-    await autoTry(host, signup, gameIndex, choice)
+    await autoTry(host, signup, gameIndex, choice, address)
   } finally {
     autoTryRunning = false
   }
 }
 
-async function autoTry(host: WorkerHost, signup: Signup, gameIndex: number, choice: AutoSignupRecord | null): Promise<void> {
+async function autoTry(host: WorkerHost, signup: Signup, gameIndex: number, choice: AutoSignupRecord | null, address: string): Promise<void> {
   const claimed = claimTry(choice, gameIndex, Date.now())
   const before = choice?.game?.index === gameIndex ? choice.game : undefined
   // A try that does not run spends only its wait; the player's acts stand.
@@ -3219,12 +3247,12 @@ async function autoTry(host: WorkerHost, signup: Signup, gameIndex: number, choi
   const { answered } = await refreshHumanityChoice(host, 0)
   const state = signup.state()
   const theirs = state.kind === "busy" || (state.kind === "sent" && state.gameIndex === gameIndex) || (state.kind === "failed" && state.gameIndex === gameIndex && !state.auto)
-  if (!answered || !participationEffects(participationOf(latest)).autoSignUp || theirs) return void (await abandon())
+  if (!answered || !effectsOf(latest).autoSignUp || theirs) return void (await abandon())
   chatCount("chat.autosignup.try", { try: String(claimed.tries) }, { key: String(claimed.tries) })
   void workerLog.append(host, "info", `Signing up for game ${gameIndex} by itself, try ${claimed.tries}.`)
   const end = await signup.register(gameIndex, {
     source: "auto",
-    stillWanted: (at) => autoTryStands(host, claimed, at),
+    stillWanted: (at) => autoTryStands(host, claimed, at, address),
     // the marker a run that finds this try cut short goes by (`cutShort`)
     beforeSend: () => storeAutoChoice(host, { ...(autoChoice ?? choice ?? {}), game: { ...claimed, sending: true } }),
   })
@@ -3262,22 +3290,24 @@ async function autoTry(host: WorkerHost, signup: Signup, gameIndex: number, choi
  * checked after the reads, since a worker frozen in a read resumes with time
  * gone by.
  */
-async function autoTryStands(host: WorkerHost, claimed: AutoSignupGame, at: "signer" | "send"): Promise<boolean> {
+async function autoTryStands(host: WorkerHost, claimed: AutoSignupGame, at: "signer" | "send", address: string): Promise<boolean> {
   const gameIndex = claimed.index
   const open = (): boolean => {
-    if (!participationEffects(participationOf(latest)).autoSignUp) return false
+    if (!effectsOf(latest).autoSignUp) return false
     const read = latest
     const running = read?.running
     if (!read || !running || running.index !== gameIndex || running.phase !== "registration" || running.registered === true) return false
     return Date.now() + read.clockOffsetMs < running.registrationEnds * 1000
   }
-  const [stored, humanity, kept, choice] = await Promise.all([
+  const [stored, humanity, kept, choice, restoring] = await Promise.all([
     readJSON<unknown>(host, GAME_REGISTRATION_KEY),
     readHumanityRegistration(host),
     at === "send" ? readJSON<unknown>(host, JOLLITY_PARTICIPATION_KEY) : Promise.resolve(null),
     refreshHumanityChoice(host, 0),
+    restoreOnItsWay(host, address),
   ])
-  if (stored === undefined || humanity === undefined || !choice.answered) return false
+  // Humanity's restore goes first: it writes its mark before it reads the sign-up records, so one of the two sees the other
+  if (stored === undefined || humanity === undefined || !choice.answered || restoring !== false) return false
   const theirs = (record: GameRegistration | null) => record !== null && record.gameIndex === gameIndex && record.surface !== "chat"
   if (theirs(liveGameRegistration(stored, Date.now())) || theirs(humanity)) return false
   if (at === "send") {
@@ -3386,6 +3416,25 @@ async function readHumanityRegistration(host: WorkerHost): Promise<GameRegistrat
     return await humanityRecords(host).read()
   } catch (error) {
     return isProductStorageRefused(error) ? null : undefined
+  }
+}
+
+/**
+ * Whether Humanity's restore of this account's Membership is on its way, or
+ * went out a few blocks ago (its live restore mark, `HUMANITY_RESTORE_KEY`):
+ * the automatic sign-up holds meanwhile, since the two share the account's
+ * one-at-a-time fee-free allowance. Undefined when Humanity storage did not
+ * answer; a read the host refuses counts as none, as for the other records.
+ * Read on the chain of the latest standing read, or on any while there is
+ * none, which only holds.
+ */
+async function restoreOnItsWay(host: WorkerHost, address: string): Promise<boolean | undefined> {
+  const genesis = latest?.standing?.genesis
+  try {
+    const store = restoreMarkStore(async () => ({ readJSON: (key) => within(host.storage.readProductJSON<unknown>(personhoodProduct(), key)) }))
+    return (await store.read({ account: address, ...(genesis ? { genesis } : {}) })) !== null
+  } catch (error) {
+    return isProductStorageRefused(error) ? false : undefined
   }
 }
 

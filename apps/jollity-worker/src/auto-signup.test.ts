@@ -62,7 +62,7 @@ const record = (phase: GameRegistration["phase"], surface: GameRegistration["sur
 })
 
 /** The one state that acts: taking part, the window open, the player out, nothing on its way. */
-const acting: AutoSignupInput = { standing: TAKING_PART, choice: ON, read: read(), nowMs: NOW, record: null, humanity: null, signup: { kind: "idle" } }
+const acting: AutoSignupInput = { standing: TAKING_PART, choice: ON, read: read(), nowMs: NOW, record: null, humanity: null, restoring: false, signup: { kind: "idle" } }
 const decide = (overrides: Partial<AutoSignupInput>) => autoSignupDecision({ ...acting, ...overrides })
 const tried = (game: Partial<AutoSignupRecord["game"]> & { tries: number }): AutoSignupRecord => ({ ...ON, game: { index: 7, retryAt: 0, ...game } })
 
@@ -80,6 +80,8 @@ describe("the weekly sign-up decides", () => {
     ["the player skips this game and is on the list", { standing: { state: "skipping-held" } }, "off"],
     ["the standing is unknown", { standing: { state: "unknown" } }, "unread"],
     ["Jollity's record could not be read", { choice: undefined }, "unread"],
+    // the owner's call of 22 Dec: a removed Membership takes no automatic sign-up
+    ["the Membership was removed", { membership: { stage: "removed" } }, "off"],
     // the chain
     ["the chain could not be read", { read: null }, "no-read"],
     ["no game is scheduled", { read: read(null) }, "no-game"],
@@ -110,6 +112,9 @@ describe("the weekly sign-up decides", () => {
     ["Humanity's sign-up is on the wire", { humanity: record("sent", "humanity") }, "in-flight"],
     ["the app's sign-up just failed", { record: record("failed", "app") }, "player-tried"],
     ["Humanity's sign-up just failed", { humanity: record("failed", "humanity") }, "player-tried"],
+    // the restore of a suspended Membership goes first, on the same one-at-a-time allowance
+    ["Humanity's restore is on its way, or went out a few blocks ago", { restoring: true }, "restoring"],
+    ["Humanity's restore mark could not be read", { restoring: undefined }, "record-unread"],
     // the tries
     ["the worker gave up on this game", { choice: tried({ tries: 1, stopped: "declined" }) }, "stopped"],
     ["every try is spent, the last left unrecorded by a restart", { choice: tried({ tries: AUTO_SIGNUP_TRIES }) }, "stopped"],

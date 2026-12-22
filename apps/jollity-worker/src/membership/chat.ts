@@ -29,7 +29,7 @@
  */
 import { rowClearsRemoved } from "@individuality/shared-records"
 import { holdsMembership, type BlockSample, type PlayerStanding } from "@individuality/standing"
-import { ACTION_USERNAME, DARK_THEME_ART_WELL, artCard, button, doneButton, formatDay, spacer, type ColorToken, type RenderNode } from "../card"
+import { ACTION_OPEN_HUMANITY, ACTION_USERNAME, DARK_THEME_ART_WELL, artCard, button, doneButton, formatDay, spacer, type ColorToken, type RenderNode } from "../card"
 
 export const MESSAGE_MEMBERSHIP = "jollity.membership"
 
@@ -42,7 +42,6 @@ export type MembershipMessageKind =
   | "out"
   | "removable"
   | "restore-ready"
-  | "restore-sign-up"
   | "removed"
   | "candidate-reset"
 
@@ -53,6 +52,8 @@ export interface MembershipLine {
   status: "ready" | "claim" | "suspended" | "back" | "notice"
   /** The line carries Claim username. */
   claim?: boolean
+  /** The line carries Open Humanity: what it asks for only Humanity may sign. */
+  humanity?: boolean
 }
 
 export interface MembershipObservation {
@@ -90,7 +91,7 @@ export interface MembershipRecord {
   announced: MembershipMessageKind[]
 }
 
-const KINDS: readonly MembershipMessageKind[] = ["membership", "claim", "suspended", "restored", "at-risk", "out", "removable", "restore-ready", "restore-sign-up", "removed", "candidate-reset"]
+const KINDS: readonly MembershipMessageKind[] = ["membership", "claim", "suspended", "restored", "at-risk", "out", "removable", "restore-ready", "removed", "candidate-reset"]
 const STAGES: readonly SeenStage[] = ["new", "candidate", "finishing", "member", "suspended", "removed"]
 
 export function emptyMembershipRecord(): MembershipRecord {
@@ -190,16 +191,14 @@ function holding(standing: PlayerStanding, resetPending: boolean): Partial<Recor
   const member = holdsMembership(standing)
   // the restore of a suspension by another road is not the player's to send
   const ready = standing.stage === "suspended" && standing.cause === "missed-games" ? (standing.restore === null ? null : standing.restore === "ready") : false
-  // Humanity restores only a member who holds a seat: without one the sign-up comes first
-  const readyWith = (aSeat: boolean) => (ready !== true ? ready : seat === "unread" ? null : seated === aSeat)
   return {
     // only a seat the chain records misses for: an out member hears of it once they play again
     "at-risk": standing.stage === "member" ? (seated ? standing.atRisk : archived ? false : null) : false,
     out: member ? (seat === "out" ? true : seated ? false : null) : false,
     removable: member ? (seat === "removable" ? true : seated || seat === "out" ? false : null) : false,
     suspended: standing.stage === "suspended",
-    "restore-ready": readyWith(true),
-    "restore-sign-up": readyWith(false),
+    // Humanity restores only a member who holds a seat; a parked one reads "play" (the standing's `parked`)
+    "restore-ready": ready !== true ? ready : seat === "unread" ? null : seated,
     removed: standing.stage === "removed",
     // archived at score 0, or kicked out as a candidate and so new again
     "candidate-reset": (standing.stage === "candidate" && archived) || (standing.stage === "new" && resetPending),
@@ -207,7 +206,7 @@ function holding(standing: PlayerStanding, resetPending: boolean): Partial<Recor
 }
 
 /** What the baseline marks without a line where it already holds: every state but a suspension, and a member's out and removable. */
-const QUIET_AT_BASELINE: readonly MembershipMessageKind[] = ["at-risk", "restore-ready", "restore-sign-up", "removed", "candidate-reset"]
+const QUIET_AT_BASELINE: readonly MembershipMessageKind[] = ["at-risk", "restore-ready", "removed", "candidate-reset"]
 
 /**
  * The lines owed for the record as it stands, in posting order. A
@@ -228,7 +227,6 @@ function owedLines(record: MembershipRecord, standing: PlayerStanding, holds: Re
   if (record.restoredPending && standing.stage === "member") say("restored", MEMBERSHIP_COPY.restored)
   if (standing.stage === "suspended") say("suspended", standing.cause === "missed-games" ? MEMBERSHIP_COPY.suspended : MEMBERSHIP_COPY.suspendedOtherwise)
   if (holds["restore-ready"] === true) say("restore-ready", MEMBERSHIP_COPY.restoreReady)
-  if (holds["restore-sign-up"] === true) say("restore-sign-up", MEMBERSHIP_COPY.restoreBySignUp)
   if (standing.stage === "member") {
     if (owed("membership")) say("membership", MEMBERSHIP_COPY.member(record.claimable))
     else if (record.claimable) say("claim", MEMBERSHIP_COPY.claim)
@@ -335,9 +333,8 @@ export const MEMBERSHIP_COPY = {
   suspended: { text: "Your Membership is suspended. Play games to rebuild your score and it comes back.", status: "suspended" } as MembershipLine,
   /** Suspended by another road than missed games, which no game undoes: the line says only that it is so. */
   suspendedOtherwise: { text: "Your Membership is suspended.", status: "suspended" } as MembershipLine,
-  restoreReady: { text: "Your Membership can be restored. Open Humanity to restore it.", status: "suspended" } as MembershipLine,
-  /** For a member with no seat: Humanity restores only one who holds a seat, so the sign-up comes first, and the line above follows once they are seated. */
-  restoreBySignUp: { text: "Your Membership can be restored. Sign up for the next game and it is restored.", status: "suspended" } as MembershipLine,
+  /** Only Humanity may sign for the person (the host's personhood-product gate), so the chat cannot restore it itself: it opens Humanity. */
+  restoreReady: { text: "Your Membership is ready to come back. Open Humanity to restore it.", status: "suspended", humanity: true } as MembershipLine,
   restored: { text: "Your Membership is back.", status: "back" } as MembershipLine,
   // The same line for a person root suspended who never had a score row, so it says nothing of how.
   removed: {
@@ -358,12 +355,15 @@ const ART: Record<MembershipLine["status"], string | null> = {
 
 const CLAIM_USERNAME = "Claim username"
 const CLAIMED = "Claimed"
+const OPEN_HUMANITY = "Open Humanity"
 
 /** The tree of one posted line. `nameSet` greys Claim username once the name is claimed. */
 export function membershipTree(line: MembershipLine, nameSet = false, well: ColorToken = DARK_THEME_ART_WELL): RenderNode {
   const rest = line.claim
     ? [spacer(12), nameSet ? doneButton(CLAIMED) : button(CLAIM_USERNAME, ACTION_USERNAME)]
-    : []
+    : line.humanity
+      ? [spacer(12), button(OPEN_HUMANITY, ACTION_OPEN_HUMANITY)]
+      : []
   return artCard(ART[line.status] ?? null, line.text, rest, well)
 }
 
@@ -373,9 +373,9 @@ const LEGACY_STATUS: Record<string, MembershipLine["status"]> = { paused: "suspe
 /** A posted payload, or null when it is not one. */
 export function membershipLineOf(payload: unknown): MembershipLine | null {
   if (typeof payload !== "object" || payload === null) return null
-  const { text, status: posted, claim } = payload as Record<string, unknown>
+  const { text, status: posted, claim, humanity } = payload as Record<string, unknown>
   if (typeof text !== "string" || typeof posted !== "string") return null
   const status = LEGACY_STATUS[posted] ?? posted
   if (!Object.hasOwn(ART, status)) return null
-  return { text, status: status as MembershipLine["status"], ...(claim === true ? { claim: true } : {}) }
+  return { text, status: status as MembershipLine["status"], ...(claim === true ? { claim: true } : {}), ...(humanity === true ? { humanity: true } : {}) }
 }

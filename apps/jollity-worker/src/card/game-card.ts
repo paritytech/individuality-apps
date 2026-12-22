@@ -63,7 +63,7 @@ import {
   ACTION_TAKE_PART,
 } from "./actions"
 import * as copy from "./copy"
-import { formatCount, formatCountdown, formatGameDate, formatGameLeaf, formatGameTime, formatPrize, formatPrizeAmount, isSameDay, prizeUnit } from "./format"
+import { formatClock, formatCount, formatCountdown, formatGameDate, formatGameLeaf, formatGameTime, formatPrize, formatPrizeAmount, isSameDay, prizeUnit } from "./format"
 import { aheadBlock, NEXT_GAME_RULES, payoff, type Ahead, type AheadSlot, type GameResults, type GameSlot, type Payoff, type SlotCollectable } from "./game-slot"
 import { claimRefusalWords } from "@jollity/protocol"
 import { type ClaimFailure } from "@individuality/prize"
@@ -874,7 +874,7 @@ const MARK_GAP = 7
 const DASH = { width: 8, height: 2 }
 
 /** The line under the card of a game ahead, in the words Humanity says it with: `nextGame` picks which (`note`). */
-function noteLine(note: NextGameNote, today: boolean): RenderNode {
+function noteLine(note: NextGameNote, today: boolean, shutAt: number | null): RenderNode {
   switch (note) {
     case "ended":
       return footLine(copy.MEMBERSHIP_ENDED, "fg.secondary")
@@ -889,7 +889,7 @@ function noteLine(note: NextGameNote, today: boolean): RenderNode {
     case "missing-suspends":
       return footLine(copy.MISSING_SUSPENDS, "fg.warning")
     case "missed-game-suspends":
-      return footLine(today ? copy.MISSED_TODAY_SUSPENDS : copy.MISSED_GAME_SUSPENDS, "fg.warning")
+      return footLine(shutAt === null ? copy.MISSING_SUSPENDS : copy.missedGameSuspends(formatClock(shutAt)), "fg.warning")
     case "play-this-game":
       return footLine(today ? copy.PLAY_TODAY : copy.PLAY_THIS_GAME, "fg.warning")
   }
@@ -918,8 +918,8 @@ function aheadFace(slot: AheadSlot, ui: CardUi, nowSeconds: number, options: Car
   const action = block.action
   const back = action?.does === "take-part" ? takePartPill(action.reads, ui) : undefined
 
-  // The day a note names: the shut game's for the one about it, the shown game's for the rest.
-  const noteOf = (shownAt: number) => (block.note ? [noteLine(block.note, isSameDay(block.note === "missed-game-suspends" ? (block.shut?.startAt ?? shownAt) : shownAt, nowSeconds))] : [])
+  // The day a note names is the shown game's; the shut game's line names its start.
+  const noteOf = (shownAt: number) => (block.note ? [noteLine(block.note, isSameDay(shownAt, nowSeconds), block.shut?.startAt ?? null)] : [])
 
   // No game after a closed sign-up: Not scheduled yet where the date was.
   if (slot.kind === "closed" && slot.nextStartAt === undefined) {

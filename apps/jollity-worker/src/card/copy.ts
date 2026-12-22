@@ -167,10 +167,13 @@ export const PLAY_THIS_GAME = "Play this game to keep your Membership."
 export const PLAY_TODAY = "Play today to keep your Membership."
 /** The same place, for a member at risk who sits the game out by a skip or an opt-out, or left it. */
 export const MISSING_SUSPENDS = "Missing this game suspends your Membership"
-/** The same place, for a member at risk not in the game the chain runs today, whose sign-up has shut: the card shows the game after it. */
-export const MISSED_TODAY_SUSPENDS = "You're not in today's game. Missing it suspends your Membership."
-/** The same, when that game is not on the day the card is read (a game played across midnight). */
-export const MISSED_GAME_SUSPENDS = "You're not in the current game. Missing it suspends your Membership."
+/**
+ * The same place, for a member at risk not in the game the chain runs, whose
+ * sign-up has shut: the card shows the game after it. Names the shut game by
+ * its start, in the card's own clock (`formatClock`), so it reads the same
+ * across midnight.
+ */
+export const missedGameSuspends = (clock: string) => `You're not in the ${clock} game. Missing it suspends your Membership.`
 /** The same place, for a member archived for longer than the chain keeps one. */
 export const REMOVABLE = "Anyone can now remove your Membership. Play the next game to keep it."
 /** The same place, for an account whose Membership was removed: the card offers it no sign-up, only the way into a game the chain holds it for. */

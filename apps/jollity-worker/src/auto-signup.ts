@@ -21,8 +21,14 @@
  * the poll reads anyway for the reminders (`signUpView` in ./index.ts).
  *
  * It only acts on a read that says the player is out (never one that could
- * not say), only while the window is open on the chain clock, and never while
- * a sign-up of any surface is on its way or has landed. A held reminder that
+ * not say), only while the window is open on the chain clock, never while
+ * a sign-up of any surface is on its way or has landed, and never while
+ * Humanity's restore of a suspended Membership is on its way, or a few blocks
+ * after it went out (`HUMANITY_RESTORE_KEY` of @individuality/shared-records):
+ * the two share the account's one-at-a-time fee-free allowance, a sign-up
+ * refused for it is refused for good, and the restore goes first (the order in
+ * packages/individuality-standing/AGENTS.md). A removed Membership takes no
+ * automatic sign-up (`standingEffects` of @individuality/standing). A held reminder that
  * answers after its deadline never restarts an automatic try as a tap's
  * (`lateHoldRestarts` in ./index.ts): the next poll's decision takes it.
  *
@@ -37,7 +43,8 @@
  * signature must never go out while the first may still land. A try left open
  * before its mark signed nothing, and is given back (`cutShort`).
  */
-import { participationEffects, sittingOut, type GameRegistration, type Participation } from "@individuality/shared-records"
+import { sittingOut, type GameRegistration, type Participation } from "@individuality/shared-records"
+import { standingEffects, type PlayerStanding } from "@individuality/standing"
 import { AUTO_SIGNUP_CLOSE_MARGIN_MS } from "./auto-signup-window"
 import type { ChainRead } from "./chain"
 import type { SignupEnd } from "./signup"
@@ -195,7 +202,7 @@ export function tookPartSeen(
 
 /** Why the poll leaves the game alone this time. */
 export type AutoSignupWait =
-  /** the standing is not taking part: new, opted out, or skipping the game */
+  /** the standing is not taking part: new, opted out, skipping the game, or a removed Membership */
   | "off"
   /** the standing is unknown: a record could not be read, or did not parse */
   | "unread"
@@ -215,8 +222,10 @@ export type AutoSignupWait =
   | "unknown"
   /** a sign-up of this worker is on its way */
   | "busy"
-  /** the record of the chat or the app could not be read */
+  /** the record of the chat or the app, or Humanity's restore mark, could not be read */
   | "record-unread"
+  /** Humanity's restore of the Membership is on its way, or went out a few blocks ago */
+  | "restoring"
   /** a sign-up of the chat, the app or Humanity is on its way or has landed */
   | "in-flight"
   /** the player's own sign-up for this game failed, in this run of the chat or just now in the app or Humanity */
@@ -233,6 +242,10 @@ export type AutoSignupDecision = { act: "sign-up"; gameIndex: number; tries: num
 export interface AutoSignupInput {
   /** Where the player stands with the weekly games (@individuality/shared-records). */
   standing: Participation
+  /** Where the player stands on the People chain (@individuality/standing); absent while unread. */
+  membership?: PlayerStanding
+  /** Humanity's restore is on its way or just went out (a live restore mark); undefined when the mark could not be read. */
+  restoring: boolean | undefined
   /** The worker's stored record, for the tries of the game at hand. */
   choice: AutoSignupRecord | null | undefined
   read: ChainRead | null
@@ -251,7 +264,7 @@ export function autoSignupDecision(input: AutoSignupInput): AutoSignupDecision {
   const wait = (why: AutoSignupWait): AutoSignupDecision => ({ act: "wait", why })
   const { choice, read, signup } = input
   if (input.standing.state === "unknown" || choice === undefined) return wait("unread")
-  if (!participationEffects(input.standing).autoSignUp) return wait("off")
+  if (!standingEffects(input.membership, input.standing).autoSignUp) return wait("off")
   if (read === null) return wait("no-read")
   const running = read.running
   if (running === null) return wait("no-game")
@@ -266,7 +279,8 @@ export function autoSignupDecision(input: AutoSignupInput): AutoSignupDecision {
   if (signup.kind === "busy") return wait("busy")
   if (signup.kind === "sent" && signup.gameIndex === running.index) return wait("busy")
   if (signup.kind === "failed" && signup.gameIndex === running.index && !signup.auto) return wait("player-tried")
-  if (input.record === undefined) return wait("record-unread")
+  if (input.record === undefined || input.restoring === undefined) return wait("record-unread")
+  if (input.restoring) return wait("restoring")
   const holds = (record: GameRegistration | null | undefined) => record != null && record.gameIndex === running.index && record.phase !== "failed"
   if (holds(input.record) || holds(input.humanity)) return wait("in-flight")
   // The app's or Humanity's own sign-up for this game just failed: the player

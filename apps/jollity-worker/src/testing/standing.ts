@@ -41,7 +41,8 @@ export const SITUATIONS = {
   "member, can be removed": chain({ row: rows.member, ring: "included", seat: REMOVABLE }),
   "suspended, needs games": chain({ row: rows.suspendedPlay }),
   "suspended, restore ready": chain({ row: rows.suspendedReady }),
-  "suspended, restore ready, out of the games": chain({ row: rows.suspendedReady, seat: OUT }),
+  /** Suspended with a qualifying row and parked: unreachable on the runtime, so it reads restore "play" (the standing's `parked`). */
+  "suspended, parked": chain({ row: rows.suspendedReady, seat: OUT }),
   "suspended by another road": chain({ row: rows.member, ring: "suspended" }),
   removed: chain({ row: null, seat: { list: "none" }, removedOnRecord: true }),
 } satisfies Record<string, ChainStanding>
