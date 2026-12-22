@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 /**
- * The rest of the wordmark, past the narrowest card, as the flat card and the
- * blueprint draw it: a row of the slices in `folder` (`WORDMARK_SLICES`),
+ * The rest of the wordmark, past the narrowest card, as the flat card draws
+ * it: a row of the slices in `folder` (`WORDMARK_SLICES`),
  * from the crop's right edge to the wordmark's end, run off the card's right
  * edge as the materials' art does.
  *

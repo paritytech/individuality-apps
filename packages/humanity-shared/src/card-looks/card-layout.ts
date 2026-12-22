@@ -9,7 +9,8 @@
  * where the host draws them and flat where it does not
  * (`pocket/humanity-face.ts`), and the app's own card. So the mark, the name,
  * the QR glyph and the wordmark sit in the same place whichever one is
- * showing, and a swap from one to the next moves nothing.
+ * showing, and a swap from one to the next moves nothing. The one exception
+ * is the blueprint's wordmark (`BLUEPRINT_WORDMARK`).
  *
  * The materials card is the reference: its art is a canvas drawing
  * (`art.ts`) that places each part at exactly these numbers. The flat card
@@ -90,8 +91,8 @@ export const WORDMARK = { left: -30, top: CARD_HEIGHT - 100, height: 118 } as co
 const WORDMARK_WIDTH = Math.ceil((420.362 * WORDMARK.height) / 90.5553);
 
 /**
- * The part of the wordmark every card shows, as the flat card and the
- * blueprint draw it: one image from just above the wordmark's tallest letter
+ * The part of the wordmark every card shows, as the flat card draws it: one
+ * image from just above the wordmark's tallest letter
  * down to the card's bottom, from the card's left edge across the narrowest
  * card.
  */
@@ -112,6 +113,9 @@ export const WORDMARK_CROP = {
  * row of narrow slices fits instead: every slice the card has room for is
  * drawn in place, and the one the card's right edge cuts through is squeezed
  * by at most its own width, where the card clips anyway.
+ *
+ * Once the Android host clips such an image, one image can replace these, the
+ * crop and the blueprint's.
  */
 const SLICE_WIDTH = 12;
 export const WORDMARK_SLICES = Array.from(
@@ -123,3 +127,12 @@ export const WORDMARK_SLICES = Array.from(
     height: WORDMARK_CROP.height,
   }),
 );
+
+/**
+ * The wordmark as the blueprint draws it: one image, cropped where a card
+ * this wide cuts the wordmark off, and stretched or shrunk in proportion to
+ * the card's width. So the letters are the real card's size only on a card
+ * this wide, about the middle of the phones', and move a little on others when
+ * the real card takes over: fine for a placeholder, and it saves the slices.
+ */
+export const BLUEPRINT_WORDMARK = { file: "blueprint-wordmark-crop.png", width: 370, height: WORDMARK_CROP.height } as const;

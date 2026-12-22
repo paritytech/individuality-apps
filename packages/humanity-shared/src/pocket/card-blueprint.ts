@@ -13,7 +13,8 @@
  * and the card's own parts traced in outline where `card-looks/card-layout.ts` puts them
  * (the Polkadot mark, the QR glyph, the wordmark bleeding off the bottom
  * and sides), so
- * the real card lands on its own drawing.
+ * the real card lands on its own drawing. The wordmark alone scales with the
+ * card's width (`BLUEPRINT_WORDMARK`), so its letters can move a little then.
  *
  * Lines and circles are Boxes in `FgPrimary` at low opacity, so they follow
  * the theme. The traced parts are curves, which a face cannot draw, so they
@@ -55,14 +56,13 @@ import {
 } from "@humanity/shared/renderer/index.ts";
 
 import {
+  BLUEPRINT_WORDMARK,
   CARD_HEIGHT,
   CARD_RADIUS,
   EDGE,
   MARK,
   QR_BOX,
-  WORDMARK_CROP,
 } from "@humanity/shared/card-looks/card-layout.ts";
-import { wordmarkSlices } from "@humanity/shared/pocket/wordmark-slices.ts";
 
 /** How strongly each kind of line is drawn, 0 to 1. */
 const INK = {
@@ -164,16 +164,20 @@ function ruler(): RendererNode {
   );
 }
 
-/** The card's parts traced in outline, where the real card draws them. */
+/** The card's parts traced in outline, where the real card draws them (the wordmark: `BLUEPRINT_WORDMARK`). */
 function parts(): RendererNode[] {
   const traced = (file: string, size: { width: number; height: number }, share: number) =>
     image(archive(`pocket/${file}`), {
       fit: "Contain",
       modifiers: [width(size.width), height(size.height), alpha(share)],
     });
+  // No height of its own, so the host keeps the image's proportions at the card's width.
+  const wordmark = image(archive(`pocket/${BLUEPRINT_WORDMARK.file}`), {
+    fit: "Contain",
+    modifiers: [fillWidth(), alpha(INK.wordmark)],
+  });
   return [
-    layer(traced("blueprint-wordmark.png", WORDMARK_CROP, INK.wordmark), "BottomStart"),
-    wordmarkSlices("blueprint-wordmark-slices", alpha(INK.wordmark)),
+    layer(wordmark, "BottomStart"),
     layer(traced("blueprint-mark.png", MARK, INK.mark), "TopStart", [
       paddingEach({ top: MARK.top, end: 0, bottom: 0, start: MARK.left }),
     ]),

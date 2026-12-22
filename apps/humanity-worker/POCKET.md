@@ -148,7 +148,9 @@ fake here, and has been raised with the host:
 - **Transforms.** No rotate, skew or offset, and no triangle: Suspended's cut corner is a stair of
   1dp rows. The wordmark bleeds off the left edge only because its image is
   cut that way, and off the right as a row of 12dp slices past the narrowest card (`WORDMARK_SLICES`):
-  Android fits an image wider than its card into the card instead of clipping it.
+  Android fits an image wider than its card into the card instead of clipping it. The blueprint draws one
+  crop scaled to the card's width instead (`BLUEPRINT_WORDMARK`), so its letters can move a little when the
+  real card takes over. Once Android clips, one image can serve both.
 - **Layout.** No flex weight or fractional fill, so the progress line is sized for a 330dp card and
   ends short of the materials line on a wider one. No per-corner radius (the caution tab squares its
   right-hand corners with a second box), no `Clip`.
