@@ -32,7 +32,6 @@ import { withTimeout } from "@humanity/shared/utils/with-timeout.ts";
 import { setIdentityContext } from "@humanity/shared/telemetry/app-context.ts";
 import { getTruApi } from "@humanity/shared/chain/host-api.ts";
 
-import { createCardArt } from "./card-art.ts";
 import type { CardRead, MaterialsFallback, PocketCardDeps } from "./pocket-card.ts";
 
 const logger = loggerFor("worker", "host-deps");
@@ -123,7 +122,7 @@ async function loadFaceCard(): Promise<CardRead> {
 export function createPocketCardDeps(): PocketCardDeps {
   return {
     resolveFace: loadFaceCard,
-    materials: { supported: hostDrawsMaterials, art: createCardArt(), fallbacks: materialsFallbacks },
+    materials: { supported: hostDrawsMaterials, fallbacks: materialsFallbacks },
   };
 }
 

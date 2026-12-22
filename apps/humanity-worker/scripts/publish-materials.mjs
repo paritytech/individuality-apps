@@ -17,7 +17,7 @@
 import { readFileSync } from "node:fs";
 
 const DIR = "packages/humanity-shared/src/card-looks/materials";
-const FILES = ["card-body.glsl", "card-ink.glsl", "card-coat.glsl", "card-sticker.glsl", "card-progress.glsl"];
+const FILES = ["card-body.glsl", "card-ink.glsl", "card-text.glsl", "card-coat.glsl", "card-sticker.glsl", "card-progress.glsl"];
 
 const login = await truapi.account.requestLogin({ reason: undefined });
 if (login.isErr() && login.error?.tag !== "AlreadyConnected") {

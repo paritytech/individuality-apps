@@ -11,6 +11,7 @@ import coat from "./materials/card-coat.glsl?raw";
 import ink from "./materials/card-ink.glsl?raw";
 import progress from "./materials/card-progress.glsl?raw";
 import sticker from "./materials/card-sticker.glsl?raw";
+import text from "./materials/card-text.glsl?raw";
 
 import { CARD_MATERIALS } from "@humanity/shared/card-looks/materials.ts";
 
@@ -18,6 +19,7 @@ import { CARD_MATERIALS } from "@humanity/shared/card-looks/materials.ts";
 export const CARD_MATERIAL_SOURCES: Readonly<Record<string, string>> = {
   [CARD_MATERIALS.body.id]: body,
   [CARD_MATERIALS.ink.id]: ink,
+  [CARD_MATERIALS.text.id]: text,
   [CARD_MATERIALS.coat.id]: coat,
   [CARD_MATERIALS.sticker.id]: sticker,
   [CARD_MATERIALS.progress.id]: progress,

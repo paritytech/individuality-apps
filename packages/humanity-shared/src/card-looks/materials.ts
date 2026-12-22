@@ -84,6 +84,21 @@ export const CARD_MATERIALS = {
       ...TILT_CONTROLS,
     ],
   },
+  /** The host's own text, read from the node's children and printed in satin ink: the name and status. */
+  text: {
+    file: "card-text.glsl",
+    id: "0x51b72a5fa09ff471929f420280cb5ae22abb7e7d07ac58a095549aa71823729d",
+    controls: [
+      ["box", "vec4"],
+      ["contrast", "float"],
+      ["colour", "vec3"],
+      ["amount", "float"],
+      ["grain", "float"],
+      ["satin", "float"],
+      ["cardHeight", "float"],
+      ...TILT_CONTROLS,
+    ],
+  },
   /** A clear coat over everything under it. */
   coat: {
     file: "card-coat.glsl",

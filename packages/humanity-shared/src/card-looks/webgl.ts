@@ -10,8 +10,11 @@
  *   uniforms from its `// @control` lines, `sp_<name>` samplers, a
  *   `vec4 material(vec2 uv)` body with `uv` from the top-left;
  * - its arguments are positional, one per control in order, numbers as IEEE
- *   754 bit patterns, images as inline PNG hex;
+ *   754 bit patterns, images as files of the worker's archive, which the caller
+ *   hands over as data URLs (`MaterialRendererOptions.images`);
  * - each layer reads the one before it as `r_input`, through float targets;
+ * - `r_base`, and the first layer's `r_input`, is the picture of the node's
+ *   children, which the caller draws at the canvas's size (`BaseDrawing`);
  * - `sl_tilt` is `(gamma / 90, beta / 90)`, `sl_time` seconds, `sl_resolution`
  *   the pixels drawn, and `r_noise` the host's noise image for the card
  *   (BLAKE2b of a seed from the card's id, sampled nearest with repeat);
@@ -187,8 +190,8 @@ export function noiseImageSoon(seed: number, wait: () => Promise<void> = nextIdl
   return making;
 }
 
-/** An image argument's inline PNG hex; null for a number, or the noise. */
-function inlineOf(arg: Parameter): string | null {
+/** An image argument's file in the archive; null for a number, or the noise. */
+function fileOf(arg: Parameter): string | null {
   switch (arg.tag) {
     case "Float":
     case "Vec2":
@@ -196,7 +199,7 @@ function inlineOf(arg: Parameter): string | null {
     case "Vec4":
       return null;
     default:
-      return arg.value.tag === "Source" && arg.value.value.tag === "Inline" ? arg.value.value.value : null;
+      return arg.value.tag === "Source" && arg.value.value.tag === "Archive" ? arg.value.value.value : null;
   }
 }
 
@@ -226,24 +229,28 @@ interface Target {
   height: number;
 }
 
+/**
+ * Draws the node's children as the host would, `width` x `height` pixels and
+ * opaque. Called again whenever the canvas changes size.
+ */
+export type BaseDrawing = (width: number, height: number) => TexImageSource;
+
 /** A stack whose programs are compiled and images loaded, ready to draw every frame. */
 export interface PreparedStack {
   readonly layers: readonly { program: Program; args: readonly (number | number[] | WebGLTexture)[] }[];
-  /** The inline images it draws, by their hex. */
-  readonly images: readonly string[];
+  /** The children under it, or null where it draws none. */
+  readonly base: BaseDrawing | null;
 }
 
 export interface MaterialRenderer {
-  /** Compiles the stack's materials and loads its images. Rejects on a material it has no text for, or one that fails. */
-  prepare(layers: readonly MaterialInstance[]): Promise<PreparedStack>;
+  /**
+   * Compiles the stack's materials and loads its images, to draw over `base`
+   * where there is one. Rejects on a material it has no text for, one that
+   * fails, or an image it was not given.
+   */
+  prepare(layers: readonly MaterialInstance[], base?: BaseDrawing): Promise<PreparedStack>;
   /** Draws `stack` into the canvas, at the canvas's size in pixels. */
   draw(stack: PreparedStack, frame?: Frame): void;
-  /**
-   * Frees every image that none of `stacks` draws. Images are kept by their
-   * bytes, so a card whose face changes calls this with its new stacks to let
-   * the old face's art go.
-   */
-  retain(stacks: readonly PreparedStack[]): void;
   /** Whether its context is lost: then nothing draws or prepares until the canvas hands a new one back. */
   lost(): boolean;
   /** Frees every texture and program it made. */
@@ -253,16 +260,17 @@ export interface MaterialRenderer {
 export interface MaterialRendererOptions {
   /** Each material's text by its ID (`material-sources.ts`). */
   sources: Readonly<Record<string, string>>;
+  /** Each image's PNG as a base64 data URL, by its file in the archive (`MASKS` in `layers.ts`). */
+  images: Readonly<Record<string, string>>;
   /** The noise image's seed: the card's id through `noiseSeedOf`. */
   noiseSeed: number;
   /** Whether the canvas keeps its picture after the frame (for reading it back later). */
   preserveDrawingBuffer?: boolean;
 }
 
-/** Decodes an inline PNG's hex into an image the GPU can take, with no premultiplication or colour conversion. */
-async function decodePng(hex: string): Promise<ImageBitmap> {
-  const bytes = new Uint8Array((hex.length - 2) / 2);
-  for (let i = 0; i < bytes.length; i++) bytes[i] = Number.parseInt(hex.slice(2 + i * 2, 4 + i * 2), 16);
+/** Decodes a PNG's data URL into an image the GPU can take, with no premultiplication or colour conversion. */
+async function decodePng(dataUrl: string): Promise<ImageBitmap> {
+  const bytes = Uint8Array.from(atob(dataUrl.slice(dataUrl.indexOf(",") + 1)), (char) => char.charCodeAt(0));
   return createImageBitmap(new Blob([bytes], { type: "image/png" }), {
     premultiplyAlpha: "none",
     colorSpaceConversion: "none",
@@ -352,9 +360,21 @@ export function createMaterialRenderer(
 
   const noise = texture({ linear: false, repeat: true });
   gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, NOISE_SIZE, NOISE_SIZE, 0, gl.RED, gl.UNSIGNED_BYTE, noiseImage(options.noiseSeed));
-  // The base the first layer reads: the host's drawing of the node's children, which no card layer reads.
-  const base = texture({ linear: true, repeat: false });
+  // The base of a stack with no children, and one per stack that has them, at the size it was last drawn.
+  const noBase = texture({ linear: true, repeat: false });
   gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array([0, 0, 0, 0]));
+  let drawnBase: { of: BaseDrawing; width: number; height: number; texture: WebGLTexture } | null = null;
+
+  /** The picture of `stack`'s children at the canvas's size. The last one is kept, so a frame costs none. */
+  function baseOf({ base }: PreparedStack, width: number, height: number): WebGLTexture {
+    if (base === null) return noBase;
+    if (drawnBase?.of === base && drawnBase.width === width && drawnBase.height === height) return drawnBase.texture;
+    const made = drawnBase?.texture ?? texture({ linear: true, repeat: false });
+    gl.bindTexture(gl.TEXTURE_2D, made);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, base(width, height));
+    drawnBase = { of: base, width, height, texture: made };
+    return made;
+  }
 
   const quad = gl.createVertexArray();
   gl.bindVertexArray(quad);
@@ -364,17 +384,19 @@ export function createMaterialRenderer(
   gl.enableVertexAttribArray(0);
   gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
 
-  function imageOf(hex: string): Promise<WebGLTexture> {
-    let loading = images.get(hex);
+  function imageOf(file: string): Promise<WebGLTexture> {
+    let loading = images.get(file);
     if (loading === undefined) {
-      loading = decodePng(hex).then((bitmap) => {
+      const dataUrl = options.images[file];
+      if (dataUrl === undefined) return Promise.reject(new Error(`no image ${file}`));
+      loading = decodePng(dataUrl).then((bitmap) => {
         const made = texture({ linear: true, repeat: false });
         gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, bitmap);
         bitmap.close();
         return made;
       });
-      loading.catch(() => images.delete(hex));
-      images.set(hex, loading);
+      loading.catch(() => images.delete(file));
+      images.set(file, loading);
     }
     return loading;
   }
@@ -388,10 +410,10 @@ export function createMaterialRenderer(
       case "Vec4":
         return arg.value.map(floatOf);
       default: {
-        const ref = arg.value;
-        if (ref.tag === "Noise") return noise;
-        if (ref.value.tag !== "Inline") throw new Error(`images from ${ref.value.tag} are not drawn here`);
-        return imageOf(ref.value.value);
+        if (arg.value.tag === "Noise") return noise;
+        const file = fileOf(arg);
+        if (file === null) throw new Error(`images from ${arg.value.value.tag} are not drawn here`);
+        return imageOf(file);
       }
     }
   }
@@ -415,15 +437,8 @@ export function createMaterialRenderer(
     return targets;
   }
 
-  function freeImage(hex: string): void {
-    const loading = images.get(hex);
-    if (loading === undefined) return;
-    images.delete(hex);
-    void loading.then((made) => gl.deleteTexture(made)).catch(() => undefined);
-  }
-
   return {
-    async prepare(layers) {
+    async prepare(layers, base) {
       const prepared = await Promise.all(
         layers.map(async (layer) => {
           const program = programOf(layer.material);
@@ -433,13 +448,7 @@ export function createMaterialRenderer(
           return { program, args: await Promise.all(layer.args.map(argumentOf)) };
         }),
       );
-      const inline = layers.flatMap((layer) => layer.args.flatMap((arg) => inlineOf(arg) ?? []));
-      return { layers: prepared, images: [...new Set(inline)] };
-    },
-
-    retain(stacks) {
-      const kept = new Set(stacks.flatMap((stack) => stack.images));
-      for (const hex of [...images.keys()]) if (!kept.has(hex)) freeImage(hex);
+      return { layers: prepared, base: base ?? null };
     },
 
     lost() {
@@ -450,6 +459,7 @@ export function createMaterialRenderer(
       const width = canvas.width;
       const height = canvas.height;
       const [a, b] = targetsOf(width, height);
+      const base = baseOf(stack, width, height);
       let input = base;
       gl.bindVertexArray(quad);
       stack.layers.forEach(({ program, args }, index) => {
@@ -505,14 +515,17 @@ export function createMaterialRenderer(
     dispose() {
       for (const { program } of programs.values()) gl.deleteProgram(program);
       programs.clear();
-      for (const hex of [...images.keys()]) freeImage(hex);
+      for (const loading of images.values()) void loading.then((made) => gl.deleteTexture(made)).catch(() => undefined);
+      images.clear();
       for (const old of targets ?? []) {
         gl.deleteTexture(old.texture);
         gl.deleteFramebuffer(old.framebuffer);
       }
       targets = null;
       gl.deleteTexture(noise);
-      gl.deleteTexture(base);
+      gl.deleteTexture(noBase);
+      if (drawnBase !== null) gl.deleteTexture(drawnBase.texture);
+      drawnBase = null;
       gl.deleteBuffer(buffer);
       gl.deleteVertexArray(quad);
     },
