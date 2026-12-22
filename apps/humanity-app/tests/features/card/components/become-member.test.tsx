@@ -30,7 +30,7 @@ describe("openJollityChat", () => {
     await expect(openJollityChat()).resolves.toBe(true);
     const url = jollityChatUrl(resolveNetwork(envConfig.chain.network));
     expect(mocks.navigateTo).toHaveBeenCalledWith(url);
-    expect(url).toMatch(/^polkadotapp:\/\/chat\?chatId=[0-9A-F]+$/);
+    expect(url).toMatch(/^polkadotapp:\/\/chat\?chatId=[0-9A-F]+&id=1:[^&]+&force=true$/);
   });
 
   it("reads a host that refuses, or throws, as not opened", async () => {
