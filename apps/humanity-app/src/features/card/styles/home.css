@@ -148,25 +148,11 @@ body.reduced .roll-ch.is-leave { animation: rollFadeOut 200ms ease both; }
 /* Tinted themes keep the neutral Berlin Day grey, not the palette tint. */
 :is([data-theme='lisbon'], [data-theme='malta'], [data-theme='tokyo']) .cta-confirmed { background: #f7f7f8; }
 
-/* ---------- the story ladder ----------
-   Three rungs, a swatch each in the material it earns, the current one
-   marked. Done rungs carry a check; future ones step back. */
-.story-block { display: flex; flex-direction: column; gap: 12px; }
-.story { list-style: none; display: flex; flex-direction: column; gap: 12px; }
-.story-row { display: flex; gap: 12px; align-items: center; }
-.story-row.is-future { opacity: 0.7; }
-.story-text { display: flex; flex-direction: column; gap: 1px; flex: 1; min-width: 0; }
-.story-title { font: 600 13px var(--font-body); }
-.story-sub { font: 400 11px/1.35 var(--font-body); color: var(--fg-secondary); }
-.mini-card {
-  position: relative; width: 36px; height: 23px; border-radius: 5px; flex: none; overflow: hidden;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.35), 0 1px 3px rgba(0, 0, 0, 0.45);
-  display: grid; place-items: center; color: var(--success);
-}
-.mini-card b {
-  position: absolute; left: 5px; right: 5px; bottom: 3px; height: 2px; border-radius: 1px;
-  transform: skewX(-22deg);
-}
+/* ---------- becoming a member ----------
+   A newcomer's one block: what Membership brings, and Learn more. */
+.become-member { display: flex; flex-direction: column; gap: 12px; }
+.become-member-line { font: 400 13px/1.4 var(--font-body); }
+.become-member .block-note { text-align: center; }
 /* ---------- showing up ----------
    The member's recent games, oldest on the left. A hollow mark is a miss;
    a dimmed one lies outside the window the runtime still counts. */

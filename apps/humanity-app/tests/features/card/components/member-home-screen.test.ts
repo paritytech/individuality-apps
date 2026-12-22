@@ -1,8 +1,8 @@
 // Copyright 2026 Parity Technologies (UK) Ltd.
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-/** MemberHomeScreen, per state: the story ladder only while there is a rung
- *  to climb, the attendance row only for member-family cards, the dollar
+/** MemberHomeScreen, per state: for a person new to the games, a word on
+ *  Membership that points to the chat in place of the next-game block; the attendance row only for member-family cards, the dollar
  *  tile only while a ticket is open, the name row only while the claim is on
  *  offer, no play button without a card, and nothing anywhere about money
  *  won or the chain's words. Then the standing: what the home says of a
@@ -43,6 +43,7 @@ import type { LeaveGameControl } from "@features/card/hooks/use-leave-game.ts";
 import { LEAVE_GAME, LEAVE_GAME_FAILED, LEAVE_GAME_OWED, LEAVE_GAME_RETRY, OPT_OUT } from "@features/card/domain/take-a-break.ts";
 import { GOING, ILL_BE_THERE, ILL_JOIN_AGAIN, PLAY_AFTER_ALL } from "@features/card/domain/weekly-game-words.ts";
 import { TAKE_PART_AGAIN } from "@features/card/components/AtRiskSheet.tsx";
+import { LEARN_MORE, MEMBERSHIP, MEMBERSHIP_LINE } from "@features/card/domain/become-member.ts";
 
 import {
   NO_CHOICE,
@@ -115,48 +116,60 @@ function render(state: HumanityCardState, extra: Partial<MemberHomeScreenProps> 
   );
 }
 
-describe("MemberHomeScreen, the story ladder", () => {
-  it("marks the first rung for a person and offers the first game", () => {
+describe("MemberHomeScreen, a person new to the games", () => {
+  it("points a newcomer to the chat, with no next-game block and nothing to sign", () => {
     const html = render(devicehood, { game: game(false), displayName: "marlow.42" });
     expect(html).toContain("Become a member");
-    expect(html).toContain("How membership works");
-    expect(html).toContain('aria-current="step"');
-    expect(html).toContain("You&#x27;re here");
-    expect(html).toContain(ILL_BE_THERE);
-    expect(html).toContain("A name without numbers, and a daily chance to win a dollar.");
+    expect(html).toContain('data-testid="become-member"');
+    expect(html).toContain(MEMBERSHIP);
+    expect(html).toContain(MEMBERSHIP_LINE);
+    expect(html).toContain(LEARN_MORE);
+    expect(html).not.toContain('aria-label="Next game"');
+    expect(html).not.toContain(ILL_BE_THERE);
+    expect(html).not.toContain(GOING);
+    expect(html).not.toContain("How membership works");
     expect(html).not.toContain("marlow instead of marlow.42");
     expect(html).not.toContain("Attendance");
     expect(html).not.toContain("Win a dollar today");
   });
 
-  it("promises the change under a person's saved seat", () => {
+  it("hides the block for a newcomer whose choice is unread or new, before the window too", () => {
+    for (const standing of [NO_CHOICE, { state: "unknown" } as Participation]) {
+      for (const g of [game(false), { ...game(false), phase: { label: "registration" as const, nextDeadlineSeconds: now - 1, secondsRemaining: 0 }, registrationEndsSeconds: now - 1 }]) {
+        const html = render(devicehood, { game: g, participation: control(standing) });
+        expect(html, standing.state).toContain('data-testid="become-member"');
+        expect(html, standing.state).not.toContain('aria-label="Next game"');
+      }
+    }
+  });
+
+  it("shows the block, and no advert, once the newcomer took part", () => {
+    const html = render(devicehood, { game: game(false), participation: control(TAKING_PART) });
+    expect(html).toContain('aria-label="Next game"');
+    expect(html).toContain(GOING);
+    expect(html).not.toContain('data-testid="become-member"');
+  });
+
+  it("shows the block, and no advert, once the chain holds the newcomer", () => {
     const html = render(devicehood);
     expect(html).toContain(GOING);
     expect(html).toContain("Your card updates after you play.");
+    expect(html).not.toContain('data-testid="become-member"');
   });
 
-  it("marks the second rung for a candidate with the first one done", () => {
-    const html = render(candidate);
-    expect(html).toContain("Almost a member");
-    expect(html).toContain("How membership works");
-    expect(html).toContain("story-row is-done");
-    expect(html).toContain("story-row is-current");
-    expect(html).not.toContain("Win a dollar today");
-    expect(html).not.toContain("Attendance");
-  });
-
-  it("holds a not-enrolled card without a play button", () => {
+  it("holds a not-enrolled card without the advert or a play button", () => {
     const html = render(notEnrolled);
     expect(html).toContain("Your card isn\u2019t ready yet");
-    expect(html).toContain("How membership works");
-    expect(html).not.toContain('aria-current="step"');
-    expect(html).not.toContain("Next game");
+    expect(html).not.toContain('data-testid="become-member"');
+    expect(html).not.toContain('aria-label="Next game"');
     expect(html).not.toContain("cta-pill");
   });
 
-  it("drops the ladder once the person has arrived", () => {
-    for (const state of [member, atRisk(), states.finishingRing(), states.memberOut(), suspended, states.removed()]) {
-      expect(render(state), state.stage).not.toContain("How membership works");
+  it("drops the advert and the old ladder for everyone past new", () => {
+    for (const state of [candidate, member, atRisk(), states.finishingRing(), states.memberOut(), suspended, states.removed()]) {
+      const html = render(state);
+      expect(html, state.stage).not.toContain('data-testid="become-member"');
+      expect(html, state.stage).not.toContain("How membership works");
     }
   });
 });
@@ -387,8 +400,10 @@ describe("MemberHomeScreen card", () => {
     const usernameClaim = { currentUsername: "marlow.42", onOpen: () => undefined };
     const html = render(member, { usernameClaim, game: game(false), hints: { enabled: true } });
     expect(html).toContain('data-hint="card"');
-    const person = render(devicehood, { game: game(false), hints: { enabled: true } });
+    const person = render(candidate, { game: game(false), hints: { enabled: true } });
     expect(person).toContain('data-hint="register"');
+    // a newcomer has no next-game block, so no tip points at its button
+    expect(render(devicehood, { game: game(false), hints: { enabled: true } })).not.toContain('data-hint="register"');
     expect(render(candidate)).toContain('data-hint="stripe"');
     // The device card has no progress line (card-looks/README.md), so no tip points at one.
     expect(render(devicehood)).not.toContain('data-hint="stripe"');
@@ -528,13 +543,13 @@ describe("MemberHomeScreen vocabulary", () => {
 });
 
 describe("MemberHomeScreen, registering from here", () => {
-  it("offers the first registration, and promises no sign-up on open", () => {
+  it("offers a candidate with no choice the registration, and promises no sign-up on open", () => {
     const signUp = { register: () => undefined, registering: false, registeringLabel: null, error: null };
-    const html = render(devicehood, { game: game(false), signUp });
+    const html = render(candidate, { game: game(false), signUp });
     expect(html).not.toContain("when you open Humanity");
     expect(html).toContain(ILL_BE_THERE);
     expect(html).toContain('data-hint="register"');
-    expect(html).not.toMatch(/Reserve|seat/i);
+    expect(html.replace(/<[^>]+>/g, " ")).not.toMatch(/Reserve|seat/i);
   });
 
   it("tells a seated member who takes part they are going, before any sign-up landed, with the opt-out under it, and no sign-up button", () => {
@@ -546,7 +561,7 @@ describe("MemberHomeScreen, registering from here", () => {
     expect(html).toContain(OPT_OUT);
   });
 
-  it("shows the chat card's busy face while the sign-up is in flight, whatever step it is on", () => {
+  it("shows the chat card's busy face while the sign-up is in flight, whatever step it is on, a newcomer's too", () => {
     for (const registeringLabel of [null, "Getting your seat ready…"]) {
       const signUp = { register: () => undefined, registering: true, registeringLabel, error: null };
       const html = render(devicehood, { game: game(false), signUp });
@@ -555,6 +570,7 @@ describe("MemberHomeScreen, registering from here", () => {
       expect(block).not.toContain("Registering…");
       expect(block).not.toContain("Getting your seat ready…");
       expect(block.slice(0, block.indexOf("</section>"))).not.toContain("<button");
+      expect(html).not.toContain('data-testid="become-member"');
     }
   });
 
@@ -565,7 +581,7 @@ describe("MemberHomeScreen, registering from here", () => {
       registeringLabel: null,
       error: "You cancelled the approval.",
     };
-    const html = render(devicehood, { game: game(false), signUp });
+    const html = render(candidate, { game: game(false), signUp });
     expect(html).toContain("You cancelled the approval.");
   });
 });

@@ -6,8 +6,9 @@
  *  the product by using it. Every state renders, in this order: the card
  *  (only when the debug panel's card toggle shows it — by default the host
  *  draws the card in its Pocket from the worker and this screen opens
- *  beneath it), the line under it, the next game (the one verb), the story
- *  ladder while there is a rung left to climb, and a member's rows. Blocks
+ *  beneath it), the line under it, for a person new to the games a word on
+ *  Membership that points to the Jollity chat (in place of the next game),
+ *  the next game (the one verb), and a member's rows. Blocks
  *  that have nothing to say return null. Everything shown comes from chain
  *  reads; no fake timestamps, balances, dates, or product data.
  *
@@ -46,7 +47,7 @@ import { openGamesPending, settleOpenGames } from "@shared/navigation/open-scrat
 import { useDebugStore } from "@features/debug/debug-store.ts";
 import { MemberCard } from "./MemberCard.tsx";
 import { DailyDollarTile, NameClaimRow, UnderCard } from "./home-blocks.tsx";
-import { JourneyStory } from "./JourneyStory.tsx";
+import { BecomeMember } from "./BecomeMember.tsx";
 import { AttendanceRow } from "./AttendanceRow.tsx";
 import { WeeklyGameBlock } from "./WeeklyGameBlock.tsx";
 import { BreakPanel, OptOutLine } from "./TakeABreak.tsx";
@@ -184,8 +185,6 @@ export function MemberHomeScreen({
   const stage = state.stage;
   /** Set up by the Polkadot app: everyone but a new person the lite ring does not hold. */
   const enrolled = state.stage !== "new" || state.devicehood;
-  /** The next-game block: none for a removed Membership, which plays no more games; the title and the line under the card say why. */
-  const showsGame = enrolled && state.stage !== "removed";
   // A failed game read must not leave stale schedule labels behind: drop the
   // game entirely so the weekday and countdown go quiet and the weekly block
   // renders its unavailable state.
@@ -285,6 +284,24 @@ export function MemberHomeScreen({
     now,
     NEXT_GAME_RULES,
   );
+  /**
+   * A person new to the games who never took part (stage new, no act and no
+   * seat): the home points them to the Jollity chat, where they learn the
+   * game and join it with one tap, and shows them no next-game block, which
+   * would have nothing for them to act on (the owner's call of 22 Dec). Once
+   * they took part, in the chat or anywhere, or the chain holds them for the
+   * game, or a sign-up of theirs is on its way, the block is theirs as
+   * anyone's.
+   */
+  const held = block.mode === "confirmed" || block.mode === "play-now";
+  const newcomer =
+    stage === "new" &&
+    enrolled &&
+    !held &&
+    signUp?.registering !== true &&
+    (participation == null || participation.standing.state === "new" || participation.standing.state === "unknown");
+  /** The next-game block: none for a removed Membership, which plays no more games (the title and the line under the card say why), and none for a newcomer. */
+  const showsGame = enrolled && state.stage !== "removed" && !newcomer;
   const register = () => {
     if (block.mode === "registration-open") signUp?.register();
     else openGame();
@@ -455,6 +472,8 @@ export function MemberHomeScreen({
           </p>
         )}
 
+        {newcomer && <BecomeMember />}
+
         {showsGame && (
           <WeeklyGameBlock
             block={shownBlock}
@@ -504,8 +523,6 @@ export function MemberHomeScreen({
         )}
 
         {showDollar && <DailyDollarTile onOpen={onOpenPrize} />}
-
-        {early && <JourneyStory state={state} />}
 
         <AttendanceRow state={state} />
 
