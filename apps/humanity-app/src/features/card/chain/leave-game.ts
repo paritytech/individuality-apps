@@ -88,6 +88,10 @@ async function submit(candidate: GameAccount, client: PolkadotClient, signal: Ab
     },
   );
   logger.info("Game.unregister {status} {txHash}", { status: submission.status, txHash: submission.txHash });
+  // Never seen in a block: it may still land, or not. It is no leave until the
+  // chain says so; the game is read again, and a player it still holds is
+  // offered the leave again.
+  if (submission.status === "unknown") throw new Error(`Game.unregister ${submission.txHash} was not seen in a block: ${submission.detail}`);
   return submission.txHash;
 }
 

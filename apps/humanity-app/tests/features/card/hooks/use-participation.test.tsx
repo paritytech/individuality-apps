@@ -51,10 +51,10 @@ describe("useParticipation", () => {
     await waitFor(() => expect(hook.result.current.standing).toEqual({ state: "taking-part", game: "registered" }));
   });
 
-  it("reads a seat in Game.Players with no act on record as taking part, and no seat as new", async () => {
+  it("reads a seat in Game.Players with no act on record as taking part by the seat alone, and no seat as new", async () => {
     mocks.read.mockResolvedValue({ jollity: null, humanity: null });
     const seated = setup({ kind: "no-game", gameIndex: 6, nextGame: null }, true);
-    await waitFor(() => expect(seated.result.current.standing).toEqual({ state: "taking-part", game: "none" }));
+    await waitFor(() => expect(seated.result.current.standing).toEqual({ state: "taking-part", game: "none", bySeat: true }));
     cleanup();
     for (const seat of [false, null, undefined]) {
       const hook = setup({ kind: "no-game", gameIndex: 6, nextGame: null }, seat);
@@ -70,7 +70,7 @@ describe("useParticipation", () => {
     await waitFor(() => expect(mocks.read).toHaveBeenCalledTimes(2), { timeout: 3_000 });
     expect(hook.result.current.standing).toEqual({ state: "taking-part", game: "registered" });
     mocks.write.mockRejectedValue(new Error("The participation records are not read yet."));
-    act(() => hook.result.current.act("opt-out"));
+    act(() => void hook.result.current.act("opt-out"));
     await waitFor(() => expect(mocks.write).toHaveBeenCalledWith("opt-out", { jollity: undefined, humanity: undefined }));
   });
 
@@ -81,7 +81,9 @@ describe("useParticipation", () => {
     });
     const hook = setup();
     await waitFor(() => expect(hook.result.current.standing.state).toBe("taking-part"));
-    act(() => hook.result.current.act("opt-out"));
+    let saved: Promise<boolean> | undefined;
+    act(() => void (saved = hook.result.current.act("opt-out")));
+    await expect(saved).resolves.toBe(true);
     await waitFor(() => expect(hook.result.current.standing).toEqual({ state: "opted-out-held" }));
     expect(mocks.write).toHaveBeenCalledWith("opt-out", { jollity: { tookPartAt: 5 }, humanity: null });
     expect(hook.result.current.error).toBeNull();
@@ -91,7 +93,9 @@ describe("useParticipation", () => {
     mocks.write.mockRejectedValue(new Error("storage full"));
     const hook = setup();
     await waitFor(() => expect(hook.result.current.standing.state).toBe("taking-part"));
-    act(() => hook.result.current.act("opt-out"));
+    let saved: Promise<boolean> | undefined;
+    act(() => void (saved = hook.result.current.act("opt-out")));
+    await expect(saved).resolves.toBe(false);
     await waitFor(() => expect(hook.result.current.error).toBe(PARTICIPATION_SAVE_FAILED));
     expect(hook.result.current.standing).toEqual({ state: "taking-part", game: "registered" });
     expect(hook.result.current.acting).toBe(false);
@@ -105,7 +109,7 @@ describe("useParticipation", () => {
     });
     const hook = setup({ ...REGISTERED, registered: false } as CurrentGameResult);
     await waitFor(() => expect(hook.result.current.standing).toEqual({ state: "opted-out" }));
-    act(() => hook.result.current.act("take-part"));
+    act(() => void hook.result.current.act("take-part"));
     await waitFor(() => expect(hook.result.current.standing).toEqual({ state: "taking-part", game: "signing" }));
   });
 });
@@ -118,7 +122,7 @@ describe("a skip", () => {
     });
     const hook = setup();
     await waitFor(() => expect(hook.result.current.standing.state).toBe("taking-part"));
-    act(() => hook.result.current.act({ skip: 7 }));
+    act(() => void hook.result.current.act({ skip: 7 }));
     await waitFor(() => expect(hook.result.current.standing).toEqual({ state: "skipping-held" }));
     expect(mocks.write).toHaveBeenCalledWith({ skip: 7 }, { jollity: { tookPartAt: 5 }, humanity: null });
     const after = setup({ ...REGISTERED, gameIndex: 8, registered: false } as CurrentGameResult);

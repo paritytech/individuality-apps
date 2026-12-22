@@ -47,6 +47,7 @@
    secondary step instead. */
 .block-note { font: 400 11px var(--font-body); color: var(--fg-secondary); }
 .game-block .block-note { text-align: center; }
+.block-note-action { text-align: center; }
 /* A member at risk: the block's edge is coloured, a warning, never red. */
 .game-block.is-at-risk { border: 1px solid color-mix(in srgb, var(--ds-stroke-warning) 40%, transparent); }
 

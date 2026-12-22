@@ -20,14 +20,19 @@ export function WeeklyGameSession({ enabled, register, prepareForTap = true, chi
   const card = cardQuery.signedInCard;
   const game = enabled ? data.observedGame : null;
   const seat = register && enabled ? card?.playerIdentities.accountAddress ?? null : null;
-  // A seat in Game.Players with no choice on record takes part; a card from an earlier session says nothing of it.
-  // A card restored from an older cache may carry no snapshot: no seat read.
+  // A seat in Game.Players with no choice on record takes part (`bySeat`: the
+  // sign-up button stays until the worker's try is on record). The seat is
+  // read from `signedInCard`, which is only a card fetched since this mount, so
+  // a card from an earlier session's cache says nothing of it; within the
+  // session it is as old as the card's last poll, and the worker reads the
+  // seat afresh before it signs by it. A card from an older build may carry
+  // no snapshot: no seat read.
   const seatList = (card?.snapshot as NonNullable<typeof card>["snapshot"] | undefined)?.chain.seat?.list;
   const seated = enabled && seatList !== undefined ? seatList === "players" : null;
   const participation = useParticipation(enabled, game, seated);
   // A sign-up of the player's own tap here is them taking part in the weekly games.
   const tookPart = () => {
-    if (participation.standing.state !== "taking-part" && participation.standing.state !== "unknown") participation.act("take-part");
+    if (participation.standing.state !== "taking-part" && participation.standing.state !== "unknown") void participation.act("take-part");
   };
   const signUp = useRegisterForGame(seat, game, openGame, data.registration, card?.accountAddress ?? null, prepareForTap, tookPart);
   return <Context.Provider value={{ ...data, signUp, participation }}>{children}</Context.Provider>;

@@ -69,7 +69,7 @@ const PLAYED = game({ gameDateSeconds: now - HOUR, registrationEndsSeconds: now 
 const TAKING_PART: Participation = { state: "taking-part", game: "registered" };
 
 function control(standing: Participation = TAKING_PART, overrides: Partial<ParticipationControl> = {}): ParticipationControl {
-  return { standing, act: vi.fn(), acting: false, error: null, ...overrides };
+  return { standing, act: vi.fn(async () => true), acting: false, error: null, ...overrides };
 }
 
 /** The panel (the next-game block's other face) and the line under it, as the home holds them, open state included. */
@@ -395,9 +395,9 @@ describe("leaving a game the chain holds the player for, its sign-up open", () =
     expect(LEAVE_GAME_FAILED).toBe("We couldn\u2019t take you off this game. You\u2019re still signed up for it.");
   });
 
-  const leavingHarness = () => {
+  const leavingHarness = (saved: () => Promise<boolean> = async () => true) => {
     const onLeave = vi.fn();
-    const participation = control();
+    const participation = control(TAKING_PART, { act: vi.fn(saved) });
     const caption = leaveGameCaption({ stage: "member", suspends: false, missesLeft: 2 });
     const view = render(createElement(Harness, { game: REGISTERED, control: participation, missSuspends: false, kind: "membership", leaving: { caption, onLeave } }));
     fireEvent.click(view.getByRole("button", { name: OPT_OUT }));
@@ -412,14 +412,18 @@ describe("leaving a game the chain holds the player for, its sign-up open", () =
     expect(view.container.textContent).not.toContain(OPT_OUT_CAPTION);
   });
 
-  it("takes the player off the game at a skip, after recording it", () => {
-    const { view, onLeave, participation } = leavingHarness();
+  it("takes the player off the game at a skip, once storage took it and not before", async () => {
+    let save!: (saved: boolean) => void;
+    const { view, onLeave, participation } = leavingHarness(() => new Promise((resolve) => (save = resolve)));
     fireEvent.click(view.getByRole("button", { name: SKIP_NEXT_GAME }));
     expect(participation.act).toHaveBeenCalledExactlyOnceWith({ skip: 7 });
+    await act(async () => {});
+    expect(onLeave).not.toHaveBeenCalled();
+    await act(async () => save(true));
     expect(onLeave).toHaveBeenCalledOnce();
   });
 
-  it("takes the player off the game at an opt-out, and not before it is confirmed", () => {
+  it("takes the player off the game at an opt-out, and not before it is confirmed", async () => {
     const { view, onLeave, participation } = leavingHarness();
     fireEvent.click(radio(view, OPT_OUT_FOR_NOW));
     const hold = holdButton(view);
@@ -428,7 +432,27 @@ describe("leaving a game the chain holds the player for, its sign-up open", () =
     expect(onLeave).not.toHaveBeenCalled();
     fireEvent.click(hold, { detail: 0 });
     expect(participation.act).toHaveBeenCalledExactlyOnceWith("opt-out");
+    await act(async () => {});
     expect(onLeave).toHaveBeenCalledOnce();
+  });
+
+  it("keeps the player on the game when storage did not take the skip or the opt-out", async () => {
+    const skip = leavingHarness(async () => false);
+    fireEvent.click(skip.view.getByRole("button", { name: SKIP_NEXT_GAME }));
+    await act(async () => {});
+    expect(skip.participation.act).toHaveBeenCalledOnce();
+    expect(skip.onLeave).not.toHaveBeenCalled();
+    cleanup();
+
+    const out = leavingHarness(async () => false);
+    fireEvent.click(radio(out.view, OPT_OUT_FOR_NOW));
+    const hold = holdButton(out.view);
+    fireEvent.keyDown(hold, { key: "Enter" });
+    fireEvent.click(hold, { detail: 0 });
+    fireEvent.click(hold, { detail: 0 });
+    await act(async () => {});
+    expect(out.participation.act).toHaveBeenCalledExactlyOnceWith("opt-out");
+    expect(out.onLeave).not.toHaveBeenCalled();
   });
 
   it("sends nothing on Keep playing", () => {

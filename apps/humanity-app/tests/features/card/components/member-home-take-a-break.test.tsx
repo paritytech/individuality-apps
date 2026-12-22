@@ -18,7 +18,8 @@ vi.hoisted(() => {
 import { MemberHomeScreen } from "@features/card/components/MemberHomeScreen.tsx";
 import type { HumanityCardState } from "@humanity/shared/card/humanity-card-state.ts";
 import type { CurrentGameResult } from "@features/card/domain/current-game.ts";
-import { OPT_OUT, OPT_OUT_CAPTION, SKIP_CAPTION, SKIP_SUSPENDS_CAPTION } from "@features/card/domain/take-a-break.ts";
+import { LEAVE_GAME_OWED, LEAVE_GAME_RETRY, OPT_OUT, OPT_OUT_CAPTION, SKIP_CAPTION, SKIP_SUSPENDS_CAPTION } from "@features/card/domain/take-a-break.ts";
+import type { LeaveGameControl } from "@features/card/hooks/use-leave-game.ts";
 import type { ParticipationControl } from "@features/card/hooks/use-participation.ts";
 import { useDebugStore } from "@features/debug/debug-store.ts";
 
@@ -59,8 +60,8 @@ afterEach(() => {
 });
 
 /** The home of a seated member (at risk when asked), their standing derived with the choice as the page derives it. */
-function home(standing: Participation, options: { atRisk?: boolean; seat?: ReadOverrides } = {}) {
-  const participation: ParticipationControl = { standing, act: vi.fn(), acting: false, error: null };
+function home(standing: Participation, options: { atRisk?: boolean; seat?: ReadOverrides; leave?: LeaveGameControl } = {}) {
+  const participation: ParticipationControl = { standing, act: vi.fn(async () => true), acting: false, error: null };
   const chain = options.atRisk === true ? read.atRisk(options.seat ?? ON_THE_LIST) : read.member(options.seat ?? ON_THE_LIST);
   const state: HumanityCardState = stateOf(chain, standing);
   const view = render(
@@ -73,6 +74,7 @@ function home(standing: Participation, options: { atRisk?: boolean; seat?: ReadO
       onOpenPrize={() => undefined}
       dailyPrizeAvailable
       participation={participation}
+      leave={options.leave}
     />,
   );
   return { view, participation };
@@ -158,5 +160,15 @@ describe("the quiet line under the next game", () => {
   it("offers no line where no miss is recorded: a member who is out of the games", () => {
     const { view } = home({ state: "taking-part", game: "none" }, { seat: { row: { score: 0 }, seat: OUT, seatPath: "free" } });
     expect(view.queryByRole("button", { name: OPT_OUT })).toBeNull();
+  });
+});
+
+describe("a game the player sits out while the chain still holds them for it", () => {
+  it("takes them off it at a tap of the line under the block", () => {
+    const leave: LeaveGameControl = { leave: vi.fn(), leaving: false, error: null, gameIndex: null, left: false };
+    const { view } = home({ state: "skipping-held" }, { leave });
+    expect(view.container.querySelector("section.game-block")?.textContent).toContain(LEAVE_GAME_OWED);
+    fireEvent.click(view.getByRole("button", { name: LEAVE_GAME_RETRY }));
+    expect(leave.leave).toHaveBeenCalledExactlyOnceWith(7);
   });
 });

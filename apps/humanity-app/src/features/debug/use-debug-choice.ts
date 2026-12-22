@@ -33,7 +33,10 @@ export function useDebugChoice(control: ParticipationControl): ParticipationCont
   if (!DEBUG_PANEL || scenario == null) return control;
   return {
     standing: acted?.scenario === scenario ? acted.choice : scenarioChoice(scenario),
-    act: (act) => setActed({ scenario, choice: after(act) }),
+    act: (act) => {
+      setActed({ scenario, choice: after(act) });
+      return Promise.resolve(true);
+    },
     acting: false,
     error: null,
   };

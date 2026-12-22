@@ -58,6 +58,8 @@ export interface WeeklyGameBlockProps {
   tone?: "at-risk";
   /** A line under the block in every state that names a game. */
   note?: string;
+  /** A quiet tap under the note, for what the note says is still to do. */
+  noteAction?: { label: string; onAct: () => void } | null;
   /** Called whenever an action hands the person to the game. */
   onOpenGame?: () => void;
   /** Sign up from here. Called by I'll be there. */
@@ -178,6 +180,7 @@ export function WeeklyGameBlock({
   confirmedNote,
   tone,
   note,
+  noteAction = null,
   onOpenGame,
   onRegister,
   registerError = null,
@@ -231,7 +234,7 @@ export function WeeklyGameBlock({
             type="button"
             className="cta-pill is-game"
             disabled={participation.acting}
-            onClick={() => participation.act("take-part")}
+            onClick={() => void participation.act("take-part")}
           >
             {action.label}
           </button>
@@ -265,6 +268,13 @@ export function WeeklyGameBlock({
         {button}
         <Note text={error} />
         <Note text={homeNote} />
+        {noteAction != null && (
+          <div className="block-note-action">
+            <button type="button" className="opt-out-link" onClick={noteAction.onAct}>
+              {noteAction.label}
+            </button>
+          </div>
+        )}
       </Tray>
     </Shell>
   );

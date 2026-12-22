@@ -21,7 +21,7 @@
  * which answers hex, and this product's raw host storage.
  */
 import {
-  GAME_REGISTRATION_KEY, MAX_CLOCK_SKEW_MS, liveGameRegistration,
+  ENDED_TTL_MS, GAME_REGISTRATION_KEY, MAX_CLOCK_SKEW_MS, REGISTERING_TTL_MS, SENT_TTL_MS, liveGameRegistration,
   decodeStoredJSON,
   gameRegistrationStore,
   latestGameRegistration,
@@ -130,6 +130,31 @@ export async function readBlockingGameRegistration(game: number, ownAttempt?: nu
     .filter((record) => record?.gameIndex === game && record.phase !== "failed"));
 }
 
+/** The longest any sign-up record is on its way, by the lifetimes every surface writes it under. */
+const LONGEST_ON_ITS_WAY_MS = Math.max(REGISTERING_TTL_MS, SENT_TTL_MS, ENDED_TTL_MS) + MAX_CLOCK_SKEW_MS;
+
+/** Each store's unreadable record, as first seen, so it holds the restore no longer than a readable one could. */
+const unreadableSince = new Map<string, { raw: string; since: number }>();
+
+/**
+ * Whether an unreadable record has held the restore as long as any sign-up
+ * could be on its way: by its own time where it has one, else since this
+ * home first saw it unchanged. A surface whose newer build writes a shape
+ * this one cannot parse holds the restore minutes at most, not until it
+ * writes again.
+ */
+function heldLongEnough(source: string, raw: unknown, now: number): boolean {
+  const at = typeof raw === "object" && raw !== null && "at" in raw ? raw.at : null;
+  if (typeof at === "number" && Number.isFinite(at)) return now - at > LONGEST_ON_ITS_WAY_MS;
+  const key = JSON.stringify(raw) ?? String(raw);
+  const seen = unreadableSince.get(source);
+  if (seen?.raw !== key) {
+    unreadableSince.set(source, { raw: key, since: now });
+    return false;
+  }
+  return now - seen.since > LONGEST_ON_ITS_WAY_MS;
+}
+
 /**
  * Whether a sign-up of any surface, for any game, is on its way (registering
  * or sent, within its lifetime), read from both stores for the restore's
@@ -137,10 +162,12 @@ export async function readBlockingGameRegistration(game: number, ownAttempt?: nu
  * account's fee-free allowance, one at a time. Null when a store could not
  * be read, which holds the restore: unlike `readGameRegistration`, a failed
  * or malformed read is not taken for none. A store the host refuses (a
- * manifest that grants no storage) holds no sign-up this home could see.
+ * manifest that grants no storage) holds no sign-up this home could see,
+ * and a malformed record holds no longer than any sign-up's lifetime
+ * (`heldLongEnough`).
  */
 export async function readSignUpOnItsWay(now: number = Date.now()): Promise<boolean | null> {
-  async function inFlight(open: () => Promise<JSONStorage | null>): Promise<boolean> {
+  async function inFlight(source: string, open: () => Promise<JSONStorage | null>): Promise<boolean> {
     const store = await open();
     if (!store) throw new Error("Registration storage unavailable");
     try {
@@ -149,6 +176,7 @@ export async function readSignUpOnItsWay(now: number = Date.now()): Promise<bool
       const at = typeof raw === "object" && "at" in raw ? raw.at : null;
       // Only a well-formed record says anything; a malformed one holds.
       if (typeof at !== "number" || !Number.isFinite(at) || !liveGameRegistration(raw, at)) {
+        if (heldLongEnough(source, raw, now)) return false;
         throw new Error("Unreadable registration record");
       }
       return registrationInFlight(liveGameRegistration(raw, now));
@@ -158,7 +186,7 @@ export async function readSignUpOnItsWay(now: number = Date.now()): Promise<bool
     }
   }
   try {
-    const answers = await withTimeout(Promise.all([inFlight(jollityStorage), inFlight(getHostLocalStorage)]),
+    const answers = await withTimeout(Promise.all([inFlight("jollity", jollityStorage), inFlight("humanity", getHostLocalStorage)]),
       READ_TIMEOUT_MS, "Registration lookup timed out");
     return answers.some(Boolean);
   } catch (error) {

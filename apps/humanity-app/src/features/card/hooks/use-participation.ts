@@ -21,13 +21,14 @@ const QUERY_KEY = ["host", "participation"] as const;
 export const PARTICIPATION_SAVE_FAILED = "We couldn’t save that. Try again.";
 
 export interface ParticipationControl {
-  /** Where the player stands with the weekly games: unknown until both records are read. */
   /** Where the player stands with the weekly games: unknown until both
    *  records are read; once read, a later read that fails keeps the last
    *  known one on screen. */
   standing: Participation;
-  /** Records an opt-out, a skip of one game, or a way back in. */
-  act: (act: ParticipationAct) => void;
+  /** Records an opt-out, a skip of one game, or a way back in: true once
+   *  storage took it, false when it did not (`error` then says so). What
+   *  follows from a choice, a leave from the chain's list, waits for true. */
+  act: (act: ParticipationAct) => Promise<boolean>;
   /** True while the choice is being saved. */
   acting: boolean;
   /** Set when the last choice was not saved. */
@@ -108,7 +109,7 @@ export function useParticipation(enabled: boolean, game: CurrentGameResult | nul
   });
   return {
     standing,
-    act: (act) => mutation.mutate(act),
+    act: (act) => mutation.mutateAsync(act).then(() => true, () => false),
     acting: mutation.isPending,
     error: mutation.isError ? PARTICIPATION_SAVE_FAILED : null,
   };

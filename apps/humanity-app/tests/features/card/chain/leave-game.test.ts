@@ -89,4 +89,9 @@ describe("leaveGame", () => {
     mocks.watchTransactionSubmission.mockRejectedValueOnce(new Error("Payment"));
     await expect(leaveGame(7)).resolves.toMatchObject({ kind: "failed", detail: expect.stringContaining("Payment") });
   });
+
+  it("is no leave while the chain has not shown it in a block", async () => {
+    mocks.watchTransactionSubmission.mockResolvedValueOnce({ status: "unknown", txHash: "0xun", detail: "the stream closed" });
+    await expect(leaveGame(7)).resolves.toMatchObject({ kind: "failed", detail: expect.stringContaining("the stream closed") });
+  });
 });

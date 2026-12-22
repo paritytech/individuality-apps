@@ -66,7 +66,7 @@ const NEXT = { gameDateSeconds: now + 7 * 24 * HOUR, registrationStartsSeconds: 
 const UPCOMING = { kind: "no-game", gameIndex: 6, nextGame: NEXT } as CurrentGameResult;
 
 function control(standing: Participation, overrides: Partial<ParticipationControl> = {}): ParticipationControl {
-  return { standing, act: vi.fn(), acting: false, error: null, ...overrides };
+  return { standing, act: vi.fn(async () => true), acting: false, error: null, ...overrides };
 }
 
 /**

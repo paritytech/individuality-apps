@@ -185,7 +185,10 @@ async function listPeopleKey(
   );
 }
 
-type Submission = Pick<RegisterPersonhoodArgs, "candidate" | "signal" | "onStage" | "onSigning" | "onFinalized" | "onBroadcast">;
+type Submission = Pick<RegisterPersonhoodArgs, "candidate" | "signal" | "onStage" | "onSigning" | "onFinalized" | "onBroadcast"> & {
+  /** Called as the transaction goes out, an abort or not: a transaction that went out stays out. */
+  onSent?: (txHash: string) => void;
+};
 
 /**
  * Signs `tx` (a `Score.register`, with a key or without) as the candidate
@@ -195,7 +198,7 @@ type Submission = Pick<RegisterPersonhoodArgs, "candidate" | "signal" | "onStage
  */
 async function submitScoreRegister(
   tx: Parameters<typeof watchTransactionSubmission>[0],
-  { candidate, signal, onStage, onSigning, onFinalized, onBroadcast }: Submission,
+  { candidate, signal, onStage, onSigning, onFinalized, onBroadcast, onSent }: Submission,
 ): Promise<RegisterPersonhoodOutcome> {
   onStage?.("submit: signing and sending Score.register");
   signal?.throwIfAborted();
@@ -215,6 +218,7 @@ async function submitScoreRegister(
       signingFailureMessage: REGISTER_REFUSED_MESSAGE,
       finalityFailureMessage: FINALITY_FAILURE_MESSAGE,
       onBroadcast: (txHash) => {
+        onSent?.(txHash);
         if (signal?.aborted) return;
         onBroadcast?.(txHash);
         onStage?.(`broadcast Score.register ${txHash}; waiting for inclusion`);
@@ -308,8 +312,10 @@ export async function restoreMembership({
     if (standingAlone.restore !== "send") return notReady(describe(standingAlone));
 
     onStage?.("mark: the restore is on its way, for the chat's sign-up");
-    await restoreMarks.mark(scope, "sending", Date.now());
+    // Marked before the write lands: a write that fails or outlasts its
+    // deadline may still land, and is cleared below.
     marked = true;
+    await markWithin(restoreMarks.mark(scope, "sending", Date.now()), "sending");
     onStage?.("eligibility: reading the sign-ups on their way");
     const readiness = restoreReadiness(standing, await readSignUpOnItsWay());
     if (readiness.restore !== "send") {
@@ -323,15 +329,15 @@ export async function restoreMembership({
     logger.info("stage submit: Score.register with no key from {candidate}", { candidate: candidate.address });
     const tx = restoreMembershipTx(individualityChain(client, api));
     const outcome = await submitScoreRegister(tx, {
-      candidate, signal, onStage, onSigning, onFinalized,
-      onBroadcast: (txHash) => {
+      candidate, signal, onStage, onSigning, onFinalized, onBroadcast,
+      // Out, an abort or not: the mark stays, and turns sent.
+      onSent: () => {
         broadcast = true;
-        void restoreMarks.mark(scope, "sent", Date.now()).catch(markFailed);
-        onBroadcast?.(txHash);
+        void markWithin(restoreMarks.mark(scope, "sent", Date.now()), "sent").catch(markFailed);
       },
     });
     // In its block (or past the watch): the allowance recovers from about now.
-    await restoreMarks.mark(scope, "sent", Date.now()).catch(markFailed);
+    await markWithin(restoreMarks.mark(scope, "sent", Date.now()), "sent").catch(markFailed);
     return outcome;
   } catch (error) {
     // Nothing went out: the chat's sign-up need not wait on it.
@@ -346,7 +352,14 @@ function markFailed(error: unknown): void {
 }
 
 async function clearMark(scope: { genesis: string }): Promise<void> {
-  await restoreMarks.clear(scope).catch(markFailed);
+  await markWithin(restoreMarks.clear(scope), "clear").catch(markFailed);
+}
+
+/** How long a write of the restore's mark may take: host storage that never answers holds no restore up. */
+const MARK_TIMEOUT_MS = 5_000;
+
+function markWithin<T>(write: Promise<T>, what: string): Promise<T> {
+  return withTimeout(write, MARK_TIMEOUT_MS, `the host never answered the restore mark (${what})`);
 }
 
 /**

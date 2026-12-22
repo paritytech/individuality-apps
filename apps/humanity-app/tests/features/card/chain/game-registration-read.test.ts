@@ -1,7 +1,7 @@
 // Copyright 2026 Parity Technologies (UK) Ltd.
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import { GAME_REGISTRATION_KEY, REGISTERING_TTL_MS } from "@individuality/shared-records";
+import { GAME_REGISTRATION_KEY, MAX_CLOCK_SKEW_MS, REGISTERING_TTL_MS } from "@individuality/shared-records";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
@@ -158,6 +158,23 @@ describe("readSignUpOnItsWay, the restore's guard", () => {
     await expect(readSignUpOnItsWay(NOW)).resolves.toBeNull();
     mocks.getHostLocalStorage.mockResolvedValueOnce(null);
     await expect(readSignUpOnItsWay(NOW)).resolves.toBeNull();
+  });
+
+  it("holds the restore on a record it cannot parse no longer than any sign-up's lifetime", async () => {
+    const longest = REGISTERING_TTL_MS + MAX_CLOCK_SKEW_MS;
+    // a newer build's phase, with its time: held while a sign-up of that time could still be on its way
+    const newer = { ...record("queued", "chat", NOW - 1_000) };
+    mocks.read.mockResolvedValue(ok(stored(newer)));
+    await expect(readSignUpOnItsWay(NOW)).resolves.toBeNull();
+    await expect(readSignUpOnItsWay(NOW - 1_000 + longest + 1)).resolves.toBe(false);
+    // no time of its own: held from when this home first saw it, unchanged
+    mocks.read.mockResolvedValue(ok(stored({ phase: "queued" })));
+    await expect(readSignUpOnItsWay(NOW)).resolves.toBeNull();
+    await expect(readSignUpOnItsWay(NOW + longest)).resolves.toBeNull();
+    await expect(readSignUpOnItsWay(NOW + longest + 1)).resolves.toBe(false);
+    // a different record starts its own hold
+    mocks.read.mockResolvedValue(ok(stored({ phase: "queued", gameIndex: 9 })));
+    await expect(readSignUpOnItsWay(NOW + longest + 2)).resolves.toBeNull();
   });
 
   it("reads a store the host refuses as holding none: a manifest that grants no storage", async () => {

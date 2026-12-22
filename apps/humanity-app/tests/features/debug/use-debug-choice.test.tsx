@@ -66,11 +66,11 @@ describe("useDebugChoice", () => {
     const { result } = renderHook(() => useDebugChoice(control));
     expect(result.current.standing).toEqual({ state: "skipping" });
 
-    act(() => result.current.act("take-part"));
+    act(() => void result.current.act("take-part"));
     expect(result.current.standing).toEqual({ state: "taking-part", game: "none" });
-    act(() => result.current.act("opt-out"));
+    act(() => void result.current.act("opt-out"));
     expect(result.current.standing).toEqual({ state: "opted-out" });
-    act(() => result.current.act({ skip: 44 }));
+    act(() => void result.current.act({ skip: 44 }));
     expect(result.current.standing).toEqual({ state: "skipping" });
     expect(stored).not.toHaveBeenCalled();
   });
@@ -78,7 +78,7 @@ describe("useDebugChoice", () => {
   it("starts from the next scenario's own choice, whatever was acted in the one before", () => {
     mocks.scenario = "member";
     const { result } = renderHook(() => useDebugChoice(control));
-    act(() => result.current.act("opt-out"));
+    act(() => void result.current.act("opt-out"));
     expect(result.current.standing).toEqual({ state: "opted-out" });
 
     pick("member-skipping");
@@ -94,7 +94,7 @@ describe("useDebugChoice", () => {
 
     pick(null);
     expect(result.current).toBe(control);
-    result.current.act("take-part");
+    void result.current.act("take-part");
     expect(stored).toHaveBeenCalledWith("take-part");
   });
 });

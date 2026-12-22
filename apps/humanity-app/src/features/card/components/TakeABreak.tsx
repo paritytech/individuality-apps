@@ -132,10 +132,14 @@ export function BreakPanel({ open, onClose, game, nowSeconds, control, kind, mis
     if (open) heading.current?.focus({ preventScroll: true });
   }, [open]);
 
+  // The leave follows a choice storage took: one it did not take keeps the
+  // player in, on the chain's list too, with the block's error to say so.
   const answer = (act: ParticipationAct) => {
     onClose();
-    control.act(act);
-    leaving?.onLeave();
+    const leave = leaving?.onLeave;
+    void control.act(act).then((saved) => {
+      if (saved) leave?.();
+    });
   };
   const onKeyDown = (event: KeyboardEvent) => {
     if (event.key !== "Escape") return;

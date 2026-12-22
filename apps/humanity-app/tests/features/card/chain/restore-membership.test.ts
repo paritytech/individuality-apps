@@ -24,6 +24,9 @@ const mocks = vi.hoisted(() => ({
   isPersonhoodProduct: vi.fn(() => true),
   stored: new Map<string, unknown>(),
   writeFails: false,
+  writeHangs: false,
+  /** Lets the writes held by `writeHangs` go, failing, so the store's queue moves on. */
+  hung: [] as (() => void)[],
 }));
 
 vi.mock("@individuality/standing/chain", async (importOriginal) => ({
@@ -46,6 +49,7 @@ vi.mock("@humanity/shared/chain/host-api.ts", async (importOriginal) => ({
     readJSON: async (key) => mocks.stored.get(key) ?? null,
     writeJSON: async (key, value) => {
       if (mocks.writeFails) throw new Error("storage refused the write");
+      if (mocks.writeHangs) return new Promise<void>((_resolve, reject) => mocks.hung.push(() => reject(new Error("let go"))));
       mocks.stored.set(key, value);
     },
   }),
@@ -110,6 +114,7 @@ beforeEach(() => {
   mocks.readSignUpOnItsWay.mockResolvedValue(false);
   mocks.stored.clear();
   mocks.writeFails = false;
+  mocks.writeHangs = false;
   mocks.watchTransactionSubmission.mockResolvedValue({ status: "finalized", txHash: "0xre", events: [] });
 });
 
@@ -181,6 +186,40 @@ describe("restoreMembership", () => {
       throw new Error("dropped after broadcast");
     });
     await expect(restoreMembership(args)).resolves.toMatchObject({ kind: "failed" });
+    expect(mark()).toMatchObject({ phase: "sent" });
+  });
+
+  it("sends nothing when host storage never answers the mark, and holds nothing up past a few seconds", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      mocks.writeHangs = true;
+      const restored = restoreMembership(args);
+      await vi.advanceTimersByTimeAsync(5_000);
+      // the clear of a mark that may still land is bounded as well
+      await vi.advanceTimersByTimeAsync(5_000);
+      await expect(restored).resolves.toMatchObject({ kind: "failed", detail: expect.stringContaining("restore mark") });
+      expect(mocks.readSignUpOnItsWay).not.toHaveBeenCalled();
+      expect(mocks.watchTransactionSubmission).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+      for (const letGo of mocks.hung.splice(0)) letGo();
+    }
+  });
+
+  it("keeps the mark of a restore that went out as the page stopped it", async () => {
+    const stopped = new AbortController();
+    const onBroadcast = vi.fn();
+    mocks.watchTransactionSubmission.mockImplementationOnce(async (_tx, _signer, _extra, options: { onBroadcast?: (hash: string) => void }) => {
+      stopped.abort();
+      options.onBroadcast?.("0xre");
+      throw new Error("the watch was stopped");
+    });
+    const signer = Object.assign(vi.fn(), { publicKey: new Uint8Array(32), signBytes: vi.fn() });
+    const candidate = { ...args.candidate, signer } as unknown as typeof args.candidate;
+    await expect(restoreMembership({ ...args, candidate, signal: stopped.signal, onBroadcast })).rejects.toThrow();
+    await vi.waitFor(() => expect(mark()).toMatchObject({ phase: "sent" }));
+    // the page heard nothing of it, but the chat's sign-up still waits on it
+    expect(onBroadcast).not.toHaveBeenCalled();
     expect(mark()).toMatchObject({ phase: "sent" });
   });
 

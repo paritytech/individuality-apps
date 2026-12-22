@@ -48,6 +48,10 @@ export const OPT_OUT_SUSPENDS_CAPTION =
 export const LEAVE_GAME = "You can\u2019t join this game later, and it counts as a miss.";
 /** Said under the block when the chain did not take the player off the game. */
 export const LEAVE_GAME_FAILED = "We couldn\u2019t take you off this game. You\u2019re still signed up for it.";
+/** Said under the block when the player sits the game out and the chain still holds them for it: a sign-up that landed after the skip. */
+export const LEAVE_GAME_OWED = "You\u2019re still signed up for this game.";
+/** The tap under either line that takes the player off the game. */
+export const LEAVE_GAME_RETRY = "Take me off this game";
 
 /**
  * The caption of either answer while the chain holds the player for the game

@@ -35,7 +35,7 @@ const cardResult = cardOf(read.member({ row: { streak: { tag: "Attended", count:
   playerIdentities: { accountAddress: "5Game" },
 });
 /** The player's choice, as the weekly session hands it to the block. */
-const participation = { standing: TAKING_PART, act: () => undefined, acting: false, error: null };
+const participation = { standing: TAKING_PART, act: async () => true, acting: false, error: null };
 const signUp = { register: () => undefined, registering: false, registeringLabel: null, error: null } as never;
 
 /** The block reads the seat path through a query, so it renders under a client. */

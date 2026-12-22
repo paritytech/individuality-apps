@@ -40,7 +40,7 @@ import type { CurrentGameResult } from "@features/card/domain/current-game.ts";
 import { formatAroundDate, formatCardClock } from "@features/card/domain/game-schedule.ts";
 import type { ParticipationControl } from "@features/card/hooks/use-participation.ts";
 import type { LeaveGameControl } from "@features/card/hooks/use-leave-game.ts";
-import { LEAVE_GAME, LEAVE_GAME_FAILED } from "@features/card/domain/take-a-break.ts";
+import { LEAVE_GAME, LEAVE_GAME_FAILED, LEAVE_GAME_OWED, LEAVE_GAME_RETRY } from "@features/card/domain/take-a-break.ts";
 import { GOING, ILL_BE_THERE, ILL_JOIN_AGAIN, PLAY_AFTER_ALL } from "@features/card/domain/weekly-game-words.ts";
 
 import {
@@ -95,7 +95,7 @@ const notEnrolled = states.notEnrolled();
 
 /** The player's choice as the home is handed it, with an act to watch. */
 function control(standing: Participation, overrides: Partial<ParticipationControl> = {}): ParticipationControl {
-  return { standing, act: vi.fn(), acting: false, error: null, ...overrides };
+  return { standing, act: vi.fn(async () => true), acting: false, error: null, ...overrides };
 }
 
 function render(state: HumanityCardState, extra: Partial<MemberHomeScreenProps> = {}): string {
@@ -536,6 +536,16 @@ describe("MemberHomeScreen, registering from here", () => {
     expect(html).not.toMatch(/Reserve|seat/i);
   });
 
+  it("keeps I'll be there for a seated member taking part by the seat alone, until the worker's try is on record", () => {
+    const signUp = { register: () => undefined, registering: false, registeringLabel: null, error: null };
+    const bySeat = render(member, { game: game(false), signUp, participation: control({ state: "taking-part", game: "none", bySeat: true }) });
+    expect(bySeat).toContain(ILL_BE_THERE);
+    expect(bySeat).not.toContain(GOING);
+    // the worker's try counted for the game: the sign-up is its to send
+    const signing = render(member, { game: game(false), signUp, participation: control({ state: "taking-part", game: "signing" }) });
+    expect(signing).not.toContain(ILL_BE_THERE);
+  });
+
   it("shows the chat card's busy face while the sign-up is in flight, whatever step it is on", () => {
     for (const registeringLabel of [null, "Getting your seat ready…"]) {
       const signUp = { register: () => undefined, registering: true, registeringLabel, error: null };
@@ -741,7 +751,7 @@ describe("MemberHomeScreen, end-to-end hooks", () => {
 });
 
 describe("MemberHomeScreen, leaving a game the chain holds the player for", () => {
-  const leave = (overrides: Partial<LeaveGameControl> = {}): LeaveGameControl => ({ leave: vi.fn(), leaving: false, error: null, gameIndex: null, ...overrides });
+  const leave = (overrides: Partial<LeaveGameControl> = {}): LeaveGameControl => ({ leave: vi.fn(), leaving: false, error: null, gameIndex: null, left: false, ...overrides });
   const COST = { stage: "member", suspends: false, missesLeft: 2 } as const;
   const LEAVE_WORDS = "You can miss 2 more before your Membership is suspended.";
 
@@ -767,5 +777,32 @@ describe("MemberHomeScreen, leaving a game the chain holds the player for", () =
     // off the list after all, or about another game: nothing to say
     expect(render(member, { game: game(false), participation: control({ state: "skipping" }), leave: failed })).not.toContain(LEAVE_GAME_FAILED);
     expect(render(member, { game: game(true), participation: control({ state: "skipping-held" }), leave: leave({ error: LEAVE_GAME_FAILED, gameIndex: 6 }) })).not.toContain(LEAVE_GAME_FAILED);
+    // back in after all: the failure no longer stands
+    expect(render(member, { game: game(true), participation: control(TAKING_PART), leave: failed })).not.toContain(LEAVE_GAME_FAILED);
+  });
+
+  it("offers the leave again under the failure, and under a sit-out the chain still holds", () => {
+    const failed = render(member, { game: game(true), participation: control({ state: "opted-out-held" }), leave: leave({ error: LEAVE_GAME_FAILED, gameIndex: 7 }) });
+    expect(failed).toContain(LEAVE_GAME_FAILED);
+    expect(failed).toContain(LEAVE_GAME_RETRY);
+    // a skip with no leave of its own (a sign-up that landed after it): still on the list
+    for (const state of ["skipping-held", "opted-out-held"] as const) {
+      const owed = render(member, { game: game(true), participation: control({ state }), leave: leave() });
+      expect(owed).toContain(LEAVE_GAME_OWED);
+      expect(owed).toContain(LEAVE_GAME_RETRY);
+    }
+    // nothing while the leave is on its way or done, off the list, the sign-up shut, or taking part
+    const shut = { ...game(true), registrationEndsSeconds: now - 60, phase: { label: "shuffle", nextDeadlineSeconds: now + HOUR, secondsRemaining: HOUR } } as CurrentGameResult;
+    for (const [played, standing, control_] of [
+      [game(true), { state: "skipping-held" }, leave({ leaving: true, gameIndex: 7 })],
+      [game(true), { state: "skipping-held" }, leave({ left: true, gameIndex: 7 })],
+      [game(false), { state: "skipping" }, leave()],
+      [shut, { state: "skipping-held" }, leave()],
+      [game(true), TAKING_PART, leave()],
+    ] as const) {
+      const html = render(member, { game: played, participation: control(standing), leave: control_ });
+      expect(html).not.toContain(LEAVE_GAME_OWED);
+      expect(html).not.toContain(LEAVE_GAME_RETRY);
+    }
   });
 });

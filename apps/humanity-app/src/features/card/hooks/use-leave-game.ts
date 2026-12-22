@@ -15,6 +15,8 @@ export interface LeaveGameControl {
   error: string | null;
   /** The game the last leave was for. */
   gameIndex: number | null;
+  /** True once the chain took the player off `gameIndex`, or had them on no list. */
+  left: boolean;
 }
 
 /**
@@ -40,5 +42,6 @@ export function useLeaveGame(): LeaveGameControl {
     leaving: mutation.isPending,
     error: mutation.isError ? LEAVE_GAME_FAILED : null,
     gameIndex: mutation.variables ?? null,
+    left: mutation.isSuccess,
   };
 }

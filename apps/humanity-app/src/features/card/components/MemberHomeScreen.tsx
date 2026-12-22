@@ -41,7 +41,7 @@ import type { CurrentGameResult } from "@features/card/domain/current-game.ts";
 import type { RegisterForGameState } from "@features/card/hooks/use-register-for-game.ts";
 import type { ParticipationControl } from "@features/card/hooks/use-participation.ts";
 import type { LeaveGameControl } from "@features/card/hooks/use-leave-game.ts";
-import { leaveGameCaption } from "@features/card/domain/take-a-break.ts";
+import { LEAVE_GAME_OWED, LEAVE_GAME_RETRY, leaveGameCaption } from "@features/card/domain/take-a-break.ts";
 import { openGamesPending, settleOpenGames } from "@shared/navigation/open-scratch-intent.ts";
 import { useDebugStore } from "@features/debug/debug-store.ts";
 import { MemberCard } from "./MemberCard.tsx";
@@ -302,8 +302,14 @@ export function MemberHomeScreen({
     leave != null && heldOpen !== null
       ? { caption: leaveGameCaption(missCost), onLeave: () => leave.leave(heldOpen) }
       : null;
-  // Said while the chain still holds the player for the game they asked to leave.
-  const leaveError = leave?.error != null && leave.gameIndex === heldOpen ? leave.error : null;
+  // The player sits that game out and the chain still holds them for it: a
+  // leave that failed, or a sign-up that landed after the skip. The line says
+  // so and offers the leave again, until one is on its way or done.
+  const sitsOutHeld = participation?.standing.state === "skipping-held" || participation?.standing.state === "opted-out-held";
+  const leaveOwed =
+    leave != null && heldOpen !== null && sitsOutHeld && !(leave.gameIndex === heldOpen && (leave.leaving || leave.left));
+  const leaveError = leaveOwed ? (leave.error != null && leave.gameIndex === heldOpen ? leave.error : LEAVE_GAME_OWED) : null;
+  const leaveAgain = leaveOwed ? { label: LEAVE_GAME_RETRY, onAct: () => leave.leave(heldOpen) } : null;
   const breakShown = optOut != null;
   const [askingBreak, setAskingBreak] = useState(false);
   const asking = askingBreak && breakShown;
@@ -449,6 +455,7 @@ export function MemberHomeScreen({
             confirmedNote={stage === "new" ? firstGameConfirmedNote() : undefined}
             tone={block.tone === "at-risk" ? "at-risk" : undefined}
             note={note}
+            noteAction={leaveAgain}
             onOpenGame={() => hint.retireId("register")}
             onRegister={register}
             registerError={signUp?.error}
@@ -518,7 +525,7 @@ export function MemberHomeScreen({
           acting={participation?.acting}
           onTakePart={() => {
             answerSheet();
-            participation?.act("take-part");
+            void participation?.act("take-part");
           }}
           onLater={answerSheet}
         />
