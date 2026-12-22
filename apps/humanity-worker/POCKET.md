@@ -34,7 +34,9 @@ Every standing has a materials face, Caution and Suspended included.
   draws them. It shows nothing about anyone. It is the card's published preview, so it is what a card
   shows from the moment it is added until the worker first draws it, and it is the `Materials` node's
   children, which a host draws while it loads the materials. So the blueprint means the materials card
-  is coming.
+  is coming. The Polkadot app's iOS and Android apps bundle a copy of `blueprint.json` and the `blueprint-*`
+  images (`AssetPinnedPocketCards` in `trinity-user-agents`) as the card's placeholder at first launch: copy
+  them there again whenever they change.
 - **Materials** (`card-looks/layers.ts`): see [Materials](#materials).
 - **Flat** (`humanity-face.ts`): the materials card at rest, for a host that draws none or
   reports them failing (`renderer.failureSubscribe`: an expired material, one it could not check or

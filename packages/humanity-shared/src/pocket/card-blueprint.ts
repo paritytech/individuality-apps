@@ -21,6 +21,14 @@
  * (`npm run humanity:pocket:images`); an image takes no colour token, so on a
  * light theme they would not show.
  *
+ * Keep in step with the Polkadot app: its iOS and Android apps bundle a copy
+ * of the generated `blueprint.json` and `blueprint-*` images
+ * (`AssetPinnedPocketCards` in `trinity-user-agents`) and draw it until the
+ * worker first draws, so the card does not change when the worker takes over.
+ * After a change here, copy the new files there. Until an app release carries
+ * them, the app draws its old copy first, and its old image for any file that
+ * kept its name.
+ *
  * Built from the layouts both hosts draw alike, as the flat card is
  * (`humanity-face.ts`): Boxes that name their alignment, padding only on nodes
  * without a fixed size, and the one Row spread with `SpaceBetween`.
