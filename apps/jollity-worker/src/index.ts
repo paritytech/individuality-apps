@@ -92,6 +92,7 @@ import { HOST_PILL_LEAD_S, JOIN_LEAD_S, hostPillUp } from "@individuality/sign-u
 import {
   GAME_REGISTRATION_KEY,
   HUMANITY_OPEN_GAMES,
+  HUMANITY_OPEN_NONCE,
   HUMANITY_PARTICIPATION_KEY,
   JOLLITY_PARTICIPATION_KEY,
   actAt,
@@ -3062,9 +3063,13 @@ function remindersOf(read: ChainRead, byHandGame: number | null): ParticipationE
   return reminders === "none" && (tapJoining || (byHandGame !== null && index === byHandGame)) ? "follow-chain" : reminders
 }
 
-/** Humanity's card with its weekly games in view, where the player opts out and back in. */
-function weeklyGamesLink(): string {
-  return `${humanityPocketLink()}&open=${HUMANITY_OPEN_GAMES}`
+/**
+ * Humanity's card with its weekly games in view and Take a break? open, where
+ * the player opts out and back in. New at every tap (`HUMANITY_OPEN_NONCE`),
+ * or a host that still holds the card from the last tap loads nothing.
+ */
+function weeklyGamesLink(nowMs = Date.now()): string {
+  return `${humanityPocketLink()}&open=${HUMANITY_OPEN_GAMES}&${HUMANITY_OPEN_NONCE}=${nowMs.toString(36)}`
 }
 
 /**

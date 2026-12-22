@@ -32,6 +32,12 @@ describe("the open intent", () => {
     expect(openGamesPending()).toBe(false);
   });
 
+  it("takes the chat's per-tap value out with open=games", () => {
+    load("?card=humanity&open=games&tap=mjz3k2");
+    expect(openGamesPending()).toBe(true);
+    expect(window.location.search).toBe("?card=humanity");
+  });
+
   it("keeps the scratch link as it was", () => {
     load("?card=humanity&open=scratch");
     expect(openGamesPending()).toBe(false);

@@ -99,6 +99,14 @@ export const HUMANITY_PARTICIPATION_KEY = "humanity.participation"
 export const HUMANITY_OPEN_GAMES = "games"
 
 /**
+ * A parameter beside `open` that makes each such link new: both hosts keep a
+ * card's page as it is when a link names the query it was last opened with,
+ * so a second tap of the same link would load nothing and open nothing. Its
+ * value means nothing; Humanity drops it with `open`.
+ */
+export const HUMANITY_OPEN_NONCE = "tap"
+
+/**
  * Jollity's record as far as the standing reads it. The worker keeps more on
  * the same record (the tries of its automatic sign-up, what the host held).
  */

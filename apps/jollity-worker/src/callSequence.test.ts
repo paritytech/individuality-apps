@@ -9837,7 +9837,8 @@ function humanityStorage(host: WorkerHost): Map<string, unknown> {
   return store
 }
 const humanityReads = (host: WorkerHost) => vi.mocked(host.storage.readProductJSON).mock.calls.filter(([, key]) => key === HUMANITY_KEY).length
-const WEEKLY_GAMES_LINK = "polkadotapp://pocket/open?product=peopl.paseo&card=humanity&open=games"
+// a new value at every tap (`tap`), so a host that still holds the card loads it again
+const WEEKLY_GAMES_LINK = expect.stringMatching(/^polkadotapp:\/\/pocket\/open\?product=peopl\.paseo&card=humanity&open=games&tap=[0-9a-z]+$/)
 
 describe("the weekly sign-up signs the player up from the poll", () => {
   const AUTO_KEY = "jollity.participation"

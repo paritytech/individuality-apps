@@ -7,12 +7,16 @@
  * or the weekly games with Take a break? open, where the chat card's Opt out leads
  * (`open=games`, `HUMANITY_OPEN_GAMES` in `@individuality/shared-records`).
  *
+ * The chat's link carries a value that only makes each tap's link new
+ * (`HUMANITY_OPEN_NONCE`), since a host keeps the page it holds when a link
+ * repeats the last one; it goes with `open`.
+ *
  * Read once, the first time it is asked, and taken out of the address bar so a
  * reload or a back step does not open it again. The routes are in the hash,
  * so the query before it is free for this and dropping it leaves the route
  * as it was. A value this build does not know is left where it is.
  */
-import { HUMANITY_OPEN_GAMES } from "@individuality/shared-records";
+import { HUMANITY_OPEN_GAMES, HUMANITY_OPEN_NONCE } from "@individuality/shared-records";
 import { OPEN_PARAM, OPEN_SCRATCH } from "@humanity/shared/pocket/pocket-card-link.ts";
 
 type OpenIntent = typeof OPEN_SCRATCH | typeof HUMANITY_OPEN_GAMES;
@@ -26,6 +30,7 @@ function readAndStrip(): OpenIntent | null {
   const value = url.searchParams.get(OPEN_PARAM);
   if (value !== OPEN_SCRATCH && value !== HUMANITY_OPEN_GAMES) return null;
   url.searchParams.delete(OPEN_PARAM);
+  url.searchParams.delete(HUMANITY_OPEN_NONCE);
   window.history.replaceState(window.history.state, "", url.toString());
   return value;
 }
