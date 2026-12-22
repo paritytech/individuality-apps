@@ -12,7 +12,6 @@ import {
   atRiskGameNote,
   cardStatusLabel,
   firstGameConfirmedNote,
-  homeAmbient,
   homeSub,
   homeTitle,
   mayClaimDaily,
@@ -231,16 +230,6 @@ describe("mayClaimDaily", () => {
       state.notEnrolled(),
     ];
     for (const card of refused) expect(mayClaimDaily(card), JSON.stringify(card)).toBe(false);
-  });
-});
-
-describe("homeAmbient", () => {
-  it("warms the home for a member at risk who still plays, and greys it once the Membership is suspended or over", () => {
-    expect(homeAmbient(state.atRisk())).not.toBe(homeAmbient(state.member()));
-    // Out of the games no miss is recorded: the member's own light.
-    expect(homeAmbient(stateOf(read.atRisk({ seat: OUT })))).toBe(homeAmbient(state.member()));
-    expect(homeAmbient(state.suspended())).toBe(homeAmbient(state.removed()));
-    expect(homeAmbient(state.finishingRing())).toBe(homeAmbient(state.member()));
   });
 });
 

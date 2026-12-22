@@ -12,7 +12,6 @@
  *  (`.claude/plans/standing/words-draft.md` until the owner reviews them). */
 import { holdsMembership, restoring, type NextGameNote } from "@individuality/standing";
 import type { HumanityCardState } from "@humanity/shared/card/humanity-card-state.ts";
-import { heatRankForScore } from "./card-heat.ts";
 
 /**
  * Daily-dollar and prize eligibility: a person who still holds Membership may
@@ -189,22 +188,3 @@ export function atRiskGameNote(today: boolean): string {
   return today ? "Play today to keep your Membership." : "Play this game to keep your Membership.";
 }
 
-/** Ambient color for the home screen per state. */
-export function homeAmbient(state: HumanityCardState): string {
-  switch (state.stage) {
-    case "finishing":
-    case "member":
-      return state.stage === "member" && state.atRisk === true && !archived(state)
-        ? "rgba(200,140,40,0.14)"
-        : "rgba(244,114,182,0.14)";
-    case "candidate": {
-      const rank = state.progress === null ? null : heatRankForScore(state.progress.score, state.progress.threshold);
-      return rank?.ambient ?? "rgba(255,255,255,0.08)";
-    }
-    case "suspended":
-    case "removed":
-      return "rgba(160,160,160,0.12)";
-    case "new":
-      return "rgba(180,190,210,0.10)";
-  }
-}

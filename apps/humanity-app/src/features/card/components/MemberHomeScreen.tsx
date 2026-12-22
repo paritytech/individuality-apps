@@ -29,7 +29,7 @@
  *  first, the card gives up the rest (all of it on a short screen, where it
  *  fades too), and the column keeps clear of the host's game pill at the
  *  bottom of the screen (`.is-asking` in `home.css`). */
-import { useEffect, useRef, useState, type CSSProperties } from "react";
+import { useEffect, useRef, useState } from "react";
 import { animate, stagger, type AnimationPlaybackControlsWithThen } from "motion";
 import { nextGame, type MissCost } from "@individuality/standing";
 import type { Participation } from "@individuality/shared-records";
@@ -73,7 +73,6 @@ import { useNowSeconds } from "@shared/hooks/use-now-seconds.ts";
 import {
   firstGameConfirmedNote,
   gameNote,
-  homeAmbient,
   homeSub,
   homeTitle,
   mayClaimDaily,
@@ -446,16 +445,11 @@ export function MemberHomeScreen({
   // The line under the game: `nextGame` says which.
   const note = leaveError ?? (block.note == null ? undefined : (gameNote(block.note) ?? undefined));
 
-  // The home's light sits on the one verb: the next-game block glows in the
-  // card's colour instead of a wash pinned to the top of the screen.
-  const glow = { "--ambient-c": homeAmbient(state) } as CSSProperties;
-
   return (
     <Screen>
       <div
         className={asking ? "body-col member-home-col is-asking" : "body-col member-home-col"}
         ref={bodyRef}
-        style={glow}
         data-testid="humanity-home"
         data-card-state={cardStateTag(state)}
         data-seat={"seat" in state ? state.seat : undefined}

@@ -786,8 +786,12 @@ function quietLink(line: string, action: string, busy: boolean): RenderNode {
     "center",
   )
 }
-/** The height of the opt-out line: a small line of text and a few points either side of it. */
-const OPT_OUT_LINE_HEIGHT = 28
+/**
+ * The height of the opt-out line: close under the card, yet tall enough for
+ * the clear button over it to take a tap. At 28 iOS took none, since the
+ * button was squeezed below the height it draws its label at.
+ */
+const OPT_OUT_LINE_HEIGHT = 40
 /**
  * A picture and a line at the left, and a word that takes a tap at the right edge when there is one.
  *

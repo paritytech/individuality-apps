@@ -35,13 +35,6 @@
 .block-stack { display: flex; flex-direction: column; gap: 11px; }
 .block-row { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
 .game-block { display: flex; flex-direction: column; gap: 12px; }
-/* The home's ambient light, as a halo around the one verb rather than a wash
-   at the top of the screen. A shadow, not a pseudo-element: it paints only
-   outside the block, so the entrance transform can never tint the block
-   itself. It stays inside the column's 16px gutter (`.body-col` clips). */
-.member-home-col .game-block {
-  box-shadow: 0 4px 28px 0 var(--ambient-c);
-}
 .block-title { font: 600 14px var(--font-body); }
 /* fg-tertiary on the container surface fails AA at 11px, so notes sit on the
    secondary step instead. */
