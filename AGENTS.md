@@ -40,8 +40,9 @@ yourself. A rule for one product goes in its guide, a rule for both goes here.
   loads still read only the genesis of those as they load
   (`CloudStorageNetworks` in `product-sdk-cloud-storage`), and
   `packages/individuality-standing/AGENTS.md` lists what that package ports
-  from the runtime (the next-miss projection, the kickout guard, the restore
-  guard and its transaction) and the pallet lines to hold each against.
+  from the runtime (the next-miss projection, the one-miss step, the kickout
+  guard, the restore guard, no restore while parked, the restore and the
+  `Game.unregister` transactions) and the pallet lines to hold each against.
 - **Shared packages.** `packages/individuality-*` are packages any product
   can import, one concern each, and a product takes only the ones it needs.
   They sit between `@parity/product-sdk-individuality` and the products: the
