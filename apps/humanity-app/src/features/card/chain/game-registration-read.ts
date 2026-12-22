@@ -27,6 +27,7 @@ import {
   latestGameRegistration,
   type GameRegistration,
   type GameRegistrationStore,
+  registrationInFlight,
   type JSONStorage,
 } from "@individuality/shared-records";
 
@@ -127,6 +128,45 @@ export async function readBlockingGameRegistration(game: number, ownAttempt?: nu
     READ_TIMEOUT_MS, "Registration lookup timed out");
   return latestGameRegistration([other, own?.attempt === ownAttempt ? null : own]
     .filter((record) => record?.gameIndex === game && record.phase !== "failed"));
+}
+
+/**
+ * Whether a sign-up of any surface, for any game, is on its way (registering
+ * or sent, within its lifetime), read from both stores for the restore's
+ * guard (`restoreMembership`): the restore and a sign-up take the same
+ * account's fee-free allowance, one at a time. Null when a store could not
+ * be read, which holds the restore: unlike `readGameRegistration`, a failed
+ * or malformed read is not taken for none. A store the host refuses (a
+ * manifest that grants no storage) holds no sign-up this home could see.
+ */
+export async function readSignUpOnItsWay(now: number = Date.now()): Promise<boolean | null> {
+  async function inFlight(open: () => Promise<JSONStorage | null>): Promise<boolean> {
+    const store = await open();
+    if (!store) throw new Error("Registration storage unavailable");
+    try {
+      const raw = await store.readJSON(GAME_REGISTRATION_KEY);
+      if (raw == null) return false;
+      const at = typeof raw === "object" && "at" in raw ? raw.at : null;
+      // Only a well-formed record says anything; a malformed one holds.
+      if (typeof at !== "number" || !Number.isFinite(at) || !liveGameRegistration(raw, at)) {
+        throw new Error("Unreadable registration record");
+      }
+      return registrationInFlight(liveGameRegistration(raw, now));
+    } catch (error) {
+      if (error instanceof ReadRefused) return false;
+      throw error;
+    }
+  }
+  try {
+    const answers = await withTimeout(Promise.all([inFlight(jollityStorage), inFlight(getHostLocalStorage)]),
+      READ_TIMEOUT_MS, "Registration lookup timed out");
+    return answers.some(Boolean);
+  } catch (error) {
+    logger.warning("the sign-up records could not be read for the restore: {detail}", {
+      detail: error instanceof Error ? error.message : String(error),
+    });
+    return null;
+  }
 }
 
 /**

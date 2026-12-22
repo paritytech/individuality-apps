@@ -1,6 +1,8 @@
 // Copyright 2026 Parity Technologies (UK) Ltd.
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+import { registrationInFlight } from "@individuality/shared-records";
+
 import { offersRegister } from "@features/card/domain/current-game.ts";
 import { freshness, useForegroundSession } from "@shared/session/foreground-session.ts";
 import { useHumanityCard } from "@features/card/hooks/use-humanity-card.ts";
@@ -30,6 +32,8 @@ export function useWeeklyGameData(isLive: boolean) {
   const game = gameQuery.data;
   return {
     cardQuery, rawCard, registration,
+    // A sign-up of any surface on its way, which holds a restore; null until this foreground session has read the records.
+    signUpOnItsWay: freshness(registrationQuery, session) === "fresh" ? registrationInFlight(registration) : null,
     observedGame: game,
     canStart: !holdGame && !gameQuery.error && (cardQuery.signedInAt ?? 0) >= session.startedAt,
     gameQuery: {

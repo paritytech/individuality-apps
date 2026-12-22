@@ -9,7 +9,8 @@
  * `register` step. The restore carries none (`Score.register(None)`), for a
  * suspended member `restoreReadiness` of `@individuality/standing` says to
  * send for: suspended by the score, the score qualifying, still seated among
- * the players, and no game's sign-up window open. Which card is which is the
+ * the players, and no sign-up of any surface on its way, a sign-up window
+ * open or not. Which card is which is the
  * standing's to say (`registrationIntent`); nothing here decides it again.
  *
  * Pure policy over the card state and the per-person registration record
@@ -21,7 +22,7 @@
  * it is old enough that the transaction has either landed or been dropped,
  * and even then the chain is asked again first.
  */
-import { restoreReadiness, type GameRead, type RestoreReadiness } from "@individuality/standing";
+import { restoreReadiness, type RestoreReadiness } from "@individuality/standing";
 import { cardStateTag, type HumanityCardState } from "@humanity/shared/card/humanity-card-state.ts";
 
 /** Why the last attempt stopped, kept for the debug panel and the log. */
@@ -77,7 +78,8 @@ export type RegistrationIntent =
   | { send: null; why: string };
 
 /**
- * The send `state` calls for, given the game the chain runs.
+ * The send `state` calls for, given whether a sign-up of any surface is on
+ * its way (null or undefined while unread).
  *
  * - `register`: the card is finishing and its key is not sent yet. The
  *   standing's rule is the SDK's `readyToRegister` on a row the Membership
@@ -90,14 +92,13 @@ export type RegistrationIntent =
  */
 export function registrationIntent(
   state: HumanityCardState,
-  game: GameRead | null | undefined,
-  nowSeconds: number,
+  signUpOnItsWay: boolean | null | undefined,
   ownRow = true,
 ): RegistrationIntent {
   if (state.stage === "finishing" && state.step === "register") return { send: "register" };
   if (state.stage !== "suspended") return { send: null, why: `card is ${describeState(state)}` };
   if (!ownRow) return { send: null, why: "suspended, and the score row is not under the game account" };
-  const readiness = restoreReadiness(state, game, nowSeconds);
+  const readiness = restoreReadiness(state, signUpOnItsWay ?? null);
   if (readiness.restore === "send") return { send: "restore" };
   return { send: null, why: `suspended, restore ${describeReadiness(readiness)}` };
 }
@@ -136,8 +137,8 @@ export interface RegistrationGateInput {
   pausedUntil: number;
   record: PersonhoodRegistrationRecord | null;
   now: number;
-  /** The game the chain runs, for the restore's sign-up window; null while unread. */
-  game?: GameRead | null;
+  /** Whether a sign-up of any surface is on its way, which holds the restore; null while unread. */
+  signUpOnItsWay?: boolean | null;
 }
 
 function describeState(state: HumanityCardState): string {
@@ -154,7 +155,7 @@ export function registrationGate(input: RegistrationGateInput): RegistrationGate
     return { kind: "no-card", detail: "the card read found no account" };
   }
   const who = `owner ${card.owner}, card plays as ${card.playAccount}`;
-  const intent = registrationIntent(card.state, input.game, Math.floor(input.now / 1000), card.ownRow !== false);
+  const intent = registrationIntent(card.state, input.signUpOnItsWay, card.ownRow !== false);
   if (intent.send === null) return { kind: "not-ready", detail: `${intent.why}; ${who}` };
   if (input.hasSubmissionLock === false) return { kind: "unsupported-host", detail: "The host has no account submission lock" };
   if (input.busy) return { kind: "in-flight", detail: `a registration is already running; ${who}` };

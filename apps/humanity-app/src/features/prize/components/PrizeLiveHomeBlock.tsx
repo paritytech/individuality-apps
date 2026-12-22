@@ -1,6 +1,7 @@
 // Copyright 2026 Parity Technologies (UK) Ltd.
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { useNavigate } from "@tanstack/react-router";
+import { missCost } from "@individuality/standing";
 
 import type { RegisterForGameState } from "@features/card/hooks/use-register-for-game.ts";
 import type { ParticipationControl } from "@features/card/hooks/use-participation.ts";
@@ -12,6 +13,7 @@ import type { CardPromotionResult } from "@features/card/hooks/use-card-promotio
 import type { HumanityCardResult } from "@humanity/shared/card/read-humanity-card.ts";
 import { usernameClaimTarget } from "@humanity/shared/card/username-claim.ts";
 import { useHomeCardState } from "@features/card/hooks/use-home-card-state.ts";
+import { useLeaveGame } from "@features/card/hooks/use-leave-game.ts";
 
 interface PrizeLiveHomeBlockProps {
   signUp: RegisterForGameState;
@@ -44,6 +46,9 @@ export function PrizeLiveHomeBlock({
   const navigate = useNavigate();
   // The card read holds no choice: the home derives the standing again with it.
   const state = useHomeCardState(cardResult, participation.standing);
+  const leave = useLeaveGame();
+  // A card restored from an older cache may carry no snapshot: no number then.
+  const snapshot = cardResult.snapshot as typeof cardResult.snapshot | undefined;
   const target = usernameClaimTarget(cardResult);
   const openNameFlow = () => void navigate({ to: "/claim-username" });
   const usernameClaim =
@@ -73,6 +78,8 @@ export function PrizeLiveHomeBlock({
         hints={{ enabled: promotion == null }}
         atRiskSheet={{ enabled: promotion == null }}
         membershipNote={membershipNote}
+        leave={leave}
+        missCost={snapshot == null ? null : missCost(state, snapshot.chain, snapshot.rules)}
       />
       {promotion !== null && (
         <PromotionScreen

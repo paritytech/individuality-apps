@@ -37,8 +37,10 @@ import {
 import type { Participation } from "@individuality/shared-records";
 import type { HumanityCardState } from "@humanity/shared/card/humanity-card-state.ts";
 import type { CurrentGameResult } from "@features/card/domain/current-game.ts";
-import { formatAroundDate } from "@features/card/domain/game-schedule.ts";
+import { formatAroundDate, formatCardClock } from "@features/card/domain/game-schedule.ts";
 import type { ParticipationControl } from "@features/card/hooks/use-participation.ts";
+import type { LeaveGameControl } from "@features/card/hooks/use-leave-game.ts";
+import { LEAVE_GAME, LEAVE_GAME_FAILED } from "@features/card/domain/take-a-break.ts";
 import { GOING, ILL_BE_THERE, ILL_JOIN_AGAIN, PLAY_AFTER_ALL } from "@features/card/domain/weekly-game-words.ts";
 
 import {
@@ -302,11 +304,12 @@ describe("MemberHomeScreen, the standing in words", () => {
     expect(under(out)).toEqual(["Back at the start", "Your progress reset. Play a game to start again."]);
   });
 
-  it("says a suspended member whose score qualifies is being restored, and one out of the games signs up first", () => {
+  it("says a suspended member whose score qualifies is being restored, and one out of the games plays first", () => {
     expect(under(states.restoring())).toEqual(["Restoring your Membership\u2026", "Your score already qualifies."]);
+    // parked only at score 0: out of the games, it takes games first
     expect(under(states.restoring({ seat: OUT, seatPath: "free" }))).toEqual([
       "Membership suspended",
-      "Sign up for the next game and your Membership is restored.",
+      "Play games to rebuild your score. It can take more than one.",
     ]);
     expect(under(suspended)).toEqual(["Membership suspended", "Play games to rebuild your score. It can take more than one."]);
   });
@@ -329,24 +332,23 @@ describe("MemberHomeScreen, the standing in words", () => {
     }
   });
 
-  it("keeps the opt-out in reach of a removed account that still takes part, and offers it no way back in", () => {
+  it("shows a removed account no next game, whatever it chose: the line under the card explains the ending", () => {
     const removed = states.removed();
-    // the chat still signs this account up: the game shows, and the line that stops it, in the words of one with no Membership to lose
-    const html = render(removed, { game: game(false), participation: control(TAKING_PART) });
-    expect(html).toContain("Next game");
-    expect(html).toContain("Opt out of the weekly games");
-    expect(html).not.toContain("Opt out of Polkadot membership");
-    for (const offer of [ILL_BE_THERE, ILL_JOIN_AGAIN.replace(/'/g, "&#x27;"), ILL_BE_THERE.replace(/'/g, "&#x27;")]) expect(html).not.toContain(offer);
-    expect(html).not.toContain("Win a dollar today");
-    // registered for the running game: the way in stays
     const playing = { ...game(true), registrationEndsSeconds: now - 60, gameDateSeconds: now + 30, playEndsSeconds: now + 600 } as CurrentGameResult;
     mocks.nowSeconds.mockReturnValue(now);
     try {
-      expect(render(removed, { game: playing, participation: control(TAKING_PART) })).toContain("Start playing");
+      for (const [played, choice] of [[game(false), TAKING_PART], [game(true), TAKING_PART], [playing, TAKING_PART], [game(false), OPTED_OUT]] as const) {
+        const html = render(removed, { game: played, participation: control(choice) });
+        expect(html).toContain("Your Membership has ended");
+        expect(html).not.toContain("game-block");
+        expect(html).not.toContain("Next game");
+        expect(html).not.toContain("Opt out of");
+        expect(html).not.toContain("cta-pill");
+        expect(html).not.toContain("Win a dollar today");
+      }
     } finally {
       mocks.nowSeconds.mockImplementation(() => Math.floor(Date.now() / 1000));
     }
-    expect(html).not.toContain("kicked out");
   });
 
   it("never says the words the standing retired", () => {
@@ -433,13 +435,13 @@ describe("MemberHomeScreen, the sheet of a member at risk who sits the game out"
     expect(html).not.toContain("to keep your Membership");
   });
 
-  it("raises no sheet for a seated member with no choice on record, who gets I'll join again before sign-up opens", () => {
+  it("raises no sheet for a member with no choice on record, and offers no I'll join again: a seat takes part", () => {
     const open = home(NO_CHOICE);
     expect(open).not.toContain(SHEET);
     expect(open).toContain(ILL_BE_THERE);
     const ahead = home(NO_CHOICE, { game: { kind: "no-game", gameIndex: 6, nextGame: { gameDateSeconds: now + DAY, registrationStartsSeconds: now + HOUR } } });
     expect(ahead).not.toContain(SHEET);
-    expect(ahead).toContain(ILL_JOIN_AGAIN.replace(/'/g, "&#x27;"));
+    expect(ahead).not.toContain(ILL_JOIN_AGAIN.replace(/'/g, "&#x27;"));
     expect(ahead).toContain("Membership at risk");
     // no act of theirs keeps them out: the subtitle says which game counts, and the block draws no second line
     expect(ahead).toMatch(/Play [^<]+ to keep it\./);
@@ -627,8 +629,8 @@ describe("MemberHomeScreen, the game a member at risk must play, in calendar day
       } as CurrentGameResult;
       const html = render(atRisk(), { game: shut, atRiskSheet: { enabled: true, persist: false } });
       // the block has moved on to next week's game, the line under the card has not, and it can
-      // no longer be joined: the line says what missing it does
-      expect(html).toContain("Missing the game today suspends your Membership.");
+      // no longer be joined: the line names it by its start, as the chat's card does, and says what missing it does
+      expect(html).toContain(`You\u2019re not in the ${formatCardClock(new Date(2026, 8, 17, 19).getTime() / 1000)} game. Missing it suspends your Membership.`);
       expect(html).not.toMatch(/Play on [^<]+ to keep it\./);
     } finally {
       mocks.nowSeconds.mockImplementation(() => Math.floor(Date.now() / 1000));
@@ -650,7 +652,7 @@ describe("MemberHomeScreen, the game a member at risk must play, in calendar day
         playEndsSeconds: new Date(2026, 8, 17, 19, 20).getTime() / 1000,
       } as CurrentGameResult;
       const html = render(atRisk(), { game: closed, atRiskSheet: { enabled: true, persist: false } });
-      expect(html).toContain("Missing the game today suspends your Membership.");
+      expect(html).toContain(`You\u2019re not in the ${formatCardClock(new Date(2026, 8, 17, 19).getTime() / 1000)} game. Missing it suspends your Membership.`);
       expect(html).not.toContain("to keep your Membership");
       expect(html).not.toContain("home-sheet");
     } finally {
@@ -735,5 +737,35 @@ describe("MemberHomeScreen, end-to-end hooks", () => {
     } finally {
       mocks.cardHidden = true;
     }
+  });
+});
+
+describe("MemberHomeScreen, leaving a game the chain holds the player for", () => {
+  const leave = (overrides: Partial<LeaveGameControl> = {}): LeaveGameControl => ({ leave: vi.fn(), leaving: false, error: null, gameIndex: null, ...overrides });
+  const COST = { stage: "member", suspends: false, missesLeft: 2 } as const;
+  const LEAVE_WORDS = "You can miss 2 more before your Membership is suspended.";
+
+  it("words Take a break? as leaving the game while its sign-up is open and the player is on its list", () => {
+    const html = render(member, { game: game(true), participation: control(TAKING_PART), leave: leave(), missCost: COST });
+    expect(html).toContain(LEAVE_GAME);
+    expect(html).toContain(LEAVE_WORDS);
+  });
+
+  it("keeps the plain words where there is nothing to leave: not on the list, or its sign-up shut", () => {
+    const shut = { ...game(true), registrationEndsSeconds: now - 60, phase: { label: "shuffle", nextDeadlineSeconds: now + HOUR, secondsRemaining: HOUR } } as CurrentGameResult;
+    for (const played of [game(false), shut]) {
+      const html = render(member, { game: played, participation: control(TAKING_PART), leave: leave(), missCost: COST });
+      expect(html).not.toContain(LEAVE_GAME);
+    }
+    // a fixture with no way to send it says nothing of leaving
+    expect(render(member, { game: game(true), participation: control(TAKING_PART), missCost: COST })).not.toContain(LEAVE_GAME);
+  });
+
+  it("says when the chain did not take the player off the game, while it still holds them", () => {
+    const failed = leave({ error: LEAVE_GAME_FAILED, gameIndex: 7 });
+    expect(render(member, { game: game(true), participation: control({ state: "skipping-held" }), leave: failed })).toContain(LEAVE_GAME_FAILED);
+    // off the list after all, or about another game: nothing to say
+    expect(render(member, { game: game(false), participation: control({ state: "skipping" }), leave: failed })).not.toContain(LEAVE_GAME_FAILED);
+    expect(render(member, { game: game(true), participation: control({ state: "skipping-held" }), leave: leave({ error: LEAVE_GAME_FAILED, gameIndex: 6 }) })).not.toContain(LEAVE_GAME_FAILED);
   });
 });

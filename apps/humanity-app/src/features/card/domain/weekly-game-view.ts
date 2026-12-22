@@ -33,16 +33,16 @@ import * as words from "./weekly-game-words.ts";
  *  - `signUpWhileChoiceUnread` is off: while the choice is unread the player
  *    may be one the chat signs up, so I'll be there never flashes up and
  *    goes again.
- *  - `joinAgainSignsUp` is off and `takePartWithoutChoice` on: here I'll join
- *    again always records the player taking part and signs nothing, and a
- *    seated player with no choice on record can tap it too.
+ *  - `joinAgainSignsUp` is off: here I'll join again always records the
+ *    player taking part and signs nothing. A seated player with no choice on
+ *    record already takes part (the participation's `seated`), so it is not
+ *    offered to them.
  */
 export const NEXT_GAME_RULES: NextGameRules = {
   closeMarginSeconds: 60,
   joinLeadSeconds: JOIN_LEAD_S,
   signUpWhileChoiceUnread: false,
   joinAgainSignsUp: false,
-  takePartWithoutChoice: true,
 };
 
 /**

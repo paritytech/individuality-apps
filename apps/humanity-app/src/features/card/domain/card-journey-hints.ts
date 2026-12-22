@@ -89,12 +89,17 @@ export interface HomeSubContext {
   when?: string | null;
   /** The day from which a seat that is out can be removed, as "12 March"; null when the chain gives no date. */
   removalDate?: string | null;
-  /** The game named by `when` has shut its sign-up without them: it can no longer be played, only missed (`nextGame`'s note `missed-game-suspends`). */
-  shut?: boolean;
+  /**
+   * The start of the game the chain runs, as the wall clock says it ("23:00",
+   * or "11:00 PM"), when it has shut its sign-up without an at-risk member:
+   * it can no longer be played, only missed (`nextGame`'s note
+   * `missed-game-suspends`). Null when no such game.
+   */
+  shutAt?: string | null;
 }
 
 /** Home screen subtitle copy, truthful per state. */
-export function homeSub(state: HumanityCardState, { when = null, removalDate = null, shut = false }: HomeSubContext = {}): string | null {
+export function homeSub(state: HumanityCardState, { when = null, removalDate = null, shutAt = null }: HomeSubContext = {}): string | null {
   switch (state.stage) {
     case "new":
       return state.devicehood
@@ -107,7 +112,8 @@ export function homeSub(state: HumanityCardState, { when = null, removalDate = n
     case "member":
       if (archived(state)) return memberOutSub(state, removalDate);
       if (state.stage === "member" && state.atRisk === true) {
-        if (shut) return when == null ? "Missing this game suspends your Membership." : `Missing the game ${when} suspends your Membership.`;
+        // the chat's card says the same of the same game
+        if (shutAt !== null) return `You\u2019re not in the ${shutAt} game. Missing it suspends your Membership.`;
         return when == null ? "Play the next game to keep it." : `Play ${when} to keep it.`;
       }
       return null;
@@ -140,16 +146,16 @@ function memberOutSub(state: Extract<HumanityCardState, { seat: "out" | "removab
 }
 
 /**
- * Suspended subtitle: the restore on its way, the sign-up that brings it, or
- * the games it takes first. None for a suspension the score did not cause
- * (`administrative`): no game and no restore of ours undoes it, so the home
- * promises neither.
+ * Suspended subtitle: the restore on its way, or the games it takes first.
+ * None for a suspension the score did not cause (`administrative`): no game
+ * and no restore of ours undoes it, so the home promises neither. A parked
+ * suspended member always needs games (restore `play`, see `parked` in
+ * `@individuality/standing`), so no line waits on a sign-up.
  */
 function suspendedSub(state: Extract<HumanityCardState, { stage: "suspended" }>): string | null {
   if (archived(state) && state.comeBack === "closed") return "Your Membership stays suspended.";
   if (state.cause === "administrative") return null;
   if (restoring(state)) return "Your score already qualifies.";
-  if (state.restore === "ready" && archived(state)) return "Sign up for the next game and your Membership is restored.";
   return "Play games to rebuild your score. It can take more than one.";
 }
 
@@ -165,8 +171,8 @@ export function firstGameConfirmedNote(): string {
  * on this home ("Play today to keep it."), and the other notes (out of the
  * games, suspended, ended) the title's and the subtitle's, so they draw no
  * second line. A game the chain runs that shut without an at-risk member
- * (`missed-game-suspends`) is the subtitle's too ("Missing the game today
- * suspends your Membership.").
+ * (`missed-game-suspends`) is the subtitle's too ("You're not in the 23:00
+ * game. Missing it suspends your Membership.").
  */
 export function gameNote(note: NextGameNote): string | null {
   return note === "missing-suspends" ? "Missing this game suspends your Membership" : null;

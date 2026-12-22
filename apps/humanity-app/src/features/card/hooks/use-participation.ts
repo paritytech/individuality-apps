@@ -68,8 +68,11 @@ function lastKnown(next: ParticipationRecords, before: ParticipationRecords | un
  * `@individuality/shared-records`), from Jollity's record, this product's and
  * the game read, and the acts that change it. A choice shows once storage
  * took it: a write that failed leaves the standing as it was, with an error.
+ * `seated` is whether the chain seats the player in `Game.Players`: with no
+ * act on record, a seat takes part (derived, never written); unread, archived
+ * or none, it is no seat.
  */
-export function useParticipation(enabled: boolean, game: CurrentGameResult | null | undefined): ParticipationControl {
+export function useParticipation(enabled: boolean, game: CurrentGameResult | null | undefined, seated?: boolean | null): ParticipationControl {
   const queryClient = useQueryClient();
   const query = useQuery({
     queryKey: QUERY_KEY,
@@ -101,6 +104,7 @@ export function useParticipation(enabled: boolean, game: CurrentGameResult | nul
     humanity: records?.humanity,
     game: participationGame(game, nowSeconds),
     runningIndex: participationIndex(game, nowSeconds),
+    seated,
   });
   return {
     standing,

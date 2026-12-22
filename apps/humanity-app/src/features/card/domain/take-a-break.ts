@@ -9,10 +9,13 @@
  *  the participation records' business (`use-participation.ts`), not this
  *  module's.
  *
- *  The captions say what a missed game does without a number: how many
- *  misses a member has left depends on their own record and on a tier that
- *  moves, and the standing counts only the next one. */
-import type { NextGameBlock } from "@individuality/standing";
+ *  The captions say what a missed game does without a number, while the
+ *  chain does not hold the player for the game. Once it does, with the
+ *  game's sign-up still open, either answer takes them off its list
+ *  (`Game.unregister`, `leave-game.ts`), which is final for that game: the
+ *  caption then says so, with what the miss costs as a number where the
+ *  standing has one (`missCost` of `@individuality/standing`). */
+import type { MissCost, NextGameBlock } from "@individuality/standing";
 
 /** Which opt-out line `nextGame` offers: about the Membership, or about the weekly games alone. */
 export type OptOutKind = NonNullable<NextGameBlock["optOut"]>;
@@ -40,6 +43,39 @@ export const OPT_OUT_GAMES_CAPTION = "Every game you miss counts. You can opt ba
 /** The opt-out's words for a member at risk: the next missed game suspends. */
 export const OPT_OUT_SUSPENDS_CAPTION =
   "You\u2019re at risk: missing the next game suspends your Membership. You can opt back in anytime.";
+
+/** The first sentence of the caption that takes the player off a game they are signed up for. */
+export const LEAVE_GAME = "You can\u2019t join this game later, and it counts as a miss.";
+/** Said under the block when the chain did not take the player off the game. */
+export const LEAVE_GAME_FAILED = "We couldn\u2019t take you off this game. You\u2019re still signed up for it.";
+
+/**
+ * The caption of either answer while the chain holds the player for the game
+ * whose sign-up is open: they cannot join it again, it counts as a miss, and
+ * what that miss costs, where the standing counts it (null: the rules
+ * unread, or nothing to count).
+ */
+export function leaveGameCaption(cost: MissCost | null): string {
+  const then = costOf(cost);
+  return then === null ? LEAVE_GAME : `${LEAVE_GAME} ${then}`;
+}
+
+function costOf(cost: MissCost | null): string | null {
+  if (cost === null) return null;
+  switch (cost.stage) {
+    case "member":
+      if (cost.suspends) return "Missing this game suspends your Membership.";
+      return cost.missesLeft === 0
+        ? "Missing another game then suspends your Membership."
+        : `You can miss ${cost.missesLeft} more before your Membership is suspended.`;
+    case "candidate":
+      return cost.gamesAfterMiss > cost.games ? `Membership then takes ${cost.gamesAfterMiss} games instead of ${cost.games}.` : null;
+    case "suspended":
+      return cost.gamesAfterMiss > cost.games
+        ? `Getting your Membership back then takes ${cost.gamesAfterMiss} games instead of ${cost.games}.`
+        : null;
+  }
+}
 
 /** How long Hold to opt out is held before it counts. */
 export const HOLD_MS = 1_400;

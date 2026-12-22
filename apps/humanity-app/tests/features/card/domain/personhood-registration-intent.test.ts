@@ -16,17 +16,17 @@
  *
  * The rest holds the restore (`Score.register` with no key) to the guard the
  * owner set: suspended by the score, the score qualifying, still seated in
- * `Game.Players`, and never while a game's sign-up window is open.
+ * `Game.Players`, and sent as soon as no sign-up of any surface is on its
+ * way, a sign-up window open or not.
  */
 import { describe, expect, it } from "vitest";
-import type { GameRead, RingStanding } from "@individuality/standing";
+import type { RingStanding } from "@individuality/standing";
 
 import { registrationIntent } from "@features/card/domain/personhood-registration.ts";
 import { readyToRegister, type PersonhoodParticipant } from "@humanity/shared/chain/individuality.ts";
 
 import { NO_SEAT, OPTED_OUT, OUT, participant, read, REGISTERED, REMOVABLE, RULES, state, stateOf, TAKING_PART } from "../../../support/card-states.ts";
 
-const NOW_S = 1_800_000_000;
 const THRESHOLD = RULES.personhoodThreshold;
 
 // ---- The old rule, ported ------------------------------------------------------
@@ -100,7 +100,7 @@ const cardOf = (row: Partial<PersonhoodParticipant> | null, ring: RingStanding |
   stateOf(row === null ? read.fresh({ ring }) : read.candidate({ row, ring }), TAKING_PART);
 
 const registers = (row: Partial<PersonhoodParticipant> | null, ring: RingStanding | null) =>
-  registrationIntent(cardOf(row, ring), null, NOW_S).send === "register";
+  registrationIntent(cardOf(row, ring), null).send === "register";
 
 /** The one row × ring where the new gate differs from what the old path sent. */
 const keyAlreadyQueued = (row: Partial<PersonhoodParticipant> | null, ring: RingStanding | null) =>
@@ -136,24 +136,14 @@ describe("the automatic first Score.register, pinned to the rule it had", () => 
     }
   });
 
-  it("does not depend on the seat, the choice, the game or the clock", () => {
+  it("does not depend on the seat, the choice, or a sign-up on its way", () => {
     const ready = { score: THRESHOLD, reachedPersonhood: true };
-    const openSignUp: GameRead = {
-      kind: "game",
-      index: 7,
-      phase: "registration",
-      startAt: NOW_S + 86_400,
-      registrationEndsAt: NOW_S + 3_600,
-      playEndsAt: NOW_S + 86_700,
-      registered: false,
-      next: null,
-    };
     for (const seat of [REGISTERED, NO_SEAT, OUT, REMOVABLE]) {
       for (const choice of [TAKING_PART, OPTED_OUT]) {
         const card = stateOf(read.candidate({ row: ready, seat }), choice);
-        for (const game of [null, openSignUp]) {
-          expect(registrationIntent(card, game, NOW_S)).toEqual({ send: "register" });
-          expect(registrationIntent(card, game, NOW_S, false)).toEqual({ send: "register" });
+        for (const signUp of [null, true, false]) {
+          expect(registrationIntent(card, signUp)).toEqual({ send: "register" });
+          expect(registrationIntent(card, signUp, false)).toEqual({ send: "register" });
         }
       }
     }
@@ -163,61 +153,47 @@ describe("the automatic first Score.register, pinned to the rule it had", () => 
     // Kicked out as a member, then seated again as a candidate whose score cleared the threshold.
     const reseated = stateOf(read.candidate({ row: { score: THRESHOLD, reachedPersonhood: true }, ring: "suspended", seat: REGISTERED }));
     expect(reseated).toEqual({ stage: "removed" });
-    expect(registrationIntent(reseated, null, NOW_S)).toEqual({ send: null, why: "card is removed" });
-    expect(registrationIntent(state.removed(), null, NOW_S).send).toBeNull();
+    expect(registrationIntent(reseated, null)).toEqual({ send: null, why: "card is removed" });
+    expect(registrationIntent(state.removed(), false).send).toBeNull();
     // The old gate held here too (a suspended key read as Suspended), so nothing changes for them.
     expect(oldSent(participant({ score: THRESHOLD, reachedPersonhood: true }), "suspended")).toBe(false);
   });
 });
 
 describe("the restore, Score.register with no key", () => {
-  const BETWEEN_GAMES: GameRead = { kind: "none", lastIndex: 6, next: { startAt: NOW_S + 86_400 } };
-  const running = (overrides: Partial<Extract<GameRead, { kind: "game" }>> = {}): GameRead => ({
-    kind: "game",
-    index: 7,
-    phase: "registration",
-    startAt: NOW_S + 86_400,
-    registrationEndsAt: NOW_S + 3_600,
-    playEndsAt: NOW_S + 86_700,
-    registered: false,
-    next: null,
-    ...overrides,
-  });
   const ready = (overrides: Parameters<typeof read.suspended>[0] = {}) => read.suspended({ row: { score: THRESHOLD }, ...overrides });
 
-  it("is sent for a member the score suspended, whose score qualifies, who is still seated, with no sign-up window open", () => {
-    expect(registrationIntent(state.restoring(), BETWEEN_GAMES, NOW_S)).toEqual({ send: "restore" });
+  it("is sent for a member the score suspended, whose score qualifies, who is still seated, with no sign-up on its way", () => {
+    expect(registrationIntent(state.restoring(), false)).toEqual({ send: "restore" });
     // Sitting out is still a seat in Game.Players.
-    expect(registrationIntent(stateOf(ready(), OPTED_OUT), BETWEEN_GAMES, NOW_S)).toEqual({ send: "restore" });
-    expect(registrationIntent(stateOf(ready({ seat: REGISTERED })), running({ phase: "shuffle", registrationEndsAt: NOW_S - 60 }), NOW_S)).toEqual({
-      send: "restore",
-    });
+    expect(registrationIntent(stateOf(ready(), OPTED_OUT), false)).toEqual({ send: "restore" });
+    expect(registrationIntent(stateOf(ready({ seat: REGISTERED })), false)).toEqual({ send: "restore" });
     // Qualified by the chain's own flag, the score fallen under the threshold since.
-    expect(registrationIntent(stateOf(read.suspended({ row: { score: 1, reachedPersonhood: true } })), BETWEEN_GAMES, NOW_S)).toEqual({ send: "restore" });
+    expect(registrationIntent(stateOf(read.suspended({ row: { score: 1, reachedPersonhood: true } })), false)).toEqual({ send: "restore" });
   });
 
-  it("waits while a game's sign-up window is open, or the game is unread", () => {
-    expect(registrationIntent(state.restoring(), running(), NOW_S)).toEqual({ send: null, why: "suspended, restore waits on sign-up-window" });
-    expect(registrationIntent(state.restoring(), null, NOW_S)).toEqual({ send: null, why: "suspended, restore waits on game-unread" });
-    expect(registrationIntent(state.restoring(), undefined, NOW_S).send).toBeNull();
-    // The window shuts at its end, whatever the phase still says.
-    expect(registrationIntent(state.restoring(), running(), NOW_S + 3_600)).toEqual({ send: "restore" });
+  it("waits only while a sign-up of any surface is on its way, or the records that say so are unread", () => {
+    expect(registrationIntent(state.restoring(), true)).toEqual({ send: null, why: "suspended, restore waits on sign-up" });
+    expect(registrationIntent(state.restoring(), null)).toEqual({ send: null, why: "suspended, restore waits on sign-up-unread" });
+    expect(registrationIntent(state.restoring(), undefined)).toEqual({ send: null, why: "suspended, restore waits on sign-up-unread" });
   });
 
-  it("is not sent for a seat that is out of the games, or none: they sign up first", () => {
-    for (const seat of [OUT, REMOVABLE, NO_SEAT]) {
-      expect(registrationIntent(stateOf(ready({ seat })), BETWEEN_GAMES, NOW_S)).toEqual({ send: null, why: "suspended, restore not sent (no-seat)" });
+  it("is not sent for a seat with none: they sign up first; a parked seat takes games first", () => {
+    expect(registrationIntent(stateOf(ready({ seat: NO_SEAT })), false)).toEqual({ send: null, why: "suspended, restore not sent (no-seat)" });
+    // Parked only at score 0, and the suspension cleared the flag: never ready while out of the games.
+    for (const seat of [OUT, REMOVABLE]) {
+      expect(registrationIntent(stateOf(ready({ seat })), false)).toEqual({ send: null, why: "suspended, restore not sent (needs-games)" });
     }
   });
 
   it("is not sent while it takes games first, or for a suspension the score did not cause", () => {
-    expect(registrationIntent(state.suspended(), BETWEEN_GAMES, NOW_S)).toEqual({ send: null, why: "suspended, restore not sent (needs-games)" });
+    expect(registrationIntent(state.suspended(), false)).toEqual({ send: null, why: "suspended, restore not sent (needs-games)" });
     const administrative = stateOf(read.member({ ring: "suspended" }));
-    expect(registrationIntent(administrative, BETWEEN_GAMES, NOW_S)).toEqual({ send: null, why: "suspended, restore not sent (administrative)" });
+    expect(registrationIntent(administrative, false)).toEqual({ send: null, why: "suspended, restore not sent (administrative)" });
   });
 
   it("is not sent for a row under the person's alias: the game account does not own it", () => {
-    expect(registrationIntent(state.restoring(), BETWEEN_GAMES, NOW_S, false)).toEqual({
+    expect(registrationIntent(state.restoring(), false, false)).toEqual({
       send: null,
       why: "suspended, and the score row is not under the game account",
     });
@@ -225,7 +201,7 @@ describe("the restore, Score.register with no key", () => {
 
   it("is never sent for anyone who is not suspended", () => {
     for (const card of [state.devicehood(), state.candidate(), state.finishingRing(), state.member(), state.atRisk(), state.memberOut(), state.removed()]) {
-      expect(registrationIntent(card, BETWEEN_GAMES, NOW_S).send).toBeNull();
+      expect(registrationIntent(card, false).send).toBeNull();
     }
   });
 });

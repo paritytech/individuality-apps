@@ -63,7 +63,8 @@ const SPECS = {
   "finishing-register": { label: "Finishing, register", shows: { stage: "finishing", seat: "playing" }, choice: TAKING_PART },
   "finishing-ring": { label: "Finishing, ring", shows: { stage: "finishing", seat: "playing" }, choice: TAKING_PART },
   member: { label: "Member", shows: { stage: "member", seat: "playing", atRisk: false }, choice: TAKING_PART },
-  "member-no-choice": { label: "Member, no choice", shows: { stage: "member", seat: "sitting-out", atRisk: false }, choice: NO_CHOICE },
+  // seated with no act on record: the seat takes part
+  "member-no-choice": { label: "Member, no choice", shows: { stage: "member", seat: "playing", atRisk: false }, choice: NO_CHOICE },
   "member-skipping": { label: "Member, skipping", shows: { stage: "member", seat: "sitting-out", atRisk: false }, choice: SKIPPING },
   "member-opted-out": { label: "Member, opted out", shows: { stage: "member", seat: "sitting-out", atRisk: false }, choice: OPTED_OUT },
   "member-other": { label: "Member, by another road", shows: { stage: "member", seat: "none", atRisk: false }, choice: NO_CHOICE },
@@ -76,7 +77,7 @@ const SPECS = {
   "member-removable": { label: "Member, can be removed", shows: { stage: "member", seat: "removable", atRisk: false }, choice: TAKING_PART },
   suspended: { label: "Suspended, needs games", shows: { stage: "suspended", seat: "playing" }, choice: TAKING_PART },
   "suspended-restoring": { label: "Suspended, restoring", shows: { stage: "suspended", seat: "playing" }, choice: TAKING_PART },
-  "suspended-ready-out": { label: "Suspended, ready, out", shows: { stage: "suspended", seat: "out" }, choice: TAKING_PART },
+  "suspended-out": { label: "Suspended, out of the games", shows: { stage: "suspended", seat: "out" }, choice: TAKING_PART },
   "suspended-administrative": { label: "Suspended, not by the score", shows: { stage: "suspended", seat: "playing" }, choice: TAKING_PART },
   removed: { label: "Removed", shows: { stage: "removed" }, choice: NO_CHOICE },
   "removed-reseated": { label: "Removed, seated again", shows: { stage: "removed" }, choice: TAKING_PART },
@@ -278,8 +279,9 @@ function chainOf(
       return chain(suspended(4), PLAYERS, "suspended");
     case "suspended-restoring":
       return chain(suspended(THRESHOLD), PLAYERS, "suspended");
-    case "suspended-ready-out":
-      return chain(suspended(THRESHOLD), OUT, "suspended", "free");
+    // Parked only at score 0 (`parked` in @individuality/standing): suspended and ready and out is unreachable.
+    case "suspended-out":
+      return chain(suspended(0), OUT, "suspended", "free");
     // The score still recognises them; the ring holds their key suspended.
     case "suspended-administrative":
       return chain(member(), PLAYERS, "suspended");

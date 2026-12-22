@@ -30,7 +30,7 @@
  *  bottom of the screen (`.is-asking` in `home.css`). */
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { animate, stagger, type AnimationPlaybackControlsWithThen } from "motion";
-import { nextGame } from "@individuality/standing";
+import { nextGame, type MissCost } from "@individuality/standing";
 import type { Participation } from "@individuality/shared-records";
 
 import { Screen } from "@shared/components/chrome.tsx";
@@ -40,6 +40,8 @@ import { cardStateTag, type HumanityCardState } from "@humanity/shared/card/huma
 import type { CurrentGameResult } from "@features/card/domain/current-game.ts";
 import type { RegisterForGameState } from "@features/card/hooks/use-register-for-game.ts";
 import type { ParticipationControl } from "@features/card/hooks/use-participation.ts";
+import type { LeaveGameControl } from "@features/card/hooks/use-leave-game.ts";
+import { leaveGameCaption } from "@features/card/domain/take-a-break.ts";
 import { openGamesPending, settleOpenGames } from "@shared/navigation/open-scratch-intent.ts";
 import { useDebugStore } from "@features/debug/debug-store.ts";
 import { MemberCard } from "./MemberCard.tsx";
@@ -62,6 +64,7 @@ import { atRiskGameAt, NEXT_GAME_RULES, playersOf, toGameRead } from "@features/
 import {
   calendarDaysBetween,
   formatAroundDate,
+  formatCardClock,
   formatGameDay,
   formatGameWeekday,
 } from "@features/card/domain/game-schedule.ts";
@@ -126,6 +129,13 @@ export interface MemberHomeScreenProps {
   /** Where the automatic `Score.register` stands, as one quiet line, or
    *  null when there is nothing to say (`useAutoRegisterPersonhood`). */
   membershipNote?: string | null;
+  /** Leaving a game the chain holds the player for, at a skip or an
+   *  opt-out while its sign-up is open (`Game.unregister`). Fixtures have
+   *  none: their answers record the choice alone. */
+  leave?: LeaveGameControl;
+  /** What one more recorded miss costs the player (`missCost`), for the
+   *  words of leaving a game; null when the standing has no number. */
+  missCost?: MissCost | null;
 }
 
 /** The card rises into place first, then the page builds beneath it: the
@@ -160,6 +170,8 @@ export function MemberHomeScreen({
   signUp,
   participation,
   membershipNote = null,
+  leave,
+  missCost = null,
 }: MemberHomeScreenProps) {
   // The chat card's Opt out opens the home with its weekly games in view.
   const [gamesAsked, setGamesAsked] = useState(openGamesPending);
@@ -172,6 +184,8 @@ export function MemberHomeScreen({
   const stage = state.stage;
   /** Set up by the Polkadot app: everyone but a new person the lite ring does not hold. */
   const enrolled = state.stage !== "new" || state.devicehood;
+  /** The next-game block: none for a removed Membership, which plays no more games; the title and the line under the card say why. */
+  const showsGame = enrolled && state.stage !== "removed";
   // A failed game read must not leave stale schedule labels behind: drop the
   // game entirely so the weekday and countdown go quiet and the weekly block
   // renders its unavailable state.
@@ -277,7 +291,19 @@ export function MemberHomeScreen({
   };
 
   // The quiet line under the next game, and whether its panel is open.
-  const optOut = enrolled && participation != null ? block.optOut : null;
+  const optOut = showsGame && participation != null ? block.optOut : null;
+  // The game the chain holds the player for while its sign-up is open: a
+  // skip or an opt-out takes them off its list, which is final for it.
+  const heldOpen =
+    scheduled != null && scheduled.registered === true && scheduled.phase.label === "registration" && now < scheduled.registrationEndsSeconds
+      ? scheduled.gameIndex
+      : null;
+  const leaving =
+    leave != null && heldOpen !== null
+      ? { caption: leaveGameCaption(missCost), onLeave: () => leave.leave(heldOpen) }
+      : null;
+  // Said while the chain still holds the player for the game they asked to leave.
+  const leaveError = leave?.error != null && leave.gameIndex === heldOpen ? leave.error : null;
   const breakShown = optOut != null;
   const [askingBreak, setAskingBreak] = useState(false);
   const asking = askingBreak && breakShown;
@@ -319,7 +345,7 @@ export function MemberHomeScreen({
     {
       // Both point at the card, so neither has anything to point at while it is hidden.
       card: !cardHidden,
-      register: enrolled && block.mode === "registration-open",
+      register: showsGame && block.mode === "registration-open",
       stripe: !cardHidden && enrolled && early,
     },
     // Tips are for a newcomer; a member has seen this screen many times.
@@ -333,7 +359,7 @@ export function MemberHomeScreen({
   const mustPlay = block.mustPlay;
   const aheadAt = atRiskGameAt(block);
   // the game the chain runs shut without them: it can only be missed now, and `nextGame` says so
-  const aheadShut = block.note === "missed-game-suspends";
+  const aheadShut = block.note === "missed-game-suspends" && block.shut !== null ? formatCardClock(block.shut.startAt) : null;
   const daysLeft = aheadAt == null ? null : Math.max(0, calendarDaysBetween(now, aheadAt));
   const when =
     aheadAt == null || daysLeft == null
@@ -369,7 +395,7 @@ export function MemberHomeScreen({
     setSheetAnswered(sheet.gameIndex);
   };
   // The line under the game: `nextGame` says which.
-  const note = block.note == null ? undefined : (gameNote(block.note) ?? undefined);
+  const note = leaveError ?? (block.note == null ? undefined : (gameNote(block.note) ?? undefined));
 
   // The home's light sits on the one verb: the next-game block glows in the
   // card's colour instead of a wash pinned to the top of the screen.
@@ -405,7 +431,7 @@ export function MemberHomeScreen({
           </div>
         )}
 
-        <UnderCard title={homeTitle(state)} sub={homeSub(state, { when, removalDate, shut: aheadShut })} />
+        <UnderCard title={homeTitle(state)} sub={homeSub(state, { when, removalDate, shutAt: aheadShut })} />
 
         {/* Above the next game: finishing the membership is what this home
             is doing for the person right now. */}
@@ -415,7 +441,7 @@ export function MemberHomeScreen({
           </p>
         )}
 
-        {enrolled && (
+        {showsGame && (
           <WeeklyGameBlock
             block={block}
             players={playersOf(shownGame, block)}
@@ -445,6 +471,7 @@ export function MemberHomeScreen({
                         control={participation}
                         kind={optOut}
                         missSuspends={block.missSuspends}
+                        leaving={leaving}
                       />
                     ),
                   }

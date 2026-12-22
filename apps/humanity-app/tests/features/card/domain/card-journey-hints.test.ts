@@ -25,7 +25,7 @@ import { OPTED_OUT, OUT, read, REMOVABLE, RULES, SKIPPING, state, stateOf, TAKIN
 /** Out of the games on an account that cannot take a seat again. */
 const CLOSED = { seat: OUT, seatPath: "ineligible" } as const;
 const candidateOut = (seatPath: "free" | "ineligible") => stateOf(read.candidate({ row: { score: 0 }, seat: OUT, seatPath }));
-/** Suspended, the score qualifying, but out of the games: nothing is sent until they sign up. */
+/** Suspended with a score at the threshold, but out of the games: unreachable on the runtime (a seat is parked only at score 0), read as needing games. */
 const readyButOut = () => stateOf(read.suspended({ row: { score: 10 }, seat: OUT, seatPath: "free" }));
 /** Recognized by the score, the key suspended in the ring: not the score's doing. */
 const administrative = () => stateOf(read.member({ ring: "suspended" }));
@@ -58,7 +58,9 @@ describe("homeTitle and homeSub", () => {
     const atRisk = state.atRisk();
     expect(homeTitle(atRisk)).toBe("Membership at risk");
     expect(homeSub(atRisk, { when: "this Saturday" })).toBe("Play this Saturday to keep it.");
-    expect(homeSub(atRisk, { when: "today", shut: true })).toBe("Missing the game today suspends your Membership.");
+    // the game the chain runs shut without them: named by its start, as the chat's card names it
+    expect(homeSub(atRisk, { when: "today", shutAt: "23:00" })).toBe("You\u2019re not in the 23:00 game. Missing it suspends your Membership.");
+    expect(homeSub(atRisk, { shutAt: "11:00 PM" })).toBe("You\u2019re not in the 11:00 PM game. Missing it suspends your Membership.");
     expect(homeSub(atRisk, { when: "today" })).toBe("Play today to keep it.");
     expect(homeSub(atRisk, { when: "tomorrow" })).toBe("Play tomorrow to keep it.");
     expect(homeSub(atRisk)).toBe("Play the next game to keep it.");
@@ -91,10 +93,11 @@ describe("homeTitle and homeSub", () => {
     expect(line(stateOf(read.suspended(CLOSED)))).toEqual([title, "Your Membership stays suspended."]);
   });
 
-  it("tells a suspended member the way back: games, the restore on its way, or the sign-up that brings it", () => {
+  it("tells a suspended member the way back: games, or the restore on its way", () => {
     expect(line(state.suspended())).toEqual(["Membership suspended", "Play games to rebuild your score. It can take more than one."]);
     expect(line(state.restoring())).toEqual(["Restoring your Membership\u2026", "Your score already qualifies."]);
-    expect(line(readyButOut())).toEqual(["Membership suspended", "Sign up for the next game and your Membership is restored."]);
+    // a parked suspended member takes games first, whatever the row says: no line waits on a sign-up
+    expect(line(readyButOut())).toEqual(["Membership suspended", "Play games to rebuild your score. It can take more than one."]);
     // Sitting out is still a seat among the players: the restore goes all the same.
     expect(homeTitle(stateOf(read.suspended({ row: { score: 10 } }), OPTED_OUT))).toBe("Restoring your Membership\u2026");
   });

@@ -8,24 +8,11 @@ import {
   stopBackoffMs,
   type RegistrationGateInput,
 } from "@features/card/domain/personhood-registration.ts";
-import type { GameRead } from "@individuality/standing";
 
-import { OUT, read, state, stateOf } from "../../../support/card-states.ts";
+import { NO_SEAT, OUT, read, state, stateOf } from "../../../support/card-states.ts";
 
 /** Cleared the threshold, the key not sent: the card the first registration is for. */
 const ready = state.finishingRegister();
-/** No game on: nothing holds a restore back. */
-const BETWEEN_GAMES: GameRead = { kind: "none", lastIndex: 6, next: null };
-const OPEN_SIGN_UP: GameRead = {
-  kind: "game",
-  index: 7,
-  phase: "registration",
-  startAt: 10_000 + 86_400,
-  registrationEndsAt: 10_000 + 3_600,
-  playEndsAt: 10_000 + 86_700,
-  registered: false,
-  next: null,
-};
 const base: RegistrationGateInput = {
   live: true,
   card: { kind: "card", owner: "5Owner", state: ready, playAccount: "5Play" },
@@ -65,7 +52,7 @@ describe("registrationGate", () => {
 
   it("fires the restore for a suspended member the standing says to send for, under the same holds", () => {
     const restoring = { kind: "card", owner: "5Owner", state: state.restoring(), playAccount: "5Play" } as const;
-    const input: RegistrationGateInput = { ...base, card: restoring, game: BETWEEN_GAMES };
+    const input: RegistrationGateInput = { ...base, card: restoring, signUpOnItsWay: false };
     expect(registrationGate(input)).toEqual({
       kind: "firing",
       send: "restore",
@@ -82,16 +69,19 @@ describe("registrationGate", () => {
   it("holds the restore back, with the reason, until it may go", () => {
     const of = (cardState: typeof ready, ownRow = true) =>
       ({ kind: "card", owner: "5Owner", state: cardState, playAccount: "5Play", ownRow }) as const;
-    const gate = (card: RegistrationGateInput["card"], game: GameRead | null) => registrationGate({ ...base, card, game });
-    // never while a game's sign-up window is open: the chat worker's sign-up shares the fee-free allowance
-    expect(gate(of(state.restoring()), { ...OPEN_SIGN_UP, registrationEndsAt: base.now / 1000 + 60 })).toEqual({
+    const gate = (card: RegistrationGateInput["card"], signUpOnItsWay: boolean | null) => registrationGate({ ...base, card, signUpOnItsWay });
+    // never while a sign-up is on its way: it shares the account's fee-free allowance, one at a time
+    expect(gate(of(state.restoring()), true)).toEqual({
       kind: "not-ready",
-      detail: "suspended, restore waits on sign-up-window; owner 5Owner, card plays as 5Play",
+      detail: "suspended, restore waits on sign-up; owner 5Owner, card plays as 5Play",
     });
-    expect(gate(of(state.restoring()), null).detail).toContain("restore waits on game-unread");
-    expect(gate(of(state.suspended()), BETWEEN_GAMES).detail).toContain("restore not sent (needs-games)");
-    expect(gate(of(stateOf(read.suspended({ row: { score: 10 }, seat: OUT }))), BETWEEN_GAMES).detail).toContain("restore not sent (no-seat)");
-    expect(gate(of(state.restoring(), false), BETWEEN_GAMES).detail).toContain("the score row is not under the game account");
+    expect(gate(of(state.restoring()), null).detail).toContain("restore waits on sign-up-unread");
+    expect(registrationGate({ ...base, card: of(state.restoring()) }).detail).toContain("restore waits on sign-up-unread");
+    expect(gate(of(state.suspended()), false).detail).toContain("restore not sent (needs-games)");
+    expect(gate(of(stateOf(read.suspended({ row: { score: 10 }, seat: NO_SEAT }))), false).detail).toContain("restore not sent (no-seat)");
+    // parked: only at score 0, so it takes games first
+    expect(gate(of(stateOf(read.suspended({ row: { score: 10 }, seat: OUT }))), false).detail).toContain("restore not sent (needs-games)");
+    expect(gate(of(state.restoring(), false), false).detail).toContain("the score row is not under the game account");
   });
 
   it("says when a held registration may try again", () => {

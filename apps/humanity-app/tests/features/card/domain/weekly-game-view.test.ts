@@ -282,7 +282,8 @@ describe("the block, end to end as the chat card", () => {
     ["the way back for a player who skips, with no game listed", none, SKIPPING, {}, notScheduled(playAfterAll)],
     ["You're going before sign-up opens, for a player who takes part", before, TAKING_PART, {}, upcoming("going", null)],
     ["no way in before sign-up opens, for a newcomer", before, NO_CHOICE, newcomer, upcoming(null, null)],
-    ["I'll join again before sign-up opens, for a seated player with no choice on record", before, NO_CHOICE, {}, upcoming(null, iWillJoinAgain)],
+    // a seat takes part with no act on record (the participation's `seated`): no way in to offer before sign-up opens
+    ["no button before sign-up opens, for a player with no choice on record", before, NO_CHOICE, {}, upcoming(null, null)],
     ["I'll join again before sign-up opens, for a player who opted out", before, OPTED_OUT, {}, upcoming(null, iWillJoinAgain)],
     ["Skipping this game and Play after all, for a player who skips", before, SKIPPING, {}, upcoming("skipping", playAfterAll)],
     ["You're going while the chat signs a player who takes part up", game(), TAKING_PART, {}, ahead("going", null)],

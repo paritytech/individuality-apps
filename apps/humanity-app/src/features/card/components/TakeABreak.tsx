@@ -20,8 +20,11 @@
  *
  *  A caption under the title says what the picked answer costs, without a
  *  number: a skip is a missed game, and for a member at risk either answer
- *  is the miss that suspends (`missSuspends`). The motion is CSS (`home.css`), with a
- *  reduced-motion path that keeps the fades. */
+ *  is the miss that suspends (`missSuspends`). While the chain holds the
+ *  player for the game whose sign-up is open (`leaving`), either answer also
+ *  takes them off its list (`Game.unregister`), final for that game, and
+ *  both captions say so, with what the miss costs as a number. The motion
+ *  is CSS (`home.css`), with a reduced-motion path that keeps the fades. */
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type MouseEvent, type PointerEvent } from "react";
 import type { ParticipationAct } from "@individuality/shared-records";
 import type { CurrentGameResult } from "@features/card/domain/current-game.ts";
@@ -105,10 +108,13 @@ export interface BreakPanelProps {
   kind: OptOutKind;
   /** Sitting the next game out suspends the Membership (`nextGame`): both captions warn of it. */
   missSuspends: boolean;
+  /** Set while the chain holds the player for the game whose sign-up is
+   *  open: either answer then takes them off its list, which `caption` says. */
+  leaving?: { caption: string; onLeave: () => void } | null;
 }
 
 /** Take a break?: the next-game block's other face. */
-export function BreakPanel({ open, onClose, game, nowSeconds, control, kind, missSuspends }: BreakPanelProps) {
+export function BreakPanel({ open, onClose, game, nowSeconds, control, kind, missSuspends, leaving = null }: BreakPanelProps) {
   const titleId = useId();
   const heading = useRef<HTMLHeadingElement>(null);
   const skipped = skipGameIndex(game, nowSeconds);
@@ -129,6 +135,7 @@ export function BreakPanel({ open, onClose, game, nowSeconds, control, kind, mis
   const answer = (act: ParticipationAct) => {
     onClose();
     control.act(act);
+    leaving?.onLeave();
   };
   const onKeyDown = (event: KeyboardEvent) => {
     if (event.key !== "Escape") return;
@@ -151,10 +158,10 @@ export function BreakPanel({ open, onClose, game, nowSeconds, control, kind, mis
       </div>
       <div className="break-swap break-caption" aria-live="polite">
         <p className={pick === "skip" ? "is-on" : undefined} aria-hidden={pick !== "skip"}>
-          {skipCaption(missSuspends)}
+          {leaving?.caption ?? skipCaption(missSuspends)}
         </p>
         <p className={pick === "out" ? "is-on" : undefined} aria-hidden={pick !== "out"}>
-          {optOutCaption(kind, missSuspends)}
+          {leaving?.caption ?? optOutCaption(kind, missSuspends)}
         </p>
       </div>
       <div className="break-options" role="radiogroup" aria-label={TAKE_A_BREAK}>

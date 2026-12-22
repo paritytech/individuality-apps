@@ -59,9 +59,9 @@ describe("useHomeCardState", () => {
     expect(result.current).toMatchObject({ seat: "sitting-out", why: "skipping" });
     rerender({ choice: OPTED_OUT });
     expect(result.current).toMatchObject({ seat: "sitting-out", why: "opted-out" });
-    // No act on record: sitting out, never read as taking part.
+    // No act on record on a seat in Game.Players: the seat takes part (the participation's `seated`).
     rerender({ choice: NO_CHOICE });
-    expect(result.current).toMatchObject({ seat: "sitting-out", why: "no-choice" });
+    expect(result.current).toMatchObject({ seat: "playing" });
     rerender({ choice: CHOICE_UNKNOWN });
     expect(result.current).toMatchObject({ seat: "sitting-out", why: "choice-unread" });
   });

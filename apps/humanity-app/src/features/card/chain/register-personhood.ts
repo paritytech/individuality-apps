@@ -26,19 +26,21 @@
  * `@individuality/standing/chain`), and is sent the same way: from the
  * candidate account, the signer wrapped in `withScoreParticipant`
  * (`restoreMembership` below). It needs no ring-VRF key, so none of the key
- * stages; it asks the chain again first, as the registration does: the
- * standing and the game the chain runs, both at one best block, and sends
- * only when `restoreReadiness` says so of those.
+ * stages; it asks the chain again first, as the registration does, and
+ * sends as soon as `restoreReadiness` says so: while no sign-up of any
+ * surface is on its way, which it reads after marking itself on its way.
  */
 import type { PeopleApi } from "@humanity/shared/chain/client.ts";
 import type { PolkadotClient } from "polkadot-api";
-import { playerStanding, restoreReadiness, type GameRead } from "@individuality/standing";
+import { playerStanding, restoreReadiness, type RestoreReadiness } from "@individuality/standing";
+import { restoreMarkStore } from "@individuality/shared-records";
 import { pinnedBlock, readChainStanding, readMembershipRing, restoreMembershipTx, standingRules } from "@individuality/standing/chain";
 
 import { CHOICE_UNREAD } from "@humanity/shared/card/humanity-card-state.ts";
 
 import {
   getAccountsProvider,
+  getHostLocalStorage,
   toHex,
   type AccountsProvider,
   type RegisteredRingVrfKey,
@@ -46,7 +48,6 @@ import {
 import {
   individualityChain,
   membershipRingLocation,
-  readCurrentGame,
   readRegistrationEligibility,
   registerMessage,
   registerPersonhoodTx,
@@ -73,9 +74,7 @@ import {
 import { loggerFor } from "@humanity/shared/logging/logger.ts";
 import { withTimeout } from "@humanity/shared/utils/with-timeout.ts";
 
-import { toGameRead } from "@features/card/domain/weekly-game-view.ts";
-
-import { toCurrentGameResult } from "./current-game-data.ts";
+import { readSignUpOnItsWay } from "./game-registration-read.ts";
 import { signedAccountNonce } from "./promotion-nonce.ts";
 import { guardedAccountSigner } from "./game-account-submission.ts";
 
@@ -247,42 +246,28 @@ function stopOf(error: unknown): Stop {
   return stop("failed", submissionDetail(error) || describeError(error));
 }
 
-/**
- * The game the chain runs at `best`, as the restore's guard reads it: the
- * SDK's own game read with every block it asks for pinned to that one. Null
- * when the read fails, which sends nothing. `nowSeconds` is the chain's time
- * at that block, which the read's own countdowns are taken from.
- */
-async function readGameAt(
-  client: PolkadotClient,
-  api: PeopleApi,
-  account: string,
-  best: Awaited<ReturnType<PolkadotClient["getBestBlocks"]>>[number],
-  signal: AbortSignal | undefined,
-): Promise<((nowSeconds: number) => GameRead | null) | null> {
-  const pinned = { getFinalizedBlock: async () => best, getBestBlocks: async () => [best], getUnsafeApi: () => client.getUnsafeApi() };
-  const read = await readCurrentGame(individualityChain(pinned, api), {
-    signal,
-    players: [{ tag: "Account", accountAddress: account }],
-  });
-  if (!read.ok) {
-    logger.warning("the game could not be read for the restore: {detail}", { detail: describeError(read.error) });
-    return null;
-  }
-  return (nowSeconds) => toGameRead(toCurrentGameResult(read.value, nowSeconds));
-}
+/** The restore's mark for the chat worker (`HUMANITY_RESTORE_KEY`), in this product's own host storage. */
+const restoreMarks = restoreMarkStore(async () => (await getHostLocalStorage()) ?? null);
 
 /**
  * Restore a suspended Membership: `Score.register(None)` from the candidate
- * account. The chain is asked again first, at the best block (the block a
- * transaction is validated against): the card and the game the home holds
- * may be cached reads, days old on a cold start, and a restore that already
- * landed, a seat archived since, or a sign-up window that opened must send
- * nothing. So the standing and the game are both read here, at that one
- * block, and nothing the caller holds decides. The window is judged by that
- * block's timestamp, never the device clock: a phone running fast would read
- * a window still open on the chain as shut. A failed send spends the
- * account's fee-free allowance, which the chat worker's sign-up shares.
+ * account, as soon as the standing allows it, a sign-up window open or not.
+ *
+ * The chain is asked again first, at the best block (the block a
+ * transaction is validated against): the card the home holds may be a
+ * cached read, days old on a cold start, and a restore that already landed
+ * or a seat archived since must send nothing. So the standing is read here,
+ * and nothing the caller holds decides.
+ *
+ * The restore and a sign-up are signed by the same account on the same
+ * fee-free allowance, which takes one at a time; a sign-up refused for it is
+ * refused for good. So the two never overlap: the restore marks itself on
+ * its way for the chat worker first (`restoreMarkStore` of
+ * `@individuality/shared-records`), and only then reads the sign-up records
+ * of every surface, and sends only while none is on its way. Whichever of
+ * the two checks last sees the other. The mark turns `sent` once the restore
+ * is out, which holds the worker a few blocks more, and is cleared when
+ * nothing went out.
  */
 export async function restoreMembership({
   api,
@@ -301,38 +286,67 @@ export async function restoreMembership({
       `this deploy is not ${personhoodProductId(network)}; it does not send for the person`,
     );
   }
+  const scope = { genesis: network.peopleChain.genesisHash, account: candidate.address };
+  let marked = false;
+  let broadcast = false;
+  const notReady = (detail: string): RegisterPersonhoodOutcome => {
+    logger.info("stage eligibility: nothing to send; {detail}", { detail });
+    return { kind: "not-ready", detail };
+  };
   try {
     onStage?.(`candidate ${candidate.address}`);
-    onStage?.("eligibility: reading the standing and the game");
+    onStage?.("eligibility: reading the standing");
     const [best] = await client.getBestBlocks();
     if (best === undefined) throw new Error("the chain named no best block");
-    // The ring is not asked: the restore's guard is the score row, the seat and the game.
-    const [read, gameAt] = await Promise.all([
-      readChainStanding(client, { account: candidate.address, at: { hash: best.hash, number: best.number }, ring: "skip" }),
-      readGameAt(client, api, candidate.address, best, signal),
-    ]);
-    // the chain's time at the block both were read at
-    const chainNowMs = read.standing.at.timestampMs;
-    const chainNowSeconds = Math.floor(chainNowMs / 1000);
-    const standing = playerStanding(read.standing, standingRules(read.tier, null, null), CHOICE_UNREAD, chainNowMs);
-    const readiness = restoreReadiness(standing, gameAt === null ? null : gameAt(chainNowSeconds), chainNowSeconds);
+    // The ring is not asked: the restore's guard is the score row and the seat.
+    const read = await readChainStanding(client, { account: candidate.address, at: { hash: best.hash, number: best.number }, ring: "skip" });
+    const standing = playerStanding(read.standing, standingRules(read.tier, null, null), CHOICE_UNREAD, read.standing.at.timestampMs);
+    const describe = (readiness: Exclude<RestoreReadiness, { restore: "send" }>) =>
+      `participant ${candidate.address} is ${standing.stage}; restore ` +
+      (readiness.restore === "wait" ? `waits on ${readiness.on}` : `not sent (${readiness.why})`);
+    const standingAlone = restoreReadiness(standing, false);
+    if (standingAlone.restore !== "send") return notReady(describe(standingAlone));
+
+    onStage?.("mark: the restore is on its way, for the chat's sign-up");
+    await restoreMarks.mark(scope, "sending", Date.now());
+    marked = true;
+    onStage?.("eligibility: reading the sign-ups on their way");
+    const readiness = restoreReadiness(standing, await readSignUpOnItsWay());
     if (readiness.restore !== "send") {
-      const detail =
-        `participant ${candidate.address} is ${standing.stage}; restore ` +
-        (readiness.restore === "wait" ? `waits on ${readiness.on}` : `not sent (${readiness.why})`);
-      logger.info("stage eligibility: nothing to send; {detail}", { detail });
-      return { kind: "not-ready", detail };
+      await clearMark(scope);
+      marked = false;
+      return notReady(describe(readiness));
     }
     logger.info("stage eligibility: ready to restore at threshold {threshold}", {
       threshold: read.tier.personhoodThreshold,
     });
     logger.info("stage submit: Score.register with no key from {candidate}", { candidate: candidate.address });
     const tx = restoreMembershipTx(individualityChain(client, api));
-    return await submitScoreRegister(tx, { candidate, signal, onStage, onSigning, onFinalized, onBroadcast });
+    const outcome = await submitScoreRegister(tx, {
+      candidate, signal, onStage, onSigning, onFinalized,
+      onBroadcast: (txHash) => {
+        broadcast = true;
+        void restoreMarks.mark(scope, "sent", Date.now()).catch(markFailed);
+        onBroadcast?.(txHash);
+      },
+    });
+    // In its block (or past the watch): the allowance recovers from about now.
+    await restoreMarks.mark(scope, "sent", Date.now()).catch(markFailed);
+    return outcome;
   } catch (error) {
+    // Nothing went out: the chat's sign-up need not wait on it.
+    if (marked && !broadcast) await clearMark(scope);
     signal?.throwIfAborted();
     return stopOf(error);
   }
+}
+
+function markFailed(error: unknown): void {
+  logger.warning("the restore mark could not be written: {detail}", { detail: describeError(error) });
+}
+
+async function clearMark(scope: { genesis: string }): Promise<void> {
+  await restoreMarks.clear(scope).catch(markFailed);
 }
 
 /**

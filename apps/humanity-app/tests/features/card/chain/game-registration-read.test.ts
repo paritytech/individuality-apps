@@ -21,7 +21,7 @@ vi.mock("@humanity/shared/logging/logger.ts", () => ({
   loggerFor: () => ({ info: vi.fn(), debug: vi.fn(), warning: vi.fn(), error: vi.fn() }),
 }));
 
-import { readBlockingGameRegistration, readGameRegistration } from "@features/card/chain/game-registration-read.ts";
+import { readBlockingGameRegistration, readGameRegistration, readSignUpOnItsWay } from "@features/card/chain/game-registration-read.ts";
 
 const NOW = 1_800_000_000_000;
 
@@ -118,5 +118,50 @@ describe("readGameRegistration", () => {
     mocks.read.mockResolvedValueOnce(ok(stored(fromChat)));
     mocks.own.readJSON.mockRejectedValueOnce(new Error("no storage"));
     await expect(readGameRegistration(NOW)).resolves.toEqual(fromChat);
+  });
+});
+
+describe("readSignUpOnItsWay, the restore's guard", () => {
+  beforeEach(() => {
+    mocks.read.mockReset().mockResolvedValue(ok(undefined));
+    mocks.own.readJSON.mockReset().mockResolvedValue(null);
+    mocks.getTruApi.mockResolvedValue({ localStorage: { read: mocks.read } });
+    mocks.getHostLocalStorage.mockResolvedValue(mocks.own);
+  });
+
+  const record = (phase: string, surface = "chat", at = NOW - 1_000) => ({ gameIndex: 1304, phase, surface, at, attempt: 3 });
+
+  it("says no when neither store holds a sign-up on its way", async () => {
+    await expect(readSignUpOnItsWay(NOW)).resolves.toBe(false);
+    // an ended one is not on its way
+    mocks.read.mockResolvedValueOnce(ok(stored(record("registered"))));
+    mocks.own.readJSON.mockResolvedValueOnce(record("failed", "humanity"));
+    await expect(readSignUpOnItsWay(NOW)).resolves.toBe(false);
+  });
+
+  it("says yes for a sign-up on its way in either store, for any game", async () => {
+    mocks.read.mockResolvedValueOnce(ok(stored(record("registering"))));
+    await expect(readSignUpOnItsWay(NOW)).resolves.toBe(true);
+    mocks.own.readJSON.mockResolvedValueOnce({ ...record("sent", "humanity"), gameIndex: 9 });
+    await expect(readSignUpOnItsWay(NOW)).resolves.toBe(true);
+  });
+
+  it("says no for one whose lifetime is over", async () => {
+    mocks.read.mockResolvedValueOnce(ok(stored(record("registering", "chat", NOW - REGISTERING_TTL_MS - 1))));
+    await expect(readSignUpOnItsWay(NOW)).resolves.toBe(false);
+  });
+
+  it("answers null, which holds the restore, for a store that fails or a record that does not parse", async () => {
+    mocks.read.mockRejectedValueOnce(new Error("bridge closed"));
+    await expect(readSignUpOnItsWay(NOW)).resolves.toBeNull();
+    mocks.own.readJSON.mockResolvedValueOnce({ phase: "registering" });
+    await expect(readSignUpOnItsWay(NOW)).resolves.toBeNull();
+    mocks.getHostLocalStorage.mockResolvedValueOnce(null);
+    await expect(readSignUpOnItsWay(NOW)).resolves.toBeNull();
+  });
+
+  it("reads a store the host refuses as holding none: a manifest that grants no storage", async () => {
+    mocks.read.mockResolvedValueOnce(refused("AccessNotGranted"));
+    await expect(readSignUpOnItsWay(NOW)).resolves.toBe(false);
   });
 });

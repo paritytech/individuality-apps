@@ -97,8 +97,8 @@ afterEach(cleanup);
 describe("WeeklyGameBlock by where the player stands", () => {
   it.each<[string, CurrentGameResult, Participation | undefined, string[], string[], string[]]>([
     ["a new player, while sign-up is open", OPEN, { state: "new" }, [], [ILL_BE_THERE], [OPT_OUT, ILL_JOIN_AGAIN]],
-    // Seated with no choice on record: sitting out, with the way in the same as after an opt-out.
-    ["a seated player with no choice on record, before sign-up opens", UPCOMING, { state: "new" }, [], [ILL_JOIN_AGAIN], [ILL_BE_THERE, OPT_OUT]],
+    // No choice on record: a seated one takes part already (the participation's `seated`), so I'll join again is never theirs.
+    ["a player with no choice on record, before sign-up opens", UPCOMING, { state: "new" }, [], [], [ILL_JOIN_AGAIN, ILL_BE_THERE, OPT_OUT]],
     ["a player whose choice is not read yet", OPEN, { state: "unknown" }, [], [], [ILL_BE_THERE, OPT_OUT, ILL_JOIN_AGAIN]],
     ["a fixture with no standing, on the game", REGISTERED, undefined, [GOING], [], [OPT_OUT]],
     ["a player who takes part, before the chat signs them up", OPEN, { state: "taking-part", game: "signing" }, [GOING], [], [ILL_BE_THERE, OPT_OUT]],

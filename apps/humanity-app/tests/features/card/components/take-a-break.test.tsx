@@ -22,6 +22,9 @@ import {
   HOLD_MS,
   HOLD_TO_OPT_OUT,
   KEEP_PLAYING,
+  LEAVE_GAME,
+  LEAVE_GAME_FAILED,
+  leaveGameCaption,
   OPT_OUT,
   OPT_OUT_CAPTION,
   OPT_OUT_FOR_NOW,
@@ -70,7 +73,13 @@ function control(standing: Participation = TAKING_PART, overrides: Partial<Parti
 }
 
 /** The panel (the next-game block's other face) and the line under it, as the home holds them, open state included. */
-function Harness(props: { game: CurrentGameResult | null; control: ParticipationControl; missSuspends: boolean; kind: OptOutKind }) {
+function Harness(props: {
+  game: CurrentGameResult | null;
+  control: ParticipationControl;
+  missSuspends: boolean;
+  kind: OptOutKind;
+  leaving?: { caption: string; onLeave: () => void } | null;
+}) {
   const [open, setOpen] = useState(false);
   return createElement(
     Fragment,
@@ -195,7 +204,9 @@ describe("what an answer costs", () => {
   it("picks the line by the stage: the Membership for one who holds or is finishing it, or is suspended, the games for everyone else", () => {
     const kindOf = (state: Parameters<typeof nextGame>[0]) => nextGame(state, toGameRead(UPCOMING), TAKING_PART, now, NEXT_GAME_RULES).optOut;
     for (const of of [read.member(), read.atRisk(), read.finishingRing(), read.finishingRegister(), read.suspended()]) expect(kindOf(stateOf(of, TAKING_PART))).toBe("membership");
-    for (const of of [read.fresh(), read.candidate(), read.removed()]) expect(kindOf(stateOf(of, TAKING_PART))).toBe("weekly-games");
+    for (const of of [read.fresh(), read.candidate()]) expect(kindOf(stateOf(of, TAKING_PART))).toBe("weekly-games");
+    // a removed Membership takes no automatic sign-up to opt out of
+    expect(kindOf(stateOf(read.removed(), TAKING_PART))).toBeNull();
   });
 
   it("draws no row of games and counts none: what a miss does is said without a number", () => {
@@ -353,5 +364,77 @@ describe("Hold to opt out", () => {
     expect(view.getByRole("button", { name: HOLD_TO_OPT_OUT })).toBe(hold);
     fireEvent.click(hold, { detail: 0 });
     expect(participation.act).not.toHaveBeenCalled();
+  });
+});
+
+describe("leaving a game the chain holds the player for, its sign-up open", () => {
+  it("says it is final for the game and a miss, with what the miss costs where the standing counts it", () => {
+    expect(LEAVE_GAME).toBe("You can\u2019t join this game later, and it counts as a miss.");
+    expect(leaveGameCaption({ stage: "member", suspends: false, missesLeft: 2 })).toBe(
+      "You can\u2019t join this game later, and it counts as a miss. You can miss 2 more before your Membership is suspended.",
+    );
+    expect(leaveGameCaption({ stage: "member", suspends: true })).toBe(
+      "You can\u2019t join this game later, and it counts as a miss. Missing this game suspends your Membership.",
+    );
+    // the miss after this one is the one that suspends
+    expect(leaveGameCaption({ stage: "member", suspends: false, missesLeft: 0 })).toBe(
+      "You can\u2019t join this game later, and it counts as a miss. Missing another game then suspends your Membership.",
+    );
+    expect(leaveGameCaption({ stage: "candidate", games: 3, gamesAfterMiss: 5 })).toBe(
+      "You can\u2019t join this game later, and it counts as a miss. Membership then takes 5 games instead of 3.",
+    );
+    expect(leaveGameCaption({ stage: "suspended", games: 2, gamesAfterMiss: 4 })).toBe(
+      "You can\u2019t join this game later, and it counts as a miss. Getting your Membership back then takes 4 games instead of 2.",
+    );
+    // the rules unread, or a miss that changes no count: the first sentence alone
+    expect(leaveGameCaption(null)).toBe(LEAVE_GAME);
+    expect(leaveGameCaption({ stage: "candidate", games: 3, gamesAfterMiss: 3 })).toBe(LEAVE_GAME);
+  });
+
+  it("says the failure plainly", () => {
+    expect(LEAVE_GAME_FAILED).toBe("We couldn\u2019t take you off this game. You\u2019re still signed up for it.");
+  });
+
+  const leavingHarness = () => {
+    const onLeave = vi.fn();
+    const participation = control();
+    const caption = leaveGameCaption({ stage: "member", suspends: false, missesLeft: 2 });
+    const view = render(createElement(Harness, { game: REGISTERED, control: participation, missSuspends: false, kind: "membership", leaving: { caption, onLeave } }));
+    fireEvent.click(view.getByRole("button", { name: OPT_OUT }));
+    return { view, onLeave, participation, caption };
+  };
+
+  it("puts the leave's words in place of both captions", () => {
+    const { view, caption } = leavingHarness();
+    const captions = Array.from(view.container.querySelectorAll(".break-caption p")).map((p) => p.textContent);
+    expect(captions).toEqual([caption, caption]);
+    expect(view.container.textContent).not.toContain(SKIP_CAPTION);
+    expect(view.container.textContent).not.toContain(OPT_OUT_CAPTION);
+  });
+
+  it("takes the player off the game at a skip, after recording it", () => {
+    const { view, onLeave, participation } = leavingHarness();
+    fireEvent.click(view.getByRole("button", { name: SKIP_NEXT_GAME }));
+    expect(participation.act).toHaveBeenCalledExactlyOnceWith({ skip: 7 });
+    expect(onLeave).toHaveBeenCalledOnce();
+  });
+
+  it("takes the player off the game at an opt-out, and not before it is confirmed", () => {
+    const { view, onLeave, participation } = leavingHarness();
+    fireEvent.click(radio(view, OPT_OUT_FOR_NOW));
+    const hold = holdButton(view);
+    fireEvent.keyDown(hold, { key: "Enter" });
+    fireEvent.click(hold, { detail: 0 });
+    expect(onLeave).not.toHaveBeenCalled();
+    fireEvent.click(hold, { detail: 0 });
+    expect(participation.act).toHaveBeenCalledExactlyOnceWith("opt-out");
+    expect(onLeave).toHaveBeenCalledOnce();
+  });
+
+  it("sends nothing on Keep playing", () => {
+    const { view, onLeave, participation } = leavingHarness();
+    fireEvent.click(view.getByRole("button", { name: KEEP_PLAYING }));
+    expect(participation.act).not.toHaveBeenCalled();
+    expect(onLeave).not.toHaveBeenCalled();
   });
 });

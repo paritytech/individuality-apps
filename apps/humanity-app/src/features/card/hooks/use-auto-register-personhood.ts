@@ -22,12 +22,12 @@
  * key), sent the same way and under the same record, backoff and
  * diagnostics: only when `restoreReadiness` of `@individuality/standing`
  * says to send (suspended by the score, the score qualifying, still seated
- * among the players, no sign-up window open). The gate here reads the game
- * the home holds, and only one read since this mount, never a persisted one;
- * the send reads the game again itself, at the block it reads the standing
- * (`restoreMembership`), so a window that opened since sends nothing. The
- * home says "Restoring your Membership…" for such a card from its title, so
- * this adds no line for it.
+ * among the players, no sign-up of any surface on its way), a sign-up
+ * window open or not. The gate here reads the sign-up records the home
+ * polls; the send marks the restore on its way for the chat worker and then
+ * reads them again itself (`restoreMembership`), so a sign-up started since
+ * sends nothing. The home says "Restoring your Membership…" for such a card
+ * from its title, so this adds no line for it.
  */
 import { useEffect, useReducer } from "react";
 import { useIsMutating, useMutation, useQueryClient } from "@tanstack/react-query";
@@ -37,7 +37,6 @@ import {
   restoreMembership,
   type RegisterPersonhoodOutcome,
 } from "@features/card/chain/register-personhood.ts";
-import type { CurrentGameResult } from "@features/card/domain/current-game.ts";
 import {
   nextAttemptAt,
   stopBackoffMs,
@@ -46,7 +45,6 @@ import {
   type RegistrationSend,
   type RegistrationStopKind,
 } from "@features/card/domain/personhood-registration.ts";
-import { toGameRead } from "@features/card/domain/weekly-game-view.ts";
 import {
   finishRegistrationRun,
   recordRegistrationGate,
@@ -302,19 +300,17 @@ async function runAttempt(
  * Fire the registration for a card that has cleared the threshold, retry it
  * until it lands, and say where it stands: `null` when there is nothing to
  * say, else the one quiet line the home shows under the card. `live` is
- * false on demo and fixture pages, which never send anything. `game` is the
- * game the chain runs, which decides when a restore may go (never while a
- * sign-up window is open); unread, no restore is sent. The caller hands it
- * only once it was read since this mount: a game held over from an earlier
- * launch says nothing of the window now.
+ * false on demo and fixture pages, which never send anything.
+ * `signUpOnItsWay` says whether a sign-up of any surface is on its way,
+ * which holds a restore (the two share the account's fee-free allowance);
+ * unread (null), no restore is sent. The send reads it again itself.
  */
 export function useAutoRegisterPersonhood(
   card: HumanityCardResult | undefined,
   live: boolean,
-  game?: CurrentGameResult | null,
+  signUpOnItsWay?: boolean | null,
 ): string | null {
   const queryClient = useQueryClient();
-  const gameRead = toGameRead(game);
   // Read off the mutation cache, not the observer: an attempt started from
   // an effect can outlive the observer that started it (a remount, or
   // StrictMode's effect replay), which then never hears it settle.
@@ -355,7 +351,7 @@ export function useAutoRegisterPersonhood(
       card?.kind === "card"
         ? { kind: "card", owner: card.accountAddress, state: card.state, playAccount, ownRow: card.participantKey !== "person" }
         : card,
-    game: gameRead,
+    signUpOnItsWay: signUpOnItsWay ?? null,
     busy,
     pausedUntil: paused,
     hasSubmissionLock: !!navigator.locks,

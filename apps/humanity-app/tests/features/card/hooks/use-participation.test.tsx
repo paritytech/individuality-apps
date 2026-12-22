@@ -32,10 +32,10 @@ const REGISTERED: CurrentGameResult = {
   liteSignUp: null,
 };
 
-function setup(game: CurrentGameResult | null = REGISTERED) {
+function setup(game: CurrentGameResult | null = REGISTERED, seated?: boolean | null) {
   const client = new QueryClient();
   const wrapper = ({ children }: { children: ReactNode }) => createElement(QueryClientProvider, { client }, children);
-  return renderHook(() => useParticipation(true, game), { wrapper });
+  return renderHook(() => useParticipation(true, game, seated), { wrapper });
 }
 
 afterEach(cleanup);
@@ -49,6 +49,18 @@ describe("useParticipation", () => {
     const hook = setup();
     expect(hook.result.current.standing).toEqual({ state: "unknown" });
     await waitFor(() => expect(hook.result.current.standing).toEqual({ state: "taking-part", game: "registered" }));
+  });
+
+  it("reads a seat in Game.Players with no act on record as taking part, and no seat as new", async () => {
+    mocks.read.mockResolvedValue({ jollity: null, humanity: null });
+    const seated = setup({ kind: "no-game", gameIndex: 6, nextGame: null }, true);
+    await waitFor(() => expect(seated.result.current.standing).toEqual({ state: "taking-part", game: "none" }));
+    cleanup();
+    for (const seat of [false, null, undefined]) {
+      const hook = setup({ kind: "no-game", gameIndex: 6, nextGame: null }, seat);
+      await waitFor(() => expect(hook.result.current.standing).toEqual({ state: "new" }));
+      cleanup();
+    }
   });
 
   it("keeps the standing it knew through a later read that fails, and writes by none of it", async () => {

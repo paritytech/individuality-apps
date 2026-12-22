@@ -71,7 +71,6 @@ describe("debug scenarios", () => {
       "candidate out",
       "finishing playing",
       "member playing",
-      "member sitting-out(no-choice)",
       "member sitting-out(skipping)",
       "member sitting-out(opted-out)",
       "member none",
@@ -93,7 +92,7 @@ describe("debug scenarios", () => {
     expect(standingOf("member-other")).toMatchObject({ origin: "other" });
     expect(standingOf("suspended")).toMatchObject({ cause: "missed-games", restore: "play" });
     expect(standingOf("suspended-restoring")).toMatchObject({ cause: "missed-games", restore: "ready" });
-    expect(standingOf("suspended-ready-out")).toMatchObject({ restore: "ready", comeBack: "open" });
+    expect(standingOf("suspended-out")).toMatchObject({ restore: "play", comeBack: "open" });
     expect(standingOf("suspended-administrative")).toMatchObject({ cause: "administrative", restore: null });
     expect(standingOf("candidate-out")).toMatchObject({ comeBack: "open" });
     expect(standingOf("candidate-out-closed")).toMatchObject({ comeBack: "closed" });
@@ -119,11 +118,10 @@ describe("debug scenarios", () => {
   });
 
   it("puts the restore only where the standing's guard sends it", () => {
-    const between = { kind: "none", lastIndex: 42, next: null } as const;
-    const readiness = (id: DebugScenarioId) => restoreReadiness(standingOf(id), between, NOW_MS / 1000);
+    const readiness = (id: DebugScenarioId) => restoreReadiness(standingOf(id), false);
     expect(readiness("suspended-restoring")).toEqual({ restore: "send" });
     expect(readiness("suspended")).toEqual({ restore: "no", why: "needs-games" });
-    expect(readiness("suspended-ready-out")).toEqual({ restore: "no", why: "no-seat" });
+    expect(readiness("suspended-out")).toEqual({ restore: "no", why: "needs-games" });
     expect(readiness("suspended-administrative")).toEqual({ restore: "no", why: "administrative" });
     expect(readiness("removed")).toEqual({ restore: "no", why: "not-suspended" });
   });
@@ -171,8 +169,8 @@ describe("the Pocket card's mirror of a scenario", () => {
     ["member-removable", "Can be removed", "tab"],
     ["suspended-restoring", "Restoring\u2026", "cut"],
     ["suspended", "Suspended", "cut"],
-    // Ready, but out of the games: nothing is sent until they sign up.
-    ["suspended-ready-out", "Suspended", "cut"],
+    // Out of the games: parked only at score 0, it takes games first.
+    ["suspended-out", "Suspended", "cut"],
     ["suspended-administrative", "Suspended", "cut"],
   ] as const)("%s reads %s on the member's card, with the %s", (id, words, overlay) => {
     const look = lookFor(id);
