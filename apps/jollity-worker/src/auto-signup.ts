@@ -55,6 +55,12 @@ export { AUTO_SIGNUP_CLOSE_MARGIN_MS }
 export const AUTO_SIGNUP_TRIES = 3
 /** The wait after the first failed try, doubled after each one after it. */
 export const AUTO_SIGNUP_BACKOFF_MS = 5 * 60_000
+/**
+ * The wait after a try withdrawn because Humanity's restore was on its way:
+ * a few blocks, the restore's own `sent` mark holding the rest. The try is
+ * given back, since nothing was refused.
+ */
+export const AUTO_SIGNUP_RESTORE_WAIT_MS = 30_000
 
 /** Why the worker gave up on one game for good: each would fail the same way again, or would put a prompt in front of the player. */
 export type AutoSignupStop =
@@ -218,6 +224,8 @@ export type AutoSignupWait =
   | "draw-not-open"
   /** the chain holds the player */
   | "registered"
+  /** the player left this game (`Game.unregister`): the chain takes no second sign-up for it */
+  | "left"
   /** the read could not say whether the chain holds the player */
   | "unknown"
   /** a sign-up of this worker is on its way */
@@ -272,6 +280,7 @@ export function autoSignupDecision(input: AutoSignupInput): AutoSignupDecision {
   const chainNowMs = input.nowMs + read.clockOffsetMs
   if (chainNowMs >= running.registrationEnds * 1000 - AUTO_SIGNUP_CLOSE_MARGIN_MS) return wait("closing")
   if (running.registered === true) return wait("registered")
+  if (running.left === true) return wait("left")
   // An unread registration is not evidence the player is out.
   if (running.registered !== false) return wait("unknown")
   // As the card holds back I'll be there while the draw is shut: the ticket of every draw goes in only with the sign-up.
@@ -330,6 +339,9 @@ export function cutShort(game: AutoSignupGame): AutoSignupGame {
  *
  * - a try that never started (a sign-up of this worker was on its way, or the
  *   record of a stopped worker could not be read) spends nothing but its wait;
+ * - one withdrawn because Humanity's restore was on its way (`restoringAt`,
+ *   when the withdrawal saw the mark) is given back too, with a short wait
+ *   (`AUTO_SIGNUP_RESTORE_WAIT_MS`);
  * - a try whose transaction went out and did not end with the chain holding the
  *   player stops the game as `unconfirmed`: it may still land, and the owner's
  *   rule is never a second signature while a first may still land. So does one
@@ -341,9 +353,12 @@ export function cutShort(game: AutoSignupGame): AutoSignupGame {
  * - a stop when the same try would fail again or would have to ask the player,
  *   else the wait `claimTry` set.
  */
-export function afterTry(before: AutoSignupGame | undefined, claimed: AutoSignupGame, end: SignupEnd | null): AutoSignupGame {
+export function afterTry(before: AutoSignupGame | undefined, claimed: AutoSignupGame, end: SignupEnd | null, restoringAt?: number): AutoSignupGame {
   const ended = closed(claimed)
-  if (end === null || end.outcome === "not-started") return { ...closed(before ?? { index: claimed.index, tries: 0, retryAt: 0 }), retryAt: claimed.retryAt }
+  const givenBack = (retryAt: number) => ({ ...closed(before ?? { index: claimed.index, tries: 0, retryAt: 0 }), retryAt })
+  if (end === null || end.outcome === "not-started") return givenBack(claimed.retryAt)
+  // withdrawn for Humanity's restore, before anything went out: nothing was refused
+  if (restoringAt !== undefined && end.outcome === "withdrawn" && !end.broadcast) return givenBack(restoringAt + AUTO_SIGNUP_RESTORE_WAIT_MS)
   if (end.outcome === "sent") return end.confirmed ? { ...ended, signedUp: true } : ended
   // a submit given up on before its broadcast is kept off the wire, but the
   // worker still takes no chance on it

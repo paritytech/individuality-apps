@@ -24,6 +24,7 @@ import { decPayload, encPayload, type GameCardData, type IntroData } from "./ren
 import { BOT_ICON, ROOM_ICON, UNSEEN, WORKER_HEARTBEAT_KEY, type Scheduled, type SeenGame, type StoredOutcome } from "./state"
 import { decodeTelemetryEnvelope, telemetryRecords, type TelemetryRecord } from "./testing/telemetry-envelope"
 import { GENESIS, SITUATIONS as STANDING_SITUATIONS, standingRead } from "./testing/standing"
+import { AUTO_SIGNUP_RESTORE_WAIT_MS } from "./auto-signup"
 
 /** Whether a frame is the card before sign-up opens: Next game over the leaf of its date, with no button to sign up and no word on the player. */
 function isNextGameAhead(frame: unknown): boolean {
@@ -47,6 +48,7 @@ vi.mock("./chain", () => ({
   playerAddress: vi.fn(),
   readGame: vi.fn(),
   readPlayerStanding: vi.fn(),
+  readSeatNow: vi.fn(),
   // pure, and as chain.ts has it: the key under a root that covers it, or a member recognised outside the game
   nameReadyOf: (held: { ring: string | null; row: { participant: { recognition: string } } | null }) =>
     held.ring === "included" || held.row?.participant.recognition === "ExternallyRecognized",
@@ -217,6 +219,7 @@ async function withChain(...reads: ChainRead[]) {
   vi.mocked(chain.readPlayerStanding).mockReset().mockResolvedValue(standingRead("candidate", { gamesToMembership: null, chain: { ...STANDING_SITUATIONS.candidate, seat: undefined } }))
   vi.mocked(chain.connectAssetHub).mockResolvedValue(null)
   vi.mocked(chain.readPastGames).mockResolvedValue(pastGames([], null))
+  vi.mocked(chain.readSeatNow).mockReset().mockResolvedValue(true)
   for (const read of reads) vi.mocked(chain.readGame).mockResolvedValueOnce(read)
   return chain
 }
@@ -10721,6 +10724,134 @@ describe("the weekly sign-up signs the player up from the poll", () => {
       resetTelemetry()
     }
   })
+
+  describe("Humanity's restore, a left game and the seat", () => {
+    const RESTORE_KEY = "humanity.restore"
+    const RECORD_KEY = `jollity.membership.chat:${ADDRESS}`
+    const restoreMark = (phase: "sending" | "sent" = "sending") => ({ [GENESIS]: { account: ADDRESS, phase, at: Date.now() } })
+
+    it("holds its sign-up while Humanity's restore is on its way, and signs once the mark is gone", async () => {
+      // Given: the player takes part, game 7 open; Humanity is restoring the Membership
+      const game = running()
+      await withChain(...Array.from({ length: 6 }, () => chainRead({ running: game })))
+      const engine = await signupEngineWith(async () => ({ ok: true }))
+      const host = signingHost()
+      host.store.set(AUTO_KEY, ON)
+      const humanity = humanityStorage(host)
+      humanity.set(RESTORE_KEY, restoreMark())
+
+      // When
+      const tick = await started(host)
+      await poll(tick, host)
+
+      // Then: nothing signed, no try spent
+      expect(engine.register).not.toHaveBeenCalled()
+      expect(host.store.get(AUTO_KEY)).toEqual(ON)
+
+      // When: the mark is gone
+      humanity.delete(RESTORE_KEY)
+      await poll(tick, host)
+
+      // Then
+      await vi.waitFor(() => expect(engine.register).toHaveBeenCalledTimes(1))
+    })
+
+    it("gives a try withdrawn for the restore back, with a short wait", async () => {
+      // Given: the mark appears after the poll decided, before the signer is asked
+      const game = running()
+      await withChain(...Array.from({ length: 3 }, () => chainRead({ running: game })))
+      const engine = await signupEngineWith(async () => ({ ok: true }))
+      const host = signingHost()
+      host.store.set(AUTO_KEY, ON)
+      let markReads = 0
+      vi.mocked(host.storage.readProductJSON).mockImplementation((async (_product: string, key: string) =>
+        key === RESTORE_KEY && ++markReads > 1 ? restoreMark() : null) as never)
+
+      // When
+      await started(host)
+
+      // Then: withdrawn, the try given back, the next one a few blocks off rather than the backoff's minutes
+      await vi.waitFor(() => expect(host.store.get(AUTO_KEY)).toMatchObject({ game: { index: game.index, tries: 0 } }))
+      expect(engine.register).not.toHaveBeenCalled()
+      const kept = host.store.get(AUTO_KEY) as { game: { retryAt: number; open?: boolean } }
+      expect(kept.game.open).toBeUndefined()
+      expect(kept.game.retryAt - Date.now()).toBeLessThanOrEqual(AUTO_SIGNUP_RESTORE_WAIT_MS)
+    })
+
+    it("never signs a player back into a game they left: the chain takes no second sign-up", async () => {
+      // Given: game 7 open, the chain says Unregistered, the player takes part
+      const game = running({ registered: false, left: true })
+      await withChain(...Array.from({ length: 3 }, () => chainRead({ running: game })))
+      const engine = await signupEngineWith(async () => ({ ok: true }))
+      const host = signingHost()
+      host.store.set(AUTO_KEY, ON)
+
+      // When
+      const tick = await started(host)
+      await poll(tick, host)
+
+      // Then
+      expect(engine.register).not.toHaveBeenCalled()
+      expect(host.store.get(AUTO_KEY)).toEqual(ON)
+    })
+
+    it("signs a seated player with no act on record up only while a fresh read still seats them", async () => {
+      // Given: no act in either record, a seat in Game.Players, game 7 open
+      const game = running()
+      const chain = await withChain(...Array.from({ length: 4 }, () => chainRead({ running: game })))
+      vi.mocked(chain.readPlayerStanding).mockResolvedValue(standingRead("candidate", { gamesToMembership: null }))
+      // the seat was parked since the poll's standing read
+      vi.mocked(chain.readSeatNow).mockResolvedValue(false)
+      const engine = await signupEngineWith(async () => ({ ok: true }))
+      const host = signingHost()
+      humanityStorage(host)
+
+      // When
+      const tick = await started(host)
+      await poll(tick, host)
+
+      // Then: the try was withdrawn at the send, and nothing signed
+      expect(chain.readSeatNow).toHaveBeenCalledWith(expect.anything(), ADDRESS)
+      expect(engine.register).not.toHaveBeenCalled()
+    })
+
+    it("signs a seated player with no act on record up, the seat read fresh at the send", async () => {
+      // Given
+      const game = running()
+      const chain = await withChain(...Array.from({ length: 4 }, () => chainRead({ running: game })))
+      vi.mocked(chain.readPlayerStanding).mockResolvedValue(standingRead("candidate", { gamesToMembership: null }))
+      const engine = await signupEngineWith(async () => ({ ok: true }))
+      const host = signingHost()
+      humanityStorage(host)
+
+      // When
+      await started(host)
+
+      // Then
+      await vi.waitFor(() => expect(engine.register).toHaveBeenCalledTimes(1))
+      expect(chain.readSeatNow).toHaveBeenCalledWith(expect.anything(), ADDRESS)
+    })
+
+    it("signs nothing for a Membership Humanity recorded as removed, whatever the choice", async () => {
+      // Given
+      const game = running()
+      const chain = await withChain(...Array.from({ length: 6 }, () => chainRead({ running: game })))
+      vi.mocked(chain.readPlayerStanding).mockResolvedValue(standingRead("new"))
+      const engine = await signupEngineWith(async () => ({ ok: true }))
+      const host = signingHost()
+      host.store.set(AUTO_KEY, ON)
+      host.store.set(RECORD_KEY, { version: 2, genesis: GENESIS, stage: "new", held: false, claimable: false, restoredPending: false, resetPending: false, block: null, announced: ["membership"] })
+      humanityStorage(host).set("humanity.removed", { [GENESIS]: { account: ADDRESS, at: 1 } })
+
+      // When
+      const tick = await started(host)
+      for (let beat = 0; beat < 4; beat++) await poll(tick, host)
+
+      // Then
+      expect(engine.register).not.toHaveBeenCalled()
+      expect(host.store.get(AUTO_KEY)).toEqual(ON)
+    })
+  })
 })
 
 describe("the weekly sign-up keeps to the owner's rules on a phone that suspends the worker", () => {
@@ -12068,6 +12199,24 @@ describe("where the player stands with the weekly games decides every reminder o
     // Then: the notices still ahead are booked again
     expect(pushedTexts(host).slice(3)).toEqual(expect.arrayContaining([HOUR_NOTICE, TEN_MINUTES_NOTICE]))
     expect(cancelled(host)).toEqual([41, 42, 43])
+  })
+
+  it("cancels every notice booked for a game the player left (Game.unregister), though their choice still takes part", async () => {
+    // Given: a player who takes part, with the game's notices booked
+    const { game, host, tick } = await bookedForAnOpenGame((host) => host.store.set(AUTO_KEY, ON))
+    humanityStorage(host)
+    await tick(host)
+    expect(pushes(host)).toBe(3)
+
+    // When: the chain says they left the game, which takes no second sign-up
+    const chain = await import("./chain")
+    vi.mocked(chain.readGame).mockReset().mockResolvedValue(chainRead({ running: { ...game, registered: false, left: true } }))
+    await later(tick, host)
+    await later(tick, host)
+
+    // Then: nothing asks them to sign up for it again
+    expect(cancelled(host)).toEqual([41, 42, 43])
+    expect(pushes(host)).toBe(3)
   })
 
   it("books no notice at all, the opening of sign-up included, for a player who opted out before the game opened", async () => {

@@ -91,6 +91,12 @@ export interface RunningGame {
   /** Null when the registration could not be read, which is not the same as unregistered. */
   registered: boolean | null
   /**
+   * True once the player left this game (`Game.unregister`, the chain's
+   * `Unregistered`): the chain takes no second sign-up for it
+   * (`UnregisteredFromGame`). Absent otherwise.
+   */
+  left?: true
+  /**
    * False while a prize draw of the game does not take entries yet, which is
    * when the chat card shows the game with nothing to tap. Null when the game has no draw or
    * the draws could not be read.
@@ -425,6 +431,7 @@ function toChainRead(result: CurrentGameResult, clockOffsetMs: number, record?: 
       airdropsScheduled: game.airdropsScheduled,
       registered:
         registration.tag === "Registered" ? true : registration.tag === "NotRegistered" || registration.tag === "Unregistered" ? false : null,
+      ...(registration.tag === "Unregistered" ? { left: true as const } : {}),
       drawOpen: null,
       // The record the SDK read, or the count the SDK keeps should it read none.
       players: record === undefined ? game.playerCount : playerCountOf(record),
@@ -547,6 +554,21 @@ const gamesLeft = (state: PersonhoodState | null) => (state?.tag === "Candidate"
  * chain of that genesis, if it kept one and the read at `at` is of that same
  * chain, so the block time is measured from the first read of this run.
  */
+/**
+ * Whether the chain seats the player in `Game.Players` at the best block,
+ * read now: the one fact a seat-only consent to the automatic sign-up rests
+ * on, which the poll's standing read (every few ticks, and carried across a
+ * frozen worker) may have outlived. Null when the read fails.
+ */
+export async function readSeatNow(people: People, address: string): Promise<boolean | null> {
+  try {
+    const { standing } = await readChainStanding(people.client, { account: address, at: "best", ring: "skip" })
+    return standing.seat === undefined ? null : standing.seat.list === "players"
+  } catch {
+    return null
+  }
+}
+
 export async function readPlayerStanding(
   people: People,
   address: string,

@@ -11,6 +11,7 @@ import type { GameRegistration, Participation } from "@individuality/shared-reco
 import {
   AUTO_SIGNUP_BACKOFF_MS,
   AUTO_SIGNUP_CLOSE_MARGIN_MS,
+  AUTO_SIGNUP_RESTORE_WAIT_MS,
   AUTO_SIGNUP_TRIES,
   afterTry,
   autoSignupDecision,
@@ -95,6 +96,8 @@ describe("the weekly sign-up decides", () => {
     ["the chain clock is past the close the device clock is not", { read: read(game(), { clockOffsetMs: OPEN_FOR * 1000 }) }, "closing"],
     ["a draw does not take entries yet", { read: read(game({ drawOpen: false })) }, "draw-not-open"],
     ["the chain holds the player", { read: read(game({ registered: true })) }, "registered"],
+    // the chain takes no second sign-up for a game the player left (`UnregisteredFromGame`)
+    ["the player left this game", { read: read(game({ registered: false, left: true })) }, "left"],
     ["the registration read failed", { read: read(game({ registered: null })) }, "unknown"],
     // this worker's own sign-up
     ["a sign-up of this worker is busy", { signup: { kind: "busy", gameIndex: 7 } }, "busy"],
@@ -262,6 +265,17 @@ describe("one try leaves", () => {
     expect(sending).toMatchObject({ tries: 1, givenBack: 2, open: true })
     expect(afterTry(undefined, sending, { outcome: "failed", reason: "register" })).toEqual({ index: 7, tries: 1, retryAt: sending.retryAt, givenBack: 2 })
     expect(afterTry(undefined, sending, { outcome: "withdrawn", reason: "register" })).toEqual({ index: 7, tries: 1, retryAt: sending.retryAt, givenBack: 2 })
+  })
+
+  it("gives a try withdrawn for Humanity's restore back, with a short wait, unless it went out", () => {
+    const before = { index: 7, tries: 1, retryAt: NOW - 1 }
+    const again = claimTry({ ...ON, game: before }, 7, NOW)
+    expect(afterTry(before, again, { outcome: "withdrawn", reason: "register" }, NOW)).toEqual({ index: 7, tries: 1, retryAt: NOW + AUTO_SIGNUP_RESTORE_WAIT_MS })
+    expect(afterTry(undefined, claimed, { outcome: "withdrawn" }, NOW)).toEqual({ index: 7, tries: 0, retryAt: NOW + AUTO_SIGNUP_RESTORE_WAIT_MS })
+    // withdrawn for anything else: the try counts, as before
+    expect(afterTry(before, again, { outcome: "withdrawn" })).toEqual({ index: 7, tries: 2, retryAt: again.retryAt })
+    // one that went out is never given back
+    expect(afterTry(before, again, { outcome: "withdrawn", broadcast: true }, NOW)).toEqual({ index: 7, tries: 2, retryAt: again.retryAt, stopped: "unconfirmed" })
   })
 
   it("gives up once every try failed", () => {
