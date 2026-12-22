@@ -281,6 +281,19 @@ function HoldToOptOut({ disabled, onConfirm }: { disabled: boolean; onConfirm: (
     if (event.key === "Enter" || event.key === " ") pointerPressed.current = false;
   };
 
+  // The fill carries its own copy of the label, so the words read on the
+  // orange as well as on the quiet pill as the fill's edge passes them.
+  const label = (
+    <span className="break-swap">
+      <span className={armed ? undefined : "is-on"} aria-hidden={armed}>
+        {HOLD_TO_OPT_OUT}
+      </span>
+      <span className={armed ? "is-on" : undefined} aria-hidden={!armed}>
+        {PRESS_AGAIN}
+      </span>
+    </span>
+  );
+
   return (
     <>
       <button
@@ -298,14 +311,9 @@ function HoldToOptOut({ disabled, onConfirm }: { disabled: boolean; onConfirm: (
         onKeyDown={onKeyDown}
         onBlur={() => setArmed(false)}
       >
-        <span className="break-hold-fill" aria-hidden="true" />
-        <span className="break-swap">
-          <span className={armed ? undefined : "is-on"} aria-hidden={armed}>
-            {HOLD_TO_OPT_OUT}
-          </span>
-          <span className={armed ? "is-on" : undefined} aria-hidden={!armed}>
-            {PRESS_AGAIN}
-          </span>
+        {label}
+        <span className="break-hold-fill" aria-hidden="true">
+          {label}
         </span>
       </button>
       <span id={hintId} className="sr-only">

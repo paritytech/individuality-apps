@@ -396,7 +396,8 @@ body.reduced .tray-face[data-shown] { transition: opacity 200ms ease; }
   user-select: none; -webkit-user-select: none; -webkit-touch-callout: none;
 }
 .break-hold-fill {
-  position: absolute; inset: 0; background: color-mix(in srgb, var(--warning) 35%, transparent);
+  position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+  padding: inherit; background: var(--warning); color: var(--fg-inverted);
   clip-path: inset(0 100% 0 0); transition: clip-path 200ms var(--break-ease);
 }
 .break-hold[data-holding] .break-hold-fill { clip-path: inset(0 0 0 0); transition: clip-path 1400ms linear; }
