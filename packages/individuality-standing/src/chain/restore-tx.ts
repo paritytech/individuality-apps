@@ -9,10 +9,11 @@
  *
  * It is sent as the first registration is: signed by the game account, the
  * signer wrapped in the SDK's `withScoreParticipant`, so it rides the
- * fee-free participant origin; `Pays::No` on success. A failed one spends
- * that account's fee-free allowance, which the chat worker's sign-up and
- * report share, so it is sent only when `restoreReadiness` of the root entry
- * says so, and retried with the first registration's backoff.
+ * participant origin; `Pays::No` on success, which gives back the allowance
+ * it used. A failed one keeps it spent until it recovers, and the chat
+ * worker's sign-up and the report share it, so it is sent only when
+ * `restoreReadiness` of the root entry says so, and retried with the first
+ * registration's backoff.
  *
  * RE-CHECK ON AN SDK OR RUNTIME BUMP, against individuality-community (at
  * 9a964d1a3d when this was written), pallets/score/src/lib.rs 963-1007:
@@ -20,8 +21,9 @@
  *    (`KeyMustNotBeProvided`): `key` stays absent, which encodes `None`;
  *  - the guard is `reached_personhood || score >= PersonhoodThreshold`
  *    (`HasNotReachedPersonhood`);
- *  - the call is still on the participant origin's fee-free list
- *    (runtimes/next-people-paseo/src/lib.rs, the `ScoreAsParticipant` filter).
+ *  - the call is still on the participant origin's list
+ *    (runtimes/next-people-paseo/src/lib.rs, `OperationAllowedOneTimeExcess`),
+ *    and still returns `Pays::No` on success.
  * If the SDK grows a builder for this arm, delete this one and use it.
  */
 import type { RegisterChain } from "@parity/product-sdk-individuality"

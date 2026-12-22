@@ -18,7 +18,7 @@
  *    reads "play" in any case: ./standing.ts, `parked`);
  *  - no sign-up of any surface is on its way (the game registration record
  *    of @individuality/shared-records, read by the product). The restore
- *    rides the same one-at-a-time fee-free allowance as a sign-up, and a
+ *    rides the same one-at-a-time allowance as a sign-up, and a
  *    sign-up refused for it is not retried. The wait is the seconds of that
  *    sign-up, never its window: the product marks the restore on its way
  *    (`HUMANITY_RESTORE_KEY`) for the chat worker to hold its own sign-up.

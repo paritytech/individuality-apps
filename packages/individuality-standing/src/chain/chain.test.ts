@@ -247,8 +247,8 @@ describe("the rules, read", () => {
     expect(reads.map((read) => read.at)).toEqual(["0xabc", "0xabc"])
   })
 
-  it("reads a ratio no session has set yet as no window, never as no grace", async () => {
-    await expect(readTier(fakeClient({ ratio: "0x0000" }).client, BEST)).resolves.toEqual({ personhoodThreshold: 1, absence: null })
+  it("reads a ratio of (0, 0) as the pallet does: no grace", async () => {
+    await expect(readTier(fakeClient({ ratio: "0x0000" }).client, BEST)).resolves.toEqual({ personhoodThreshold: 1, absence: { allowedMisses: 0, window: 0 } })
   })
 
   it("reads the ratio as bytes or a pair too, and refuses any other shape", async () => {

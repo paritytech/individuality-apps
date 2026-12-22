@@ -95,7 +95,10 @@ describe("what the block shows a seated player, by where the game stands and the
     { name: "on it, from the join: live", game: game({ registered: true, phase: "shuffle" }), now: START - 60, choice: taking("registered"), expected: ["live", "start-playing"] },
     { name: "on it with no choice on record: live all the same", game: game({ registered: true, phase: "reporting" }), now: START + 10, choice: { state: "new" }, expected: ["live", "start-playing"] },
     { name: "on it, skipping, the chain still holding them", game: game({ registered: true }), choice: { state: "skipping-held" }, expected: ["skipping", "play-after-all"] },
-    { name: "on it, opted out, the chain still holding them", game: game({ registered: true, phase: "shuffle" }), now: START - 10, choice: { state: "opted-out-held" }, expected: [null, "join-again"] },
+    { name: "on it, opted out, the chain still holding them, before the join", game: game({ registered: true, phase: "shuffle" }), now: START - 3_600, choice: { state: "opted-out-held" }, expected: [null, "join-again"] },
+    // once the game is live, one tap plays it after all (the product records them taking part as it hands them over)
+    { name: "on it, opted out, the chain still holding them, from the join: live", game: game({ registered: true, phase: "shuffle" }), now: START - 10, choice: { state: "opted-out-held" }, expected: ["live", "start-playing"] },
+    { name: "on it, skipping, the chain still holding them, from the join: live", game: game({ registered: true, phase: "reporting" }), now: START + 10, choice: { state: "skipping-held" }, expected: ["live", "start-playing"] },
 
     { name: "none listed, taking part", game: { kind: "none", lastIndex: 6, next: null }, choice: TAKING_PART, expected: [null, null], face: "not-scheduled" },
     { name: "none listed, opted out: the way back", game: { kind: "none", lastIndex: 6, next: null }, choice: { state: "opted-out" }, expected: [null, "join-again"], face: "not-scheduled" },
@@ -275,6 +278,20 @@ describe("what the standing adds to the block", () => {
     expect(must(game({ registered: true, phase: "processing" }), START + 900).mustPlay).toBeNull()
     // the tone stays, whatever the game
     expect(must(null).tone).toBe("at-risk")
+  })
+
+  it("treats a key waiting on the ring after a restore as a member at risk: the pallet suspends it the same way", () => {
+    for (const ring of ["onboarding", "absent"] as const) {
+      const restored = standingOf({ row: ROWS.memberAtRisk, ring }, TAKING_PART)
+      expect(restored).toMatchObject({ stage: "finishing", step: "ring", atRisk: true })
+      expect(nextGame(restored, game(), TAKING_PART, NOW, RULES)).toMatchObject({ tone: "at-risk", missSuspends: true, mustPlay: { gameIndex: 7 } })
+      const skipping = standingOf({ row: ROWS.memberAtRisk, ring }, { state: "skipping" })
+      expect(nextGame(skipping, game(), { state: "skipping" }, NOW, RULES).mustPlay).toMatchObject({ sittingOut: true })
+    }
+    // one the score has not recognised yet is no member to suspend
+    const queued = standingOf({ row: ROWS.qualified, ring: "onboarding" }, TAKING_PART)
+    expect(queued).toMatchObject({ stage: "finishing", step: "ring", atRisk: false })
+    expect(nextGame(queued, game(), TAKING_PART, NOW, RULES)).toMatchObject({ tone: null, missSuspends: false, mustPlay: null })
   })
 
   it("marks an at-risk member who sits the game out by a skip or an opt-out, for the sheet with Take part again", () => {

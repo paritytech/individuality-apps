@@ -91,10 +91,15 @@ and still a member.
 ## The account's transactions, in order
 
 The game account signs every transaction below on the participant origin,
-whose fee-free allowance takes one at a time and recovers over a few
-blocks (`OperationAllowedOneTimeExcess` and `ACCOUNT_PARTICIPANT_RECOVERY`,
-individuality-community `runtimes/next-people-paseo/src/lib.rs`). Where two
-could meet, the higher one goes first and the lower one waits:
+whose allowance has no headroom: a transaction is valid only while the
+account's usage is back at zero, it spends its weight and length, and the
+usage recovers over a relay block or two (`OperationAllowedOneTimeExcess`
+and `ACCOUNT_PARTICIPANT_RECOVERY`, individuality-community
+`runtimes/next-people-paseo/src/lib.rs`; `pallets/origin-restriction/src/lib.rs`
+32-37). A call that succeeds with `Pays::No` gives back what it spent; one
+that fails, or that pays (`Game.unregister`), keeps it spent until it
+recovers. Where two could meet, the higher one goes first and the lower one
+waits:
 
 1. **The in-game report** (`Game.report`, Jollity's app). Never starved:
    the app sends it again every 1.5 s while the report window is open
@@ -110,14 +115,20 @@ could meet, the higher one goes first and the lower one waits:
    blocks after it: a sign-up refused for the allowance (`Payment`) is
    refused for good by the retry policy of `@individuality/sign-up`.
 5. **Leaving a game** (`Game.unregister`, Humanity, at the tap of a skip or
-   an opt-out). The player is there to try again.
+   an opt-out). The player is there to try again. It pays, so Humanity holds
+   the account's submission lock a little after it went out, and its own
+   restore, claim and sign-up wait behind it
+   (`apps/humanity-app/src/features/card/chain/leave-game.ts`).
 
 ## Never a number of its own
 
 Every threshold comes from the chain, per network. With the rules unread, or
-the grace ratio still (0, 0), the stage and seat are still derived and every
-count, verdict and date is null: a product then says it without a number,
-and never guesses one.
+only partly read, the stage and seat are still derived and every
+count, verdict and date that needs the missing part is null: a product then
+says it without a number, and never guesses one. A grace ratio of (0, 0) is
+read, not missing: the pallet allows no absence then
+(`pallets/score/src/lib.rs` 532-536, 1296-1315), so every member is at risk
+and has no miss left.
 
 ## SDK-bump checklist
 
@@ -136,9 +147,9 @@ are as of `9a964d1a3d`), and delete the port if the SDK now exports it:
 | The kickout guard: `now > archived_since + NonPlayingKickoutTime`, and `Unkickable` for an alias seat | `src/standing.ts` (`removalDeadline`) | `pallets/game/src/lib.rs` 1448-1472, `pallets/game/src/types.rs` 318-322 |
 | The restore guard: `Suspended(id)` and `reached_personhood \|\| score >= PersonhoodThreshold` | `src/standing.ts` (`restoreOf`), `src/restore.ts` | `pallets/score/src/lib.rs` 963-1007 |
 | No restore while parked: a suspended member on an archived seat reads restore "play", since a seat is parked only at score 0, the suspension clears `reached_personhood`, and `PersonhoodThreshold` is above 0 | `src/standing.ts` (`parked`) | `pallets/game/src/lib.rs` 3140-3160, `pallets/score/src/lib.rs` 1343-1347, the threshold schedule in `pallets/score/src/lib.rs` 111-150 |
-| One more recorded miss: the absence streak grows by one (or starts at one), the score loses it (saturating, not for an externally recognised row), the history shifts in an absent game; then the SDK's games count before and after | `src/miss-cost.ts` (`afterOneMiss`) | `pallets/score/src/lib.rs` 1281-1293, `pallets/score/src/types.rs` 47-50, 95-104 |
-| Leaving a game: `Game.unregister` with no arguments, only in `Registration` and while registered, on the participant origin's fee-free list | `src/chain/unregister-tx.ts` | `pallets/game/src/lib.rs` 1937-1977, `OperationAllowedOneTimeExcess` in `runtimes/next-people-paseo/src/lib.rs` |
-| The restore transaction: `Score.register` with no key | `src/chain/restore-tx.ts` | the same, and the participant origin's fee-free list in `runtimes/next-people-paseo/src/lib.rs` |
+| One more recorded miss: the absence streak grows by one (or starts at one), the score loses it (saturating, not for an externally recognised row), the history shifts in an absent game; then the SDK's games count before and after; a member's misses stepped one at a time until the one that suspends or the one that leaves the score at 0 and parks the seat | `src/miss-cost.ts` (`afterOneMiss`, `memberCost`) | `pallets/score/src/lib.rs` 1281-1293, `pallets/score/src/types.rs` 47-50, 95-104, `pallets/game/src/lib.rs` 3133-3160 |
+| Leaving a game: `Game.unregister` with no arguments, only in `Registration` and while registered, on the participant origin's list, paying its fee (no `Pays::No`) | `src/chain/unregister-tx.ts` | `pallets/game/src/lib.rs` 1937-1977, `OperationAllowedOneTimeExcess` in `runtimes/next-people-paseo/src/lib.rs` |
+| The restore transaction: `Score.register` with no key | `src/chain/restore-tx.ts` | the same, `Pays::No` on success, and the participant origin's list in `runtimes/next-people-paseo/src/lib.rs` |
 | Ring coverage: `RingKeysStatus.included > ring_position` | `src/chain/ring.ts` | `pallets/members/src/lib.rs` |
 | The shapes read through the unsafe API: `Game.ArchivedPlayers`, `Members.Members`, `Score.AbsenceGraceRatio`, the constants `Game.NonPlayingKickoutTime` and `System.Version` | `src/chain/*.ts`, `@individuality/people-chain` `rows.ts` | the runtime metadata of each live network |
 

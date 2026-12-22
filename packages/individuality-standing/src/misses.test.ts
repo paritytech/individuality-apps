@@ -44,11 +44,13 @@ describe("whether the next miss suspends", () => {
     }
   })
 
-  it("gives no verdict while the window is unset or unread, where the SDK flags everyone", () => {
-    const unset = { allowedMisses: 0, window: 0 }
-    expect(nextMissSuspends(0xff, unset)).toBeNull()
+  it("reads a window of 0 as the pallet does, no grace: any miss suspends, as the SDK flags it; no verdict while unread", () => {
+    const noGrace = { allowedMisses: 0, window: 0 }
+    for (const history of [0xff, 0x00, 0b1010_1010]) {
+      expect(nextMissSuspends(history, noGrace)).toBe(true)
+      expect(derivePersonhoodState({ isLitePerson: false, participant: member(history), personhoodThreshold: 1, policy: noGrace }).tag).toBe("Caution")
+    }
     expect(nextMissSuspends(0xff, null)).toBeNull()
-    expect(derivePersonhoodState({ isLitePerson: false, participant: member(0xff), personhoodThreshold: 1, policy: unset }).tag).toBe("Caution")
   })
 
   it.each(Object.entries(RULE_SETS))("is the standing's atRisk for a member on the %s rules, at every history", (_, rules: StandingRules) => {

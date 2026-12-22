@@ -13,6 +13,7 @@
  * a subpath of its own.
  */
 export {
+  atRiskNow,
   holdsMembership,
   playerStanding,
   type ChainSeat,

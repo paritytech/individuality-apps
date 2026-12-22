@@ -24,11 +24,12 @@ const HISTORY_MASK = 0xff
 
 /**
  * True when one more recorded miss leaves the window with more misses than
- * the tier allows. Null when the tier is unread or holds no window: a stored
- * ratio of (0, 0) is one no session has set yet, since every session sets it
- * from the schedule before it records a miss.
+ * the tier allows. A window of 0 is no grace, as the pallet reads it
+ * (`window == 0 || misses > allowed_misses`): any absence suspends. Null when
+ * the tier is unread.
  */
 export function nextMissSuspends(attendanceHistory: number, absence: AbsenceGracePolicy | null): boolean | null {
-  if (absence === null || absence.window <= 0) return null
+  if (absence === null) return null
+  if (absence.window <= 0) return true
   return missesInWindow((attendanceHistory << 1) & HISTORY_MASK, absence.window) > absence.allowedMisses
 }

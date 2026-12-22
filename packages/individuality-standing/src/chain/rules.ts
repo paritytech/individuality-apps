@@ -41,7 +41,8 @@ const hex = (bytes: ArrayLike<number>) => `0x${Array.from(bytes, (byte) => byte.
 /**
  * The stored ratio as the SDK decodes it. papi hands the two bytes back as
  * hex; a build that hands back the bytes, or the pair, is read the same.
- * Null for (0, 0): the ratio no session has set yet, never "no grace".
+ * (0, 0) is read as the runtime reads it: no grace, any absence suspends
+ * (pallets/score/src/lib.rs 532-536 and 1311 at 9a964d1a3d).
  */
 function absenceOf(raw: unknown): AbsenceGracePolicy | null {
   const encoded =
@@ -53,8 +54,7 @@ function absenceOf(raw: unknown): AbsenceGracePolicy | null {
           ? (raw as { asHex(): string }).asHex()
           : null
   if (encoded === null) throw new Error("Score.AbsenceGraceRatio decodes to a shape this build does not know")
-  const policy = decodeAbsenceGracePolicy(encoded)
-  return policy.window === 0 ? null : policy
+  return decodeAbsenceGracePolicy(encoded)
 }
 
 /** The threshold and the grace ratio at the block `at` names. */

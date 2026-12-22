@@ -56,7 +56,10 @@
  *     none         neither list holds the account
  *     unread       the seat was not read
  *
- *   atRisk  a member the game recognised whose next recorded miss suspends:
+ *   atRisk  a member the game recognised whose next recorded miss suspends,
+ *           and one whose key waits on the ring after the game recognised
+ *           them (finishing "ring" after a restore or a first claim), since
+ *           the pallet reads no ring to suspend:
  *           under the tier in force, the window after one more miss holds
  *           more than allowedMisses. The score is not part of it: on a strict
  *           tier a member is suspended with a high score. For a seat that is
@@ -81,9 +84,10 @@
  *     any seat --Game.offboard--> new (candidate), removed (member, suspended) the player; neither product offers it
  *
  * Holds no number of its own: every threshold comes in as `rules`, read from
- * the chain. With rules null, or the grace window unset, the stage and seat
- * are still derived, and atRisk, restore, the games to Membership and the
- * removal date are null, never guessed. Pure: no product, no I/O. The current
+ * the chain. With rules null the stage and seat are still derived, and
+ * atRisk, restore, the games to Membership and the removal date are null,
+ * never guessed. A grace ratio of (0, 0) is no grace: a recognised member's
+ * next miss suspends. Pure: no product, no I/O. The current
  * block is projected from `chain.at` and `rules.blockTimeMs`, so "removable"
  * turns without a new read.
  *
@@ -161,7 +165,7 @@ export interface ChainStanding {
 export interface StandingRules {
   /** `Score.PersonhoodThreshold` at the row's block: what `Score.register` checks. */
   personhoodThreshold: number
-  /** `Score.AbsenceGraceRatio` at the row's block; null while it is (0, 0), which no session has set yet. */
+  /** `Score.AbsenceGraceRatio` at the row's block; null while unread. (0, 0) is no grace: any absence suspends. */
   absence: AbsenceGracePolicy | null
   /** The constant `Game.NonPlayingKickoutTime`, in blocks; null when unread. */
   kickoutDelayBlocks: number | null
@@ -217,6 +221,13 @@ export type PlayerStanding =
        * asks for: a product keeps that narrower rule where it must.
        */
       reachedPersonhood: boolean
+      /**
+       * Step "ring" of a member the game recognised (after a restore, or a
+       * first claim): the pallet suspends them on a miss as a member, ring
+       * or not, so the next miss is projected as a member's. False for one
+       * not recognised by the game; null when the grace window is unread.
+       */
+      atRisk: boolean | null
       tenureGames: number | null
     } & Seat)
   | ({
@@ -257,11 +268,11 @@ export function playerStanding(
     if (keyGone) return { stage: "removed" }
     if (chain.ring === "included") return { stage: "member", origin: "other", atRisk: false, tenureGames, recent: null, ...seat }
     const reachedPersonhood = participant?.reachedPersonhood ?? false
-    if (chain.ring === "onboarding") return { stage: "finishing", step: "ring", reachedPersonhood, tenureGames, ...seat }
+    if (chain.ring === "onboarding") return { stage: "finishing", step: "ring", reachedPersonhood, atRisk: false, tenureGames, ...seat }
     if (participant === null) return { stage: "new" }
     // without the threshold only the chain's own flag can say
     if (rules === null ? participant.reachedPersonhood : readyToRegister(participant, rules.personhoodThreshold)) {
-      return { stage: "finishing", step: "register", reachedPersonhood, tenureGames, ...seat }
+      return { stage: "finishing", step: "register", reachedPersonhood, atRisk: false, tenureGames, ...seat }
     }
     return { stage: "candidate", ...candidateProgress(participant, rules), ...seat }
   }
@@ -274,14 +285,15 @@ export function playerStanding(
       return { stage: "member", origin: "other", atRisk: false, tenureGames, recent: recentOf(participant, rules), ...seat }
     case "Recognized": {
       if (chain.ring === "suspended") return { stage: "suspended", cause: "administrative", restore: null, tenureGames, ...seat }
+      // the pallet suspends only a participant whose flag is set, and reads no ring to do it
+      const atRisk = participant.reachedPersonhood ? nextMissSuspends(participant.attendanceHistory, rules?.absence ?? null) : false
       if (chain.ring === "onboarding" || chain.ring === "absent") {
-        return { stage: "finishing", step: "ring", reachedPersonhood: participant.reachedPersonhood, tenureGames, ...seat }
+        return { stage: "finishing", step: "ring", reachedPersonhood: participant.reachedPersonhood, atRisk, tenureGames, ...seat }
       }
       return {
         stage: "member",
         origin: "games",
-        // the pallet suspends only a participant whose flag is set
-        atRisk: participant.reachedPersonhood ? nextMissSuspends(participant.attendanceHistory, rules?.absence ?? null) : false,
+        atRisk,
         tenureGames,
         recent: recentOf(participant, rules),
         ...seat,
@@ -333,7 +345,8 @@ function restoreOf(participant: PersonhoodParticipant, rules: StandingRules | nu
 
 function recentOf(participant: PersonhoodParticipant, rules: StandingRules | null): { history: number; window: number } | null {
   const window = rules?.absence?.window
-  return window === undefined ? null : { history: participant.attendanceHistory, window }
+  // no grace (a window of 0): no game counts toward one, so there is no window to show
+  return window === undefined || window === 0 ? null : { history: participant.attendanceHistory, window }
 }
 
 function seatOf(chain: ChainStanding, rules: StandingRules | null, choice: Participation, nowMs: number): Seat {
@@ -390,6 +403,15 @@ function blockAt(at: StandingBlock, rules: StandingRules | null, nowMs: number):
 function usableBlockTime(rules: StandingRules | null): number | null {
   const blockTimeMs = rules?.blockTimeMs ?? null
   return blockTimeMs !== null && Number.isFinite(blockTimeMs) && blockTimeMs > 0 ? blockTimeMs : null
+}
+
+/**
+ * Whether the next recorded miss suspends the player: a member at risk, or
+ * one whose key waits on the ring after the game recognised them (a restore
+ * or a first claim), whom the pallet suspends the same way.
+ */
+export function atRiskNow(standing: PlayerStanding): boolean {
+  return (standing.stage === "member" || standing.stage === "finishing") && standing.atRisk === true
 }
 
 /** Whether the standing still holds Membership, whatever the seat: a member, or one whose key waits on the ring. */

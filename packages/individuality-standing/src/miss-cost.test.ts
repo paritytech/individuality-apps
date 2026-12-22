@@ -71,17 +71,45 @@ describe.each(Object.entries(RULE_SETS))("what one more miss costs, on the %s ru
     return missCost(playerStanding(read, choiceRules, TAKING_PART, NOW_MS), read, choiceRules)
   }
 
+  /** The pallets, miss after miss, until the score pallet suspends or the game pallet archives a score of 0: which, and at which miss. */
+  const palletRun = (member: PersonhoodParticipant): { ends: "suspended" | "out"; at: number } => {
+    let row = member
+    for (let at = 1; ; at++) {
+      row = palletMiss(row, rules.personhoodThreshold, graceOf(rules))
+      if (row.recognition === "Suspended") return { ends: "suspended", at }
+      if (row.score === 0) return { ends: "out", at }
+    }
+  }
+  const expectedOf = ({ ends, at }: { ends: "suspended" | "out"; at: number }) =>
+    at === 1 ? (ends === "suspended" ? { stage: "member", suspends: true } : { stage: "member", suspends: false, out: true }) : { stage: "member", suspends: false, missesLeft: at - 2, then: ends }
+
   it("tells a member how many more misses in a row follow this one before the one that suspends, as the pallet counts them", () => {
     for (let history = 0; history < 256; history++) {
-      const member = participant({ recognition: "Recognized", reachedPersonhood: true, hasEverReachedPersonhood: true, score: rules.personhoodThreshold, attendanceHistory: history })
-      // the pallet, miss after miss, until it suspends
-      let row = member
-      let misses = 0
-      while ((row = palletMiss(row, rules.personhoodThreshold, graceOf(rules))).recognition === "Recognized") misses += 1
-      expect(missesBeforeSuspension(history, rules.absence)).toBe(misses)
-      const expected = misses === 0 ? { stage: "member", suspends: true } : { stage: "member", suspends: false, missesLeft: misses - 1 }
-      expect(cost(member), `history ${history}`).toEqual(expected)
+      const member = participant({ recognition: "Recognized", reachedPersonhood: true, hasEverReachedPersonhood: true, score: 100, attendanceHistory: history })
+      // a score no run of misses empties first: the history alone decides
+      const run = palletRun(member)
+      expect(run.ends).toBe("suspended")
+      expect(missesBeforeSuspension(history, rules.absence)).toBe(run.at - 1)
+      expect(cost(member), `history ${history}`).toEqual(expectedOf(run))
     }
+  })
+
+  it("says which comes first at a low score, the suspension or out of the games at score 0, and after how many misses, as the pallets do", () => {
+    const scores = [1, 2, 3, 5, 8, rules.personhoodThreshold, 30]
+    const streaks: PersonhoodParticipant["streak"][] = [{ tag: "Attended", count: 1 }, { tag: "Attended", count: 4 }, { tag: "Absent", count: 1 }]
+    let out = 0
+    for (let history = 0; history < 256; history += 3) {
+      for (const score of scores) {
+        for (const streak of streaks) {
+          const member = participant({ recognition: "Recognized", reachedPersonhood: true, hasEverReachedPersonhood: true, score, streak, attendanceHistory: history })
+          const run = palletRun(member)
+          if (run.ends === "out") out += 1
+          expect(cost(member), `history ${history}, score ${score}, ${streak.tag} ${streak.count}`).toEqual(expectedOf(run))
+        }
+      }
+    }
+    // the low scores do reach 0 first
+    expect(out).toBeGreaterThan(0)
   })
 
   it("says this miss suspends exactly when the standing says the member is at risk", () => {
@@ -115,6 +143,35 @@ describe.each(Object.entries(RULE_SETS))("what one more miss costs, on the %s ru
     expect(gamesAfterMiss).toBeGreaterThanOrEqual(games)
     // nothing to count where the restore passes already
     expect(cost(rows.suspendedReady.participant)).toBeNull()
+  })
+
+  it("costs a key waiting on the ring after the score recognised it as a member's, since the pallet suspends it the same way", () => {
+    for (let history = 0; history < 256; history++) {
+      const restored = participant({ recognition: "Recognized", reachedPersonhood: true, score: rules.personhoodThreshold, attendanceHistory: history })
+      for (const ring of ["onboarding", "absent"] as const) {
+        const read = chain({ row: { participant: restored, tenureGames: null }, ring })
+        const standing = playerStanding(read, rules, TAKING_PART, NOW_MS)
+        expect(standing).toMatchObject({ stage: "finishing", step: "ring" })
+        expect(missCost(standing, read, rules)).toEqual(cost(restored))
+        // and the standing says so: at risk exactly when this miss suspends
+        expect(standing.stage === "finishing" && standing.atRisk).toBe((cost(restored) as { suspends: boolean }).suspends)
+      }
+    }
+    // a key queued before the score recognised it is not yet a member's: the pallet suspends no one on it
+    const queued = chain({ row: { participant: participant({ reachedPersonhood: true, score: rules.personhoodThreshold }), tenureGames: null }, ring: "onboarding" })
+    const before = playerStanding(queued, rules, TAKING_PART, NOW_MS)
+    expect(before).toMatchObject({ stage: "finishing", step: "ring", atRisk: false })
+    expect(missCost(before, queued, rules)).toBeNull()
+  })
+
+  it("reads no grace (a window of 0) as the pallet does: every miss of a member suspends", () => {
+    const noGrace: StandingRules = { ...rules, absence: { allowedMisses: 0, window: 0 } }
+    for (const history of [0x00, 0xff, 0b1010_1010]) {
+      const member = participant({ recognition: "Recognized", reachedPersonhood: true, score: rules.personhoodThreshold, attendanceHistory: history })
+      expect(palletMiss(member, rules.personhoodThreshold, noGrace.absence!).recognition).toBe("Suspended")
+      expect(cost(member, noGrace)).toEqual({ stage: "member", suspends: true })
+      expect(playerStanding(chain({ row: { participant: member, tenureGames: null } }), noGrace, TAKING_PART, NOW_MS)).toMatchObject({ stage: "member", atRisk: true })
+    }
   })
 
   it("has no number while the rules are unread, nor for a member no miss suspends", () => {

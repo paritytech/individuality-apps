@@ -35,7 +35,7 @@
  *    missed now, which for an at-risk member is the miss that suspends.
  */
 import type { Participation } from "@individuality/shared-records"
-import { holdsMembership, type PlayerStanding } from "./standing"
+import { atRiskNow, holdsMembership, type PlayerStanding } from "./standing"
 
 /** The game the chain runs, or none, neutral between the two products' reads. Times are Unix seconds. */
 export type GameRead =
@@ -296,10 +296,13 @@ function shown(standing: PlayerStanding, moment: NextGameMoment, choice: Partici
     }
     case "confirmed":
     case "play-now": {
-      // only the chain still holds a player who skips or opted out for this game
-      if (out) return out
       const startAt = moment.game?.startAt ?? 0
-      if (nowSeconds < startAt - rules.joinLeadSeconds) return { status: "going", action: null }
+      const live = nowSeconds >= startAt - rules.joinLeadSeconds
+      // Only the chain still holds a player who skips or opted out for this
+      // game. Once it is live they may play it after all, with one tap: the
+      // product records them taking part again as it hands them to the game.
+      if (out && !(moment.mode === "play-now" && live)) return out
+      if (!live) return { status: "going", action: null }
       return { status: "live", action: { does: "start-playing", reads: "start-playing" } }
     }
   }
@@ -327,7 +330,7 @@ function archived(standing: PlayerStanding): standing is Extract<Seated, { seat:
 
 /** A member whose next recorded miss suspends, on a seat the chain records misses for. */
 function missSuspends(standing: PlayerStanding): boolean {
-  return standing.stage === "member" && standing.atRisk === true && (standing.seat === "playing" || standing.seat === "sitting-out")
+  return atRiskNow(standing) && "seat" in standing && (standing.seat === "playing" || standing.seat === "sitting-out")
 }
 
 function noteOf(standing: PlayerStanding, status: NextGameBlock["status"]): NextGameNote | null {
@@ -340,7 +343,7 @@ function noteOf(standing: PlayerStanding, status: NextGameBlock["status"]): Next
     if (going) return null
     return standing.seat === "removable" && holdsMembership(standing) ? "removable" : "out"
   }
-  if (standing.stage !== "member" || standing.atRisk !== true) return null
+  if (!atRiskNow(standing)) return null
   // a game they left cannot be played again either: no button, and the line says what missing it does
   return sitsOut(standing, "skipping", "opted-out", "unregistered") && !going ? "missing-suspends" : "play-this-game"
 }
@@ -418,7 +421,7 @@ export function nextGameAt(
   const gamesOnly = standing.stage === "new" || standing.stage === "candidate"
   // a removed Membership takes no automatic sign-up, so there is none to opt out of
   const optOut = inTheGames && !out && !removed && BREAK_MODES.has(moment.mode) ? (gamesOnly ? "weekly-games" : "membership") : null
-  const tone: NextGameBlock["tone"] = out ? standing.seat : standing.stage === "member" && standing.atRisk === true ? "at-risk" : null
+  const tone: NextGameBlock["tone"] = out ? standing.seat : atRiskNow(standing) ? "at-risk" : null
   return {
     mode: moment.mode,
     game: moment.game,

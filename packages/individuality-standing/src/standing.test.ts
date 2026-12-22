@@ -36,7 +36,7 @@ function stageRows(rules: StandingRules): StageRow[] {
     {
       name: "no row, the key queued: finishing by another road",
       chain: chain({ ring: "onboarding", seat: { list: "none" } }),
-      expected: { stage: "finishing", step: "ring", reachedPersonhood: false, tenureGames: null, seat: "none" },
+      expected: { stage: "finishing", step: "ring", reachedPersonhood: false, atRisk: false, tenureGames: null, seat: "none" },
     },
     {
       name: "a candidate one game short",
@@ -62,18 +62,18 @@ function stageRows(rules: StandingRules): StageRow[] {
     {
       name: "at the threshold without the flag: the register passes",
       chain: chain({ row: rows.atThreshold }),
-      expected: { stage: "finishing", step: "register", reachedPersonhood: false, tenureGames: null, ...PLAYING },
+      expected: { stage: "finishing", step: "register", reachedPersonhood: false, atRisk: false, tenureGames: null, ...PLAYING },
     },
     {
       name: "qualified by the chain's flag",
       chain: chain({ row: rows.qualified }),
-      expected: { stage: "finishing", step: "register", reachedPersonhood: true, tenureGames: null, ...PLAYING },
+      expected: { stage: "finishing", step: "register", reachedPersonhood: true, atRisk: false, tenureGames: null, ...PLAYING },
     },
     {
       name: "qualified by the flag, the rules unread",
       chain: chain({ row: rows.qualified }),
       rules: null,
-      expected: { stage: "finishing", step: "register", reachedPersonhood: true, tenureGames: null, ...PLAYING },
+      expected: { stage: "finishing", step: "register", reachedPersonhood: true, atRisk: false, tenureGames: null, ...PLAYING },
     },
     {
       name: "at the threshold without the flag, the rules unread: nothing says they are ready",
@@ -84,12 +84,12 @@ function stageRows(rules: StandingRules): StageRow[] {
     {
       name: "recognised, the key still queued",
       chain: chain({ row: rows.member, ring: "onboarding" }),
-      expected: { stage: "finishing", step: "ring", reachedPersonhood: true, tenureGames: 12, ...PLAYING },
+      expected: { stage: "finishing", step: "ring", reachedPersonhood: true, atRisk: false, tenureGames: 12, ...PLAYING },
     },
     {
       name: "recognised, the ring without the key yet",
       chain: chain({ row: rows.member, ring: "absent" }),
-      expected: { stage: "finishing", step: "ring", reachedPersonhood: true, tenureGames: 12, ...PLAYING },
+      expected: { stage: "finishing", step: "ring", reachedPersonhood: true, atRisk: false, tenureGames: 12, ...PLAYING },
     },
     {
       name: "a member, the key included",
