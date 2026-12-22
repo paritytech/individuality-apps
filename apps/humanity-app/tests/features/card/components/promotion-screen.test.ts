@@ -18,6 +18,8 @@ import {
 } from "@features/card/domain/promotion-style.ts";
 import type * as MotionHooks from "@shared/hooks/motion.ts";
 
+import { state } from "../../../support/card-states.ts";
+
 const motionMode = vi.hoisted(() => ({ reduced: false }));
 const panel = vi.hoisted(() => ({ built: true }));
 // A server render reads a zustand store's initial state, never a later
@@ -39,8 +41,8 @@ vi.mock("@shared/hooks/motion.ts", async (importOriginal) => ({
 function renderPromotion(onChooseName?: () => void): string {
   return renderToStaticMarkup(
     createElement(PromotionScreen, {
-      fromState: { kind: "candidate", score: 4, personhoodThreshold: 5, gamesRemaining: 1 },
-      toState: { kind: "member", activeWeeks: 1, lastAttendedGame: 7, attendanceHistory: 1, window: 8, tenureGames: 1 },
+      fromState: state.candidate(4, 5),
+      toState: state.member({ tenureGames: 1 }),
       accountAddress: "5GrwvaEF5zXb26Fz9rcQpDWS57CtERHpNehXCPcNoHGKutQY",
       displayName: "dave.42",
       onChooseName,

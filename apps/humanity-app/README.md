@@ -48,7 +48,7 @@ Run everything from the repository root. The unprefixed root scripts (`dev`, `de
 | `npm run humanity:typecheck` | Every Humanity workspace's typecheck |
 | `npm run humanity:setup` | Builds and deploys ([`scripts/setup.ts`](scripts/setup.ts), [Deploy your own](#deploy-your-own)) |
 | `npm run humanity:dotns:resolve` | Reads a name's DotNS records |
-| `npm run humanity:pocket:faces` / `:publish` | The Pocket card faces and records ([`POCKET.md`](../humanity-worker/POCKET.md)) |
+| `npm run humanity:pocket:faces` / `:publish` | The Pocket card's preview and records ([`POCKET.md`](../humanity-worker/POCKET.md)) |
 
 Anything else runs on its workspace: `npm run format -w @humanity/app`,
 `npm run papi:update -w @humanity/shared`.
@@ -175,7 +175,7 @@ The app's own card (shown when the debug panel's **Card** is set to *Shown*, for
 Pocket) is the Pocket card: the same look, from the same state, drawn with the same materials. Its
 look comes from [`card-looks`](../../packages/humanity-shared/src/card-looks/README.md) by the Pocket
 card's road (`toPocketFaceState`, then `lookOf`): a device card, a candidate's printed wordmark and
-progress line, a member's metal by tenure rank (never by the streak), Caution's tab and Suspended's
+progress line, a member's metal by tenure rank (never by the streak), the at-risk tab and Suspended's
 punch. Where the page has WebGL2 it draws the materials on a canvas, lit by the tilt; otherwise, and
 while they load, a CSS card derived from the same look (`src/features/card/domain/card-look.ts`). The
 root says which (`data-render`, [`docs/test-ids.md`](docs/test-ids.md)). To change how a card looks,

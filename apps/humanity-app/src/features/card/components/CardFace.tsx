@@ -64,8 +64,8 @@ export function CardPrint({ face }: { face: CardFace }) {
       />
       {face.wordmark !== "none" && <Wordmark finish={face.wordmark} />}
       {face.wordmark === "raised" && <ReliefSheen />}
-      {face.overlay === "caution" && <CautionTab />}
-      {face.overlay === "suspended" && <PunchRims />}
+      {face.overlay === "tab" && <EdgeTab />}
+      {face.overlay === "cut" && <PunchRims />}
     </div>
   );
 }
@@ -109,8 +109,8 @@ function ReliefSheen() {
   );
 }
 
-/** Caution's tab, folded over the right edge: the die-cut vinyl, the amber field, the "!". */
-function CautionTab() {
+/** The tab, folded over the right edge: the die-cut vinyl, the amber field, the "!". */
+function EdgeTab() {
   const { shape, field, glyph } = CAUTION_TAB;
   return (
     <div

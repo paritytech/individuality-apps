@@ -93,7 +93,7 @@ export function ringIdentifier(ring: RingName): HexString {
  *
  * `Onboarding` is a real waiting room, not a failure: the key is queued and
  * the ring is rebuilt by an offchain worker, so a person can be recognised
- * and still unable to prove it. That gap is what Membership Ready names.
+ * and still unable to prove it. That gap is the `ring` step of finishing.
  *
  * `absent` is this module's own, and not a variant of the runtime's enum: the
  * ring has no entry for a key we *do* hold. It is an answer — "this person is

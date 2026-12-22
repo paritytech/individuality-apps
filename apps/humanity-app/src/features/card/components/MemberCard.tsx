@@ -4,7 +4,7 @@
 /** The humanity identity card: the same card the Pocket shows, from the
  *  shared card looks (`@humanity/shared/card-looks/README.md`). The card
  *  state becomes a look by the Pocket card's road (`cardLookOf`), so a
- *  member's tenure rank, a candidate's progress and Caution's tab or
+ *  member's tenure rank, a candidate's progress and the tab or
  *  Suspended's punch are the Pocket card's own.
  *
  *  It is drawn with the materials on a canvas where the page has WebGL2
@@ -18,7 +18,7 @@
  *  whole back is a button that turns it home, so a keyboard can go both
  *  ways, and focus follows the face that shows. */
 import { useEffect, useMemo, useRef, type CSSProperties } from "react";
-import type { HumanityCardState } from "@humanity/shared/card/humanity-card-state.ts";
+import { cardStateTag, type HumanityCardState } from "@humanity/shared/card/humanity-card-state.ts";
 import { CARD_RADIUS } from "@humanity/shared/card-looks/card-layout.ts";
 import { CARD_QR_NOTE } from "@features/card/domain/card-qr.ts";
 import { DP_UNIT, cardFaceOf, cardLookOf, cardReaderLabel, dp, punchMask } from "@features/card/domain/card-look.ts";
@@ -59,13 +59,12 @@ export function memberDisplayName(_state: HumanityCardState, displayName: string
  *  carry it. */
 function cardDataAttributes(state: HumanityCardState, ownerAccount: string | null | undefined) {
   return {
-    "data-card-state": state.kind,
+    "data-card-state": cardStateTag(state),
     ...(ownerAccount != null && ownerAccount !== "" ? { "data-account": ownerAccount } : {}),
-    ...(state.kind === "candidate" ? { "data-score": state.score } : {}),
-    ...(state.kind === "caution" ? { "data-misses": state.misses } : {}),
-    ...(state.kind === "membership-ready" || state.kind === "member" || state.kind === "caution"
-      ? { "data-streak": state.activeWeeks }
-      : {}),
+    ...("seat" in state ? { "data-seat": state.seat } : {}),
+    ...(state.stage === "candidate" && state.progress !== null ? { "data-score": state.progress.score } : {}),
+    ...(state.stage === "member" && state.atRisk === true ? { "data-at-risk": "" } : {}),
+    ...(state.stage === "finishing" || state.stage === "member" ? { "data-streak": state.activeWeeks } : {}),
   };
 }
 
@@ -78,8 +77,8 @@ function nameLabelOf(accountAddress: string, displayName: string | undefined, st
 
 /** What the progress line stands for, in the chain's figures; candidates only. */
 function progressLabel(state: HumanityCardState): string | null {
-  return state.kind === "candidate"
-    ? `Progress to membership: ${state.score} of ${state.personhoodThreshold}`
+  return state.stage === "candidate" && state.progress !== null
+    ? `Progress to membership: ${state.progress.score} of ${state.progress.threshold}`
     : null;
 }
 
@@ -126,7 +125,7 @@ export function MemberCard({
     ...face.vars,
     "--dp": DP_UNIT,
     "--card-radius": dp(CARD_RADIUS),
-    ...(face.overlay === "suspended" ? { "--punch-mask": punchMask(flipped ? "back" : "front") } : {}),
+    ...(face.overlay === "cut" ? { "--punch-mask": punchMask(flipped ? "back" : "front") } : {}),
     ...(qrMask == null ? {} : { "--qr-mask": `url("${qrMask}")` }),
   } as CSSProperties;
 

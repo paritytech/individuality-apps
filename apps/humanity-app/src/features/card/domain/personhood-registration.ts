@@ -4,14 +4,26 @@
 /**
  * When the home may send `Score.register` on its own, and how often.
  *
+ * Two sends, one policy. The first registration carries the person's key
+ * (`Score.register(Some(key))`), for a card that is finishing by its
+ * `register` step. The restore carries none (`Score.register(None)`), for a
+ * suspended member `restoreReadiness` of `@individuality/standing` says to
+ * send for: suspended by the score, the score qualifying, still seated among
+ * the players, and no sign-up of any surface on its way, a sign-up window
+ * open or not. Which card is which is the
+ * standing's to say (`registrationIntent`); nothing here decides it again.
+ *
  * Pure policy over the card state and the per-person registration record
- * (`personhood-registration-store.ts`); the hook that sends lives in
+ * (`personhood-registration-store.ts`), which both sends share: they sign
+ * with the same account and ride the same fee-free allowance, so one backoff
+ * holds for both. The hook that sends lives in
  * `use-auto-register-personhood.ts`. Nothing is ever sent twice blindly: a
  * record that says a registration is on its way blocks every resend until
  * it is old enough that the transaction has either landed or been dropped,
  * and even then the chain is asked again first.
  */
-import type { HumanityCardState } from "@humanity/shared/card/humanity-card-state.ts";
+import { restoreReadiness, type RestoreReadiness } from "@individuality/standing";
+import { cardStateTag, type HumanityCardState } from "@humanity/shared/card/humanity-card-state.ts";
 
 /** Why the last attempt stopped, kept for the debug panel and the log. */
 export type RegistrationStopKind = "unsupported-host" | "refused" | "failed";
@@ -57,16 +69,42 @@ export function nextAttemptAt(record: PersonhoodRegistrationRecord | null): numb
     : record.at + SENT_SETTLE_MS;
 }
 
+/** Which `Score.register` a card calls for. */
+export type RegistrationSend = "register" | "restore";
+
+/** What the card calls for now: a send, or why none. */
+export type RegistrationIntent =
+  | { send: RegistrationSend }
+  | { send: null; why: string };
+
 /**
- * The card has cleared the threshold but is not a member yet: the same rule
- * as the SDK's `readyToRegister`, read off the card — `membership-ready`
- * (the chain's own flag) or a candidate whose score is at the threshold.
+ * The send `state` calls for, given whether a sign-up of any surface is on
+ * its way (null or undefined while unread).
+ *
+ * - `register`: the card is finishing and its key is not sent yet. The
+ *   standing's rule is the SDK's `readyToRegister` on a row the Membership
+ *   ring has not taken, so a removed person, whose key the ring holds
+ *   suspended, is never here: a registration of theirs would send the same
+ *   key again and be refused (`KeyAlreadyInUse`), over and over.
+ * - `restore`: a suspended member the package says to send for
+ *   (`restoreReadiness`). `ownRow` is false for a row that sits under the
+ *   person's alias: the game account does not own it, and cannot restore it.
  */
-export function readyToFinishMembership(state: HumanityCardState): boolean {
-  return (
-    state.kind === "membership-ready" ||
-    (state.kind === "candidate" && state.score >= state.personhoodThreshold)
-  );
+export function registrationIntent(
+  state: HumanityCardState,
+  signUpOnItsWay: boolean | null | undefined,
+  ownRow = true,
+): RegistrationIntent {
+  if (state.stage === "finishing" && state.step === "register") return { send: "register" };
+  if (state.stage !== "suspended") return { send: null, why: `card is ${describeState(state)}` };
+  if (!ownRow) return { send: null, why: "suspended, and the score row is not under the game account" };
+  const readiness = restoreReadiness(state, signUpOnItsWay ?? null);
+  if (readiness.restore === "send") return { send: "restore" };
+  return { send: null, why: `suspended, restore ${describeReadiness(readiness)}` };
+}
+
+function describeReadiness(readiness: Exclude<RestoreReadiness, { restore: "send" }>): string {
+  return readiness.restore === "wait" ? `waits on ${readiness.on}` : `not sent (${readiness.why})`;
 }
 
 /**
@@ -82,13 +120,14 @@ export type RegistrationGate =
   | { kind: "paused"; detail: string }
   | { kind: "holding"; detail: string }
   | { kind: "unsupported-host"; detail: string }
-  | { kind: "firing"; detail: string };
+  | { kind: "firing"; detail: string; send: RegistrationSend };
 
 export interface RegistrationGateInput {
   live: boolean;
-  /** Card state, `account-unavailable`, or undefined while it has not read. */
+  /** Card state, `account-unavailable`, or undefined while it has not read.
+   *  `ownRow` is false when the score row sits under the person's alias. */
   card:
-    | { kind: "card"; owner: string; state: HumanityCardState; playAccount: string }
+    | { kind: "card"; owner: string; state: HumanityCardState; playAccount: string; ownRow?: boolean }
     | { kind: "account-unavailable" }
     | undefined;
   busy: boolean;
@@ -98,12 +137,14 @@ export interface RegistrationGateInput {
   pausedUntil: number;
   record: PersonhoodRegistrationRecord | null;
   now: number;
+  /** Whether a sign-up of any surface is on its way, which holds the restore; null while unread. */
+  signUpOnItsWay?: boolean | null;
 }
 
 function describeState(state: HumanityCardState): string {
-  return state.kind === "candidate"
-    ? `candidate, score ${state.score}/${state.personhoodThreshold}`
-    : state.kind;
+  return state.stage === "candidate" && state.progress !== null
+    ? `candidate, score ${state.progress.score}/${state.progress.threshold}`
+    : cardStateTag(state);
 }
 
 export function registrationGate(input: RegistrationGateInput): RegistrationGate {
@@ -114,9 +155,8 @@ export function registrationGate(input: RegistrationGateInput): RegistrationGate
     return { kind: "no-card", detail: "the card read found no account" };
   }
   const who = `owner ${card.owner}, card plays as ${card.playAccount}`;
-  if (!readyToFinishMembership(card.state)) {
-    return { kind: "not-ready", detail: `card is ${describeState(card.state)}; ${who}` };
-  }
+  const intent = registrationIntent(card.state, input.signUpOnItsWay, card.ownRow !== false);
+  if (intent.send === null) return { kind: "not-ready", detail: `${intent.why}; ${who}` };
   if (input.hasSubmissionLock === false) return { kind: "unsupported-host", detail: "The host has no account submission lock" };
   if (input.busy) return { kind: "in-flight", detail: `a registration is already running; ${who}` };
   const { record } = input;
@@ -135,5 +175,5 @@ export function registrationGate(input: RegistrationGateInput): RegistrationGate
       : "for this launch";
     return { kind: "paused", detail: `paused ${until}; ${who}` };
   }
-  return { kind: "firing", detail: `card is ${describeState(card.state)}; ${who}` };
+  return { kind: "firing", send: intent.send, detail: `${intent.send}: card is ${describeState(card.state)}; ${who}` };
 }

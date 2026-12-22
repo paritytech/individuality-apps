@@ -17,6 +17,7 @@ import {
   DEBUG_SCENARIOS,
   MAX_DEBUG_STREAK,
   MAX_DEBUG_THRESHOLD,
+  scenarioStage,
 } from "./debug-scenarios.ts";
 import { useDebugStore } from "./debug-store.ts";
 
@@ -92,9 +93,11 @@ export function DebugControls() {
   const tenureGames = useDebugStore((state) => state.tenureGames);
   const setTenureGames = useDebugStore((state) => state.setTenureGames);
   const picked = pendingScenario ?? scenario;
+  const pickedStage = picked == null ? null : scenarioStage(picked);
   const candidatePicked = picked === "candidate";
-  const memberPicked = picked === "member" || picked === "membership-ready";
-  const rankedPicked = memberPicked || picked === "caution" || picked === "suspended";
+  // The streak shows on the stages that hold Membership; the tenure ranks every member's card, a suspended one's too.
+  const memberPicked = pickedStage === "member" || pickedStage === "finishing";
+  const rankedPicked = memberPicked || pickedStage === "suspended";
   const queryClient = useQueryClient();
 
   const readFromChain = useCallback(() => {

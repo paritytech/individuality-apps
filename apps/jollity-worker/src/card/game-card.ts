@@ -59,13 +59,17 @@ import {
   ACTION_STASH,
   ACTION_TURN_ON_CAMERA,
   ACTION_NOTIFICATION_SETTINGS,
+  ACTION_OPT_OUT,
+  ACTION_JOIN,
+  ACTION_TAKE_PART,
 } from "./actions"
 import * as copy from "./copy"
-import { formatCountdown, formatGameDate, formatGameTime, formatPrize, formatPrizeAmount, formatSpokenTime, prizeUnit } from "./format"
-import { JOIN_WINDOW_S, payoff, type GameResults, type GameSlot, type Payoff, type SlotCollectable } from "./game-slot"
+import { formatClock, formatCount, formatCountdown, formatGameDate, formatGameLeaf, formatGameTime, formatPrize, formatPrizeAmount, isSameDay, prizeUnit } from "./format"
+import { aheadBlock, NEXT_GAME_RULES, payoff, type Ahead, type AheadSlot, type GameResults, type GameSlot, type Payoff, type SlotCollectable } from "./game-slot"
 import { claimRefusalWords } from "@jollity/protocol"
 import { type ClaimFailure } from "@individuality/prize"
-import { JOIN_LEAD_S } from "@individuality/sign-up/reminder"
+import type { Participation } from "@individuality/shared-records"
+import { atRiskNow, holdsMembership, type NextGameBlock, type NextGameNote, type PlayerStanding } from "@individuality/standing"
 
 /** The transient state of a card, whether a tap is in flight and the notice under it. */
 export interface CardUi {
@@ -82,6 +86,21 @@ export interface CardUi {
   } | null
   /** Set when the stored answer is a refusal, which draws the camera line. */
   camera?: "off"
+  /**
+   * Where the player stands with the weekly games, for this card's game
+   * (@individuality/shared-records): the line of the weekly sign-up in the
+   * foot, and the face of a player who opted out or skips the game while the
+   * chain holds them.
+   * The standing says whether the worker signed them up for this game, or gave
+   * up on it, from what host storage keeps, so it holds after a restart.
+   */
+  participation?: Participation
+  /**
+   * Where the player stands on the People chain (@individuality/standing),
+   * for the choice above: what the card of a game ahead shows them, and the
+   * line under it. Absent while the chain is unread, which shows only the game.
+   */
+  standing?: PlayerStanding
 }
 
 export const IDLE_UI: CardUi = { busy: false, notice: null }
@@ -250,86 +269,13 @@ export function gameCardNode(slot: GameSlot, ui: CardUi, nowSeconds: number, opt
     case "none":
       return nil()
 
+    // A game ahead: what it shows the player is `nextGame`'s to decide.
     case "next":
-      return openingSoon(slot.startAt, { gamesLeft: slot.gamesToMembership, counting: slot.counting })
-
-    case "register": {
-      const blocked = ui.notice?.blocked === true
-      const off = Boolean(ui.notice?.registerOff)
-      const notice = ui.notice ? registerFoot(ui.notice, ui.busy) : undefined
-      const date = options.registerCountdown ? formatCountdown(slot.startAt, nowSeconds) : formatGameTime(slot.startAt)
-      // The slide stands in for the label, the time and the button: it says the
-      // time on its second line. A blocked or greyed-out sign-up keeps the
-      // button, whose look carries why, and the slide shows no fill of progress,
-      // only the loading state of the host.
-      if (options.slide === true && !blocked && !off)
-        return partyClock(
-          [
-            slideToConfirm(copy.SLIDE_TO_REGISTER, ACTION_REGISTER, {
-              secondaryText: date,
-              confirmedText: copy.REGISTERED,
-              accent: "fg.warning",
-              loading: ui.busy,
-            }),
-          ],
-          { gamesLeft: slot.gamesToMembership, counting: slot.counting, foot: notice },
-        )
-      if (ui.busy && !blocked && !off) {
-        const progress = { gamesLeft: slot.gamesToMembership, counting: slot.counting }
-        const face = slot.startAt - nowSeconds > JOIN_WINDOW_S ? seeYouSoon(slot.startAt, nowSeconds, progress) : leftToJoin(slot.startAt, nowSeconds, progress)
-        return withNotice(face, ui)
-      }
-      return partyClock(
-        [
-          ...heading(copy.NEXT_GAME, date),
-          spacer(12),
-          off
-            ? actionPill(copy.ILL_BE_THERE, "bg.surface.container", "fg.tertiary")
-            : actionPill(copy.ILL_BE_THERE, "fg.warning", "bg.surface.main", ACTION_REGISTER),
-        ],
-        {
-          gamesLeft: slot.gamesToMembership,
-          counting: slot.counting,
-          foot: notice && blocked && ui.camera === "off" ? [notice, cameraFoot(ui.busy)] : notice,
-          footPadding: blocked ? BLOCKED_FOOT_PADDING : undefined,
-        },
-      )
-    }
-
-    // Before the join, a minute ahead of the start, the card counts down with
-    // no button, to the moment the pill of the host counts to. Start playing
-    // is the way in from then on.
-    case "starting": {
-      const progress = { gamesLeft: slot.gamesToMembership, counting: slot.counting }
-      if (nowSeconds < slot.startAt - JOIN_LEAD_S) return withNotice(leftToJoin(slot.startAt, nowSeconds, progress), ui)
-      return withNotice(
-        partyClock(
-          [
-            ...heading(liveNow(), dateLine(slot.startAt, "fg.warning")),
-            spacer(12),
-            actionPill(copy.START_PLAYING, "fg.primary", "bg.surface.main", ACTION_OPEN_GAME),
-          ],
-          progress,
-        ),
-        ui,
-      )
-    }
-
+    case "register":
     case "registered":
-      return withNotice(
-        seeYouSoon(slot.startAt, nowSeconds, {
-          gamesLeft: slot.gamesToMembership,
-          counting: slot.counting,
-          foot: ui.camera === "off" ? cameraFoot(ui.busy) : undefined,
-        }),
-        ui,
-      )
-
-    // The game after, where the chain lists one, since nothing is left to tap
-    // for this one. Without it, Registration closed where the date was.
+    case "starting":
     case "closed":
-      if (slot.nextStartAt !== undefined) return withNotice(openingSoon(slot.nextStartAt, { gamesLeft: slot.gamesToMembership, counting: slot.counting }), ui)
-      return withNotice(partyClock(heading(copy.NEXT_GAME, copy.REGISTRATION_CLOSED), { gamesLeft: slot.gamesToMembership, counting: slot.counting, off: true }), ui)
+      return aheadFace(slot, ui, nowSeconds, options)
 
     case "pending": {
       const votingEnds = slot.resultsAt !== undefined && nowSeconds < slot.resultsAt ? formatCountdown(slot.resultsAt, nowSeconds) : null
@@ -348,23 +294,21 @@ export function gameCardNode(slot: GameSlot, ui: CardUi, nowSeconds: number, opt
     case "missed": {
       // A non-member who never signed up neither failed nor owes a game, so
       // the card says only that the game went by, and only in the feed.
-      if (slot.reason === "never-registered" && !slot.member && !slot.membershipPaused) {
+      if (slot.reason === "never-registered" && !slot.member && slot.standing?.stage !== "suspended") {
         const missedLine = options.docked ? [] : [spacer(4), statusLine(copy.MISSED, "fg.secondary")]
         return column([endedBox(copy.GAME_ENDED, slot.endedAt), ...missedLine], frame, {
           horizontalAlignment: "center",
           verticalArrangement: "spaceBetween",
         })
       }
-      const [verdict, next] = slot.member && !slot.membershipPaused
-        ? memberMissedLines(slot.missesLeft, slot.reason === "not-passed")
-        : missedLines(slot.membershipPaused, slot.gamesToMembership, slot.reason === "not-passed")
+      const [verdict, ...next] = missedLines(slot, ui.standing)
       return column(
         [
           endedBox(copy.GAME_ENDED, slot.endedAt),
           spacer(4),
           statusLine(verdict, "fg.secondary"),
           ...(slot.earned ? playedEarned(slot.earned) : []),
-          ...(next === null ? [] : [statusLine(next, "fg.secondary")]),
+          ...next.map((line) => statusLine(line, "fg.secondary")),
         ],
         // 4 under the box and 24 below the card, the gaps of the native results card.
         frame,
@@ -378,19 +322,36 @@ export function gameCardNode(slot: GameSlot, ui: CardUi, nowSeconds: number, opt
   }
 }
 
-/** A member the chain did not suspend is still a member, so the card warns only when no miss is left. */
-function memberMissedLines(missesLeft: number | null, played: boolean): [string, string | null] {
-  return [played ? copy.PLAYED_NOT_PASSED : copy.MISSED, missesLeft === 0 ? copy.LAST_MISS : null]
+/** The sentences of a line, each drawn as a line of its own where the card is centred. */
+const sentences = (line: string) => line.split(/(?<=\.) /)
+
+/**
+ * The verdict of a missed game and what follows from it, from where the
+ * player stood once the chain had decided it. A member the chain did not
+ * suspend is still a member, so the card warns only when the next miss
+ * suspends. An outcome that stored no standing says the verdict alone, or
+ * the games a candidate still needs. `now` is where the player stands today:
+ * an account whose Membership has ended since is told no way back in, so an
+ * archived seat then says the verdict alone.
+ */
+function missedLines(slot: Extract<GameSlot, { kind: "missed" }>, now?: PlayerStanding): [string, ...string[]] {
+  const played = slot.reason === "not-passed"
+  const after = slot.standing
+  const verdict = played ? copy.PLAYED_NOT_PASSED : copy.MISSED
+  if (after?.stage === "suspended") return [verdict, copy.SUSPENDED_LINE]
+  if (after?.stage === "removed") return [verdict]
+  const member = slot.member || (after != null && holdsMembership(after))
+  if (after && "seat" in after && (after.seat === "out" || after.seat === "removable")) {
+    const shown = member || played ? verdict : copy.MISSED_OR_FAILED
+    return now?.stage === "removed" ? [shown] : [shown, ...sentences(copy.OUT_OF_GAMES)]
+  }
+  if (member) return after != null && atRiskNow(after) ? [verdict, copy.AT_RISK_LINE] : [verdict]
+  return candidateMissedLines(slot.gamesToMembership, played)
 }
 
-function missedLines(membershipPaused: boolean, gamesToMembership: number | null, played: boolean): [string, string] {
-  const next = membershipPaused
-    ? played ? copy.PLAYED_PAUSED : copy.MISSED_PAUSED
-    : gamesToMembership !== null && gamesToMembership > 0
-      ? copy.MISSED_PLAY_N_MORE(gamesToMembership)
-      : copy.PLAY_AGAIN
-  if (played) return [copy.PLAYED_NOT_PASSED, next]
-  return [membershipPaused ? copy.MISSED : copy.MISSED_OR_FAILED, next]
+function candidateMissedLines(gamesToMembership: number | null, played: boolean): [string, string] {
+  const next = gamesToMembership !== null && gamesToMembership > 0 ? copy.MISSED_PLAY_N_MORE(gamesToMembership) : copy.PLAY_AGAIN
+  return [played ? copy.PLAYED_NOT_PASSED : copy.MISSED_OR_FAILED, next]
 }
 
 function playedEarned(count: number): RenderNode[] {
@@ -466,7 +427,7 @@ export function resultsCard(results: GameResults, claim?: ClaimUi, nameSet = fal
       ? endedCard(results, remaining, copy.GAME_SUCCEEDED, [copy.GOT_MEMBERSHIP], claim, frame)
       : endedCard(results, remaining, copy.GAME_ENDED, [copy.GOT_AWAY, copy.NEXT_CHANCE], claim, frame)
   }
-  if (!results.passed) return endedCard(results, remaining, copy.GAME_ENDED, missedLines(false, gamesToMembership, true), claim, frame)
+  if (!results.passed) return endedCard(results, remaining, copy.GAME_ENDED, candidateMissedLines(gamesToMembership, true), claim, frame)
   const step = gamesToMembership !== null && gamesToMembership > 0 ? copy.N_MORE_TO_MEMBER(gamesToMembership) : copy.PLAY_AGAIN
   return endedCard(results, remaining, copy.GAME_SUCCEEDED, [step], claim, frame)
 }
@@ -699,7 +660,7 @@ const ACTION_TAP_AREA = " ".repeat(60)
  */
 function partyClock(
   content: RenderNode[],
-  options: { gamesLeft?: number | null; caption?: (count: number) => string; counting?: boolean; off?: boolean; foot?: RenderNode | RenderNode[]; footPadding?: number } = {},
+  options: { gamesLeft?: number | null; counting?: boolean; off?: boolean; foot?: RenderNode | RenderNode[]; footPadding?: number } = {},
 ): RenderNode {
   const games = options.gamesLeft ? gamesRow(options.gamesLeft, options) : null
   const slab = column(content, [fill, pad(16), background("bg.surface.nested", 20)], { horizontalAlignment: "start", verticalArrangement: "spaceBetween" })
@@ -719,18 +680,6 @@ function heading(label: string | RenderNode, line: string | RenderNode): RenderN
   ]
 }
 
-function openingSoon(startAt: number, options: Parameters<typeof partyClock>[1]): RenderNode {
-  return partyClock([...heading(copy.NEXT_GAME, dateLine(startAt)), spacer(12), actionPill(copy.OPENING_SOON, "bg.surface.container", "fg.tertiary")], options)
-}
-
-function leftToJoin(startAt: number, nowSeconds: number, options: Parameters<typeof partyClock>[1]): RenderNode {
-  return partyClock(heading(copy.LEFT_TO_JOIN, formatCountdown(startAt - JOIN_LEAD_S, nowSeconds)), { ...options, caption: copy.GAMES_LEFT })
-}
-
-function seeYouSoon(startAt: number, nowSeconds: number, options: Parameters<typeof partyClock>[1]): RenderNode {
-  return partyClock(heading(text(copy.SEE_YOU_SOON, { style: "body.large.regular", color: "fg.success" }), formatSpokenTime(startAt, nowSeconds)), options)
-}
-
 function votesRow(votes: { received: number; most: number }): RenderNode {
   const tenthsIn = votes.most > 0 ? Math.min(VOTES_OF, Math.floor((votes.received * VOTES_OF) / votes.most)) : 0
   return row(Array.from({ length: VOTES_OF }, (_, i) => (i < tenthsIn ? voteIn() : voteToCome())))
@@ -748,18 +697,13 @@ function voteIn(): RenderNode {
   return box([filledDot(VOTE_CIRCLE, "fg.warning"), image(VOTE_TICK.path, [width(VOTE_TICK.size), height(VOTE_TICK.size)], "fill")])
 }
 
-/** The date of a game, in the size of every line under the label. */
-function dateLine(startAt: number, color: ColorToken = "fg.primary"): RenderNode {
-  return text(formatGameTime(startAt), { style: "title.medium.regular", color })
-}
-
 /**
  * The circles of the games left, with how many in words at the right.
  *
  * While the results of a game are pending, its circle holds a dot and the
  * words go, since the count changes once the results land.
  */
-function gamesRow(gamesLeft: number, look: { caption?: (count: number) => string; counting?: boolean; off?: boolean }): RenderNode {
+function gamesRow(gamesLeft: number, look: { counting?: boolean; off?: boolean }): RenderNode {
   const ink: ColorToken = look.off ? "fg.tertiary" : "fg.secondary"
   const circles = Array.from({ length: Math.min(gamesLeft, MAX_CIRCLES) }, (_, i) =>
     look.counting && i === 0 ? circle("fg.warning", true) : circle(ink, false),
@@ -769,7 +713,7 @@ function gamesRow(gamesLeft: number, look: { caption?: (count: number) => string
       inline(circles.flatMap((node, i) => (i === 0 ? [node] : [horizontalSpacer(CIRCLE_GAP), node]))),
       ...(look.counting ? [] : [
             flexibleSpacer(),
-            column([text((look.caption ?? copy.GAMES_TO_MEMBERSHIP)(gamesLeft), { style: "body.small.regular", color: ink })], [width(GAMES_CAPTION_WIDTH)], {
+            column([text(copy.GAMES_TO_MEMBERSHIP(gamesLeft), { style: "body.small.regular", color: ink })], [width(GAMES_CAPTION_WIDTH)], {
               horizontalAlignment: "end",
             }),
           ]),
@@ -798,15 +742,6 @@ function filledDot(size: number, ink: ColorToken): RenderNode {
   return column([spacer(size)], [width(size), height(size), background(ink, size / 2)])
 }
 
-/** The red dot and Live now, over the start of a game that has begun. */
-function liveNow(): RenderNode {
-  return inline([
-    filledDot(LIVE_DOT, "fg.error"),
-    horizontalSpacer(6),
-    text(copy.LIVE_NOW, { style: "body.large.regular", color: "fg.primary" }),
-  ])
-}
-
 /** The line of the foot, 12px as the design has it. */
 function footLine(line: string, ink: ColorToken): RenderNode {
   return text(line, { style: "body.medium.regular", color: ink })
@@ -819,16 +754,54 @@ function cameraFoot(busy: boolean): RenderNode {
   return footRow(CAMERA_OFF, copy.CAMERA_OFF, { label: copy.TURN_ON, action: ACTION_TURN_ON_CAMERA, busy })
 }
 /**
+ * The card of a game ahead with the opt-out line under it, outside the card,
+ * where `nextGame` offers it: for a player who takes part or skips a game,
+ * and whose misses the chain records, so a full opt-out stays in reach. It
+ * reads Opt out of Polkadot membership for a player whose Membership is at
+ * stake, and Opt out of the weekly games for everyone else. Quiet as the unsubscribe line of an email, centred, the
+ * whole line a link to the Humanity card where they opt out. It is not part
+ * of signing up for the game, only always there beneath it.
+ */
+function withOptOut(node: RenderNode, offered: NextGameBlock["optOut"], busy: boolean): RenderNode {
+  if (offered === null) return node
+  // No gap of its own: the line's own height (`OPT_OUT_LINE_HEIGHT`) is the
+  // distance to the card, close as Humanity's line under its block.
+  return column([node, quietLink(offered === "membership" ? copy.OPT_OUT : copy.OPT_OUT_GAMES, ACTION_OPT_OUT, busy)], [fill], { horizontalAlignment: "center" })
+}
+/**
+ * A centred line in the quietest ink that takes a tap across the whole row: a
+ * clear button over the line, whose label of spaces reaches past its ends, as
+ * iOS takes a tap only where a clear button draws its label. The row is held
+ * to `OPT_OUT_LINE_HEIGHT`, not the button's own height, so the line sits
+ * just under the card rather than half a button below it. (The chat's text
+ * has no underline, so the line cannot wear Humanity's.)
+ */
+function quietLink(line: string, action: string, busy: boolean): RenderNode {
+  return box(
+    [
+      column([text(line, { style: "body.small.regular", color: "fg.tertiary" })], [fill], { horizontalAlignment: "center" }),
+      button(ACTION_TAP_AREA, action, "text", { enabled: !busy }),
+    ],
+    [fill, height(OPT_OUT_LINE_HEIGHT)],
+    "center",
+  )
+}
+/**
+ * The height of the opt-out line: close under the card, yet tall enough for
+ * the clear button over it to take a tap. At 28 iOS took none, since the
+ * button was squeezed below the height it draws its label at.
+ */
+const OPT_OUT_LINE_HEIGHT = 40
+/**
  * A picture and a line at the left, and a word that takes a tap at the right edge when there is one.
  *
  * A filled column here would leave the word no width on Android, which measures
  * the children of a row in order, so the flexible spacer does the pushing.
  */
-function footRow(picture: { path: string; size: number }, line: string, tap?: { label: string; action: string; busy: boolean }): RenderNode {
+function footRow(picture: { path: string; size: number } | null, line: string, tap?: { label: string; action: string; busy: boolean }): RenderNode {
   return row(
     [
-      image(picture.path, [width(picture.size), height(picture.size)], "fill"),
-      horizontalSpacer(8),
+      ...(picture ? [image(picture.path, [width(picture.size), height(picture.size)], "fill"), horizontalSpacer(8)] : []),
       column([text(line, { style: "body.small.regular", color: "fg.secondary" })], [width(FOOT_LINE_WIDTH)], { horizontalAlignment: "start" }),
       ...(tap
         ? [
@@ -873,6 +846,300 @@ function pill(label: string, tone: ColorToken, ink: ColorToken): RenderNode {
 function fixedWidth(node: RenderNode, width: number): RenderNode {
   if (node.tag === "Nil" || node.tag === "String") return node
   return { ...node, value: { ...node.value, modifiers: [...node.value.modifiers, { tag: "width", value: width }] } } as RenderNode
+}
+
+/** Where the player stands, at the right of the foot of the card of a game ahead; null says nothing there. */
+type AheadStatus = "going" | "live" | "skipping" | null
+
+/** What the card of a game ahead holds besides the game: where the player stands, the button, and the lines under it. */
+interface AheadFace {
+  status: AheadStatus
+  action?: RenderNode
+  /** The lines under the button: a notice, the bell line, the camera line. */
+  foot?: RenderNode[]
+  footPadding?: number
+}
+
+// The leaf, measured to fit a 375pt phone: the card pads 16, the leaf 14, and
+// the two halves with the rule between them take the rest. The host has no
+// proportional width, so each half is pinned.
+const LEAF_RADIUS = 12
+const BAND_HEIGHT = 24
+const LEAF_GAP = 14
+const DAY_HALF = 100
+const TIME_HALF = 140
+const RULE_HEIGHT = 52
+// The foot keeps its height whatever it says, and each side its width, so
+// nothing moves when the count arrives (a foot with nothing to say at all is
+// left out). It is set in by the inset of the
+// leaf, so its ends line up with what the leaf holds. The status fits
+// "Skipping this game", and the players "12,480 playing", at body.medium.
+const FOOT_HEIGHT = 24
+const STATUS_WIDTH = 150
+const PLAYERS_WIDTH = 116
+const NUMBER_WIDTH = 80
+// The box of a mark, the Live dot with room on each side, so the words of
+// every status start at one distance from the edge.
+const MARK_BOX = 11
+const MARK_GAP = 7
+const DASH = { width: 8, height: 2 }
+
+/** The line under the card of a game ahead, in the words Humanity says it with: `nextGame` picks which (`note`). */
+function noteLine(note: NextGameNote, today: boolean, shutAt: number | null): RenderNode {
+  switch (note) {
+    case "ended":
+      return footLine(copy.MEMBERSHIP_ENDED, "fg.secondary")
+    case "out":
+      return footLine(copy.OUT_OF_GAMES, "fg.secondary")
+    case "cannot-rejoin":
+      return footLine(copy.CANNOT_REJOIN, "fg.secondary")
+    case "suspended":
+      return footLine(copy.SUSPENDED_LINE, "fg.warning")
+    case "removable":
+      return footLine(copy.REMOVABLE, "fg.warning")
+    case "missing-suspends":
+      return footLine(copy.MISSING_SUSPENDS, "fg.warning")
+    case "missed-game-suspends":
+      return footLine(shutAt === null ? copy.MISSING_SUSPENDS : copy.missedGameSuspends(formatClock(shutAt)), "fg.warning")
+    case "play-this-game":
+      return footLine(today ? copy.PLAY_TODAY : copy.PLAY_THIS_GAME, "fg.warning")
+  }
+}
+
+/**
+ * The card of a game ahead, or of the game after one whose sign-up closed.
+ * `nextGame` of @individuality/standing decides what it shows the player
+ * (`aheadBlock`): where they stand with the game, the one button and what a
+ * tap on it does, the line under it and which opt-out line sits beneath.
+ * This draws it, with the chat's own words, notices and camera line.
+ *
+ * What a tap does is the chat's, as it always was: I'll be there signs up,
+ * and so does I'll join again while the sign-up is open; before it opens I'll
+ * join again and Play after all record the player taking part, and sign
+ * nothing (`NEXT_GAME_RULES`).
+ */
+function aheadFace(slot: AheadSlot, ui: CardUi, nowSeconds: number, options: CardOptions): RenderNode {
+  const blocked = ui.notice?.blocked === true
+  const off = Boolean(ui.notice?.registerOff)
+  const joins = aheadBlock(slot, { standing: ui.standing, choice: ui.participation, signingUp: false }, nowSeconds).action?.reads === "join"
+  // a brand-new account's Join the weekly game is never a slide to register
+  const slides = slot.kind === "register" && options.slide === true && !blocked && !off && !joins
+  // A sign-up on its way reads as going, as the worker's own does. The slide
+  // stays instead, and shows the loading state of the host.
+  const signingUp = slot.kind === "register" && ui.busy && !blocked && !off && !slides
+  const block = aheadBlock(slot, { standing: ui.standing, choice: ui.participation, signingUp }, nowSeconds)
+  const action = block.action
+  const back = action?.does === "take-part" ? takePartPill(action.reads, ui) : undefined
+
+  // The day a note names is the shown game's; the shut game's line names its start.
+  const noteOf = (shownAt: number) => (block.note ? [noteLine(block.note, isSameDay(shownAt, nowSeconds), block.shut?.startAt ?? null)] : [])
+
+  // No game after a closed sign-up: Not scheduled yet where the date was.
+  if (slot.kind === "closed" && slot.nextStartAt === undefined) {
+    const shutNote = noteOf(slot.startAt)
+    return withNotice(
+      partyClock([...heading(copy.NEXT_GAME, copy.NOT_SCHEDULED), ...(shutNote.length > 0 ? [spacer(14), ...shutNote] : []), ...(back ? [spacer(14), back] : [])], {
+        gamesLeft: slot.gamesToMembership,
+        counting: slot.counting,
+        off: true,
+      }),
+      ui,
+    )
+  }
+
+  const startAt = slot.kind === "closed" ? (slot.nextStartAt ?? slot.startAt) : slot.startAt
+  const note = noteOf(startAt)
+  const finish = (node: RenderNode) => withOptOut(node, block.optOut, ui.busy)
+
+  // The way back of a player who skips the game or opted out, which signs nothing.
+  if (back) return finish(withNotice(aheadCard(slot, startAt, nowSeconds, { status: block.status, action: back, foot: note }), ui))
+
+  if (slot.kind === "register") {
+    // The failure of a try the worker will make again is not shown, since it
+    // is not the player's to act on.
+    const shownNotice =
+      ui.notice && !(ui.participation?.state === "taking-part" && ui.notice.text === copy.AUTO_SIGN_UP_FAILED) ? ui.notice : null
+    const foot = [...note, ...(shownNotice ? [registerFoot(shownNotice, ui.busy)] : []), ...(blocked && ui.camera === "off" ? [cameraFoot(ui.busy)] : [])]
+    // Going, or nothing to tap: an account that cannot take this game.
+    if (action?.does !== "sign-up" || signingUp) return finish(aheadCard(slot, startAt, nowSeconds, { status: signingUp ? "going" : block.status, foot }))
+    // The slide stands in for the button, and says the time on its second
+    // line. A blocked or greyed-out sign-up keeps the button, whose look
+    // carries why, and the slide shows no fill of progress, only the
+    // loading state of the host.
+    if (slides) {
+      const slide = slideToConfirm(copy.SLIDE_TO_REGISTER, ACTION_REGISTER, {
+        secondaryText: formatGameTime(startAt),
+        confirmedText: copy.REGISTERED,
+        accent: "fg.warning",
+        loading: ui.busy,
+      })
+      return finish(aheadCard(slot, startAt, nowSeconds, { status: null, action: slide, foot }))
+    }
+    // A player who opted out gets the card of one who never signed up,
+    // whose button reads I'll join again and signs up as I'll be there does.
+    const label = action.reads === "join-again" ? copy.ILL_JOIN_AGAIN : action.reads === "join" ? copy.JOIN_WEEKLY_GAME : copy.ILL_BE_THERE
+    const tap = action.reads === "join" ? ACTION_JOIN : ACTION_REGISTER
+    const pill = off ? actionPill(label, "bg.surface.container", "fg.tertiary") : actionPill(label, "fg.warning", "bg.surface.main", tap)
+    return finish(aheadCard(slot, startAt, nowSeconds, { status: null, action: pill, foot, footPadding: blocked ? BLOCKED_FOOT_PADDING : undefined }))
+  }
+
+  // No countdown: the last minutes before the game read as the day did, and
+  // from the join, a minute ahead of the start, the game is live and Start
+  // playing is the way in. The pill of the host is the countdown.
+  const start = action?.does === "start-playing" ? actionPill(copy.START_PLAYING, "fg.warning", "bg.surface.main", ACTION_OPEN_GAME) : undefined
+  const camera = slot.kind === "registered" && ui.camera === "off" ? [cameraFoot(ui.busy)] : []
+  const face = aheadCard(slot, startAt, nowSeconds, { status: block.status, action: start, foot: [...note, ...camera] })
+  return finish(slot.kind === "next" ? face : withNotice(face, ui))
+}
+
+/** Play after all, I'll join again or a brand-new account's Join the weekly game, greyed out while a tap is on its way. */
+function takePartPill(reads: "play-after-all" | "join-again" | "join", ui: CardUi): RenderNode {
+  const label = reads === "play-after-all" ? copy.PLAY_AFTER_ALL : reads === "join" ? copy.JOIN_WEEKLY_GAME : copy.ILL_JOIN_AGAIN
+  const tap = reads === "join" ? ACTION_JOIN : ACTION_TAKE_PART
+  return ui.busy ? actionPill(label, "bg.surface.container", "fg.tertiary") : actionPill(label, "fg.warning", "bg.surface.main", tap)
+}
+
+/**
+ * The card of a game ahead, as the design has it: Next game and its number
+ * on top, the calendar leaf, the foot with how many are in at the left and
+ * where the player stands at the right (left out when it holds neither),
+ * then the button where there is one,
+ * and the lines of a notice under it. No countdown: the pill of the host is
+ * the one.
+ */
+function aheadCard(slot: Ahead, startAt: number, nowSeconds: number, face: AheadFace): RenderNode {
+  const foot = face.foot ?? []
+  // A foot with neither a count nor where the player stands is left out: an empty row reads as one still loading.
+  const counts = face.status !== null || slot.players !== undefined
+  return column(
+    [
+      aheadHead(slot.number),
+      spacer(12),
+      leaf(startAt, nowSeconds),
+      // the game is on from the join, a minute ahead of the start, whoever looks
+      ...(counts ? [spacer(12), aheadFoot(face.status, slot.players, nowSeconds >= startAt - NEXT_GAME_RULES.joinLeadSeconds)] : []),
+      ...(face.action ? [spacer(14), face.action] : []),
+      ...(foot.length > 0 ? [column(foot, [fill, { tag: "padding", value: [face.footPadding ?? 12, 0, 0, 0] }], { horizontalAlignment: "start" })] : []),
+    ],
+    [fill, pad(16), background("bg.surface.container", 24)],
+    { horizontalAlignment: "start", verticalArrangement: "spaceBetween" },
+  )
+}
+
+/** NEXT GAME at the left and "#487" at the right, whose place is kept while the number is unknown. */
+function aheadHead(number: number | undefined): RenderNode {
+  const label = { style: "body.small.regular", color: "fg.secondary" } as const
+  return row(
+    [
+      text(copy.NEXT_GAME.toUpperCase(), label),
+      flexibleSpacer(),
+      column([number === undefined ? spacer(1) : text(`#${number}`, { style: "body.small.regular", color: "fg.tertiary" })], [width(NUMBER_WIDTH)], {
+        horizontalAlignment: "end",
+      }),
+    ],
+    "start",
+  )
+}
+
+/**
+ * The calendar leaf: a band of the month and the year in the inverted
+ * colours, the primary ink as its ground and the main surface as its text,
+ * which follow the theme of the host, and under it the weekday over the day
+ * and Starts at over the time, on one line. On the day of the game the
+ * weekday and the day are the small line over Today.
+ *
+ * The host rounds every corner of a shape, so the band is a rounded bar with
+ * a square one over its lower half, which leaves its top corners round on the
+ * leaf and its bottom edge straight.
+ */
+function leaf(startAt: number, nowSeconds: number): RenderNode {
+  const { month, year, weekday, day, time } = formatGameLeaf(startAt)
+  // On the day of the game the left half says Today, under the weekday and the day.
+  const today = isSameDay(startAt, nowSeconds)
+  const bandText = { style: "body.small.regular", color: "bg.surface.main" } as const
+  const half = BAND_HEIGHT / 2
+  const band = box(
+    [
+      column([spacer(1)], [fill, height(BAND_HEIGHT), background("fg.primary", LEAF_RADIUS)]),
+      column([spacer(half), column([spacer(1)], [fill, height(half), background("fg.primary", 0)])], [fill, height(BAND_HEIGHT)], {
+        verticalArrangement: "spaceBetween",
+      }),
+      row([horizontalSpacer(LEAF_GAP), text(month.toUpperCase(), bandText), flexibleSpacer(), text(year, bandText), horizontalSpacer(LEAF_GAP)], "start", [
+        fill,
+        height(BAND_HEIGHT),
+      ]),
+    ],
+    [fill, height(BAND_HEIGHT)],
+  )
+  const halfOf = (label: string, value: string, size: number) =>
+    column(
+      [text(label.toUpperCase(), { style: "body.small.regular", color: "fg.secondary" }), spacer(4), text(value, { style: "headline.large", color: "fg.primary" })],
+      [width(size)],
+      { horizontalAlignment: "start", verticalArrangement: "spaceBetween" },
+    )
+  const body = row(
+    [
+      today ? halfOf(`${weekday} ${day}`, copy.TODAY, DAY_HALF) : halfOf(weekday, day, DAY_HALF),
+      horizontalSpacer(LEAF_GAP),
+      column([spacer(1)], [width(1), height(RULE_HEIGHT), background("bg.surface.container", 0)]),
+      horizontalSpacer(LEAF_GAP),
+      halfOf(copy.STARTS_AT, time, TIME_HALF),
+    ],
+    "start",
+    [fill, { tag: "padding", value: [12, LEAF_GAP, 14, LEAF_GAP] }],
+  )
+  return column([band, body], [fill, background("bg.surface.nested", LEAF_RADIUS)], { horizontalAlignment: "start", verticalArrangement: "spaceBetween" })
+}
+
+/**
+ * The foot of the card of a game ahead, of one height: how many are in at
+ * the left, where the player stands at the right, each end set in to line up
+ * with what the leaf holds. The players come first, and the player's own
+ * standing keeps to the right edge while the count is unknown.
+ */
+function aheadFoot(status: AheadStatus, players: number | undefined, on: boolean): RenderNode {
+  return row(
+    [
+      horizontalSpacer(LEAF_GAP),
+      column([playersLine(players, on)], [width(PLAYERS_WIDTH)], { horizontalAlignment: "start" }),
+      flexibleSpacer(),
+      column([standingLine(status)], [width(STATUS_WIDTH)], { horizontalAlignment: "end" }),
+      horizontalSpacer(LEAF_GAP),
+    ],
+    "start",
+    [fill, height(FOOT_HEIGHT)],
+  )
+}
+
+function standingLine(status: AheadStatus): RenderNode {
+  if (status === null) return spacer(1)
+  const line = status === "going" ? copy.GOING : status === "live" ? copy.LIVE_NOW : copy.SKIPPING
+  return inline([mark(status), horizontalSpacer(MARK_GAP), text(line, { style: "body.medium.regular", color: "fg.primary" })])
+}
+
+/**
+ * The mark before the line, each the size of the Live dot and none on a
+ * disc. The host draws no icon and its text is Latin-1, which has no check,
+ * so going is a dot in the primary ink, white on the dark theme.
+ */
+function mark(status: Exclude<AheadStatus, null>): RenderNode {
+  const inner =
+    status === "going"
+      ? filledDot(LIVE_DOT, "fg.primary")
+      : status === "live"
+        ? filledDot(LIVE_DOT, "fg.error")
+        : column([spacer(1)], [width(DASH.width), height(DASH.height), background("fg.secondary", DASH.height / 2)])
+  return column([inner], [width(MARK_BOX)], { horizontalAlignment: "center" })
+}
+
+/** "558 going", or "558 playing" while the game is on, and nothing while the count is unknown, its place kept by the foot. */
+function playersLine(players: number | undefined, on: boolean): RenderNode {
+  if (players === undefined) return spacer(1)
+  return inline([
+    text(formatCount(players), { style: "body.medium.regular", color: "fg.primary" }),
+    horizontalSpacer(4),
+    text(on ? copy.PLAYERS_PLAYING : copy.PLAYERS_GOING, { style: "body.medium.regular", color: "fg.secondary" }),
+  ])
 }
 
 /** The bordered shell, which the older welcome card of the worker still uses. */

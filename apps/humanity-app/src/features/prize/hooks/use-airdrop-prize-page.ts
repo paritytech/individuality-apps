@@ -48,6 +48,8 @@ export interface AirdropPrizePageData {
     data: CurrentGameResult | undefined;
     error: Error | null;
     isPending: boolean;
+    /** `data` was read since this mount, not held over from storage. */
+    fresh: boolean;
   };
   standingQuery: {
     data: AirdropStanding | undefined;
@@ -67,7 +69,7 @@ export function useAirdropPrizePageData(isLive: boolean, weekly: ReturnType<type
   // Registration proves against the `people` ring: a lite-only or onboarding key proves NotMember.
   const inMembershipRing =
     cardQuery.data?.kind === "card" &&
-    cardQuery.data.snapshot.membershipRing?.kind === "included";
+    cardQuery.data.snapshot.chain.ring === "included";
   const autoRegister = useAutoRegisterDraws(standing, isLive && inMembershipRing);
   const nowSeconds = Math.floor(Date.now() / 1000);
   const surface = resolveLiveSurface(standing, nowSeconds);

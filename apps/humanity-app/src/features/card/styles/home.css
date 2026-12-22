@@ -22,7 +22,7 @@
   flex: 0 1 auto;
   position: relative;
 }
-.card-wrap > .idcard,
+.card-wrap > .idcard { height: 100%; }
 
 /* ---------- the line under the card ---------- */
 .under-card { display: flex; flex-direction: column; align-items: center; gap: 3px; text-align: center; }
@@ -35,23 +35,99 @@
 .block-stack { display: flex; flex-direction: column; gap: 11px; }
 .block-row { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
 .game-block { display: flex; flex-direction: column; gap: 12px; }
-/* The home's ambient light, as a halo around the one verb rather than a wash
-   at the top of the screen. A shadow, not a pseudo-element: it paints only
-   outside the block, so the entrance transform can never tint the block
-   itself. It stays inside the column's 16px gutter (`.body-col` clips). */
-.member-home-col .game-block {
-  box-shadow: 0 4px 28px 0 var(--ambient-c);
-}
 .block-title { font: 600 14px var(--font-body); }
 /* fg-tertiary on the container surface fails AA at 11px, so notes sit on the
    secondary step instead. */
 .block-note { font: 400 11px var(--font-body); color: var(--fg-secondary); }
 .game-block .block-note { text-align: center; }
-.chip.is-warning { color: var(--warning); }
-/* A caution deadline colours the block's edge: a warning, never red. */
-.game-block.is-caution { border: 1px solid color-mix(in srgb, var(--ds-stroke-warning) 40%, transparent); }
+.block-note-action { text-align: center; }
+/* A member at risk: the block's edge is coloured, a warning, never red. */
+.game-block.is-at-risk { border: 1px solid color-mix(in srgb, var(--ds-stroke-warning) 40%, transparent); }
 
-/* A confirmed seat keeps the pill silhouette and hands off to the game. */
+/* A game that is over, called off or shut: the label, and the line 2px under it. */
+.game-head { display: flex; flex-direction: column; gap: 2px; }
+.game-head .card-label { font-size: 12px; }
+.game-head .card-value { font-variant-numeric: tabular-nums; }
+
+/* A game ahead, as the chat's card draws it: Next game and its number, the
+   leaf, the foot, then the one button. The block's 12px gap spaces them; the
+   foot and the button sit 14px under what is above them. */
+.game-top { display: flex; justify-content: space-between; align-items: baseline; }
+.game-kick { font: 700 11px var(--font-body); letter-spacing: 0.07em; text-transform: uppercase; color: var(--fg-secondary); }
+.game-number { font: 700 12px var(--font-body); color: var(--fg-tertiary); font-variant-numeric: tabular-nums; }
+
+/* The leaf: its band in the primary ink of the theme, never amber, then the
+   day and the start, a small label over a large number on one line. */
+.game-leaf { border-radius: 14px; background: var(--surface-nested); border: 1px solid var(--stroke-secondary); overflow: hidden; }
+.game-leaf-band {
+  display: flex; justify-content: space-between; padding: 4px 14px;
+  background: var(--fg-primary); color: var(--ds-fg-primary-inverted);
+  font: 800 11px var(--font-body); letter-spacing: 0.12em; text-transform: uppercase;
+}
+.game-leaf-in { display: grid; grid-template-columns: minmax(0, 1fr) 1px minmax(0, 1.25fr); gap: 14px; align-items: end; padding: 12px 14px; }
+.game-leaf-in > i { background: var(--stroke-secondary); align-self: stretch; }
+.game-leaf-cap { font: 700 10.5px var(--font-body); letter-spacing: 0.08em; text-transform: uppercase; color: var(--fg-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.game-leaf-big { margin-top: 5px; font: 800 34px/1 var(--font-head); letter-spacing: -0.02em; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.game-leaf-big.is-word { letter-spacing: -0.03em; }
+
+/* The foot: one height whatever it holds, set in to the leaf's content; not
+   drawn when it holds nothing. */
+.game-foot {
+  display: flex; justify-content: flex-end; align-items: center; gap: 10px;
+  height: 18px; margin-top: 2px; padding: 0 15px;
+  font: 400 12.5px var(--font-body); color: var(--fg-secondary);
+}
+.game-foot + .cta-pill { margin-top: 2px; }
+.game-status { display: inline-flex; align-items: center; gap: 7px; font: 600 13px var(--font-body); color: var(--fg-primary); white-space: nowrap; }
+/* Bare marks, the size of the Live dot, with no disc behind them. */
+.game-mark { width: 11px; height: 11px; flex: none; }
+.game-mark path { fill: none; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.game-mark.is-check path { stroke: var(--fg-primary); }
+.game-mark.is-dash path { stroke: var(--fg-secondary); }
+.game-players { display: inline-flex; align-items: baseline; gap: 5px; margin-right: auto; white-space: nowrap; }
+.game-players .game-count { color: var(--fg-primary); font-weight: 700; }
+
+/* Live now: the solid dot on top, and a ring that grows from behind it and
+   fades. Transform and opacity only; no pulse with reduced motion. */
+.live-dot { position: relative; width: 8px; height: 8px; margin: 0 1.5px; }
+.live-dot::before,
+.live-dot::after { content: ""; position: absolute; inset: 0; border-radius: 50%; background: var(--error); }
+.live-dot::before { opacity: 0; animation: livePulse 2.4s cubic-bezier(0.23, 1, 0.32, 1) infinite; }
+@keyframes livePulse {
+  0% { transform: scale(1); opacity: 0.45; }
+  55%, 100% { transform: scale(2.1); opacity: 0; }
+}
+@media (prefers-reduced-motion: reduce) { .live-dot::before { animation: none; } }
+body.reduced .live-dot::before { animation: none; }
+
+/* The count rolls: each changed character comes up from below as the one it
+   replaces leaves upward; the rest stay put. With reduced motion they only
+   fade. */
+.roll { display: inline-flex; font-variant-numeric: tabular-nums; }
+.roll-glyphs { display: inline-flex; }
+.roll-slot { position: relative; display: inline-block; overflow: hidden; height: 1.25em; line-height: 1.25em; vertical-align: bottom; }
+.roll-ch { display: inline-block; }
+.roll-ch.is-enter { animation: rollIn 420ms cubic-bezier(0.23, 1, 0.32, 1) both; }
+.roll-ch.is-leave { position: absolute; left: 0; top: 0; animation: rollOut 420ms cubic-bezier(0.23, 1, 0.32, 1) both; }
+@keyframes rollIn { from { transform: translateY(70%); opacity: 0; filter: blur(2px); } }
+@keyframes rollOut { to { transform: translateY(-70%); opacity: 0; filter: blur(2px); } }
+@keyframes rollFadeIn { from { opacity: 0; } }
+@keyframes rollFadeOut { to { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) {
+  .roll-ch.is-enter { animation: rollFadeIn 200ms ease both; }
+  .roll-ch.is-leave { animation: rollFadeOut 200ms ease both; }
+}
+body.reduced .roll-ch.is-enter { animation: rollFadeIn 200ms ease both; }
+body.reduced .roll-ch.is-leave { animation: rollFadeOut 200ms ease both; }
+
+/* The game's actions are the chat's amber pill with dark text, the host's
+   warning tone (fg.warning on the chat card). Only these: no other button on
+   the home is amber. */
+.cta-pill.is-game { background: var(--warning); color: var(--fg-inverted); }
+.cta-pill.is-game:disabled { opacity: 0.45; cursor: default; transform: none; }
+
+/* A confirmed seat keeps the pill silhouette and hands off to the game (the
+   last-day sheet's). */
 .cta-confirmed {
   width: 100%; min-height: 54px; border-radius: 999px;
   display: flex; align-items: center; justify-content: center; gap: 8px;
@@ -65,25 +141,11 @@
 /* Tinted themes keep the neutral Berlin Day grey, not the palette tint. */
 :is([data-theme='lisbon'], [data-theme='malta'], [data-theme='tokyo']) .cta-confirmed { background: #f7f7f8; }
 
-/* ---------- the story ladder ----------
-   Three rungs, a swatch each in the material it earns, the current one
-   marked. Done rungs carry a check; future ones step back. */
-.story-block { display: flex; flex-direction: column; gap: 12px; }
-.story { list-style: none; display: flex; flex-direction: column; gap: 12px; }
-.story-row { display: flex; gap: 12px; align-items: center; }
-.story-row.is-future { opacity: 0.7; }
-.story-text { display: flex; flex-direction: column; gap: 1px; flex: 1; min-width: 0; }
-.story-title { font: 600 13px var(--font-body); }
-.story-sub { font: 400 11px/1.35 var(--font-body); color: var(--fg-secondary); }
-.mini-card {
-  position: relative; width: 36px; height: 23px; border-radius: 5px; flex: none; overflow: hidden;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.35), 0 1px 3px rgba(0, 0, 0, 0.45);
-  display: grid; place-items: center; color: var(--success);
-}
-.mini-card b {
-  position: absolute; left: 5px; right: 5px; bottom: 3px; height: 2px; border-radius: 1px;
-  transform: skewX(-22deg);
-}
+/* ---------- becoming a member ----------
+   A newcomer's one block: what Membership brings, and Learn more. */
+.become-member { display: flex; flex-direction: column; gap: 12px; }
+.become-member-line { font: 400 13px/1.4 var(--font-body); }
+.become-member .block-note { text-align: center; }
 /* ---------- showing up ----------
    The member's recent games, oldest on the left. A hollow mark is a miss;
    a dimmed one lies outside the window the runtime still counts. */
@@ -188,18 +250,19 @@ button.route-card:active { transform: scale(0.985); }
 @keyframes hintIn { to { opacity: 1; } }
 @media (prefers-reduced-motion: reduce) { .hint-tip { opacity: 1; animation: none; } }
 body.reduced .hint-tip { opacity: 1; animation: none; }
-/* ---------- the last-day sheet ----------
-   Lays over the home on the last day of a grace window. A modal <dialog>:
+/* ---------- the sheet (Sheet.tsx) ----------
+   Lays over the home for a member at risk who sits the game out. A modal
+   <dialog>:
    the frame is transparent, padding included, so a click on it is a click
    on the scrim (its ::backdrop), and the visible sheet is its one child.
    The scrim and the second button both put it away; nothing here traps. */
-.caution-sheet {
+.home-sheet {
   margin: auto auto 0; padding: 0 8px calc(8px + env(safe-area-inset-bottom));
   border: 0; background: transparent; color: var(--fg-primary);
   width: 100%; max-width: 440px; max-height: 100%; overflow: visible;
   animation: sheetUp 0.55s 0.1s cubic-bezier(0.22, 1, 0.36, 1) both;
 }
-.caution-sheet::backdrop { background: rgba(0, 0, 0, 0.62); animation: scrimIn 0.3s ease both; }
+.home-sheet::backdrop { background: rgba(0, 0, 0, 0.62); animation: scrimIn 0.3s ease both; }
 .sheet {
   display: flex; flex-direction: column; align-items: center; gap: 12px;
   padding: 12px 24px 20px; border-radius: 28px;
@@ -218,10 +281,149 @@ body.reduced .hint-tip { opacity: 1; animation: none; }
 @keyframes sheetUp { from { transform: translateY(110%); } }
 @keyframes scrimIn { from { opacity: 0; } }
 @media (prefers-reduced-motion: reduce) {
-  .caution-sheet, .caution-sheet::backdrop { animation: none; }
+  .home-sheet, .home-sheet::backdrop { animation: none; }
 }
-body.reduced .caution-sheet,
-body.reduced .caution-sheet::backdrop { animation: none; }
+body.reduced .home-sheet,
+body.reduced .home-sheet::backdrop { animation: none; }
+/* ---------- the tray (Tray.tsx) ----------
+   One block, two faces: the face shown is in the flow and gives the block
+   its height (which Tray springs from the old to the new), the other lies
+   over it, out of the flow. The face going away blurs, shrinks a little and
+   fades; the one coming in follows a beat later. Reduced motion keeps the
+   fade only. */
+.tray { --tray-ease: cubic-bezier(0.23, 1, 0.32, 1); position: relative; }
+.tray-face { display: flex; flex-direction: column; gap: 12px; transform-origin: 50% 0; }
+.tray-face:not([data-shown]) {
+  position: absolute; inset: 0 0 auto 0;
+  opacity: 0; visibility: hidden; transform: scale(0.97); filter: blur(4px);
+  transition: opacity 140ms ease, transform 240ms var(--tray-ease), filter 160ms ease, visibility 0s linear 240ms;
+}
+.tray-face[data-shown] {
+  opacity: 1; visibility: visible; transform: none; filter: none;
+  transition: opacity 220ms ease 70ms, transform 320ms var(--tray-ease) 40ms, filter 220ms ease 70ms, visibility 0s;
+}
+@media (prefers-reduced-motion: reduce) {
+  .tray-face:not([data-shown]), .tray-face[data-shown] { transform: none; filter: none; }
+  .tray-face:not([data-shown]) { transition: opacity 160ms ease, visibility 0s linear 160ms; }
+  .tray-face[data-shown] { transition: opacity 200ms ease; }
+}
+body.reduced .tray-face:not([data-shown]),
+body.reduced .tray-face[data-shown] { transform: none; filter: none; }
+body.reduced .tray-face:not([data-shown]) { transition: opacity 160ms ease, visibility 0s linear 160ms; }
+body.reduced .tray-face[data-shown] { transition: opacity 200ms ease; }
+
+/* ---------- take a break (TakeABreak.tsx) ----------
+   The quiet line under the next game, outside the block, and the panel it
+   opens: the block's other face, not a block of its own. The line folds
+   away as it opens. Lines that swap in place (the caption, the action, the
+   hold's label) share one cell and cross-fade. Only opacity, transform and
+   clip-path move here; reduced motion keeps the fades and drops the
+   movement. */
+.take-break { --break-ease: cubic-bezier(0.23, 1, 0.32, 1); display: flex; flex-direction: column; }
+/* The line takes back the column's gap, so only its own 8px of padding parts
+   it from the block above: less than half of what parts it from the block
+   below, which says whose line it is. */
+.opt-out-row {
+  display: grid; grid-template-rows: 1fr; opacity: 1; margin-top: calc(-1 * var(--col-gap));
+  transition: grid-template-rows 220ms var(--break-ease), margin-top 220ms var(--break-ease), opacity 160ms ease;
+}
+.take-break.is-open .opt-out-row { grid-template-rows: 0fr; opacity: 0; margin-top: 0; }
+/* The overflow is the collapse; the padding keeps the focus ring inside it. */
+.opt-out-row > div { overflow: hidden; min-height: 0; padding: 2px 4px; text-align: center; }
+/* Quiet as the unsubscribe line of an email: no call to action, and the
+   whole line takes the tap. The tertiary step fails AA at 11px, so it is
+   13px here, which reads as quiet and still reads. */
+.opt-out-link {
+  display: inline-block; padding: 6px 10px; font: 400 13px var(--font-body); color: var(--fg-tertiary);
+  text-decoration: underline; text-underline-offset: 3px;
+  text-decoration-color: color-mix(in srgb, var(--fg-tertiary) 50%, transparent);
+}
+.opt-out-link:disabled { cursor: default; }
+.opt-out-row .block-note { text-align: center; }
+
+.break-panel { --break-ease: cubic-bezier(0.23, 1, 0.32, 1); display: flex; flex-direction: column; }
+/* A long press on a button or an option here must not select its words. */
+.break-panel button, .break-option { user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+/* The title where Next game was, and the mark that puts the question away
+   (Keep playing) where the game's number was: bare, as the foot's marks. */
+.break-top { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+.break-title { font: 700 17px/1.25 var(--font-head); outline: none; }
+.break-close {
+  flex: none; display: grid; place-items: center; width: 32px; height: 32px; margin: -6px -8px -6px 0;
+  border-radius: 999px; color: var(--fg-secondary);
+}
+.break-close svg { width: 12px; height: 12px; }
+.break-close path { fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; }
+.break-close:focus-visible { outline: 2px solid var(--fg-primary); outline-offset: -2px; }
+
+/* Lines that swap in place: one cell, the outgoing line fades, the incoming
+   one a little after. */
+.break-swap { display: grid; }
+.break-swap > * {
+  grid-area: 1 / 1; opacity: 0; visibility: hidden;
+  transition: opacity 200ms ease, visibility 0s linear 200ms;
+}
+.break-swap > .is-on { opacity: 1; visibility: visible; transition: opacity 200ms ease 60ms, visibility 0s; }
+.break-caption { margin: 10px 0 12px; font: 400 13px/1.45 var(--font-body); color: var(--fg-secondary); }
+
+.break-options { display: flex; flex-direction: column; gap: 8px; margin-bottom: 12px; text-align: left; }
+.break-option {
+  display: flex; align-items: center; gap: 12px; padding: 10px 12px; border-radius: 14px; cursor: pointer;
+  border: 1.5px solid var(--stroke-secondary); font: 600 14px var(--font-body);
+  transition: border-color 180ms ease, background-color 180ms ease, transform 140ms var(--break-ease);
+}
+.break-option:active { transform: scale(0.98); }
+.break-option[data-checked] { border-color: var(--fg-secondary); background: var(--surface-nested); }
+.break-option[data-disabled] { opacity: 0.45; cursor: default; }
+.break-option[data-disabled]:active { transform: none; }
+.break-option:has(:focus-visible) { outline: 2px solid var(--fg-primary); outline-offset: 2px; }
+.break-option small { display: block; margin-top: 1px; font: 400 12px var(--font-body); color: var(--fg-secondary); }
+.break-radio {
+  flex: none; display: grid; place-items: center; width: 18px; height: 18px; border-radius: 50%;
+  border: 1.5px solid var(--fg-tertiary);
+}
+.break-radio::after {
+  content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--fg-primary);
+  opacity: 0; transform: scale(0.6); transition: opacity 160ms ease, transform 200ms var(--break-ease);
+}
+.break-option[data-checked] .break-radio::after { opacity: 1; transform: none; }
+
+.break-action .cta-pill:disabled { opacity: 0.45; cursor: default; transform: none; }
+/* Hold to opt out: a fill runs across the button while it is held and snaps
+   back when it is let go early. */
+.break-hold {
+  position: relative; overflow: hidden; touch-action: none;
+  user-select: none; -webkit-user-select: none; -webkit-touch-callout: none;
+}
+.break-hold-fill {
+  position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+  padding: inherit; background: var(--warning); color: var(--fg-inverted);
+  clip-path: inset(0 100% 0 0); transition: clip-path 200ms var(--break-ease);
+}
+.break-hold[data-holding] .break-hold-fill { clip-path: inset(0 0 0 0); transition: clip-path 1400ms linear; }
+.break-hold .break-swap { position: relative; }
+
+/* Room for the open panel in a view that never scrolls. The blocks below it
+   fade out (MemberHomeScreen) and give up their height before the card
+   gives up any; the card may give up all of it; and the column keeps clear
+   of the host's floating game pill at the bottom of the screen, whose
+   height is a guess at the host's layout, as the spinner's offset is. */
+.member-home-col.is-asking { padding-bottom: calc(72px + env(safe-area-inset-bottom)); }
+.member-home-col.is-asking > .card-wrap { min-height: 0; }
+.member-home-col.is-asking > .take-break ~ :not([role='tooltip']) { flex: 0 1000 auto; min-height: 0; overflow: hidden; }
+
+@media (prefers-reduced-motion: reduce) {
+  .opt-out-row { transition: opacity 160ms ease; }
+  .break-option, .break-option:active, .break-panel .cta-pill:active { transform: none; }
+  .break-hold-fill { clip-path: none; opacity: 0; transition: opacity 200ms ease; }
+  .break-hold[data-holding] .break-hold-fill { clip-path: none; opacity: 1; transition: opacity 1400ms linear; }
+}
+body.reduced .opt-out-row { transition: opacity 160ms ease; }
+body.reduced .break-option,
+body.reduced .break-option:active,
+body.reduced .break-panel .cta-pill:active { transform: none; }
+body.reduced .break-hold-fill { clip-path: none; opacity: 0; transition: opacity 200ms ease; }
+body.reduced .break-hold[data-holding] .break-hold-fill { clip-path: none; opacity: 1; transition: opacity 1400ms linear; }
 /* ---------- assistive text ---------- */
 .sr-only {
   position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
@@ -239,16 +441,20 @@ body.reduced .caution-sheet::backdrop { animation: none; }
    The app is a fixed view: it never scrolls. The card absorbs most of the
    slack on its own (`.card-wrap` shrinks it), and below ~700px tall the
    column also tightens its gap and padding so the card keeps more of its
-   height. The second step clears the tallest screen (caution) at 640px. */
+   height. The second step clears the tallest screen (at risk) at 640px. */
 @media (max-height: 700px) {
   .body-col {
-    gap: 9px;
+    --col-gap: 9px;
     padding-top: calc(12px + env(safe-area-inset-top));
     padding-bottom: calc(10px + env(safe-area-inset-bottom));
   }
 }
 @media (max-height: 660px) {
-  .body-col { gap: 7px; }
+  .body-col { --col-gap: 7px; }
+  /* The leaf gives up a little height, so Take a break? clears the bottom
+     edge over a game ahead with a button. */
+  .game-leaf-in { padding-block: 10px; }
+  .game-leaf-big { font-size: 30px; }
 }
 
 @media (prefers-reduced-motion: reduce) {

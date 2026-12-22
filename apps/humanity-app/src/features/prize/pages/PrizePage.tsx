@@ -34,6 +34,7 @@ import { membershipRootPending, usernameClaimTarget } from "@humanity/shared/car
 import { mayClaimDaily } from "@features/card/domain/card-journey-hints.ts";
 import { usePublishDebugInput, useDebugStore } from "@features/debug/debug-store.ts";
 import { DEBUG_PANEL } from "@humanity/shared/config/debug-panel.ts";
+import { useDebugChoice } from "@features/debug/use-debug-choice.ts";
 import { blockingError } from "@shared/chain/query-state.ts";
 import { envConfig } from "@humanity/shared/config/env.ts";
 import { productDomain } from "@humanity/shared/identity/product-domain.ts";
@@ -54,6 +55,8 @@ export function PrizePage({ demo, demoHint = false, routeScreen = "home" }: Priz
   const demoState = parsePrizeDemoState(demo, import.meta.env.DEV);
   const isLive = demoState === "live";
   const weekly = useWeeklyGameSession();
+  // While a debug scenario is picked, its choice stands in for the stored one.
+  const participation = useDebugChoice(weekly.participation);
   const live = useAirdropPrizePageData(isLive, weekly);
   // The card as it was when the person left, or as the persisted cache kept
   // it, is not the card now: nothing under it shows until a read of this
@@ -115,7 +118,12 @@ export function PrizePage({ demo, demoHint = false, routeScreen = "home" }: Priz
   // Driven from the FINALIZED card only: the best-block overlay is display
   // only, and a registration sent off an unfinalized score can be refused by
   // the chain (and then held for a minute) — see HumanityCardQuery.finalizedData.
-  const membershipNote = useAutoRegisterPersonhood(live.cardQuery.finalizedData, isLive);
+  const membershipNote = useAutoRegisterPersonhood(
+    live.cardQuery.finalizedData,
+    isLive,
+    // The restore waits while a sign-up of any surface is on its way, read in this foreground session.
+    weekly.signUpOnItsWay,
+  );
   // And once the card shows a full username, the dotNS half of the claim:
   // `DotnsGateway.register_name`, for a name claimed here a moment ago or
   // one People has held since before the app registered names in dotNS.
@@ -234,6 +242,7 @@ export function PrizePage({ demo, demoHint = false, routeScreen = "home" }: Priz
   return (
     <PrizeLiveHomeBlock
       signUp={weekly.signUp}
+      participation={participation}
       cardResult={cardResult}
       game={gameError ? null : live.gameQuery.data ?? null}
       gamePending={live.gameQuery.isPending}

@@ -6,6 +6,13 @@ app has to read to see it. It exists because the app is a *reader* of a state
 machine it does not own: every state below is the runtime's, and the only thing
 this app adds is the vocabulary.
 
+The machine itself is defined once, for Humanity and Jollity alike, in
+`@individuality/standing`: the header of
+[`packages/individuality-standing/src/standing.ts`](../../packages/individuality-standing/src/standing.ts)
+holds every stage, seat and transition, what triggers each and who submits
+it. Change a rule there, not here. This page is the runtime evidence behind
+it, and what Humanity reads to feed it.
+
 The rule this follows: **model nothing the runtime does not already record.**
 Where a distinction matters to the product, find the storage item the runtime
 keeps it in. If there isn't one, that is a finding to take to the runtime, not
@@ -46,42 +53,92 @@ other suspension.
 
 ## The state machine
 
+Two axes the runtime keeps in two pallets and moves separately, and one flag.
+
+**Stage**: where the Membership is (`Score.Participants.recognition`, and the
+Membership ring).
+
 ```mermaid
 stateDiagram-v2
     direction TB
 
-    state "New wallet" as NewWallet
-    state "Devicehood" as Devicehood
+    state "New (not enrolled, or devicehood)" as New
     state "Candidate" as Candidate
-    state "Membership Ready" as Ready
+    state "Finishing, register" as Register
+    state "Finishing, ring" as Ring
     state "Member" as Member
-    state "Caution" as Caution
-    state "Suspended" as Suspended
-    state "Member, external" as ExtMember
-    state "Member, external, enrolled" as ExtEnrolled
+    state "Suspended (restore play, or ready)" as Suspended
+    state "Removed" as Removed
+    state "Member, by another road" as Other
 
-    [*] --> NewWallet
+    [*] --> New
 
-    NewWallet --> Devicehood : PeopleLite.attest, or register_with_fee
-    Devicehood --> Candidate : Game.sign_up_with_account_lite_invite
-    Candidate --> Ready : attends games until the score reaches PersonhoodThreshold
-    Ready --> Member : Score.register with a key, the key joins the ring
-    Member --> Caution : misses approach the grace window
-    Caution --> Member : attends a game
-    Member --> Suspended : absent past the grace window
-    Caution --> Suspended : absent past the grace window
-    Suspended --> Member : Score.register with no key, resumed
+    New --> Candidate : Game.sign_up_with_account_lite_invite
+    Candidate --> Register : the score reaches PersonhoodThreshold at a settle
+    Register --> Candidate : a miss under the threshold
+    Register --> Ring : Score.register with the key, sent by Humanity by itself
+    Ring --> Member : the chain builds the ring over the key
+    Member --> Suspended : a miss past the grace window
+    Suspended --> Ring : Score.register with no key (the restore), sent by Humanity by itself
+    Member --> Removed : Game.kickout or offboard, from a seat that is out
+    Suspended --> Removed : Game.kickout or offboard
+    Candidate --> New : Game.kickout or offboard
 
-    NewWallet --> ExtMember : DummyDim.recognize_personhood, by sudo
-    ExtMember --> ExtEnrolled : Game.sign_up_with_alias, score pinned at the threshold
-    ExtMember --> Suspended : DummyDim.suspend_personhood, by sudo
-    ExtEnrolled --> Suspended : DummyDim.suspend_personhood, by sudo
+    New --> Other : DummyDim.recognize_personhood, by sudo
+    Other --> Suspended : DummyDim.suspend_personhood, by sudo (cause administrative)
 
-    note right of ExtMember
-        Both external states are Member on the card.
-        The score never demotes them; only sudo can.
+    note right of Other
+        No miss suspends them: they are never at risk.
+        Only sudo demotes them.
     end note
 ```
+
+**Seat**: where the game seat is (`Game.Players`, `Game.ArchivedPlayers`, and
+the player's choice). It happens to candidates, members and suspended members
+alike, and moves on its own: a member can be out of the games and still a
+member.
+
+```mermaid
+stateDiagram-v2
+    direction LR
+
+    state "Playing" as Playing
+    state "Sitting out" as SittingOut
+    state "Out of the games" as Out
+    state "Can be removed" as Removable
+
+    Playing --> SittingOut : the player skips, opts out, or leaves the game
+    SittingOut --> Playing : the player takes part again
+    Playing --> Out : the score reaches 0 at a settle
+    SittingOut --> Out : the score reaches 0 at a settle
+    Out --> Removable : Game.NonPlayingKickoutTime blocks pass since archived_since
+    Out --> Playing : a sign-up, where the account can take a seat again
+    Removable --> Playing : a sign-up
+```
+
+- **Playing** and **Sitting out** are both a row in `Game.Players`; the choice
+  (`Participation` of `@individuality/shared-records`) tells them apart. A
+  seated player with no choice on record sits out: nothing signs for them, and
+  every game played without them is a recorded miss.
+- **Out of the games** is a row in `Game.ArchivedPlayers`. No miss is recorded.
+  Once the kickout delay has passed anyone may submit `Game.kickout`, which
+  resets a candidate and ends a member's or a suspended member's Membership for
+  good on this account.
+- The way back from Out is a sign-up, which the SDK routes. The SDK's seat path
+  says whether this account can take a seat again (free or returning); when it
+  cannot, the home says so and offers no sign-up.
+
+**At risk** is a flag on a member, not a state: the next recorded miss suspends
+them. It is the runtime's own projection of one miss under the tier in force
+(`Score.AbsenceGraceRatio`), and it is false for anyone the games did not
+recognise.
+
+Every number the machine uses is read from the chain, per network: the tier
+(`Score.PersonhoodThreshold`, `Score.AbsenceGraceRatio`) with the row at its
+block, the constant `Game.NonPlayingKickoutTime` once per `spec_version`, and
+the block time measured between the blocks the card was read at. With a value
+unread the stage and seat are still derived, and no count, verdict or date is
+shown.
 
 Both roads converge on the same write — `People.recognize_personhood(id,
 Some(key))`, which calls `Members.add_members` on the Membership collection —
@@ -244,30 +301,35 @@ flowchart TD
   context — Resources, airdrops — is skipped rather than looked up. Lite
   bindings are not read: `sign_up_with_lite_invite` also lands on an `Account`
   key, and `ensure_person` never accepts a lite alias.
-- **Gap C — origin is not modelled, so the app can threaten someone the chain
-  cannot demote.** Caution and Suspended are consequences of the score, and
-  only the DIM2 road is score-administered.
+- **Gap C, closed: nobody the chain cannot demote is warned.** The standing
+  carries a member's origin (`games` for `Recognized`, `other` for
+  `ExternallyRecognized` and for a key in the ring with no score recognition),
+  and at risk is only ever true for `games`.
+- **The seat is read with the row.** `Game.Players` and `Game.ArchivedPlayers`
+  (with `archived_since`) come from the same shared read, at the same block,
+  under the game account, or under `Person(alias)` for a person who plays by
+  their alias. A Recognized and archived member reads as a member who is out
+  of the games, not as one in good standing.
+- **Removed is read off the ring.** A member who is kicked out or offboards
+  loses the score row and keeps only a suspended key. Humanity holds the key,
+  so it sees it; it writes the shared removed record
+  (`humanity.removed`, scoped by the chain's genesis) for Jollity's chat, which
+  holds no key, and clears it when a score row with a recognition is seen
+  again. A person sudo suspended who never had a row reads the same, so the
+  words never say "kicked out".
 
 ## Open work
 
-Reading the ring by key (`personhood-ring-key.ts`, `readRingStandingForKey`)
-and reading `Score.Participants[Person(alias)]` through
-`People.AccountToAlias` (`readAliasKeyedParticipant`) are done. Still open,
-in order, because each step makes the next one cheap:
+Reading the ring by key (`personhood-ring-key.ts`, `readRingStandingForKey`),
+reading `Score.Participants[Person(alias)]` through `People.AccountToAlias`
+(`readAliasKeyedParticipant`), the member's origin, and the seat are done.
+Still open:
 
-1. **Carry a `MembershipOrigin` on the snapshot**, derived from what is read
-   rather than invented:
-   - `"score"` — `recognition` is `Recognized(id)` or `NotRecognized`
-   - `"external"` — `recognition` is `ExternallyRecognized`
-   - `"unadministered"` — key in the ring, no participant record anywhere
-2. **Gate Caution and Suspended on `origin === "score"`.** This is the
-   correctness fix: only the DIM2 road is score-administered, so today a
-   permanent Member with a stale attendance byte can render as at-risk, which
-   the chain does not say.
-3. **Upstream the ring read and the origin to
-   `@parity/product-sdk-individuality`** once they have run against both roads
-   on previewnet. They are chain reads with no product opinion in them, which
-   is the bar for belonging there.
+1. **Upstream what the standing package ports** to
+   `@parity/product-sdk-individuality`: the archived seat, the next-miss
+   projection, the restore's guard and its transaction. The package's
+   `AGENTS.md` lists each port and the runtime lines to hold it against on
+   every SDK bump.
 
 Nothing here depends on any account binding, by design.
 

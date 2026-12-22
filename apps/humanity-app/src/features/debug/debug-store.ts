@@ -78,7 +78,7 @@ interface DebugState {
   memberWeeks: number;
   setMemberWeeks: (weeks: number) => void;
   /** The simulated member's tenure in games, the start of a rank: what ranks
-   *  the card. Read for Membership ready, Member, Caution and Suspended. */
+   *  the card. Read for every stage that holds or held Membership. */
   tenureGames: number;
   setTenureGames: (games: number) => void;
   /** The scenario the card override reads, applied after `APPLY_DELAY_MS`. */
@@ -89,7 +89,7 @@ interface DebugState {
   applying: boolean;
   setScenario: (id: DebugScenarioId | null) => void;
   /** Triggers a candidate→member transition for promotion testing: the
-   *  promotion latches when the card turns member, not at membership-ready. */
+   *  promotion latches when the card turns member, not at finishing. */
   runPromotionFlow: () => void;
   /** What the page last read, or null before the first publish. */
   input: DebugInput | null;

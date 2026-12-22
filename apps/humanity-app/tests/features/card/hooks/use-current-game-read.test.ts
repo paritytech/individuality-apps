@@ -32,7 +32,9 @@ const mocks = vi.hoisted(() => ({
       liteMemberKey?: Uint8Array;
     }) => null,
   ),
-  toCurrentGameResult: vi.fn(() => ({ kind: "game" })),
+  toCurrentGameResult: vi.fn((..._args: unknown[]): unknown => ({ kind: "game" })),
+  /** What the query cache holds for the query: the read before this one. */
+  cached: undefined as unknown,
 }));
 
 vi.mock("@tanstack/react-query", () => ({
@@ -40,6 +42,7 @@ vi.mock("@tanstack/react-query", () => ({
     mocks.queries.push(query);
     return { data: undefined, error: null, isPending: false };
   },
+  useQueryClient: () => ({ getQueryData: () => mocks.cached }),
 }));
 vi.mock("@humanity/shared/chain/bounded-read.ts", () => ({
   runBoundedChainRead: (
@@ -73,7 +76,9 @@ vi.mock("@humanity/shared/logging/logger.ts", () => ({
 
 import { useCurrentGame } from "@features/card/hooks/use-current-game.ts";
 import { toHumanityCardResult } from "@humanity/shared/card/humanity-card-data.ts";
-import { resolveWeeklyGameView } from "@features/card/domain/weekly-game-view.ts";
+import { gameMoment } from "@individuality/standing";
+import { toGameRead } from "@features/card/domain/weekly-game-view.ts";
+import { read, RULES } from "../../../support/card-states.ts";
 import type { CurrentGameResult } from "@features/card/domain/current-game.ts";
 import type * as CurrentGameData from "@features/card/chain/current-game-data.ts";
 
@@ -152,6 +157,7 @@ function seatReadOptions(): { liteMemberKey?: Uint8Array } {
 
 afterEach(() => {
   mocks.queries.length = 0;
+  mocks.cached = undefined;
   vi.clearAllMocks();
   mocks.fromPapi.mockImplementation((client: BlockSource, api: unknown) => ({
     client,
@@ -254,6 +260,43 @@ describe("useCurrentGame chain read", () => {
   });
 });
 
+describe("useCurrentGame's count of players", () => {
+  it("takes the record the SDK read of Game.Game, with no read of its own", async () => {
+    const record = { index: 490, state: { type: "Registration", value: { next_player_index: 599 } } };
+    const getValue = vi.fn(async () => record);
+    mocks.fromPapi.mockImplementation((client: BlockSource, api: unknown) => ({
+      client,
+      api,
+      individuality: { query: { Game: { Game: { getValue } } } },
+    }) as never);
+    mocks.getPeopleClient.mockResolvedValue(PEOPLE);
+    mocks.readCurrentGame.mockImplementation(async (chain: { individuality: { query: { Game: { Game: { getValue: () => Promise<unknown> } } } } }) => {
+      await chain.individuality.query.Game.Game.getValue();
+      return betweenGames();
+    });
+
+    await runRead();
+
+    expect(getValue).toHaveBeenCalledTimes(1);
+    expect(mocks.toCurrentGameResult.mock.calls[0]?.[3]).toBe(record);
+  });
+
+  it("keeps the count of the same game through a read without one, and only of the same game", async () => {
+    mocks.getPeopleClient.mockResolvedValue(PEOPLE);
+    mocks.readCurrentGame.mockResolvedValue(betweenGames());
+    mocks.cached = { kind: "game", gameIndex: 490, players: 599 };
+
+    mocks.toCurrentGameResult.mockReturnValue({ kind: "game", gameIndex: 490, players: null });
+    await expect(runRead()).resolves.toMatchObject({ players: 599 });
+
+    mocks.toCurrentGameResult.mockReturnValue({ kind: "game", gameIndex: 490, players: 601 });
+    await expect(runRead()).resolves.toMatchObject({ players: 601 });
+
+    mocks.toCurrentGameResult.mockReturnValue({ kind: "game", gameIndex: 491, players: null });
+    await expect(runRead()).resolves.toMatchObject({ players: null });
+  });
+});
+
 describe("useCurrentGame on the assembled card's game account", () => {
   /** The card exactly as the card read assembles it, so this pins which
    *  account the assembly hands the game read — not a hand-written shape. */
@@ -262,11 +305,10 @@ describe("useCurrentGame on the assembled card's game account", () => {
       primaryUsername: "alice.dot",
       ownerAccount: OWNER,
       gameAccount: CANDIDATE,
-      rawParticipant: null,
+      standing: read.fresh(),
+      rules: RULES,
       litePerson: null,
       isUpgradedIdentity: false,
-      personhoodThreshold: 6,
-      absenceGraceRatio: "0x0506",
       membershipStanding: null,
       devicehoodRing: null,
       deviceKeyCheck: null,
@@ -310,7 +352,7 @@ describe("useCurrentGame on the assembled card's game account", () => {
     });
   }
 
-  async function read(): Promise<CurrentGameResult> {
+  async function readGame(): Promise<CurrentGameResult> {
     useCurrentGame(assembledCard());
     return (await latestQuery().queryFn({
       signal: new AbortController().signal,
@@ -321,7 +363,7 @@ describe("useCurrentGame on the assembled card's game account", () => {
     mocks.getPeopleClient.mockResolvedValue(PEOPLE);
     mocks.readCurrentGame.mockResolvedValue(betweenGames());
 
-    await read();
+    await readGame();
 
     expect(mocks.readCurrentGame.mock.calls[0]?.[1]).toMatchObject({
       players: [{ tag: "Account", accountAddress: CANDIDATE }],
@@ -330,7 +372,7 @@ describe("useCurrentGame on the assembled card's game account", () => {
     expect(latestQuery().queryKey).toContain(CANDIDATE);
   });
 
-  it("shows a sign-up on the game account as Registered, not Register", async () => {
+  it("shows a sign-up on the game account as on the game, not offered the sign-up", async () => {
     const nowSeconds = Math.floor(Date.now() / 1000);
     mocks.getPeopleClient.mockResolvedValue(PEOPLE);
     mocks.readCurrentGame.mockImplementation((_chain, options) =>
@@ -338,14 +380,14 @@ describe("useCurrentGame on the assembled card's game account", () => {
     );
     mocks.toCurrentGameResult.mockImplementation(translateGame as never);
 
-    const game = await read();
+    const game = await readGame();
 
     expect(game).toMatchObject({ kind: "game", registered: true });
-    expect(resolveWeeklyGameView(game, false, false, nowSeconds).mode).toBe("confirmed");
+    expect(gameMoment(toGameRead(game), nowSeconds).mode).toBe("confirmed");
   });
 
   // DIM2 confirms at the best block and the finalized read trails it: a
-  // person back from registering must not be offered Register again.
+  // person back from registering must not be offered the sign-up again.
   it("shows a best-block seat until a reorg removes it before finality", async () => {
     const players = vi.fn(async () => ({ registered: true }));
     mocks.getPeopleClient.mockResolvedValue({
@@ -356,13 +398,11 @@ describe("useCurrentGame on the assembled card's game account", () => {
     mocks.readCurrentGame.mockResolvedValue(registeredOnGameAccountOnly(now)({ players: [] }));
     mocks.toCurrentGameResult.mockImplementation(translateGame as never);
 
-    expect(resolveWeeklyGameView(await read(), false, false, now).mode).toBe("confirmed");
+    expect(gameMoment(toGameRead(await readGame()), now).mode).toBe("confirmed");
     expect(players).toHaveBeenCalledWith(expect.anything(), { at: "best" });
 
     players.mockResolvedValue({ registered: false });
-    expect(resolveWeeklyGameView(await read(), false, false, now)).toMatchObject({
-      mode: "registration-open", cta: "Register",
-    });
+    expect(gameMoment(toGameRead(await readGame()), now).mode).toBe("registration-open");
   });
 
   it("keeps the finalized answer when the best-block read fails", async () => {

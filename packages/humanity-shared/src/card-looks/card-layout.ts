@@ -30,7 +30,7 @@ export const CARD_PHONE_MAX_WIDTH = 412;
  * Past the widest phone's column the wordmark fades out over this many dp
  * (`art.ts`), so a wider card sees it end softly rather than at a hard edge.
  * Short, as the art is a host image of at most 64 KiB: a 24dp fade, on an
- * art as much wider, put a caution or suspended card past it at the full
+ * art as much wider, put a card with the tab or the cut past it at the full
  * scale (`HOST_ART`), and this one costs about 1 KiB.
  */
 export const WORDMARK_FADE = 7;

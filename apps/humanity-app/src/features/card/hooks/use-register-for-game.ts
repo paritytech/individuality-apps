@@ -11,7 +11,6 @@ import { signUpWords } from "@features/card/domain/sign-up-words.ts";
 import type { GameRegistration } from "@individuality/shared-records";
 import { readBlockingGameRegistration } from "../chain/game-registration-read.ts";
 import { getForegroundSession, useForegroundSession } from "@shared/session/foreground-session.ts";
-import { useWeeklyRenewal } from "./use-weekly-renewal.ts";
 import { recordMutation } from "@features/debug/debug-mutation-journal.ts";
 import { describeError } from "@humanity/shared/chain/error-detail.ts";
 import { GameRegistrationError } from "@humanity/shared/chain/individuality.ts";
@@ -53,15 +52,19 @@ export interface RegisterForGameState {
  * through. A tap the name link cannot carry from here, or a host that cannot
  * sign the game account up, goes to Jollity instead (`handOff`). A landed
  * sign-up refreshes the game read, which turns "Register" into "Registered".
+ *
+ * Nothing signs up without a tap: the weekly sign-up is Jollity's chat
+ * worker's. `onTapSent` is told when a tap's sign-up goes on the wire, which
+ * is the player taking part in the weekly games (`use-participation.ts`).
  */
 export function useRegisterForGame(
   seatAccount: string | null,
   game: CurrentGameResult | null | undefined,
   handOff: () => void,
-  lastAttendedGame: number | null | undefined,
   recorded: GameRegistration | null,
   owner: string | null,
   prepareForTap = true,
+  onTapSent?: () => void,
 ): RegisterForGameState {
   const queryClient = useQueryClient();
   const [setup, setSetup] = useState<{ owner: string | null; signUp: GameSignUp } | null>(null);
@@ -74,6 +77,7 @@ export function useRegisterForGame(
   const [refusal, setRefusal] = useState<string | null>(null);
   const [, changed] = useReducer((count: number) => count + 1, 0);
   const handOffRef = useRef(handOff);
+  const onTapSentRef = useRef(onTapSent);
   /** A tap still being seen through, which may still be handed off. */
   const tapped = useRef(false);
   const [ticketGame, setTicketGame] = useState<number | null>(null);
@@ -81,6 +85,7 @@ export function useRegisterForGame(
 
   useEffect(() => {
     handOffRef.current = handOff;
+    onTapSentRef.current = onTapSent;
   });
 
   // One flow per game account, for as long as the home shows it.
@@ -132,6 +137,9 @@ export function useRegisterForGame(
       const now = flow.optimistic().registered;
       // On the wire it counts as in; the chain confirms it, or the flow takes it back.
       if (now && !landed) {
+        // Only this home's own tap: a sign-up the chain shows, the weekly one
+        // among them, says nothing of the player's choice.
+        if (tapped.current) onTapSentRef.current?.();
         tapped.current = false;
         void queryClient.invalidateQueries({ queryKey: ["chain", "current-game"] });
       }
@@ -228,11 +236,6 @@ export function useRegisterForGame(
 
   const belongsToAccount = signUp?.account === seatAccount;
   const hostUnavailable = unavailable != null && unavailable.account === seatAccount;
-  const canRenew = belongsToAccount && (!hostUnavailable || unavailable.visit !== visit);
-  const otherRegistration = recorded?.gameIndex === index && recorded != null && recorded.phase !== "failed";
-  const renewal = useWeeklyRenewal(canRenew ? signUp : null, index, registrationEnds,
-    !queuedTap && !waitingForTurn && open && slot?.registered === false && lastAttendedGame != null && lastAttendedGame + 1 === index,
-    otherRegistration, owner, visit);
   const tapAvailable = useRef(false);
   useLayoutEffect(() => {
     tapAvailable.current = belongsToAccount && open && slot?.registered !== true;
@@ -265,13 +268,12 @@ export function useRegisterForGame(
     }
     if (signUp == null || register == null || signUp.flow.signingUp()) return;
     if (!belongsToAccount || index === undefined || !open || !slot || slot.registered === true ||
-        tapped.current || renewal.working) return;
+        tapped.current) return;
     const signal = target.current!.signal;
     const current = () => !signal.aborted && tapAvailable.current && Date.now() < slot.registrationEndsSeconds * 1000;
     tapped.current = true;
     setWaitingForTurn(true);
     setRefusal(null);
-    renewal.clear();
     void (async () => {
       const [record, available] = await Promise.all([
         readBlockingGameRegistration(index), signUp.canRegister(index),
@@ -312,8 +314,8 @@ export function useRegisterForGame(
   const label = queuedTap || waitingForTurn ? "Checking your place…" : words.label;
   return {
     register: () => registerForGame(),
-    registering: gettingTicket || !!queuedTap || waitingForTurn || renewal.working || words.registering || (signUp?.flow.signingUp() ?? false),
+    registering: gettingTicket || !!queuedTap || waitingForTurn || words.registering || (signUp?.flow.signingUp() ?? false),
     registeringLabel: gettingTicket ? "Getting your ticket ready…" : label,
-    error: refusal ?? words.note ?? renewal.note,
+    error: refusal ?? words.note,
   };
 }

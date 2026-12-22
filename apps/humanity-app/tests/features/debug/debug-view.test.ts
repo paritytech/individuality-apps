@@ -1,8 +1,8 @@
 // Copyright 2026 Parity Technologies (UK) Ltd.
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-/** The panel's job is to separate states the card deliberately merges, so the
- *  matrix label and the score/threshold row are what these tests pin.
+/** The panel's job is to say where the card stands and why, so the standing
+ *  line and the rows of what it was derived from are what these tests pin.
  *
  *  The candidate product is a network-resolved module constant, so it is
  *  stubbed here: hard-coding a real network's value would couple these
@@ -17,13 +17,18 @@ import {
   type DebugInput,
 } from "@features/debug/debug-view.ts";
 import { MISSING } from "@features/debug/debug-format.ts";
-import { matrixLabel } from "@features/debug/debug-personhood.ts";
+import { standingLabel } from "@features/debug/debug-personhood.ts";
+import { deriveHumanityCardState, type HumanityCardSnapshot } from "@humanity/shared/card/humanity-card-state.ts";
 import {
-  deriveHumanityCardState,
-  personhoodStateFor,
-  type HumanityCardParticipant,
-  type HumanityCardSnapshot,
-} from "@humanity/shared/card/humanity-card-state.ts";
+  OPTED_OUT,
+  OUT,
+  read,
+  REMOVABLE,
+  RULES,
+  snapshotOf,
+  stateOf,
+  type ReadOverrides,
+} from "../../support/card-states.ts";
 import type { HumanityCardResult } from "@humanity/shared/card/read-humanity-card.ts";
 import type { DevicehoodRingProbe } from "@humanity/shared/card/humanity-card-data.ts";
 import type { CurrentGameResult } from "@features/card/domain/current-game.ts";
@@ -50,51 +55,34 @@ vi.mock("@humanity/shared/identity/game-account.ts", () => ({
 const OWNER = "5GrwvaEF5zXb26Fz9rcQpDWS57CtERHpNehXCPcNoHGKutQY";
 const PLAYER = "5FHneW46xGXgs5mUiveU4sbTyGBzmstUspZC92UhjJM694ty";
 
-function participant(
-  overrides: Partial<HumanityCardParticipant> = {},
-): HumanityCardParticipant {
-  return {
-    score: 4,
-    streak: { tag: "Attended", count: 3 },
-    attendanceHistory: 0b0000_0101,
-    reachedPersonhood: false,
-    hasEverReachedPersonhood: false,
-    recognition: "NotRecognized",
-    newlyRecognized: false,
-    lastAttendedGame: 42,
-    attendedGamesWhileRecognized: 0,
-    ...overrides,
-  };
-}
+/** A threshold of 7, five misses allowed in six games. */
+const PANEL_RULES = { ...RULES, personhoodThreshold: 7, absence: { allowedMisses: 5, window: 6 } };
 
-function snapshot(
-  overrides: Partial<HumanityCardSnapshot> = {},
-): HumanityCardSnapshot {
-  return {
-    isLitePerson: false,
-    isUpgradedIdentity: false,
-    participant: participant(),
-    personhoodThreshold: 7,
-    policy: { allowedMisses: 5, window: 6 },
-    membershipRing: null,
-    devicehoodRing: null,
-    ...overrides,
-  };
+/** A candidate at 4 of 7, the latest game and the one two back attended. */
+function snapshot(overrides: ReadOverrides = {}): HumanityCardSnapshot {
+  return snapshotOf(read.candidate({ ...overrides, row: overrides.row === null ? null : { attendanceHistory: 0b0000_0101, ...overrides.row } }), {
+    devicehood: false,
+    rules: PANEL_RULES,
+  });
 }
 
 function card(overrides: Partial<DebugInput> = {}): DebugInput {
-  const snap = overrides.card == null ? snapshot() : snapshot();
+  return cardFrom(snapshot(), overrides);
+}
+
+/** The panel's input for a card over `snap`. */
+function cardFrom(snap: HumanityCardSnapshot, overrides: Partial<DebugInput> = {}): DebugInput {
   const resolved: HumanityCardResult = {
     kind: "card",
     primaryUsername: "bob.02",
     accountAddress: OWNER,
     ownerAccount: OWNER,
-    participant: snap.participant,
+    participant: snap.chain.row?.participant ?? null,
     devicehood: null,
     membershipStanding: null,
     devicehoodRing: null,
     deviceKeyCheck: null,
-    state: { kind: "candidate", score: 4, personhoodThreshold: 7, gamesRemaining: 1 },
+    state: deriveHumanityCardState(snap),
     playerIdentities: { accountAddress: PLAYER },
     snapshot: snap,
   };
@@ -127,69 +115,39 @@ function rows(input: DebugInput, title: string): Record<string, string> {
   return Object.fromEntries(section.rows.map((row) => [row.label, row.value]));
 }
 
-describe("matrixLabel", () => {
-  /** Both arguments come from one snapshot, so a label can only be asserted
-   *  for a state the derivation can actually produce. */
-  const label = (overrides: Partial<HumanityCardSnapshot> = {}): string => {
-    const snap = snapshot(overrides);
-    return matrixLabel(
-      deriveHumanityCardState(snap),
-      personhoodStateFor(snap),
-    );
-  };
-
-  it("separates a threshold-cleared candidate from a recognized member", () => {
-    expect(label({ participant: participant({ reachedPersonhood: true }) })).toContain(
-      "Membership ready",
-    );
-    expect(
-      label({
-        participant: participant({
-          recognition: "Recognized",
-          reachedPersonhood: true,
-        }),
-      }),
-    ).toBe("Member (included)");
+describe("standingLabel", () => {
+  it("says the stage with what qualifies it, then the seat", () => {
+    expect(standingLabel(stateOf(read.candidate()))).toBe("candidate (2 game(s) to go), seat playing");
+    expect(standingLabel(stateOf(read.finishingRegister()))).toBe("finishing (step register: Score.register not in), seat playing");
+    expect(standingLabel(stateOf(read.finishingRing()))).toBe("finishing (step ring: key not in the ring yet), seat playing");
+    expect(standingLabel(stateOf(read.member()))).toBe("member (by the games), seat playing");
+    expect(standingLabel(stateOf(read.atRisk()))).toBe("member (by the games, at risk), seat playing");
+    expect(standingLabel(stateOf(read.suspended()))).toBe("suspended (missed-games, restore play), seat playing");
+    expect(standingLabel(stateOf(read.suspended({ row: { score: 10 } })))).toBe("suspended (missed-games, restore ready), seat playing");
+    expect(standingLabel(stateOf(read.removed()))).toBe("removed (the Membership ended on this account)");
   });
 
-  it("keeps external recognition a member, whatever the personhood flag says", () => {
-    // Which recognition variant produced the member is the `recognition` row's
-    // job; this label only has to not demote them.
-    expect(
-      label({ participant: participant({ recognition: "ExternallyRecognized" }) }),
-    ).toBe("Member (included)");
-  });
-
-  it("labels the pre-participant and lost states", () => {
-    expect(label({ participant: null })).toContain("Not enrolled");
-    expect(label({ participant: null, isLitePerson: true })).toContain("Lite person");
-    expect(label({ participant: participant({ recognition: "Suspended" }) })).toContain(
-      "Suspended",
-    );
-    expect(
-      label({
-        participant: participant({
-          recognition: "Recognized",
-          reachedPersonhood: true,
-          attendanceHistory: 0b0000_0000,
-        }),
-      }),
-    ).toContain("Caution");
-  });
-
-  it("counts a candidate's remaining games", () => {
-    expect(label()).toContain("Candidate (scoring,");
+  it("splits a new person as the card does", () => {
+    expect(standingLabel(stateOf(read.fresh()))).toBe("new (devicehood)");
+    expect(standingLabel(stateOf(read.fresh(), undefined, { devicehood: false }))).toBe("new (not enrolled)");
   });
 
   it("flags a member the ring included with no Score record behind it", () => {
-    // The sudo faucet's shape, and the one case the runtime cannot describe:
-    // the ring says Member and `derivePersonhoodState` has nothing to fold.
-    expect(
-      label({
-        participant: null,
-        membershipRing: { kind: "included", ringIndex: 0, ringPage: 0, ringPosition: 0 },
-      }),
-    ).toBe("Member (ring inclusion, no Score recognition)");
+    // The sudo faucet's shape: the ring says Member, and the score has nothing to say.
+    expect(standingLabel(stateOf(read.fresh({ ring: "included" })))).toBe("member (by another road), seat none");
+  });
+
+  it("names why a seat sits out, when an archived one can be removed, and whether it can come back", () => {
+    expect(standingLabel(stateOf(read.member(), OPTED_OUT))).toBe("member (by the games), seat sitting-out (opted-out)");
+    expect(standingLabel(stateOf(read.member({ seat: OUT, seatPath: "free" })))).toBe(
+      `member (by the games), seat out, removable after block ${(OUT.list === "archived" ? (OUT.archivedSince ?? 0) : 0) + 1_000}, come back open`,
+    );
+    expect(standingLabel(stateOf(read.member({ seat: REMOVABLE, seatPath: "ineligible" })))).toContain("seat removable, removable after block");
+    expect(standingLabel(stateOf(read.member({ seat: REMOVABLE, seatPath: "ineligible" })))).toContain("come back closed");
+  });
+
+  it("says a suspension the score did not cause is not ours to restore", () => {
+    expect(standingLabel(stateOf(read.member({ ring: "suspended" })))).toBe("suspended (administrative, restore not ours to send), seat playing");
   });
 });
 
@@ -282,15 +240,37 @@ describe("buildDebugView personhood", () => {
   });
 
   it("marks a cleared threshold instead of a negative distance", () => {
-    const cleared = card();
-    if (cleared.card?.kind !== "card") throw new Error("fixture");
-    cleared.card.snapshot.participant = participant({ score: 9, reachedPersonhood: true });
+    const cleared = cardFrom(snapshot({ row: { score: 9, reachedPersonhood: true } }));
     expect(rows(cleared, "personhood")["score / threshold"]).toBe("9 / 7 (cleared)");
   });
 
-  it("always exposes the grace policy, not only on a caution card", () => {
-    expect(rows(card(), "personhood")["grace policy"]).toBe(
-      "5 allowed misses / 6 game window",
+  it("always exposes the rules the standing was judged by", () => {
+    const out = rows(card(), "personhood");
+    expect(out["grace policy"]).toBe("5 allowed misses / 6 game window");
+    expect(out["kickout delay"]).toBe("1000 blocks");
+    expect(out["block time"]).toBe("6000 ms");
+    const unset = cardFrom(snapshotOf(read.candidate(), { rules: { ...PANEL_RULES, absence: null, kickoutDelayBlocks: null, blockTimeMs: null } }));
+    expect(rows(unset, "personhood")).toMatchObject({
+      "grace policy": "not set yet (the ratio is 0, 0)",
+      "kickout delay": MISSING,
+      "block time": "not measured yet",
+    });
+  });
+
+  it("reports the card's state, the standing, the seat and the ring as the standing reads them", () => {
+    expect(rows(card(), "personhood")).toMatchObject({
+      "card state": "candidate",
+      standing: "candidate (1 game(s) to go), seat sitting-out (choice-unread)",
+      "game seat": "Game.Players (NotRegistered)",
+      "seat path": MISSING,
+      "ring, as the standing reads it": "never asked",
+    });
+    const out = rows(cardFrom(snapshot({ seat: OUT, seatPath: "free", ring: "absent" })), "personhood");
+    expect(out["game seat"]).toBe(`Game.ArchivedPlayers (since block ${OUT.list === "archived" ? OUT.archivedSince : ""})`);
+    expect(out["seat path"]).toBe("free");
+    expect(out["ring, as the standing reads it"]).toBe("absent");
+    expect(rows(cardFrom(snapshot({ seat: { list: "archived", archivedSince: null } })), "personhood")["game seat"]).toBe(
+      "Game.ArchivedPlayers (unkickable)",
     );
   });
 

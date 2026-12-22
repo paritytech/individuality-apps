@@ -6,7 +6,9 @@
  *  screen, and "Not now" puts the moment away without putting the name
  *  away: the member home offers the claim, and the launch may open it. */
 import { useState } from "react";
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { act, cleanup, fireEvent, render as renderBare, screen } from "@testing-library/react";
+import type { ReactElement } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({ navigate: vi.fn(), dismissAction: vi.fn() }));
@@ -22,20 +24,25 @@ vi.mock("qrcode", () => ({ toDataURL: () => Promise.resolve("data:image/png;base
 
 import { PrizeLiveHomeBlock } from "@features/prize/components/PrizeLiveHomeBlock.tsx";
 import { usernameClaimTarget } from "@humanity/shared/card/username-claim.ts";
+import { cardOf, read, state, TAKING_PART } from "../../../support/card-states.ts";
 
 const ACCOUNT = "5GrwvaEF5zXb26Fz9rcQpDWS57CtERHpNehXCPcNoHGKutQY";
-const member = { kind: "member", activeWeeks: 1, lastAttendedGame: 42, attendanceHistory: 1, window: 8 } as const;
-const cardResult = {
-  kind: "card",
-  usernameUpgradeSupported: true,
+const member = state.member({ row: { streak: { tag: "Attended", count: 1 } } });
+const cardResult = cardOf(read.member({ row: { streak: { tag: "Attended", count: 1 } } }), {
   primaryUsername: "marlow.42",
   accountAddress: ACCOUNT,
   ownerAccount: ACCOUNT,
-  participantKey: "account",
-  state: member,
   playerIdentities: { accountAddress: "5Game" },
-  snapshot: { isUpgradedIdentity: false, participant: { recognition: "NotRecognized" } },
-} as never;
+});
+/** The player's choice, as the weekly session hands it to the block. */
+const participation = { standing: TAKING_PART, act: async () => true, acting: false, error: null };
+const signUp = { register: () => undefined, registering: false, registeringLabel: null, error: null } as never;
+
+/** The block reads the seat path through a query, so it renders under a client. */
+function render(ui: ReactElement) {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return renderBare(<QueryClientProvider client={client}>{ui}</QueryClientProvider>);
+}
 
 beforeEach(() => {
   mocks.navigate.mockClear();
@@ -56,6 +63,8 @@ function mount() {
   render(
     <PrizeLiveHomeBlock
       cardResult={cardResult}
+      participation={participation}
+      signUp={signUp}
       game={null}
       gamePending={false}
       gameUnavailable={false}
@@ -64,9 +73,9 @@ function mount() {
       membershipNote={null}
       promotion={{
         promotion: {
-          from: { kind: "candidate", score: 6, personhoodThreshold: 6, gamesRemaining: 0 },
+          from: state.candidate(9),
           to: member,
-        } as never,
+        },
         dismiss,
       }}
     />,
@@ -88,6 +97,8 @@ describe("PrizeLiveHomeBlock promotion", () => {
       return (
         <PrizeLiveHomeBlock
           cardResult={cardResult}
+      participation={participation}
+      signUp={signUp}
           game={null}
           gamePending={false}
           gameUnavailable={false}
@@ -96,10 +107,7 @@ describe("PrizeLiveHomeBlock promotion", () => {
           membershipNote={null}
           promotion={{
             promotion: latched
-              ? ({
-                  from: { kind: "membership-ready", activeWeeks: 1, lastAttendedGame: 42, attendanceHistory: 1, window: 8 },
-                  to: member,
-                } as never)
+              ? { from: state.finishingRing(), to: member }
               : null,
             dismiss: () => setLatched(false),
           }}

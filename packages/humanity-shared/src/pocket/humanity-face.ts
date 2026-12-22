@@ -25,10 +25,9 @@
  * `apps/humanity-worker/POCKET.md`.
  *
  * Built with the vendored renderer builders, so enum names and node shapes
- * are checked at compile time. One module for two surfaces: the worker sends
- * this tree live over the Pocket manager, and
- * `apps/humanity-app/scripts/write-pocket-faces.mts` writes the same trees to
- * `apps/humanity-worker/public/pocket/*.json`.
+ * are checked at compile time. The worker sends this tree live over the Pocket
+ * manager, and the card gallery (`npm run humanity:card:gallery`) draws it to
+ * look at.
  *
  * Every string literal here is ASCII: the host reads worker JS as Latin-1.
  */
@@ -65,7 +64,7 @@ import {
   type FlatLayer,
   type FlatPrint,
 } from "@humanity/shared/card-looks/flat.ts";
-import { lookOf, type CardLook, type TenureGames } from "@humanity/shared/card-looks/look.ts";
+import { lookOf, type CardLook, type CardStanding } from "@humanity/shared/card-looks/look.ts";
 import {
   CARD_RADIUS,
   MARK,
@@ -81,24 +80,14 @@ import { wordmarkSlices } from "@humanity/shared/pocket/wordmark-slices.ts";
 
 /**
  * Where a person stands, as the Pocket card stores it: the card looks'
- * standing (`CardStanding`, what `lookOf` reads), with the detail the worker
- * and the debug panel keep beside it.
+ * standing (`CardStanding`, what `lookOf` reads), and nothing beside it.
  *
- * `weeks` is the current streak of attended games; `tenureGames` is the total
- * of games attended while recognised (`Score.Participants`'
- * `attended_games_while_recognized`), which ranks a member's card
- * (`card-looks/tenure.ts`), or null where it is not known. A face stored by
- * an older build has no such field: `sanitizePocketFaceState` reads it as
- * null.
+ * `tenureGames` is the total of games attended while recognised
+ * (`Score.Participants`' `attended_games_while_recognized`), which ranks a
+ * member's card (`card-looks/tenure.ts`), or null where it is not known:
+ * `sanitizePocketFaceState` reads a stored one that is no count as null.
  */
-export type PocketFaceState =
-  | { kind: "not-enrolled" }
-  | { kind: "devicehood" }
-  | { kind: "candidate"; score: number; threshold: number }
-  | { kind: "membership-ready"; weeks: number; tenureGames: TenureGames }
-  | { kind: "member"; weeks: number; tenureGames: TenureGames }
-  | { kind: "caution"; misses: number; allowedMisses: number; window?: number; tenureGames: TenureGames }
-  | { kind: "suspended"; tenureGames: TenureGames };
+export type PocketFaceState = CardStanding;
 
 export interface PocketFace {
   /** The DotNS username when there is one, otherwise a shortened address. */
@@ -213,7 +202,7 @@ function progressLine(share: number, track: FlatLayer, bar: FlatLayer): Renderer
 }
 
 /**
- * Caution's tab (`CAUTION_TAB`): the white vinyl folded over the right edge,
+ * The tab (`CAUTION_TAB`): the white vinyl folded over the right edge,
  * the amber field printed on it, and the "!". The vocabulary rounds all four
  * corners or none, so each part is a rounded box with a square one over its
  * right-hand corners, where the card's edge cuts it.
@@ -315,8 +304,8 @@ export function humanityFace({ name, state, fill: shown }: PocketFace): Renderer
         ? []
         : [at(progressLine(shown ?? look.progress ?? 0, flat.progress.track, flat.progress.bar), STRIPE_BOX.top, STRIPE_BOX.left)]),
       ...(look.stage === "member" ? [litEdge()] : []),
-      ...(look.overlay === "caution" ? cautionTab() : []),
-      ...(look.overlay === "suspended" ? suspendedPunch(look) : []),
+      ...(look.overlay === "tab" ? cautionTab() : []),
+      ...(look.overlay === "cut" ? suspendedPunch(look) : []),
     ],
     {
       modifiers: [fillWidth(), fillHeight(), background("BgSurfaceMain", rounded(CARD_RADIUS))],

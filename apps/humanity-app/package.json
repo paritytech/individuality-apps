@@ -35,6 +35,7 @@
     "@individuality/name-link": "*",
     "@individuality/shared-records": "*",
     "@individuality/sign-up": "*",
+    "@individuality/standing": "*",
     "@parity/product-sdk": "0.42.0",
     "@parity/product-sdk-descriptors": "0.17.0",
     "@parity/product-sdk-individuality": "0.13.1",

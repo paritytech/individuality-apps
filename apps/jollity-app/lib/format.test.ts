@@ -51,7 +51,7 @@ describe("formatGameAt", () => {
     const text = formatGameAt(gameAt, noon, "en-US")
 
     // Then
-    expect(text).toBe("Oct 31 at 12:00 PM")
+    expect(text).toBe("Sat, Oct 31 at 12:00 PM")
   })
 
   it("shows the day in 24-hour time for a game tomorrow", () => {
@@ -62,6 +62,6 @@ describe("formatGameAt", () => {
     const text = formatGameAt(gameAt, noon, "de-DE")
 
     // Then
-    expect(text).toBe("Oct 31 at 12:00")
+    expect(text).toBe("Sat, Oct 31 at 12:00")
   })
 })

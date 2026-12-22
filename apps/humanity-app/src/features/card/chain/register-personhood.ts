@@ -20,12 +20,27 @@
  * Every way this stops is a typed outcome: a host that cannot do ring-VRF
  * (the native iOS host answers `Unsupported`) is a state the home explains,
  * not an error string anybody parses.
+ *
+ * The restore of a suspended Membership is the same call with no key
+ * (`Score.register(None)`, `restoreMembershipTx` of
+ * `@individuality/standing/chain`), and is sent the same way: from the
+ * candidate account, the signer wrapped in `withScoreParticipant`
+ * (`restoreMembership` below). It needs no ring-VRF key, so none of the key
+ * stages; it asks the chain again first, as the registration does, and
+ * sends as soon as `restoreReadiness` says so: while no sign-up of any
+ * surface is on its way, which it reads after marking itself on its way.
  */
 import type { PeopleApi } from "@humanity/shared/chain/client.ts";
 import type { PolkadotClient } from "polkadot-api";
+import { playerStanding, restoreReadiness, type RestoreReadiness } from "@individuality/standing";
+import { restoreMarkStore } from "@individuality/shared-records";
+import { pinnedBlock, readChainStanding, readMembershipRing, restoreMembershipTx, standingRules } from "@individuality/standing/chain";
+
+import { CHOICE_UNREAD } from "@humanity/shared/card/humanity-card-state.ts";
 
 import {
   getAccountsProvider,
+  getHostLocalStorage,
   toHex,
   type AccountsProvider,
   type RegisteredRingVrfKey,
@@ -59,6 +74,7 @@ import {
 import { loggerFor } from "@humanity/shared/logging/logger.ts";
 import { withTimeout } from "@humanity/shared/utils/with-timeout.ts";
 
+import { readSignUpOnItsWay } from "./game-registration-read.ts";
 import { signedAccountNonce } from "./promotion-nonce.ts";
 import { guardedAccountSigner } from "./game-account-submission.ts";
 
@@ -169,6 +185,183 @@ async function listPeopleKey(
   );
 }
 
+type Submission = Pick<RegisterPersonhoodArgs, "candidate" | "signal" | "onStage" | "onSigning" | "onFinalized" | "onBroadcast"> & {
+  /** Called as the transaction goes out, an abort or not: a transaction that went out stays out. */
+  onSent?: (txHash: string) => void;
+};
+
+/**
+ * Signs `tx` (a `Score.register`, with a key or without) as the candidate
+ * and sends it on the fee-free participant origin, settled at the best block.
+ * Throws what `watchTransactionSubmission` throws; the callers turn it into
+ * a stop.
+ */
+async function submitScoreRegister(
+  tx: Parameters<typeof watchTransactionSubmission>[0],
+  { candidate, signal, onStage, onSigning, onFinalized, onBroadcast, onSent }: Submission,
+): Promise<RegisterPersonhoodOutcome> {
+  onStage?.("submit: signing and sending Score.register");
+  signal?.throwIfAborted();
+  const signer = signal
+    ? guardedAccountSigner(candidate.signer, signal, (payload) => onSigning?.(signedAccountNonce(payload)))
+    : candidate.signer;
+  const submission = await watchTransactionSubmission(
+    tx,
+    withScoreParticipant(signer),
+    {},
+    {
+      settleOn: "bestBlock",
+      provisionalDispatchFailure: true,
+      onFinalized,
+      signingTimeoutMs: SIGNING_TIMEOUT_MS,
+      finalityTimeoutMs: FINALITY_TIMEOUT_MS,
+      signingFailureMessage: REGISTER_REFUSED_MESSAGE,
+      finalityFailureMessage: FINALITY_FAILURE_MESSAGE,
+      onBroadcast: (txHash) => {
+        onSent?.(txHash);
+        if (signal?.aborted) return;
+        onBroadcast?.(txHash);
+        onStage?.(`broadcast Score.register ${txHash}; waiting for inclusion`);
+        logger.info("Score.register broadcast: {txHash}", { txHash });
+      },
+    },
+  );
+  if (submission.status === "unknown") {
+    logger.warning("Score.register unconfirmed {txHash}: {detail}", {
+      txHash: submission.txHash,
+      detail: submission.detail,
+    });
+  } else {
+    logger.info("Score.register {status} {txHash}", { status: submission.status, txHash: submission.txHash });
+  }
+  return {
+    kind: "registered",
+    confirmed: submission.status === "finalized",
+    txHash: submission.txHash,
+    candidate: candidate.address,
+  };
+}
+
+/** The stop a thrown submission is. */
+function stopOf(error: unknown): Stop {
+  if (error instanceof TransactionSubmissionError) {
+    return stop(error.code === "signing" ? "refused" : "failed", error.detail);
+  }
+  return stop("failed", submissionDetail(error) || describeError(error));
+}
+
+/** The restore's mark for the chat worker (`HUMANITY_RESTORE_KEY`), in this product's own host storage. */
+const restoreMarks = restoreMarkStore(async () => (await getHostLocalStorage()) ?? null);
+
+/**
+ * Restore a suspended Membership: `Score.register(None)` from the candidate
+ * account, as soon as the standing allows it, a sign-up window open or not.
+ *
+ * The chain is asked again first, at the best block (the block a
+ * transaction is validated against): the card the home holds may be a
+ * cached read, days old on a cold start, and a restore that already landed
+ * or a seat archived since must send nothing. So the standing is read here,
+ * and nothing the caller holds decides.
+ *
+ * The restore and a sign-up are signed by the same account on the same
+ * fee-free allowance, which takes one at a time; a sign-up refused for it is
+ * refused for good. So the two never overlap: the restore marks itself on
+ * its way for the chat worker first (`restoreMarkStore` of
+ * `@individuality/shared-records`), and only then reads the sign-up records
+ * of every surface, and sends only while none is on its way. Whichever of
+ * the two checks last sees the other. The mark turns `sent` once the restore
+ * is out, which holds the worker a few blocks more, and is cleared when
+ * nothing went out.
+ */
+export async function restoreMembership({
+  api,
+  client,
+  network,
+  candidate,
+  signal,
+  onStage,
+  onSigning,
+  onFinalized,
+  onBroadcast,
+}: RegisterPersonhoodArgs): Promise<RegisterPersonhoodOutcome> {
+  if (!isPersonhoodProduct()) {
+    return stop(
+      "not-personhood-product",
+      `this deploy is not ${personhoodProductId(network)}; it does not send for the person`,
+    );
+  }
+  const scope = { genesis: network.peopleChain.genesisHash, account: candidate.address };
+  let marked = false;
+  let broadcast = false;
+  const notReady = (detail: string): RegisterPersonhoodOutcome => {
+    logger.info("stage eligibility: nothing to send; {detail}", { detail });
+    return { kind: "not-ready", detail };
+  };
+  try {
+    onStage?.(`candidate ${candidate.address}`);
+    onStage?.("eligibility: reading the standing");
+    const [best] = await client.getBestBlocks();
+    if (best === undefined) throw new Error("the chain named no best block");
+    // The ring is not asked: the restore's guard is the score row and the seat.
+    const read = await readChainStanding(client, { account: candidate.address, at: { hash: best.hash, number: best.number }, ring: "skip" });
+    const standing = playerStanding(read.standing, standingRules(read.tier, null, null), CHOICE_UNREAD, read.standing.at.timestampMs);
+    const describe = (readiness: Exclude<RestoreReadiness, { restore: "send" }>) =>
+      `participant ${candidate.address} is ${standing.stage}; restore ` +
+      (readiness.restore === "wait" ? `waits on ${readiness.on}` : `not sent (${readiness.why})`);
+    const standingAlone = restoreReadiness(standing, false);
+    if (standingAlone.restore !== "send") return notReady(describe(standingAlone));
+
+    onStage?.("mark: the restore is on its way, for the chat's sign-up");
+    // Marked before the write lands: a write that fails or outlasts its
+    // deadline may still land, and is cleared below.
+    marked = true;
+    await markWithin(restoreMarks.mark(scope, "sending", Date.now()), "sending");
+    onStage?.("eligibility: reading the sign-ups on their way");
+    const readiness = restoreReadiness(standing, await readSignUpOnItsWay());
+    if (readiness.restore !== "send") {
+      await clearMark(scope);
+      marked = false;
+      return notReady(describe(readiness));
+    }
+    logger.info("stage eligibility: ready to restore at threshold {threshold}", {
+      threshold: read.tier.personhoodThreshold,
+    });
+    logger.info("stage submit: Score.register with no key from {candidate}", { candidate: candidate.address });
+    const tx = restoreMembershipTx(individualityChain(client, api));
+    const outcome = await submitScoreRegister(tx, {
+      candidate, signal, onStage, onSigning, onFinalized, onBroadcast,
+      // Out, an abort or not: the mark stays, and turns sent.
+      onSent: () => {
+        broadcast = true;
+        void markWithin(restoreMarks.mark(scope, "sent", Date.now()), "sent").catch(markFailed);
+      },
+    });
+    // In its block (or past the watch): the allowance recovers from about now.
+    await markWithin(restoreMarks.mark(scope, "sent", Date.now()), "sent").catch(markFailed);
+    return outcome;
+  } catch (error) {
+    // Nothing went out: the chat's sign-up need not wait on it.
+    if (marked && !broadcast) await clearMark(scope);
+    signal?.throwIfAborted();
+    return stopOf(error);
+  }
+}
+
+function markFailed(error: unknown): void {
+  logger.warning("the restore mark could not be written: {detail}", { detail: describeError(error) });
+}
+
+async function clearMark(scope: { genesis: string }): Promise<void> {
+  await markWithin(restoreMarks.clear(scope), "clear").catch(markFailed);
+}
+
+/** How long a write of the restore's mark may take: host storage that never answers holds no restore up. */
+const MARK_TIMEOUT_MS = 5_000;
+
+function markWithin<T>(write: Promise<T>, what: string): Promise<T> {
+  return withTimeout(write, MARK_TIMEOUT_MS, `the host never answered the restore mark (${what})`);
+}
+
 /**
  * Mint (or reuse) our full person key, sign the candidate's register message
  * with it, and send `Score.register` from the candidate account.
@@ -266,6 +459,18 @@ export async function registerPersonhood({
     }
     const memberKey = key.publicKey;
 
+    // Asked of the ring for the very key about to be sent, whatever the card
+    // read said: a suspended key is a Membership that was removed, and
+    // registering it again is refused (`KeyAlreadyInUse`), every time.
+    onStage?.("ring: reading Members.Members for the people key");
+    signal?.throwIfAborted();
+    const ring = await readMembershipRing(client, { key: toHex(memberKey) }, await pinnedBlock(client, "best"));
+    if (ring === "suspended") {
+      const detail = `the people key of ${candidate.address} is suspended in the Membership ring; its Membership has ended`;
+      logger.info("stage ring: nothing to send; {detail}", { detail });
+      return { kind: "not-ready", detail };
+    }
+
     const message = registerMessage(candidate.address);
     onStage?.("sign: ringVrfSign over registerMessage(candidate)");
     logger.info("stage sign: ringVrfSign over {bytes} message bytes for {candidate}", {
@@ -301,54 +506,13 @@ export async function registerPersonhood({
       memberKey,
       proofOfOwnership: signed.signature,
     });
-    onStage?.("submit: signing and sending Score.register");
     logger.info(
       "stage submit: Score.register from {candidate} with member key {memberKey}",
       { candidate: candidate.address, memberKey: toHex(memberKey) },
     );
-    signal?.throwIfAborted();
-    const signer = signal
-      ? guardedAccountSigner(candidate.signer, signal, (payload) => onSigning?.(signedAccountNonce(payload)))
-      : candidate.signer;
-    const submission = await watchTransactionSubmission(
-      tx,
-      withScoreParticipant(signer),
-      {},
-      {
-        settleOn: "bestBlock",
-        provisionalDispatchFailure: true,
-        onFinalized,
-        signingTimeoutMs: SIGNING_TIMEOUT_MS,
-        finalityTimeoutMs: FINALITY_TIMEOUT_MS,
-        signingFailureMessage: REGISTER_REFUSED_MESSAGE,
-        finalityFailureMessage: FINALITY_FAILURE_MESSAGE,
-        onBroadcast: (txHash) => {
-          if (signal?.aborted) return;
-          onBroadcast?.(txHash);
-          onStage?.(`broadcast Score.register ${txHash}; waiting for inclusion`);
-          logger.info("Score.register broadcast: {txHash}", { txHash });
-        },
-      },
-    );
-    if (submission.status === "unknown") {
-      logger.warning("Score.register unconfirmed {txHash}: {detail}", {
-        txHash: submission.txHash,
-        detail: submission.detail,
-      });
-    } else {
-      logger.info("Score.register {status} {txHash}", { status: submission.status, txHash: submission.txHash });
-    }
-    return {
-      kind: "registered",
-      confirmed: submission.status === "finalized",
-      txHash: submission.txHash,
-      candidate: candidate.address,
-    };
+    return await submitScoreRegister(tx, { candidate, signal, onStage, onSigning, onFinalized, onBroadcast });
   } catch (error) {
     signal?.throwIfAborted();
-    if (error instanceof TransactionSubmissionError) {
-      return stop(error.code === "signing" ? "refused" : "failed", error.detail);
-    }
-    return stop("failed", submissionDetail(error) || describeError(error));
+    return stopOf(error);
   }
 }

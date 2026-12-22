@@ -5,33 +5,21 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type * as CardData from "@humanity/shared/card/humanity-card-data.ts";
 import type { ResolvedHumanityCard } from "@humanity/shared/card/humanity-card-data.ts";
+import { cardOf, read } from "../../../support/card-states.ts";
 
-const STORED_CARD = {
-  kind: "card",
+const STORED_CARD: ResolvedHumanityCard = cardOf(read.member(), {
   primaryUsername: "alice.42.paseo",
   accountAddress: "5Alice",
-  participant: null,
-  devicehood: null,
-  membershipStanding: null,
-  devicehoodRing: null,
-  state: { kind: "member", activeWeeks: 3, lastAttendedGame: 7, attendanceHistory: 0, window: 8 },
   playerIdentities: { accountAddress: "5AliceGame" },
-  snapshot: {
-    isLitePerson: false,
-    isUpgradedIdentity: false,
-    participant: null,
-    personhoodThreshold: 7,
-    policy: { allowedMisses: 1, window: 2 },
-    membershipRing: null,
-    devicehoodRing: null,
-  },
-} as const satisfies ResolvedHumanityCard;
+});
 
-const LIVE_CARD = {
-  ...STORED_CARD,
+const LIVE_CARD: ResolvedHumanityCard = cardOf(read.member({ row: { streak: { tag: "Attended", count: 4 }, lastAttendedGame: 43 } }), {
   primaryUsername: "alice.full.paseo",
-  state: { kind: "member", activeWeeks: 4, lastAttendedGame: 8, attendanceHistory: 0, window: 8 },
-} as const satisfies ResolvedHumanityCard;
+  accountAddress: "5Alice",
+  playerIdentities: { accountAddress: "5AliceGame" },
+  // as the read sets it with no signing context on the chain
+  usernameUpgradeSupported: false,
+});
 
 type CardQuery = {
   queryFn: (context: { signal: AbortSignal }) => Promise<unknown>;
@@ -93,6 +81,18 @@ vi.mock("@humanity/shared/card/humanity-card-data.ts", async (importActual) => (
   probeDevicehoodRing: vi.fn(() => Promise.resolve({ kind: "no-record" })),
   toHumanityCardResult: mocks.toHumanityCardResult,
 }));
+// The read itself has its own test (use-humanity-card-candidate): here the
+// shared standing read and the rules answer with nothing to say.
+vi.mock("@individuality/standing/chain", () => ({
+  readChainStanding: () =>
+    Promise.resolve({
+      standing: { at: { hash: "0xblock", number: 500, timestampMs: 0 }, row: null, seat: { list: "none" }, ring: null },
+      tier: { personhoodThreshold: 7, absence: null },
+    }),
+}));
+vi.mock("@humanity/shared/card/standing-rules.ts", () => ({
+  standingRulesAt: () => Promise.resolve({ personhoodThreshold: 7, absence: null, kickoutDelayBlocks: null, blockTimeMs: null }),
+}));
 vi.mock("@features/card/hooks/use-humanity-user-id.ts", () => ({
   useHumanityUserId: () => mocks.identityQuery,
 }));
@@ -103,7 +103,7 @@ vi.mock("@features/card/hooks/use-username-upgrade-marker.ts", () => ({
   useUsernameUpgradeOverlay: (card: unknown) => card,
 }));
 vi.mock("@humanity/shared/logging/logger.ts", () => ({
-  loggerFor: () => ({ debug: vi.fn(), info: vi.fn() }),
+  loggerFor: () => ({ debug: vi.fn(), info: vi.fn(), warning: vi.fn(), error: vi.fn() }),
 }));
 
 import { useHumanityCard } from "@features/card/hooks/use-humanity-card.ts";
@@ -154,7 +154,7 @@ function chainApi() {
     },
   };
   return {
-    client: { getFinalizedBlock: vi.fn().mockResolvedValue({ hash: "0xblock" }), getUnsafeApi: () => api },
+    client: { getFinalizedBlock: vi.fn().mockResolvedValue({ hash: "0xblock", number: 500 }), getUnsafeApi: () => api },
     api,
   };
 }
@@ -187,8 +187,9 @@ afterEach(() => {
 describe("useHumanityCard durable fallback", () => {
   it("ignores a hydrated card whose state this build cannot render", () => {
     // The persisted query cache is busted per network and schema version,
-    // so a card written by a build that still had the `lite` state can be
-    // hydrated straight into the query. It must not reach the face; and
+    // so a card written by a build from before the shared standing (a card
+    // kind where this build reads a stage) can be hydrated straight into the
+    // query. It must not reach the face; and
     // since the query counts it as success, its replacement is a background
     // refetch — so the card reads as loading until that lands, not absent.
     // With a stored card, that one covers the wait.
@@ -197,7 +198,7 @@ describe("useHumanityCard durable fallback", () => {
       username: "alice.42",
       isUpgraded: false,
     };
-    mocks.cardQuery.data = { ...STORED_CARD, state: { kind: "lite" } };
+    mocks.cardQuery.data = { ...STORED_CARD, state: { kind: "member", activeWeeks: 3 } };
 
     expect(renderCard()).toEqual({ data: undefined, error: null, isPending: true, finalizedData: undefined });
 

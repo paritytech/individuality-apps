@@ -20,6 +20,13 @@ const mocks = vi.hoisted(() => ({
   isPersonhoodProduct: vi.fn(() => true),
   watchTransactionSubmission: vi.fn(),
   withScoreParticipant: vi.fn((signer: unknown) => ({ wrapped: signer })),
+  readMembershipRing: vi.fn(),
+}));
+
+vi.mock("@individuality/standing/chain", async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  pinnedBlock: async () => ({ hash: "best", number: 103 }),
+  readMembershipRing: mocks.readMembershipRing,
 }));
 
 vi.mock("@humanity/shared/chain/host-api.ts", async (importOriginal) => ({
@@ -120,6 +127,7 @@ beforeEach(() => {
     value: { participant: {}, personhoodThreshold: 6, readyToRegister: true },
   });
   listRingVrfKeys.mockReturnValue(result(true, [peopleKey()]));
+  mocks.readMembershipRing.mockResolvedValue("absent");
   ringVrfSign.mockReturnValue(result(true, PROOF));
   mocks.watchTransactionSubmission.mockResolvedValue({
     status: "finalized",
@@ -243,6 +251,26 @@ describe("registerPersonhood", () => {
     });
     expect(listRingVrfKeys).not.toHaveBeenCalled();
     expect(ringVrfSign).not.toHaveBeenCalled();
+    expect(mocks.watchTransactionSubmission).not.toHaveBeenCalled();
+  });
+
+  it("asks the ring about the key it is about to send, and sends nothing for one the ring holds suspended: a Membership removed", async () => {
+    mocks.readMembershipRing.mockResolvedValue("suspended");
+    const outcome = await run();
+    expect(outcome).toMatchObject({ kind: "not-ready", detail: expect.stringContaining("suspended in the Membership ring") });
+    expect(mocks.readMembershipRing).toHaveBeenCalledWith(expect.anything(), { key: `0x${"ab".repeat(32)}` }, { hash: "best", number: 103 });
+    expect(ringVrfSign).not.toHaveBeenCalled();
+    expect(mocks.watchTransactionSubmission).not.toHaveBeenCalled();
+  });
+
+  it.each(["absent", "onboarding", "included"] as const)("sends for a key the ring reads as %s, whatever the eligibility said of the row", async (ring) => {
+    mocks.readMembershipRing.mockResolvedValue(ring);
+    await expect(run()).resolves.toMatchObject({ kind: "registered" });
+  });
+
+  it("does not send blind when the ring read fails", async () => {
+    mocks.readMembershipRing.mockRejectedValue(new Error("rpc down"));
+    await expect(run()).resolves.toMatchObject({ kind: "failed" });
     expect(mocks.watchTransactionSubmission).not.toHaveBeenCalled();
   });
 

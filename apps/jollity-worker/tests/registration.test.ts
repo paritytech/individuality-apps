@@ -154,7 +154,8 @@ function withChain(read: ChainRead) {
     connect: vi.fn().mockResolvedValue({}),
     playerAddress: vi.fn().mockResolvedValue(ADDRESS),
     readGame: vi.fn().mockResolvedValue(read),
-    readStanding: vi.fn().mockResolvedValue("Candidate"),
+    readPlayerStanding: vi.fn().mockResolvedValue(null),
+    nameReadyOf: () => false,
     readOutcome: vi.fn(),
     readPrize: vi.fn(),
   }))
