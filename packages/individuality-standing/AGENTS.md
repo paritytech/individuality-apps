@@ -71,6 +71,14 @@ before its window closes with the chain still not holding them. A skip or
 an opt-out acts at once: recorded, and `Game.unregister` where the chain
 already holds them; otherwise the worker never signs.
 
+**Join, for a brand-new account.** An account at stage `new` with no
+choice on record and no seat gets one action, read `join`, whenever the
+block names a game: `take-part` before the window opens, `sign-up` while it
+is open. A product decides where it is offered (the owner's call of 22
+Dec): the Jollity chat draws Join the weekly game, and its tap records
+taking part, signing up at once in an open window; Humanity offers no join
+and points a newcomer to the chat instead.
+
 ## What stays per product
 
 - **Words, looks and layout.** Nothing here returns a sentence, a colour or a

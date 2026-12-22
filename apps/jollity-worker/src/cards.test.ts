@@ -1202,6 +1202,23 @@ describe("the weekly sign-up on the card", () => {
     expect(strings(node)).not.toContain(cardCopy.ILL_BE_THERE)
   })
 
+  it("offers a brand-new account Join the weekly game, before the window opens and while it is open, and never I'll be there or the slide", () => {
+    const fresh = { ...IDLE_UI, participation: { state: "new" } as Participation, standing: standingIn("new", { state: "new" }) }
+    const ahead = gameCardNode(opening, fresh, PLAY - 86_400)
+    expect(strings(ahead)).toContain(cardCopy.JOIN_WEEKLY_GAME)
+    expect(actions(ahead)).toEqual(["jollity.participation.join"])
+    for (const options of [undefined, { slide: true }]) {
+      const now = gameCardNode(open, fresh, PLAY - 86_400, options)
+      expect(strings(now)).toContain(cardCopy.JOIN_WEEKLY_GAME)
+      expect(strings(now)).not.toContain(cardCopy.ILL_BE_THERE)
+      expect(actions(now)).toEqual(["jollity.participation.join"])
+    }
+    // the tap took: going at once, with the opt-out under it
+    const joined = gameCardNode(opening, { ...fresh, participation: takingPart("none"), standing: standingIn("new", takingPart("none")) }, PLAY - 86_400)
+    expect(strings(joined)).toEqual(expect.arrayContaining([cardCopy.GOING, cardCopy.OPT_OUT_GAMES]))
+    expect(strings(joined)).not.toContain(cardCopy.JOIN_WEEKLY_GAME)
+  })
+
   it("keeps the camera line beside it", () => {
     const node = gameCardNode(registered, { ...IDLE_UI, camera: "off", participation: takingPart("registered") }, PLAY - 86_400)
     expect(strings(node)).toEqual(expect.arrayContaining([cardCopy.CAMERA_OFF, cardCopy.OPT_OUT]))

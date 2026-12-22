@@ -161,12 +161,20 @@ export interface NextGameRules {
 }
 
 export type NextGameAction =
-  /** Signs up for the game by hand. */
-  | { does: "sign-up"; reads: "be-there" | "join-again" }
+  /**
+   * Signs up for the game by hand. `join` is the one tap of a brand-new
+   * account (no score row, no choice on record): it records the player
+   * taking part as well, so every game after it is the worker's.
+   */
+  | { does: "sign-up"; reads: "be-there" | "join-again" | "join" }
   /** Hands off to the game. */
   | { does: "start-playing"; reads: "start-playing" }
-  /** Records the player taking part again, and signs nothing. */
-  | { does: "take-part"; reads: "play-after-all" | "join-again" }
+  /**
+   * Records the player taking part (again), and signs nothing. `join` is a
+   * brand-new account's one tap before the game's sign-up opens: the worker
+   * signs them up when it does.
+   */
+  | { does: "take-part"; reads: "play-after-all" | "join-again" | "join" }
 
 /**
  * The line under the block of a game ahead, as a key each product words:
@@ -238,6 +246,15 @@ const NOTHING: Shown = { status: null, action: null }
 const SIGN_UP: Shown = { status: null, action: { does: "sign-up", reads: "be-there" } }
 const SIGN_UP_AGAIN: Shown = { status: null, action: { does: "sign-up", reads: "join-again" } }
 const JOIN_AGAIN: Shown = { status: null, action: { does: "take-part", reads: "join-again" } }
+const JOIN_NOW: Shown = { status: null, action: { does: "sign-up", reads: "join" } }
+const JOIN_AHEAD: Shown = { status: null, action: { does: "take-part", reads: "join" } }
+
+/**
+ * A brand-new account: no score row, so no Membership and no game behind it.
+ * Its one way in reads Join the weekly game (the owner's call of 22 Dec),
+ * never a sign-up: the tap records taking part, and the worker does the rest.
+ */
+const brandNew = (standing: PlayerStanding) => standing.stage === "new"
 
 /**
  * A player who skips or opted out: one who skips reads so, with Play after
@@ -282,17 +299,20 @@ function shown(standing: PlayerStanding, moment: NextGameMoment, choice: Partici
     // Before sign-up opens there is no way in, only where the player stands.
     case "upcoming":
     case "unknown":
-      return out ?? { status: takesPart(choice) ? "going" : null, action: null }
+      if (out) return out
+      if (takesPart(choice)) return { status: "going", action: null }
+      return brandNew(standing) && choice.state === "new" ? JOIN_AHEAD : NOTHING
     case "registration-open": {
       // they left this game, and the chain takes no second sign-up for it: no way back in until the next game
       if (sitsOut(standing, "unregistered")) return { status: out?.status ?? null, action: null }
-      if (choice.state === "unknown") return rules.signUpWhileChoiceUnread ? SIGN_UP : NOTHING
+      const signUp = brandNew(standing) ? JOIN_NOW : SIGN_UP
+      if (choice.state === "unknown") return rules.signUpWhileChoiceUnread ? signUp : NOTHING
       if (out) return out === JOIN_AGAIN && rules.joinAgainSignsUp ? SIGN_UP_AGAIN : out
       const gaveUp = choice.state === "taking-part" && choice.game === "gave-up"
       const chatTries = moment.closesAt === undefined || nowSeconds < moment.closesAt - rules.closeMarginSeconds
       // a removed Membership takes no automatic sign-up (`standingEffects`)
       const automatic = takesPart(choice) && standing.stage !== "removed" && !gaveUp && chatTries
-      return moment.signingUp === true || automatic ? { status: "going", action: null } : SIGN_UP
+      return moment.signingUp === true || automatic ? { status: "going", action: null } : signUp
     }
     case "confirmed":
     case "play-now": {
@@ -379,6 +399,11 @@ function momentOf(game: GameRead | null | undefined, nowSeconds: number): NextGa
  *  - the sign-up button is for a player who never signed up, and for one
  *    whose sign-up the chat gave up on, or will not start in the last minute,
  *    which are real failures, not a delay;
+ *  - a brand-new account (stage new: no score row) reads none of it: its one
+ *    tap is Join the weekly game, offered as soon as the block names a game,
+ *    before the window opens too, and in every place the sign-up button
+ *    would be; it records the player taking part, and signs up at once
+ *    while the window is open;
  *  - the opt-out line (and through it, skip) sits under every block of a
  *    game ahead the player takes part in, before its window opens included;
  *  - a player who opted out sees the block of one who never signed up, with

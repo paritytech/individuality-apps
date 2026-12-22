@@ -37,6 +37,7 @@ import {
   ACTION_STASH,
   ACTION_NOTIFICATION_SETTINGS,
   ACTION_OPT_OUT,
+  ACTION_JOIN,
   ACTION_TAKE_PART,
   IDLE_UI,
   INTRO,
@@ -877,11 +878,13 @@ function renderGameCardHandler(
    * between them can be the one the iOS app keeps on screen, which leaves
    * I'll be there under the finger of the player while the sign-up runs.
    */
-  const registerWithCamera = (index: number) => {
+  const registerWithCamera = (index: number, onStarted?: () => void) => {
     signupAfterAsk = true
     return askForCamera().finally(() => {
       signupAfterAsk = false
       const signing = signup.register(index)
+      // the sign-up shows busy from here, so the poll starts no try of its own beside it
+      onStarted?.()
       draw()
       return signing
     })
@@ -939,6 +942,15 @@ function renderGameCardHandler(
         return
       case ACTION_TAKE_PART:
         void takePartAgain(host)
+        return
+      case ACTION_JOIN:
+        // A brand-new account's one tap. While the card's game takes sign-ups
+        // it is the tap's own sign-up, whose gate may ask for the reminders,
+        // and the act is recorded once that sign-up is on its way; before
+        // that it records the act, and the worker signs up when the game opens.
+        chatCount("chat.participation.join_tap", { window: shownSlot === "register" ? "open" : "ahead" }, { key: shownSlot ?? "none" })
+        if (shownSlot === "register" && index !== undefined) void registerWithCamera(index, () => void joinTheGames(host))
+        else void joinTheGames(host, true)
         return
       case ACTION_OPEN_GAME:
         // a player who sits a live game out, still on its list, plays it after all with this tap (`nextGame`)
@@ -3157,7 +3169,7 @@ async function byHandGame(host: WorkerHost, read: ChainRead, standing: Participa
  * now, so the reminders follow without waiting for the next one (one asked
  * for while a poll runs is dropped, and the next 15 s poll catches up).
  */
-async function recordTookPart(host: WorkerHost, by: "sign-up-seen" | "tap-sign-up" | "take-part-again"): Promise<void> {
+async function recordTookPart(host: WorkerHost, by: "sign-up-seen" | "tap-sign-up" | "take-part-again" | "join"): Promise<void> {
   if (autoChoice === undefined) return
   const tookPartAt = actAt(Date.now(), autoChoice, humanityChoice)
   await storeAutoChoice(host, { ...(autoChoice ?? {}), tookPartAt, ...(hostHeldSeen ? { hostHeld: true as const } : {}) })
@@ -3177,6 +3189,23 @@ export async function takePartAgain(host: WorkerHost, by: "tap-sign-up" | "take-
   await loadAutoChoice(host)
   const standing = participationOf(latest)
   if (sittingOut(standing) !== null || (by === "tap-sign-up" && standing.state === "new")) await recordTookPart(host, by)
+}
+
+/**
+ * Join the weekly game, a brand-new account's one tap on the card: it records
+ * the player taking part, so the weekly sign-up is theirs from now on. The
+ * worker's own sign-up asks the player nothing, so the phone's notifications,
+ * which its gate needs, are asked for here (`askNotifications`, a tap before
+ * the game takes sign-ups). The host's reminder can be asked for only once
+ * the chain holds a game: should the worker's silent gate then still have to
+ * ask, it stops for that game and the card offers Join the weekly game again,
+ * whose tap signs up with the prompts in front of the player. Nothing while
+ * the records are unread, or once the player takes part.
+ */
+export async function joinTheGames(host: WorkerHost, askNotifications = false): Promise<void> {
+  await loadAutoChoice(host)
+  if (participationOf(latest).state === "new") await recordTookPart(host, "join")
+  if (askNotifications && notificationPermissionState !== "granted") await requestNotificationPermission(host)
 }
 
 /**

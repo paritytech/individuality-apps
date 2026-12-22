@@ -281,6 +281,7 @@ describe("the block, end to end as the chat card", () => {
     ["the way back for a player who opted out, with no game listed", none, OPTED_OUT, {}, notScheduled(iWillJoinAgain)],
     ["the way back for a player who skips, with no game listed", none, SKIPPING, {}, notScheduled(playAfterAll)],
     ["You're going before sign-up opens, for a player who takes part", before, TAKING_PART, {}, upcoming("going", null)],
+    // the standing offers a brand-new account Join here; it is the chat's tap, and Humanity draws none
     ["no way in before sign-up opens, for a newcomer", before, NO_CHOICE, newcomer, upcoming(null, null)],
     // a seat takes part with no act on record (the participation's `seated`): no way in to offer before sign-up opens
     ["no button before sign-up opens, for a player with no choice on record", before, NO_CHOICE, {}, upcoming(null, null)],

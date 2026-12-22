@@ -18,6 +18,12 @@ export const NEXT_GAME = "Next game"
 export const GAME_CARD_ALT = "Your weekly game. Tap to join or see results."
 /** The button that signs the player up for the next game. */
 export const ILL_BE_THERE = "I'll be there"
+/**
+ * The one tap of a brand-new account, in place of I'll be there wherever it
+ * would be and before the sign-up opens too: it turns the weekly sign-up on
+ * for good, and signs up at once while the sign-up is open.
+ */
+export const JOIN_WEEKLY_GAME = "Join the weekly game"
 /** The label on the slide that registers, where the host draws one in place of I'll be there. */
 export const SLIDE_TO_REGISTER = "Slide to register"
 /** The line under the card of a player who declined the camera. */

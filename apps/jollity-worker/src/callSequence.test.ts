@@ -10946,6 +10946,92 @@ describe("the weekly sign-up keeps to the owner's rules on a phone that suspends
     host.store.set(REMINDER_KEY, { gamePlayTime: game.gamePlayTime - 7 * 86_400, outcome: "unsupported", at: 1 })
   const fakeClock = () => vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] })
 
+  describe("Join the weekly game, a brand-new account's one tap", () => {
+    const fresh = (chain: { readPlayerStanding: unknown }) =>
+      vi.mocked(chain.readPlayerStanding as typeof import("./chain").readPlayerStanding).mockResolvedValue(standingRead("new", { gamesToMembership: null }))
+
+    it("records taking part before the window opens, asks for the notifications again, and reads going at once", async () => {
+      // Given: no game yet, the next one scheduled; the phone did not grant the notifications at the start
+      const at = nowSeconds() + 2 * 86_400
+      const chain = await withChain(...Array.from({ length: 6 }, () => onlyScheduled(at)))
+      fresh(chain)
+      const engine = await signupEngineWith(async () => ({ ok: true }))
+      const host = signingHost({ permissions: { requestDevice: vi.fn().mockResolvedValue(false) } })
+      await started(host)
+      const { press, card } = await gameCard(host, at)
+      expect(card()).toContain("jollity.participation.join")
+      expect(card()).not.toContain("jollity.register")
+
+      // When
+      press("jollity.participation.join")
+
+      // Then
+      await vi.waitFor(() => expect(host.store.get(AUTO_KEY)).toMatchObject({ tookPartAt: expect.any(Number) }))
+      await vi.waitFor(() => expect(vi.mocked(host.permissions.requestDevice).mock.calls.filter(([kind]) => kind === "Notifications")).toHaveLength(2))
+      await vi.waitFor(() => expect(card()).toContain("You're going"))
+      expect(engine.register).not.toHaveBeenCalled()
+    })
+
+    it("signs up at once while the window is open, as a tap's sign-up does, and records taking part", async () => {
+      // Given
+      const game = running()
+      const chain = await withChain(...Array.from({ length: 6 }, () => chainRead({ running: game })))
+      fresh(chain)
+      const engine = await signupEngineWith(async () => ({ ok: true }))
+      const host = signingHost()
+      await started(host)
+      const { press, card } = await gameCard(host, game.gamePlayTime)
+      expect(card()).toContain("jollity.participation.join")
+
+      // When
+      press("jollity.participation.join")
+
+      // Then: the tap's own sign-up, whose gate may ask, and the act
+      await vi.waitFor(() => expect(engine.register).toHaveBeenCalledTimes(1))
+      await vi.waitFor(() => expect(host.store.get(AUTO_KEY)).toMatchObject({ tookPartAt: expect.any(Number) }))
+    })
+
+    it("is signed up by the worker when the window opens, once joined", async () => {
+      // Given: joined before; the host answered an earlier reminder without asking
+      const game = running()
+      const chain = await withChain(...Array.from({ length: 6 }, () => chainRead({ running: game })))
+      fresh(chain)
+      const engine = await signupEngineWith(async () => ({ ok: true }))
+      const host = signingHost()
+      host.store.set(AUTO_KEY, ON)
+      answeredBefore(host, game)
+
+      // When
+      await started(host)
+
+      // Then
+      await vi.waitFor(() => expect(engine.register).toHaveBeenCalledTimes(1))
+    })
+
+    it("offers Join again when the worker's sign-up would have to ask for the reminders, and that tap signs up with the prompts", async () => {
+      // Given: joined before, and no evidence the host's reminder call prompts nothing
+      const game = running()
+      const chain = await withChain(...Array.from({ length: 8 }, () => chainRead({ running: game })))
+      fresh(chain)
+      const engine = await signupEngineWith(async () => ({ ok: true }))
+      const host = signingHost()
+      host.store.set(AUTO_KEY, ON)
+      const tick = await started(host)
+      await vi.waitFor(() => expect(host.store.get(AUTO_KEY)).toMatchObject({ game: { index: game.index, stopped: "reminders" } }))
+      expect(engine.register).not.toHaveBeenCalled()
+      await poll(tick, host)
+      const { press, card } = await gameCard(host, game.gamePlayTime)
+      expect(card()).toContain("jollity.participation.join")
+      expect(card()).not.toContain("I'll be there")
+
+      // When
+      press("jollity.participation.join")
+
+      // Then
+      await vi.waitFor(() => expect(engine.register).toHaveBeenCalledTimes(1))
+    })
+  })
+
   it("never turns a late held answer to its own reminder ask into a tap's sign-up (finding 1)", async () => {
     // Given: the choice is on, and the host answers the reminder held only after the ask's deadline
     const game = running()

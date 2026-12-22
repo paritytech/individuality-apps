@@ -109,9 +109,15 @@ export interface LineFace {
 /** What the block draws. */
 export type GameFace = AheadFace | LineFace;
 
-/** The button's words, as the chat's card has them. */
+/**
+ * The button's words, as the chat's card has them. A brand-new account's
+ * Join the weekly game is the chat's alone: before the window it draws no
+ * button here (the home points a newcomer to the chat instead of drawing the
+ * block), and in the window it reads I'll be there, the tap it already was.
+ */
 function actionOf(action: NextGameAction | null): GameFaceAction | null {
   if (action === null) return null;
+  if (action.does === "take-part" && action.reads === "join") return null;
   switch (action.does) {
     case "sign-up":
       return { kind: "register", label: action.reads === "join-again" ? words.ILL_JOIN_AGAIN : words.ILL_BE_THERE };

@@ -173,11 +173,30 @@ describe("what the block shows a seated player, by where the game stands and the
     expect(nextGame(candidate(TAKING_PART), on, TAKING_PART, START - 60, RULES).playing).toBe(true)
   })
 
-  it("shows a player with no seat and no choice nothing before sign-up opens", () => {
+  it("offers a brand-new account one tap, Join the weekly game, whenever the block names a game, and going once it took part", () => {
     const choice: Participation = { state: "new" }
     const unseated = standingOf({ seat: { list: "none" } }, choice)
     expect(unseated).toEqual({ stage: "new" })
-    expect(shown(nextGame(unseated, { kind: "none", lastIndex: 6, next: { startAt: START } }, choice, NOW, RULES))).toEqual([null, null])
+    const upcoming: GameRead = { kind: "none", lastIndex: 6, next: { startAt: START } }
+    // before the window: it records taking part, and the worker signs when it opens
+    expect(nextGame(unseated, upcoming, choice, NOW, RULES)).toMatchObject({ status: null, action: { does: "take-part", reads: "join" }, optOut: null })
+    // the window open: it signs up at once, as a tap's sign-up does
+    expect(nextGame(unseated, game(), choice, NOW, RULES).action).toEqual({ does: "sign-up", reads: "join" })
+    // no game named: nothing to join
+    expect(nextGame(unseated, { kind: "none", lastIndex: 6, next: null }, choice, NOW, RULES).action).toBeNull()
+    // the tap took: going at once, with the opt-out under it
+    const joined: Participation = { state: "taking-part", game: "none" }
+    const after = standingOf({ seat: { list: "none" } }, joined)
+    expect(nextGame(after, upcoming, joined, NOW, RULES)).toMatchObject({ status: "going", action: null, optOut: "weekly-games" })
+    // the worker gave up on the game (its silent gate would have to ask): Join again, never a sign-up word
+    const gaveUp: Participation = { state: "taking-part", game: "gave-up" }
+    expect(nextGame(standingOf({ seat: { list: "none" } }, gaveUp), game(), gaveUp, NOW, RULES).action).toEqual({ does: "sign-up", reads: "join" })
+  })
+
+  it("keeps I'll be there for an account with a score row and no choice", () => {
+    const choice: Participation = { state: "new" }
+    expect(nextGame(candidate(choice), game(), choice, NOW, RULES).action).toEqual({ does: "sign-up", reads: "be-there" })
+    expect(nextGame(candidate(choice), { kind: "none", lastIndex: 6, next: { startAt: START } }, choice, NOW, RULES).action).toBeNull()
   })
 })
 

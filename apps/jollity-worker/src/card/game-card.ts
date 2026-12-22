@@ -60,6 +60,7 @@ import {
   ACTION_TURN_ON_CAMERA,
   ACTION_NOTIFICATION_SETTINGS,
   ACTION_OPT_OUT,
+  ACTION_JOIN,
   ACTION_TAKE_PART,
 } from "./actions"
 import * as copy from "./copy"
@@ -911,7 +912,9 @@ function noteLine(note: NextGameNote, today: boolean, shutAt: number | null): Re
 function aheadFace(slot: AheadSlot, ui: CardUi, nowSeconds: number, options: CardOptions): RenderNode {
   const blocked = ui.notice?.blocked === true
   const off = Boolean(ui.notice?.registerOff)
-  const slides = slot.kind === "register" && options.slide === true && !blocked && !off
+  const joins = aheadBlock(slot, { standing: ui.standing, choice: ui.participation, signingUp: false }, nowSeconds).action?.reads === "join"
+  // a brand-new account's Join the weekly game is never a slide to register
+  const slides = slot.kind === "register" && options.slide === true && !blocked && !off && !joins
   // A sign-up on its way reads as going, as the worker's own does. The slide
   // stays instead, and shows the loading state of the host.
   const signingUp = slot.kind === "register" && ui.busy && !blocked && !off && !slides
@@ -965,8 +968,9 @@ function aheadFace(slot: AheadSlot, ui: CardUi, nowSeconds: number, options: Car
     }
     // A player who opted out gets the card of one who never signed up,
     // whose button reads I'll join again and signs up as I'll be there does.
-    const label = action.reads === "join-again" ? copy.ILL_JOIN_AGAIN : copy.ILL_BE_THERE
-    const pill = off ? actionPill(label, "bg.surface.container", "fg.tertiary") : actionPill(label, "fg.warning", "bg.surface.main", ACTION_REGISTER)
+    const label = action.reads === "join-again" ? copy.ILL_JOIN_AGAIN : action.reads === "join" ? copy.JOIN_WEEKLY_GAME : copy.ILL_BE_THERE
+    const tap = action.reads === "join" ? ACTION_JOIN : ACTION_REGISTER
+    const pill = off ? actionPill(label, "bg.surface.container", "fg.tertiary") : actionPill(label, "fg.warning", "bg.surface.main", tap)
     return finish(aheadCard(slot, startAt, nowSeconds, { status: null, action: pill, foot, footPadding: blocked ? BLOCKED_FOOT_PADDING : undefined }))
   }
 
@@ -979,10 +983,11 @@ function aheadFace(slot: AheadSlot, ui: CardUi, nowSeconds: number, options: Car
   return finish(slot.kind === "next" ? face : withNotice(face, ui))
 }
 
-/** Play after all or I'll join again, greyed out while a tap is on its way. */
-function takePartPill(reads: "play-after-all" | "join-again", ui: CardUi): RenderNode {
-  const label = reads === "play-after-all" ? copy.PLAY_AFTER_ALL : copy.ILL_JOIN_AGAIN
-  return ui.busy ? actionPill(label, "bg.surface.container", "fg.tertiary") : actionPill(label, "fg.warning", "bg.surface.main", ACTION_TAKE_PART)
+/** Play after all, I'll join again or a brand-new account's Join the weekly game, greyed out while a tap is on its way. */
+function takePartPill(reads: "play-after-all" | "join-again" | "join", ui: CardUi): RenderNode {
+  const label = reads === "play-after-all" ? copy.PLAY_AFTER_ALL : reads === "join" ? copy.JOIN_WEEKLY_GAME : copy.ILL_JOIN_AGAIN
+  const tap = reads === "join" ? ACTION_JOIN : ACTION_TAKE_PART
+  return ui.busy ? actionPill(label, "bg.surface.container", "fg.tertiary") : actionPill(label, "fg.warning", "bg.surface.main", tap)
 }
 
 /**
