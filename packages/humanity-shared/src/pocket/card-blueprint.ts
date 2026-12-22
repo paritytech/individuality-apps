@@ -14,7 +14,9 @@
  * (the Polkadot mark, the QR glyph, the wordmark bleeding off the bottom
  * and sides), so
  * the real card lands on its own drawing. The wordmark alone scales with the
- * card's width (`BLUEPRINT_WORDMARK`), so its letters can move a little then.
+ * card's width (`BLUEPRINT_WORDMARK`), so its letters can move a little then,
+ * until the Android host clips an image wider than its card:
+ * https://github.com/paritytech/trinity-user-agents/issues/2827
  *
  * Lines and circles are Boxes in `FgPrimary` at low opacity, so they follow
  * the theme. The traced parts are curves, which a face cannot draw, so they

@@ -114,8 +114,9 @@ export const WORDMARK_CROP = {
  * drawn in place, and the one the card's right edge cuts through is squeezed
  * by at most its own width, where the card clips anyway.
  *
- * Once the Android host clips such an image, one image can replace these, the
- * crop and the blueprint's.
+ * TODO: once the Android host clips such an image, draw the whole wordmark as
+ * one image here and on the blueprint, in place of these, the crop and
+ * `BLUEPRINT_WORDMARK`: https://github.com/paritytech/trinity-user-agents/issues/2827
  */
 const SLICE_WIDTH = 12;
 export const WORDMARK_SLICES = Array.from(
@@ -134,5 +135,9 @@ export const WORDMARK_SLICES = Array.from(
  * the card's width. So the letters are the real card's size only on a card
  * this wide, about the middle of the phones', and move a little on others when
  * the real card takes over: fine for a placeholder, and it saves the slices.
+ *
+ * TODO: once the Android host clips an image wider than its card, draw the
+ * whole wordmark at its real size, so it matches the materials card exactly on
+ * every phone: https://github.com/paritytech/trinity-user-agents/issues/2827
  */
 export const BLUEPRINT_WORDMARK = { file: "blueprint-wordmark-crop.png", width: 370, height: WORDMARK_CROP.height } as const;

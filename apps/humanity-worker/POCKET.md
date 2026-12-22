@@ -150,7 +150,8 @@ fake here, and has been raised with the host:
   cut that way, and off the right as a row of 12dp slices past the narrowest card (`WORDMARK_SLICES`):
   Android fits an image wider than its card into the card instead of clipping it. The blueprint draws one
   crop scaled to the card's width instead (`BLUEPRINT_WORDMARK`), so its letters can move a little when the
-  real card takes over. Once Android clips, one image can serve both.
+  real card takes over. Once Android clips ([issue](https://github.com/paritytech/trinity-user-agents/issues/2827)),
+  one image at its real size can serve both, and the blueprint then matches the materials card exactly.
 - **Layout.** No flex weight or fractional fill, so the progress line is sized for a 330dp card and
   ends short of the materials line on a wider one. No per-corner radius (the caution tab squares its
   right-hand corners with a second box), no `Clip`.
