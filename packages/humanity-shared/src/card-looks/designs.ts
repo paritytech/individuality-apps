@@ -31,8 +31,8 @@
  * and Enduring's sheens, Reliable's own lighter `base`), so its white ink
  * reads at 4:1; and the silvers' foil mark is a mid grey (`SILVER_MARK`), so
  * it reads at rest. `apps/humanity-app/docs/card-tenure-ranks.md` has both.
- * `layers.ts` turns them into materials, `art.ts` draws the masks they read,
- * and `flat.ts` turns them into the flat card's tokens. Every colour is
+ * `layers.ts` turns them into materials, `npm run humanity:pocket:images` draws
+ * the overlays' masks from their shapes, and `flat.ts` turns them into the flat card's tokens. Every colour is
  * `#RRGGBB`.
  */
 import { CARD_HEIGHT } from "@humanity/shared/card-looks/card-layout.ts";

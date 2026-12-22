@@ -8,7 +8,7 @@
  * the shots out in a contact sheet. Driven by `../card-gallery.mts` in
  * headless Chromium.
  */
-import { drawCardArt, loadCardFonts } from "@humanity/shared/card-looks/art.ts";
+import { cardWordsBase, loadWordFonts } from "@humanity/shared/card-looks/card-words.ts";
 import { cardLayers } from "@humanity/shared/card-looks/layers.ts";
 import { lookOf } from "@humanity/shared/card-looks/look.ts";
 import { CARD_MATERIAL_SOURCES } from "@humanity/shared/card-looks/material-sources.ts";
@@ -17,20 +17,21 @@ import { CARD_HEIGHT, CARD_RADIUS } from "@humanity/shared/card-looks/card-layou
 import { POCKET_CARD_ID } from "@humanity/shared/pocket/pocket-card-link.ts";
 import { humanityFace, type PocketFace } from "@humanity/shared/pocket/humanity-face.ts";
 
+import { CARD_MASK_IMAGES } from "../../src/features/card/components/card-mask-images.ts";
 import { domOf, imagesLoaded } from "./flat-face.ts";
 
 const glCanvas = document.createElement("canvas");
 const renderer = createMaterialRenderer(glCanvas, {
   sources: CARD_MATERIAL_SOURCES,
+  images: CARD_MASK_IMAGES,
   noiseSeed: noiseSeedOf(POCKET_CARD_ID),
 });
 
 /** One shot of `face` at `width` dp and `scale` px per dp, as a PNG data URL, clipped to the card's corners. */
 async function shot(face: PocketFace, tilt: [number, number], width: number, scale: number): Promise<string> {
-  await loadCardFonts();
+  await loadWordFonts();
   const look = lookOf(face.state);
-  const art = await drawCardArt({ name: face.name, look });
-  const stack = await renderer.prepare(cardLayers(look, art));
+  const stack = await renderer.prepare(cardLayers(look), cardWordsBase(face.name, look.status));
   glCanvas.width = Math.round(width * scale);
   glCanvas.height = Math.round(CARD_HEIGHT * scale);
   renderer.draw(stack, { tilt, time: 0 });
@@ -51,7 +52,7 @@ async function shot(face: PocketFace, tilt: [number, number], width: number, sca
  * card's corners as the host clips it, for the driver to shoot.
  */
 async function flat(face: PocketFace, width: number): Promise<void> {
-  await loadCardFonts();
+  await loadWordFonts();
   let holder = document.getElementById("flat");
   if (holder === null) {
     holder = document.createElement("div");

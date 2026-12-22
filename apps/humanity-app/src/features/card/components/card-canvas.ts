@@ -3,10 +3,11 @@
 
 /**
  * The app's card drawn with the Pocket card's materials, on a canvas of its
- * own: a look's art (`card-looks/art.ts`), its layers (`card-looks/layers.ts`)
- * and the browser renderer with the host's semantics (`card-looks/webgl.ts`).
- * The materials' text ships with the app (`material-sources.ts`), so nothing
- * is fetched.
+ * own: a look's layers (`card-looks/layers.ts`), the name and status under
+ * them (`card-looks/card-words.ts`) and the browser renderer with the host's
+ * semantics (`card-looks/webgl.ts`). The materials' text and their images ship
+ * with the app (`material-sources.ts`, `card-mask-images.ts`), so nothing is
+ * fetched.
  *
  * Loaded on demand (`import()` in `hooks/use-card-surface.ts`): the CSS card
  * shows while it loads, so none of this is in the app's first chunk. What the
@@ -22,16 +23,9 @@
  * survived, whenever it happens: a prepare it interrupts gives up quietly,
  * and the face is prepared again on the context the canvas hands back.
  */
-import { drawCardArt, loadCardFonts, type ArtLimits } from "@humanity/shared/card-looks/art.ts";
+import { cardWordsBase, loadWordFonts } from "@humanity/shared/card-looks/card-words.ts";
 import { designOf } from "@humanity/shared/card-looks/designs.ts";
-import {
-  bodyLayer,
-  cardLayers,
-  coatLayer,
-  overlayLayers,
-  type CardArt,
-  type PngHex,
-} from "@humanity/shared/card-looks/layers.ts";
+import { bodyLayer, cardLayers, coatLayer, overlayLayers } from "@humanity/shared/card-looks/layers.ts";
 import type { CardLook } from "@humanity/shared/card-looks/look.ts";
 import { CARD_MATERIAL_SOURCES } from "@humanity/shared/card-looks/material-sources.ts";
 import {
@@ -50,12 +44,7 @@ import {
   type CardCanvas,
   type CardCanvasEvents,
 } from "@features/card/components/card-canvas-support.ts";
-
-/**
- * The app's art: at full scale (2 px a dp, the canvas's most) and any size.
- * The host's 64 KiB cap on an inline image is the Pocket card's, not ours.
- */
-export const APP_ART: ArtLimits = { scales: [2], maxBytes: Number.POSITIVE_INFINITY };
+import { CARD_MASK_IMAGES } from "@features/card/components/card-mask-images.ts";
 
 const NOISE_SEED = noiseSeedOf(POCKET_CARD_ID);
 
@@ -68,40 +57,17 @@ export function cardNoiseSoon(): Promise<unknown> {
   return noiseImageSoon(NOISE_SEED);
 }
 
-let blank: Promise<PngHex> | null = null;
-/** A black mask: art with nothing on it, for the back. */
-function blankArt(): Promise<PngHex> {
-  blank ??= (async () => {
-    const canvas = document.createElement("canvas");
-    canvas.width = 2;
-    canvas.height = 2;
-    const ctx = canvas.getContext("2d");
-    if (ctx === null) throw new Error("no 2d context");
-    ctx.fillStyle = "#000";
-    ctx.fillRect(0, 0, 2, 2);
-    const blob = await new Promise<Blob>((resolve, reject) =>
-      canvas.toBlob((made) => (made === null ? reject(new Error("no png")) : resolve(made)), "image/png"),
-    );
-    let hex = "0x";
-    for (const byte of new Uint8Array(await blob.arrayBuffer())) hex += byte.toString(16).padStart(2, "0");
-    return hex as PngHex;
-  })();
-  blank.catch(() => (blank = null));
-  return blank;
-}
-
 /**
- * The back of `look`: its body and coat with no art, so no relief, mark or
- * print, and Suspended's punch, which goes through the card. Caution's tab
- * stays on the front: its "!" would read backwards.
+ * The back of `look`: its body and coat with nothing printed on it, and
+ * Suspended's punch, which goes through the card. Caution's tab stays on the
+ * front: its "!" would read backwards.
  */
-export function backLayers(look: CardLook, art: CardArt, nothing: PngHex): MaterialInstance[] {
+export function backLayers(look: CardLook): MaterialInstance[] {
   const design = designOf(look);
-  const bare: CardArt = { art: nothing, qr: nothing };
   return [
-    ...bodyLayer(design, bare),
+    ...bodyLayer(design, "none"),
     ...coatLayer(design),
-    ...(look.overlay === "suspended" ? overlayLayers(look, art) : []),
+    ...(look.overlay === "suspended" ? overlayLayers(look) : []),
   ];
 }
 
@@ -109,19 +75,14 @@ export function backLayers(look: CardLook, art: CardArt, nothing: PngHex): Mater
 export interface CardCanvasDeps {
   /** A renderer on `canvas`'s context; throws where there is no WebGL2. */
   makeRenderer(canvas: HTMLCanvasElement): MaterialRenderer;
-  /** `face`'s art. */
-  drawArt(face: CanvasFace): Promise<CardArt>;
-  /** A black mask, for the back. */
-  blankArt(): Promise<PngHex>;
+  /** Loads the type the card's words are set in. */
+  loadFonts(): Promise<void>;
 }
 
 const BROWSER: CardCanvasDeps = {
-  makeRenderer: (canvas) => createMaterialRenderer(canvas, { sources: CARD_MATERIAL_SOURCES, noiseSeed: NOISE_SEED }),
-  drawArt: async (face) => {
-    await loadCardFonts();
-    return drawCardArt(face, APP_ART);
-  },
-  blankArt,
+  makeRenderer: (canvas) =>
+    createMaterialRenderer(canvas, { sources: CARD_MATERIAL_SOURCES, images: CARD_MASK_IMAGES, noiseSeed: NOISE_SEED }),
+  loadFonts: loadWordFonts,
 };
 
 /** A canvas drawing a card's materials. Throws where WebGL2 cannot be had. */
@@ -141,13 +102,13 @@ export function createCardCanvas(
   async function prepareOn(target: MaterialRenderer, next: CanvasFace): Promise<boolean> {
     const mine = ++generation;
     const current = () => mine === generation && target === renderer && !disposed;
-    const [art, nothing] = await Promise.all([deps.drawArt(next), deps.blankArt()]);
+    await deps.loadFonts();
     if (!current() || target.lost()) return false;
     let prepared: [PreparedStack, PreparedStack];
     try {
       prepared = await Promise.all([
-        target.prepare(cardLayers(next.look, art)),
-        target.prepare(backLayers(next.look, art, nothing)),
+        target.prepare(cardLayers(next.look), cardWordsBase(next.name, next.look.status)),
+        target.prepare(backLayers(next.look)),
       ]);
     } catch (error) {
       // A context lost mid-way fails its compiles: that is a wait for the
@@ -158,8 +119,6 @@ export function createCardCanvas(
     if (!current()) return false;
     const [front, back] = prepared;
     stacks = { front, back };
-    // The previous face's art is not drawn again.
-    target.retain([front, back]);
     return true;
   }
 

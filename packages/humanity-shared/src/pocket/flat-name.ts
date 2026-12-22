@@ -2,34 +2,30 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 /**
- * The name as the flat card prints it: cut short with three dots where it
- * would run past the room the materials card gives it (`NAME_ROOM`), as
- * `art.ts` cuts the materials card's name with an ellipsis. Three dots, as
- * the face's own text is ASCII (the status line's middle dot aside).
+ * The name as a renderer tree prints it (`NAME.style`, on the flat card and
+ * under the materials card): cut short with three dots where it would run past
+ * the room it has (`NAME_ROOM`). Three dots, as the face's own text is ASCII
+ * (the status line's middle dot aside).
  *
  * A renderer tree has no way to measure text or clip it to a width, so the
- * name's width is estimated here from Inter Regular's advances, the face the
- * phone sets the flat name in (`TitleMediumRegular`, 16), with the preset's
- * tracking. The estimate leans wide: a name it cuts a letter early reads the
- * same, one it lets through runs into the QR glyph.
+ * name's width is estimated here from the advances of the face the phone sets
+ * it in, Manrope SemiBold at 16. The estimate leans wide: a name it cuts a
+ * letter early reads the same, one it lets through runs into the QR glyph.
  *
  * Every string literal here is ASCII: the host reads worker JS as Latin-1.
  */
-import { NAME_ROOM } from "@humanity/shared/card-looks/card-layout.ts";
-
-/** The flat name's type: Inter Regular at 16, tracked 0.15 (Material's `TitleMedium`). */
-export const FLAT_NAME_TYPE = { size: 16, tracking: 0.15 } as const;
+import { NAME, NAME_ROOM } from "@humanity/shared/card-looks/card-layout.ts";
 
 /**
- * Inter Regular's advance for each printable ASCII character, from the space
- * (32) to the tilde (126), in hundredths of an em (measured from
- * `card-looks/assets/inter-400.woff2`, without kerning).
+ * Manrope SemiBold's advance for each printable ASCII character, from the space
+ * (32) to the tilde (126), in hundredths of an em, rounded up (measured from
+ * the app's `manrope-var.woff2` at weight 600, without kerning).
  */
 const ASCII_ADVANCE = [
-  28, 29, 47, 63, 64, 98, 64, 30, 36, 36, 50, 66, 29, 46, 29, 36, 63, 41, 61, 62, 65, 59, 62, 57, 62, 62, 29, 30, 66, 66, 66,
-  51, 97, 69, 65, 73, 72, 60, 59, 75, 74, 27, 57, 67, 57, 90, 75, 76, 64, 76, 64, 64, 65, 74, 69, 99, 68, 68, 63, 36, 36, 36,
-  47, 46, 32, 56, 61, 57, 61, 58, 37, 61, 59, 24, 24, 55, 24, 88, 59, 60, 61, 61, 38, 53, 33, 59, 56, 82, 55, 56, 55, 43, 33,
-  43, 66,
+  20, 35, 45, 93, 62, 91, 67, 25, 45, 45, 46, 58, 30, 42, 29, 42, 65, 43, 59, 58, 61, 59, 63, 53, 61, 63, 33, 34, 63, 75, 63,
+  55, 92, 66, 63, 74, 70, 58, 52, 73, 71, 27, 49, 63, 53, 86, 71, 75, 63, 75, 66, 65, 61, 72, 63, 97, 64, 60, 65, 42, 42, 42,
+  68, 66, 53, 57, 61, 57, 61, 60, 38, 61, 62, 27, 28, 53, 27, 89, 62, 61, 61, 61, 39, 54, 43, 62, 54, 80, 55, 55, 54, 44, 29,
+  44, 70,
 ] as const;
 
 /** Any other character's advance, in ems: as wide as a wide Latin letter, or a full em for CJK and the like. */
@@ -45,13 +41,12 @@ function advanceOf(char: string): number {
   return code >= 0x2e80 ? WIDE_ADVANCE : OTHER_ADVANCE;
 }
 
-/** The estimated width of `text` in the flat name's type, in dp. */
+/** The estimated width of `text` in the name's type, in dp. */
 export function flatNameWidth(text: string): number {
-  const { size, tracking } = FLAT_NAME_TYPE;
-  return [...text].reduce((width, char) => width + advanceOf(char) * size + tracking, 0);
+  return [...text].reduce((width, char) => width + advanceOf(char) * NAME.size, 0);
 }
 
-/** `name`, cut short with three dots where it would run past `room` dp in the flat name's type. */
+/** `name`, cut short with three dots where it would run past `room` dp in the name's type. */
 export function fitFlatName(name: string, room: number = NAME_ROOM): string {
   if (flatNameWidth(name) <= room) return name;
   const chars = [...name];

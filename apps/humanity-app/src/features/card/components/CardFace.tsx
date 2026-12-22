@@ -7,7 +7,7 @@
  * and what stays DOM over the materials too (`CardWords` for screen readers,
  * the progress line's label, the QR glyph's control).
  *
- * Every part sits where the materials' art puts it (`card-looks/card-layout.ts`,
+ * Every part sits where the materials card has it (`card-looks/card-layout.ts`,
  * in dp through `--dp`), in the colours `cardFaceOf` reads from
  * `card-looks/designs.ts`. The stylesheet is `styles/idcard.css`.
  */
@@ -27,16 +27,23 @@ import {
 } from "@humanity/shared/card-looks/card-layout.ts";
 import { dp, type CardFace } from "@features/card/domain/card-look.ts";
 
-/** The brand shapes as masks: the same text the materials' art draws from, shipped once. */
+/** The brand shapes as masks: the same text the materials' images are made from, shipped once. */
 const MASKS = {
   mark: `url("${svgUrl(CARD_SVGS.mark)}")`,
   qr: `url("${svgUrl(CARD_SVGS.qr)}")`,
   wordmark: `url("${svgUrl(CARD_SVGS.wordmark)}")`,
 } as const;
 
-/** Where a line of Inter set at `size` starts for its baseline to land on `baseline`, with `line-height: 1`. */
-const INTER_BASELINE = 0.863;
-const lineTop = (baseline: number, size: number) => dp(baseline - INTER_BASELINE * size);
+/** How far down a line its baseline is with `line-height: 1`, as a share of its size, in each of the card's faces. */
+const BASELINE = { Manrope: 0.885, Inter: 0.863 } as const;
+/** Where a line starts, and its type, for its baseline to land where the card sets it. */
+const lineStyle = ({ left, baseline, size, family, weight }: typeof NAME | typeof STATUS): CSSProperties => ({
+  left: dp(left),
+  top: dp(baseline - BASELINE[family] * size),
+  fontFamily: `"${family}", system-ui, sans-serif`,
+  fontSize: dp(size),
+  fontWeight: weight,
+});
 
 /** The body: the material's field, its sheen, and the dark silver's stipple. Stays on the back. */
 export function CardBody({ face }: { face: CardFace }) {
@@ -70,7 +77,7 @@ export function CardPrint({ face }: { face: CardFace }) {
   );
 }
 
-/** The wordmark's outlines (`wordmark-dark.svg`, 420.362 x 90.5553 units), as the art draws them. */
+/** The wordmark's outlines (`wordmark-dark.svg`, 420.362 x 90.5553 units), as the materials' images draw them. */
 const WORDMARK_WIDTH = (420.362 * WORDMARK.height) / 90.5553;
 
 /**
@@ -163,14 +170,14 @@ function PunchRims() {
   );
 }
 
-/** The name and the status line where the art sets them, and what a screen reader says the card is. */
+/** The name and the status line where the card sets them, and what a screen reader says the card is. */
 export function CardWords({ name, status, label }: { name: string; status: string | null; label: string }) {
   return (
     <div className="idcard-words">
       <div
         className="idcard-name"
         data-testid="card-username"
-        style={{ left: dp(NAME.left), top: lineTop(NAME.baseline, NAME.size), fontSize: dp(NAME.size), maxWidth: dp(NAME_ROOM) }}
+        style={{ ...lineStyle(NAME), maxWidth: dp(NAME_ROOM) }}
       >
         {name}
       </div>
@@ -178,12 +185,7 @@ export function CardWords({ name, status, label }: { name: string; status: strin
         <div
           className="idcard-status"
           aria-hidden="true"
-          style={{
-            left: dp(STATUS.left),
-            top: lineTop(STATUS.baseline, STATUS.size),
-            fontSize: dp(STATUS.size),
-            letterSpacing: dp(STATUS.tracking),
-          }}
+          style={lineStyle(STATUS)}
         >
           {status}
         </div>
@@ -222,7 +224,7 @@ export const QR_TARGET_STYLE: CSSProperties = {
   top: `calc(${dp(QR_BOX.top + QR_BOX.size / 2)} - 18px)`,
 };
 
-/** The QR glyph, printed by the CSS card; over the materials it is drawn in the art. */
+/** The QR glyph, printed by the CSS card; over the materials the canvas draws it. */
 export function QrGlyph(): ReactNode {
   return (
     <i

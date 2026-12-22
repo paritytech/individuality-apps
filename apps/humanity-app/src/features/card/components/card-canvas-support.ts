@@ -5,9 +5,8 @@
  * What the page knows of the materials canvas before it loads it: whether it
  * can draw one at all, how big, and the shape of the canvas the lazily
  * loaded module hands back (`card-canvas.ts`). Kept apart so the app's first
- * chunk carries none of the renderer, the art or the materials' text.
+ * chunk carries none of the renderer, the images or the materials' text.
  */
-import { canDrawArt } from "@humanity/shared/card-looks/art-support.ts";
 import type { CardLook } from "@humanity/shared/card-looks/look.ts";
 
 import type { Tilt } from "@features/card/domain/card-tilt.ts";
@@ -27,7 +26,7 @@ export interface CanvasFrame {
 
 export interface CardCanvas {
   /**
-   * Draws `face`'s art and prepares both its stacks. Resolves true once a
+   * Prepares both `face`'s stacks. Resolves true once a
    * frame of it can be drawn, false when it never will be: a newer face came,
    * or the context was lost (`onRestored` follows once it is back). Rejects
    * only when the face cannot be drawn on a live context.
@@ -56,8 +55,8 @@ export const MAX_PIXEL_RATIO = 2;
 export const MAX_CANVAS_SIDE = 1400;
 
 /**
- * Whether this page can draw the card with materials: WebGL2, a 2D canvas
- * for the art, and image decoding without premultiplication. Asked before a
+ * Whether this page can draw the card with materials: WebGL2 and
+ * image decoding without premultiplication. Asked before a
  * context is made, so a page without WebGL (jsdom, an old WebView) never
  * touches one, or loads the module that would.
  */
@@ -65,8 +64,7 @@ export function materialsAvailable(): boolean {
   return (
     typeof WebGL2RenderingContext !== "undefined" &&
     typeof createImageBitmap === "function" &&
-    typeof IntersectionObserver !== "undefined" &&
-    canDrawArt()
+    typeof IntersectionObserver !== "undefined"
   );
 }
 

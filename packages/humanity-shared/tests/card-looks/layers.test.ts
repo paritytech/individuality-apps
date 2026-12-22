@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 import type { MaterialInstance, Parameter } from "@parity/truapi";
 import { describe, expect, it } from "vitest";
 
-import { CARD_HEIGHT } from "@humanity/shared/card-looks/card-layout.ts";
+import { CARD_HEIGHT, NAME, STATUS, STRIPE_BOX, TEXT_BOX } from "@humanity/shared/card-looks/card-layout.ts";
 import {
   CAUTION_TAB,
   candidatePrint,
@@ -18,7 +18,7 @@ import {
   SUSPENDED_PUNCH,
   type OverlayBox,
 } from "@humanity/shared/card-looks/designs.ts";
-import { cardLayers, OVERLAY_BOX, type CardArt } from "@humanity/shared/card-looks/layers.ts";
+import { cardLayers, MASKS, type MaskName } from "@humanity/shared/card-looks/layers.ts";
 import type { CardLook } from "@humanity/shared/card-looks/look.ts";
 import { CARD_MATERIALS, type CardMaterialName } from "@humanity/shared/card-looks/materials.ts";
 import { FIRST_RANK, TENURE_RANKS, type TenureFamily, type TenureRank } from "@humanity/shared/card-looks/tenure.ts";
@@ -42,8 +42,6 @@ const TAG_OF_TYPE: Record<Control["type"], Parameter["tag"]> = {
   samplerVec3: "SamplerVec3",
   samplerVec4: "SamplerVec4",
 };
-
-const ART: CardArt = { art: "0x01", qr: "0x02", overlay: "0x03" };
 
 const device: CardLook = { stage: "device", rank: null, progress: null, status: null, overlay: "none" };
 const candidate = (progress: number): CardLook => ({ stage: "candidate", rank: null, progress, status: "Candidate", overlay: "none" });
@@ -82,6 +80,12 @@ function named(layer: MaterialInstance): Record<string, number | number[] | Para
   );
 }
 
+/** The image a layer reads, by its name in `MASKS`. */
+function maskOf(layer: MaterialInstance): MaskName | undefined {
+  const file = layer.args.flatMap((arg) => (arg.tag === "SamplerVec4" && arg.value.tag === "Source" ? [arg.value.value.value] : []))[0];
+  return (Object.keys(MASKS) as MaskName[]).find((name) => MASKS[name].file === file);
+}
+
 const materialsOf = (layers: MaterialInstance[]) => layers.map((layer) => NAME_OF[layer.material]);
 
 describe("CARD_MATERIALS' controls", () => {
@@ -93,7 +97,7 @@ describe("CARD_MATERIALS' controls", () => {
 
 describe("cardLayers", () => {
   it.each(Object.entries(LOOKS))("gives %s's layers one argument per control, of its type, within its limits", (_, look) => {
-    for (const layer of cardLayers(look, ART)) {
+    for (const layer of cardLayers(look)) {
       const controls = CONTROLS[layer.material];
       expect(controls, layer.material).toBeDefined();
       expect(layer.args.map((arg) => arg.tag)).toEqual(controls!.map(({ type }) => TAG_OF_TYPE[type]));
@@ -109,18 +113,18 @@ describe("cardLayers", () => {
   });
 
   it.each(Object.entries(LOOKS))("keeps %s within the host's limits", (_, look) => {
-    const layers = cardLayers(look, ART);
+    const layers = cardLayers(look);
     expect(layers.length).toBeLessThanOrEqual(16);
     expect(new Set(layers.map((layer) => layer.material)).size).toBeLessThanOrEqual(16);
   });
 
   it("draws the device card plain: body, name, mark, QR glyph, coat", () => {
-    expect(materialsOf(cardLayers(device, ART))).toEqual(["body", "ink", "ink", "ink", "coat"]);
+    expect(materialsOf(cardLayers(device))).toEqual(["body", "text", "ink", "ink", "coat"]);
   });
 
   it("prints a candidate's wordmark and inlays the progress line, filled to their progress", () => {
-    const layers = cardLayers(candidate(0.25), ART);
-    expect(materialsOf(layers)).toEqual(["body", "ink", "ink", "ink", "ink", "progress", "coat"]);
+    const layers = cardLayers(candidate(0.25));
+    expect(materialsOf(layers)).toEqual(["body", "ink", "text", "ink", "ink", "progress", "coat"]);
     const progress = layers.find((layer) => layer.material === CARD_MATERIALS.progress.id)!;
     expect(named(progress)["fill"]).toBe(0.25);
   });
@@ -133,16 +137,15 @@ describe("cardLayers", () => {
 
   it("raises a member's wordmark out of the metal, with no print and no progress line", () => {
     for (const rank of TENURE_RANKS) {
-      const layers = cardLayers(member(rank), ART);
-      expect(materialsOf(layers)).toEqual(["body", "ink", "ink", "ink", "coat"]);
+      const layers = cardLayers(member(rank));
+      expect(materialsOf(layers)).toEqual(["body", "text", "ink", "ink", "coat"]);
       expect(named(layers[0]!)["relief"]).toBeCloseTo(RANK_DESIGNS[rank.id].body.relief, 5);
     }
   });
 
   it("foils a member's mark, catching the rank's colour where the rank has one", () => {
     for (const rank of TENURE_RANKS) {
-      // The mark is the art's blue channel, in ink.
-      const layer = cardLayers(member(rank), ART).find((l) => NAME_OF[l.material] === "ink" && named(l)["channel"] === 2);
+      const layer = cardLayers(member(rank)).find((l) => maskOf(l) === "mark");
       const mark = named(layer!);
       expect(mark["foil"]).toBe(1);
       expect((mark["catch"] as number[])[3], rank.id).toBe(RANK_DESIGNS[rank.id].mark.catch === null ? 0 : 1);
@@ -150,29 +153,29 @@ describe("cardLayers", () => {
   });
 
   it("draws a member whose tenure is not known in the first rank's metal", () => {
-    expect(cardLayers(member(null), ART)).toEqual(cardLayers(member(FIRST_RANK), ART));
+    expect(cardLayers(member(null))).toEqual(cardLayers(member(FIRST_RANK)));
   });
 
   it("tabs a Caution card over its right edge, on top of everything", () => {
     for (const rank of TENURE_RANKS) {
-      const layers = cardLayers(member(rank, "caution"), ART);
+      const layers = cardLayers(member(rank, "caution"));
       expect(materialsOf(layers).at(-1)).toBe("sticker");
-      expect(layers.slice(0, -1)).toEqual(cardLayers(member(rank), ART));
+      expect(layers.slice(0, -1)).toEqual(cardLayers(member(rank)));
     }
   });
 
   it("punches a Suspended card's hole and cuts its corner through the card, last", () => {
     for (const rank of TENURE_RANKS) {
-      const layers = cardLayers(member(rank, "suspended"), ART);
+      const layers = cardLayers(member(rank, "suspended"));
       expect(materialsOf(layers).slice(-4)).toEqual(["coat", "ink", "ink", "ink"]);
       expect(layers.slice(-3).map((layer) => named(layer)["cut"])).toEqual([0, 0, 1]);
-      expect(layers.slice(0, -3)).toEqual(cardLayers(member(rank), ART));
+      expect(layers.slice(0, -3)).toEqual(cardLayers(member(rank)));
     }
   });
 
   it("shades the hole's upper rim, but edges it in a faint light on the black card, where a shade would not show", () => {
     for (const rank of TENURE_RANKS) {
-      const upper = named(cardLayers(member(rank, "suspended"), ART).at(-2)!);
+      const upper = named(cardLayers(member(rank, "suspended")).at(-2)!);
       const light = rank.family === "black";
       const expected = light ? SUSPENDED_PUNCH.edge : SUSPENDED_PUNCH.shade;
       expect(upper["amount"], rank.id).toBeCloseTo(expected.amount, 5);
@@ -180,9 +183,44 @@ describe("cardLayers", () => {
     }
   });
 
-  it("draws no overlay without its mask", () => {
-    const { overlay: _, ...plain } = ART;
-    expect(cardLayers(member(FIRST_RANK, "caution"), plain)).toEqual(cardLayers(member(FIRST_RANK), plain));
+  it("carries nothing but arguments: every image is a file, so a stack is a few KiB", () => {
+    for (const look of Object.values(LOOKS)) {
+      const stack = JSON.stringify(cardLayers(look));
+      expect(stack).not.toContain("Inline");
+      expect(stack.length).toBeLessThan(16 * 1024);
+    }
+  });
+
+  it("raises the wordmark only on a member's card, and prints it only on a candidate's", () => {
+    const masks = (look: CardLook) => cardLayers(look).map(maskOf).filter((mask) => mask !== undefined);
+    expect(masks(device)).toEqual(["none", "mark", "qr"]);
+    expect(masks(candidate(0.5))).toEqual(["none", "print", "mark", "qr"]);
+    expect(masks(member(FIRST_RANK))).toEqual(["relief", "mark", "qr"]);
+    expect(masks(member(FIRST_RANK, "caution"))).toEqual(["relief", "mark", "qr", "tab"]);
+    expect(masks(member(FIRST_RANK, "suspended"))).toEqual(["relief", "mark", "qr", "punch", "punch", "punch"]);
+  });
+});
+
+describe("the images", () => {
+  const ARCHIVE = fileURLToPath(new URL("../../../../apps/humanity-worker/public/", import.meta.url));
+
+  it.each(Object.entries(MASKS))("%s is an opaque RGB PNG of its box's shape, within the host's limits", (_, { file, box }) => {
+    const png = readFileSync(`${ARCHIVE}${file}`);
+    expect(png.subarray(1, 4).toString("latin1")).toBe("PNG");
+    const [width, height, colourType] = [png.readUInt32BE(16), png.readUInt32BE(20), png[25]];
+    // Greyscale or transparency would be converted differently by each host's decoder.
+    expect(colourType).toBe(2);
+    expect(width / height).toBeCloseTo(box[2] / box[3], 2);
+    expect(Math.max(width, height)).toBeLessThanOrEqual(2048);
+  });
+});
+
+describe("the text's box", () => {
+  it("holds the name and the status, clear of the progress line", () => {
+    expect(TEXT_BOX.left).toBeLessThan(NAME.left);
+    expect(TEXT_BOX.top).toBeLessThan(NAME.top);
+    expect(TEXT_BOX.top + TEXT_BOX.height).toBeGreaterThan(STATUS.baseline + STATUS.size * 0.3);
+    expect(TEXT_BOX.top + TEXT_BOX.height).toBeLessThanOrEqual(STRIPE_BOX.top);
   });
 });
 
@@ -209,10 +247,12 @@ function expectFits(inner: Extent, box: Extent, what: string) {
 
 describe("the overlays' boxes", () => {
   it("are the designs' own", () => {
-    expect(OVERLAY_BOX).toEqual({ caution: CAUTION_TAB.box, suspended: SUSPENDED_PUNCH.box });
+    const inset = ({ x, y, width, height }: OverlayBox) => [x - width, y, width, height];
+    expect(MASKS.tab.box).toEqual(inset(CAUTION_TAB.box));
+    expect(MASKS.punch.box).toEqual(inset(SUSPENDED_PUNCH.box));
   });
 
-  it("hold Caution's tab, its field and its \"!\" (as art.ts draws them)", () => {
+  it("hold Caution's tab, its field and its \"!\" (as render-pocket-images.mts draws them)", () => {
     const box = boxExtent(CAUTION_TAB.box);
     const { shape, field, glyph } = CAUTION_TAB;
     const rect = (r: { x: number; y: number; width: number; height: number }): Extent => ({
@@ -227,7 +267,7 @@ describe("the overlays' boxes", () => {
     expectFits({ left: glyph.x - r * 0.18, right: glyph.x + r * 0.18, top: glyph.y - r * 0.62, bottom: glyph.y + r * 0.68 }, box, "glyph");
   });
 
-  it("hold Suspended's hole with its rims, and the cut corner with its lit edge (as art.ts draws them)", () => {
+  it("hold Suspended's hole with its rims, and the cut corner with its lit edge (as render-pocket-images.mts draws them)", () => {
     const box = boxExtent(SUSPENDED_PUNCH.box);
     const { hole, cut, rim, shade } = SUSPENDED_PUNCH;
     const ring = hole.radius + 0.6 + Math.max(rim.width, shade.width) / 2;
