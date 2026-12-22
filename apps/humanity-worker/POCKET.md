@@ -1,7 +1,7 @@
 # The Pocket card
 
-The product's Pocket card: a live face drawn by the worker, and static faces for the host's approval
-sheet.
+The product's Pocket card: a live face drawn by the worker, and a static one, its preview, for the host's
+approval sheet.
 
 - `src/pocket-card.ts` registers the card with `getPocketManager().drawCard` and draws it while the
   host has its render open.
@@ -9,8 +9,9 @@ sheet.
   the faces are built in `@humanity/shared/pocket/` (`card-blueprint.ts`, `humanity-face.ts` for the flat
   face) and `@humanity/shared/card-looks/` (the materials: [its guide](../../packages/humanity-shared/src/card-looks/README.md)),
   all laid out by `card-looks/card-layout.ts`. **The same modules for both surfaces.**
-- `public/pocket/*.json` are generated from them — `npm run humanity:pocket:faces` from the repo root. Never
-  edit them by hand; the sheet must not disagree with the card it offers.
+- `public/pocket/blueprint.json`, the preview, is generated from them — `npm run humanity:pocket:faces` from the
+  repo root. Never edit it by hand; the sheet must not disagree with the card it offers. To look at the face of
+  every standing, run `npm run humanity:card:gallery`.
 - `public/pocket/*.png` and the wordmark's slices in `public/pocket/*wordmark-slices/` (the mark, the QR glyph
   and the wordmark, flat in dark and light and traced, and the flat body's `shade.png` and `sheen.png`) are
   rendered from the SVGs in `packages/humanity-shared/src/card-looks/assets/` at the spots `card-looks/card-layout.ts`
@@ -46,7 +47,7 @@ A read that *failed* never replaces a face from a read that worked, so a hiccup 
 its blueprint; a read that finds the card *not set up* does, since that is the truth about it (see
 "Keeping the face current").
 
-Vite copies `public/` into `dist/` verbatim, so the faces land at `pocket/*.json` inside the worker
+Vite copies `public/` into `dist/` verbatim, so the preview lands at `pocket/blueprint.json` inside the worker
 archive — where a published `pocket.cards[].preview` path resolves from. No build config change.
 
 ## Publishing it

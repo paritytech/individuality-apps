@@ -48,7 +48,7 @@ Run everything from the repository root. The unprefixed root scripts (`dev`, `de
 | `npm run humanity:typecheck` | Every Humanity workspace's typecheck |
 | `npm run humanity:setup` | Builds and deploys ([`scripts/setup.ts`](scripts/setup.ts), [Deploy your own](#deploy-your-own)) |
 | `npm run humanity:dotns:resolve` | Reads a name's DotNS records |
-| `npm run humanity:pocket:faces` / `:publish` | The Pocket card faces and records ([`POCKET.md`](../humanity-worker/POCKET.md)) |
+| `npm run humanity:pocket:faces` / `:publish` | The Pocket card's preview and records ([`POCKET.md`](../humanity-worker/POCKET.md)) |
 
 Anything else runs on its workspace: `npm run format -w @humanity/app`,
 `npm run papi:update -w @humanity/shared`.

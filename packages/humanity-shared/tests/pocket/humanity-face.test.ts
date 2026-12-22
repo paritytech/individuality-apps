@@ -128,7 +128,7 @@ describe("humanityFace, for every look the ladder can produce", () => {
   for (const [name, state] of Object.entries(STATES)) {
     it(`builds ${name} within the Android host's limits`, () => {
       // The protocol (known nodes, tokens and enums, whole sizes, opacities 0 to 255) and Android's own
-      // bounds: a depth of 32 and 256 KiB, measured as the pretty-printed file `write-pocket-faces.mts` writes.
+      // bounds: a depth of 32 and 256 KiB, measured pretty-printed, as `write-pocket-faces.mts` writes the preview.
       expect(androidVerdict(faceOf(state) as RendererNode)).toEqual({ errors: [], warnings: [] });
       expect(JSON.stringify(faceOf(state), null, 2).length).toBeLessThan(androidLimits.maxBytes);
     });

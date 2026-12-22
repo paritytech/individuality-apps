@@ -25,10 +25,9 @@
  * `apps/humanity-worker/POCKET.md`.
  *
  * Built with the vendored renderer builders, so enum names and node shapes
- * are checked at compile time. One module for two surfaces: the worker sends
- * this tree live over the Pocket manager, and
- * `apps/humanity-app/scripts/write-pocket-faces.mts` writes the same trees to
- * `apps/humanity-worker/public/pocket/*.json`.
+ * are checked at compile time. The worker sends this tree live over the Pocket
+ * manager, and the card gallery (`npm run humanity:card:gallery`) draws it to
+ * look at.
  *
  * Every string literal here is ASCII: the host reads worker JS as Latin-1.
  */
