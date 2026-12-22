@@ -82,7 +82,10 @@ and still a member.
   `Game.unregister` at a skip or an opt-out. A choice of `unknown` never
   reads as taking part here, and must never sign there; a seat in
   `Game.Players` with no choice on record (`new`) takes part (the
-  participation machine's `seated`), a parked seat never by itself.
+  participation machine's `seated`), a parked seat never by itself. Taking
+  part by the seat alone (`bySeat`) keeps the sign-up button until the
+  worker's try for the game is on record, and the worker reads the seat
+  afresh before it signs by it.
 - **Devicehood**, which splits stage `new` for Humanity's card alone.
 
 ## The account's transactions, in order

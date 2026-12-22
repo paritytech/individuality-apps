@@ -53,9 +53,10 @@
  *     skipping(-held) --the chain runs a later game-->           taking-part, with no write
  *
  * Jollity's record unread is unknown. Humanity's unread is unknown only for a
- * player Jollity saw take part, or one the chain seats: one it saw no act of,
- * and with no seat, is new, since Humanity offers the opt-out to a player who
- * takes part, and only a wiped Jollity storage could hide one. So a host
+ * player Jollity saw take part: one it saw no act of is new, seated or not,
+ * since Humanity offers the opt-out to a player who takes part, and only a
+ * wiped Jollity storage could hide one. A seat then signs nothing, and the
+ * reminders still follow the chain. So a host
  * whose Humanity storage never answers still reminds a new player as before,
  * and a taking-part player's standing waits for the answer.
  *
@@ -64,7 +65,10 @@
  * before either record existed, so the automatic sign-up covers them, as it
  * would had the worker seen that sign-up. It is derived, never written: a
  * product hands the seat in (`seated`), and an opt-out or a skip in either
- * record still wins over it as over any act. A seat that is unread is no
+ * record still wins over it as over any act. Until Jollity's record holds a
+ * try of the worker's for the game the chain runs, such a standing is marked
+ * `bySeat`: nothing yet shows a worker will sign them up, so the surfaces
+ * keep their sign-up button. A seat that is unread is no
  * seat, and a parked one (`Game.ArchivedPlayers`) is none either: coming back
  * restarts the misses, so that stays the player's own tap.
  *
@@ -166,7 +170,14 @@ export type TakingPartGame = "none" | "signing" | "registered" | "signed-up-auto
 export type Participation =
   | { state: "unknown" }
   | { state: "new" }
-  | { state: "taking-part"; game: TakingPartGame }
+  /**
+   * `bySeat`: taking part by the seat alone (no act in either record), while
+   * Jollity's record holds no try of the worker's for the game the chain
+   * runs. Nothing yet shows that a worker will sign them up (a host may run
+   * none, or give it no storage), so a surface keeps its own sign-up on
+   * offer; the worker still signs them up.
+   */
+  | { state: "taking-part"; game: TakingPartGame; bySeat?: true }
   | { state: "opted-out" }
   | { state: "opted-out-held" }
   | { state: "skipping" }
@@ -197,8 +208,10 @@ function newestIn(jollity: JollityParticipation | null | undefined, humanity: Hu
 /** The standing the inputs say. */
 export function participation({ jollity, humanity, game, runningIndex, seated }: ParticipationInput): Participation {
   if (jollity === undefined) return { state: "unknown" }
-  // a seat takes part unless Humanity says otherwise, so with Humanity unread it waits like an act does
-  if (humanity === undefined) return newestIn(jollity, null) === -Infinity && seated !== true ? { state: "new" } : { state: "unknown" }
+  // With Humanity unread, a player Jollity saw no act of is new, seat or none:
+  // the reminders follow the chain, and the seat signs nothing until
+  // Humanity's answer says no opt-out stands against it.
+  if (humanity === undefined) return newestIn(jollity, null) === -Infinity ? { state: "new" } : { state: "unknown" }
   const inAt = newestIn(jollity, humanity)
   // an equal stamp goes to the opt-out or the skip, which sign nothing in the player's name
   const out = humanity !== null && humanity.choice !== "in" && humanity.at >= inAt ? humanity : null
@@ -207,7 +220,9 @@ export function participation({ jollity, humanity, game, runningIndex, seated }:
   if (out?.choice === "skip" && !(runningIndex !== undefined && runningIndex > out.game)) return { state: held ? "skipping-held" : "skipping" }
   // a skip that is over is an act of taking part
   if (inAt === -Infinity && out === null && seated !== true) return { state: "new" }
-  return { state: "taking-part", game: takingPartGame(jollity, game) }
+  const taking: Participation = { state: "taking-part", game: takingPartGame(jollity, game) }
+  // by the seat alone, and no try of the worker's for this game on record yet
+  return inAt === -Infinity && out === null && (game === null || jollity?.game?.index !== game.index) ? { ...taking, bySeat: true } : taking
 }
 
 /**

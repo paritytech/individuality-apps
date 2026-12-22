@@ -125,10 +125,18 @@ describe("what the block shows a seated player, by where the game stands and the
     expect(nextGame(candidate({ state: "skipping" }), game(), { state: "skipping" }, NOW, signs).action).toEqual({ does: "take-part", reads: "play-after-all" })
   })
 
-  it("reads a seated player with no choice as taking part, once the participation machine is handed the seat: going, and the opt-out line", () => {
+  it("keeps the sign-up button for a player taking part by the seat alone, until the worker's try for the game is on record", () => {
     // what `participation` of @individuality/shared-records says of a seat with no act on record
-    const choice: Participation = { state: "taking-part", game: "signing" }
-    expect(nextGame(candidate({ state: "new" }), game(), choice, NOW, RULES)).toMatchObject({ status: "going", action: null, optOut: "weekly-games" })
+    const bySeat: Participation = { state: "taking-part", game: "signing", bySeat: true }
+    // a host may run no worker, or give it no storage: nothing shows anyone will sign for them
+    expect(nextGame(candidate(bySeat), game(), bySeat, NOW, RULES)).toMatchObject({ status: null, action: { does: "sign-up", reads: "be-there" }, optOut: "weekly-games" })
+    expect(shown(nextGame(candidate(bySeat), { kind: "none", lastIndex: 6, next: { startAt: START } }, bySeat, NOW, RULES))).toEqual([null, null])
+    // the worker's try for this game is on record: the participation drops `bySeat`, and the chat signs them up
+    const tried: Participation = { state: "taking-part", game: "signing" }
+    expect(nextGame(candidate(tried), game(), tried, NOW, RULES)).toMatchObject({ status: "going", action: null, optOut: "weekly-games" })
+    // on the list all the same: live, as anyone
+    const on: Participation = { state: "taking-part", game: "registered", bySeat: true }
+    expect(shown(nextGame(candidate(on), game({ registered: true, phase: "shuffle" }), on, START - 60, RULES))).toEqual(["live", "start-playing"])
   })
 
   it("takes Play after all and I'll join again away once the player left the open game: the chain takes no second sign-up", () => {

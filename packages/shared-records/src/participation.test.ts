@@ -98,14 +98,35 @@ describe("participation: every state from its inputs", () => {
     ["skips after taking part in the chat", { jollity: tookPart(9), humanity: skip(12, 7), game: open }, { state: "skipping" }],
     ["an equal stamp goes to the skip", { jollity: tookPart(5), humanity: skip(5, 7), game: open }, { state: "skipping" }],
     // a seat in Game.Players with no act on record takes part: derived, never written
-    ["no act, seated: taking part, the worker signs them up", { jollity: null, humanity: null, game: open, seated: true }, { state: "taking-part", game: "signing" }],
-    ["no act, seated, the chain holds them", { jollity: null, humanity: null, game: held, seated: true }, { state: "taking-part", game: "registered" }],
-    ["no act, seated, no game", { jollity: null, humanity: null, game: null, seated: true }, { state: "taking-part", game: "none" }],
+    // a seat in Game.Players with no act on record takes part: derived, never written, and
+    // `bySeat` until the worker's record shows a try of its own for the game the chain runs
+    ["no act, seated: taking part by the seat", { jollity: null, humanity: null, game: open, seated: true }, { state: "taking-part", game: "signing", bySeat: true }],
+    ["no act, seated, the chain holds them", { jollity: null, humanity: null, game: held, seated: true }, { state: "taking-part", game: "registered", bySeat: true }],
+    ["no act, seated, no game", { jollity: null, humanity: null, game: null, seated: true }, { state: "taking-part", game: "none", bySeat: true }],
+    [
+      "no act, seated, the worker tried this game: no longer by the seat alone",
+      { jollity: { game: { index: 7 } }, humanity: null, game: open, seated: true },
+      { state: "taking-part", game: "signing" },
+    ],
+    [
+      "no act, seated, the worker signed them up",
+      { jollity: { game: { index: 7, signedUp: true } }, humanity: null, game: held, seated: true },
+      { state: "taking-part", game: "signed-up-automatically" },
+    ],
+    [
+      "no act, seated, a try of an earlier game on record: by the seat",
+      { jollity: { game: { index: 6 } }, humanity: null, game: open, seated: true },
+      { state: "taking-part", game: "signing", bySeat: true },
+    ],
+    ["an act of taking part is never by the seat", { jollity: tookPart(1), humanity: null, game: open, seated: true }, { state: "taking-part", game: "signing" }],
+    ["a skip that is over is never by the seat", { jollity: null, humanity: skip(5, 6), game: open, seated: true }, { state: "taking-part", game: "signing" }],
     ["no act, the seat unread or archived: new", { jollity: null, humanity: null, game: open, seated: null }, { state: "new" }],
     ["no act, not seated: new", { jollity: null, humanity: null, game: open, seated: false }, { state: "new" }],
     ["seated, opted out: the opt-out wins over the seat", { jollity: null, humanity: out(5), game: open, seated: true }, { state: "opted-out" }],
     ["seated, skips the game", { jollity: null, humanity: skip(5, 7), game: open, seated: true }, { state: "skipping" }],
-    ["seated with Humanity's record unread: unknown, never signed for", { jollity: null, humanity: undefined, game: open, seated: true }, { state: "unknown" }],
+    // reminders follow the chain, and the seat signs nothing until Humanity answers
+    ["seated with Humanity's record unread: new", { jollity: null, humanity: undefined, game: open, seated: true }, { state: "new" }],
+    ["an act, with Humanity's record unread: unknown", { jollity: tookPart(1), humanity: undefined, game: open, seated: true }, { state: "unknown" }],
     ["seated with Jollity's record unread: unknown", { jollity: undefined, humanity: null, game: open, seated: true }, { state: "unknown" }],
   ]
   it.each(rows)("%s", (_, input, expected) => {

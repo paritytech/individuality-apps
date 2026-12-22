@@ -257,6 +257,14 @@ type Seated = Extract<PlayerStanding, { seat: string }>
 /** A choice the automatic sign-up runs for. A seated player with no act on record reaches here as taking part already (`seated` of the participation machine). */
 const takesPart = (choice: Participation) => choice.state === "taking-part"
 
+/**
+ * A choice a surface may count on a worker for: taking part, and not by the
+ * seat alone while no try of the worker's for this game is on record
+ * (`bySeat`). Such a player keeps the sign-up button: a host may run no
+ * worker, or give it no storage, and nothing would sign them up.
+ */
+const signedForThem = (choice: Participation) => takesPart(choice) && !(choice.state === "taking-part" && choice.bySeat === true)
+
 const sitsOut = (standing: PlayerStanding, ...why: Extract<Seated, { seat: "sitting-out" }>["why"][]) =>
   "seat" in standing && standing.seat === "sitting-out" && why.includes(standing.why)
 
@@ -274,7 +282,7 @@ function shown(standing: PlayerStanding, moment: NextGameMoment, choice: Partici
     // Before sign-up opens there is no way in, only where the player stands.
     case "upcoming":
     case "unknown":
-      return out ?? { status: takesPart(choice) ? "going" : null, action: null }
+      return out ?? { status: signedForThem(choice) ? "going" : null, action: null }
     case "registration-open": {
       // they left this game, and the chain takes no second sign-up for it: no way back in until the next game
       if (sitsOut(standing, "unregistered")) return { status: out?.status ?? null, action: null }
@@ -283,7 +291,7 @@ function shown(standing: PlayerStanding, moment: NextGameMoment, choice: Partici
       const gaveUp = choice.state === "taking-part" && choice.game === "gave-up"
       const chatTries = moment.closesAt === undefined || nowSeconds < moment.closesAt - rules.closeMarginSeconds
       // a removed Membership takes no automatic sign-up (`standingEffects`)
-      const automatic = takesPart(choice) && standing.stage !== "removed" && !gaveUp && chatTries
+      const automatic = signedForThem(choice) && standing.stage !== "removed" && !gaveUp && chatTries
       return moment.signingUp === true || automatic ? { status: "going", action: null } : SIGN_UP
     }
     case "confirmed":
