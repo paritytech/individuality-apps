@@ -291,6 +291,22 @@ keep_game_log() {
   } > "$out/device-log-game.txt"
   say "kept the app's own device-log lines of the game lab: $(($(wc -l < "$out/device-log-game.txt") - 1))"
 }
+# Whom she met, from the app's own log: a check on the lab's count (flow-rules.ts), which reads the waiting room's
+# "Connected to N" and the debug sheet's last 250 entries. Under a load test the sheet overflows between reads and the
+# waiting room can say "Blocked" until the start, so the lab counted 0 where this log had first decoded video
+# (Jollity's round-link stage=first-video: getStats framesDecoded > 0) from 9 co-players (Paseo game 454). Reads only.
+device_log_meeting() {
+  local log="$out/device-log-game.txt" ice video rounds backlog line
+  [[ -s "$log" ]] || return 0
+  ice=$({ grep -oE '\[jollity-rtc\] ice [^ ]+ connected' "$log" || true; } | sort -u | wc -l | tr -d ' ')
+  video=$({ grep -oE 'round-link stage=first-video round=[0-9]+ peer=[^ ]+' "$log" || true; } | { grep -oE 'peer=[^ ]+' || true; } | sort -u | wc -l | tr -d ' ')
+  rounds=$({ grep -oE 'round-link stage=first-video round=[0-9]+ peer=[^ ]+' "$log" || true; } | sort -u \
+    | awk '{ split($3, r, "="); n[r[2]]++ } END { for (k = 1; k <= 20; k++) if (k in n) printf "%sround %s: %s", (s++ ? ", " : ""), k, n[k] }')
+  backlog=$(grep -c 'backed up in the decoder' "$log" || true)
+  line="the app's own log: ICE connected to $ice co-players, first decoded video from $video${rounds:+ ($rounds)}, $backlog lines of frames backed up in the decoder"
+  say "$line"
+  [[ -z "${GITHUB_STEP_SUMMARY:-}" ]] || printf '### Whom she met, from the phone'"'"'s own log\n\n%s\n\n' "$line" >> "$GITHUB_STEP_SUMMARY"
+}
 # After a failed sign-up, before anything else changes the screen: what the phone shows outside the page (text), and
 # the film of the minutes before the game (no other person on her screen yet).
 signup_evidence() {
@@ -377,6 +393,7 @@ if [[ "$mode" == game ]]; then
       (( status == 0 )) || device_state
       kill "$logcat_pid" 2>/dev/null || true
       keep_game_log
+      device_log_meeting || true
       # A play step that failed because the emulator sent no video (Paseo game 428): its H264 encoder did not start and
       # the links agreed on H264 alone, so there was no codec to fall back to. The job names that case next to the
       # step's own error (codec-check.mts); the step's result stays.
