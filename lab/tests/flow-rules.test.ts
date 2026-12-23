@@ -169,6 +169,30 @@ describe('whether anyone reached her in the game', () => {
   it('a player reached by video alone is someone, with no waiting-room count at all', () => {
     expect(judgeMeeting(seen([], game404))).toEqual([]);
   });
+  // The Android bot of Paseo game 454 (23 December 2026, 1,500 load bots): the waiting room said "Blocked" until the
+  // start and the debug sheet had lost the game's first lines, so the lab counted nobody; the page's console, as the
+  // lab now keeps it (play-steps.ts, tapConsole), had first video from five co-players in round 1 and four in round 2.
+  // The aliases are made up; the times and the words are the game's.
+  const console454 = [
+    ['11:00:01.431', 1, 'a1000001'], ['11:00:03.587', 1, 'a1000002'], ['11:00:13.746', 1, 'a1000003'], ['11:00:14.296', 1, 'a1000004'],
+    ['11:00:16.613', 1, 'a1000005'], ['11:01:15.959', 2, 'a1000006'], ['11:01:19.058', 2, 'a1000007'], ['11:01:19.059', 2, 'a1000008'],
+    ['11:01:23.624', 2, 'a1000009'],
+  ].map(([at, round, peer]) => `2026-12-23T${String(at)}Z log [jollity-rtc] round-link stage=first-video round=${String(round)} peer=player-${String(peer)}`);
+  it("counts first video from the page's console when the sheet has lost it (game 454: nine co-players)", () => {
+    const sheet = ['11:02:40.101 rtc [jollity-rtc] round-link stage=channel-open round=3 peer=player-a1000001'];
+    const meeting = seen(['Game starting at # AM 10 Blocked'], [...sheet, ...console454]);
+    expect(meeting).toMatchObject({ connectedMost: 0, firstVideo: 9 });
+    expect(judgeMeeting(meeting)).toEqual([]);
+  });
+  it('counts a co-player named by both the sheet and the console once', () => {
+    const sheet = ['11:01:23.700 rtc [jollity-rtc] round-link stage=first-video round=2 peer=player-a1000009'];
+    expect(seen([], [...sheet, ...console454]).firstVideo).toBe(9);
+  });
+  it('negative control: the sheet alone of game 454 counts nobody, as the lab did', () => {
+    const meeting = seen(['Game starting at # AM 10 Blocked'], ['11:02:40.101 rtc [jollity-rtc] round-link stage=channel-open round=3 peer=player-a1000001']);
+    expect(meeting.firstVideo).toBe(0);
+    expect(judgeMeeting(meeting)[0]).toContain("no co-player's video came through");
+  });
   it("negative control: the old rule's words are not in game 404's log, so it counted no video", () => {
     expect(game404.filter(line => /\[jollity-rtc\] first video after/.test(line))).toEqual([]);
     expect(judgeMeeting(seen([], game404.slice(4)))[0]).toContain("no co-player's video came through");

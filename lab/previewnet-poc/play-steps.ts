@@ -92,6 +92,41 @@ async function collect(person: { name: string; page: Pick<BrowserPage, 'evaluate
   appendFileSync(consoleFile(person.name), lines.join('\n') + '\n', { mode: 0o600 });
   collected.set(person.name, (collected.get(person.name) ?? 0) + lines.length);
 }
+/**
+ * Jollity's lines about whom it met, kept in a page that has no session script (a phone's), for collect() to take.
+ * Jollity writes each mesh event to the console as well as to its debug log (lib/webrtc/mesh.ts, rtcLog), and the
+ * console is where it is whole: the debug sheet keeps its last 250 entries, which a load test overflows between reads,
+ * so in Paseo games 451, 453 and 454 the lab counted no video where the Android device log had first frames from 3, 3
+ * and 9 co-players. Only the lines the meeting counts are kept, without any address or candidate: what a phone bot
+ * keeps of the device log, and little work for an emulator already short of it. Installed again after a reload; a page
+ * with the session's script (the lab's own browser) keeps everything already and is left alone.
+ */
+async function tapConsole(page: Pick<BrowserPage, 'evaluate'>) {
+  await page.evaluate((key: string) => {
+    const held = window as unknown as Record<string, unknown>;
+    if (Array.isArray(held[key])) return;
+    const all: string[] = [];
+    held[key] = all;
+    const counted = /\[jollity-rtc\] (?:round-link stage=|ice \S+ connected|seat \S+: |first video after)|\[role\] presented first frame/;
+    const address = /([0-9]{1,3}\.){3}[0-9]{1,3}|([0-9a-f]{1,4}:){3,7}[0-9a-f]{0,4}|candidate/i;
+    for (const level of ['log', 'info'] as const) {
+      const was = console[level].bind(console);
+      console[level] = (...args: unknown[]) => {
+        try {
+          if (typeof args[0] === 'string' && counted.test(args[0]) && all.length < 20_000) {
+            const text = args.map(arg => { try { return typeof arg === 'string' ? arg : JSON.stringify(arg); } catch { return String(arg); } }).join(' ');
+            if (!address.test(text)) all.push(`${new Date().toISOString()} ${level} ${text.slice(0, 500)}`);
+          }
+        } catch { /* never in the page's way */ }
+        was(...args);
+      };
+    }
+  }, CONSOLE_ALL).catch(() => undefined);
+}
+/** The page's lines collected so far, from the run's file. */
+function consoleLines(name: string): string[] {
+  try { return readFileSync(consoleFile(name), 'utf8').split('\n'); } catch { return []; }
+}
 /** What the collected lines say about each connection, counted: a first reading before anyone opens the file. */
 function connections(name: string) {
   let text = ''; try { text = readFileSync(consoleFile(name), 'utf8'); } catch { return { file: null, lines: 0 }; }
@@ -173,6 +208,7 @@ function watch(people: readonly Seat[], signal: AbortSignal, gameDate: number) {
         if ('path' in seen && seen.path.startsWith('/game')) { entered = true; inGame.add(person.id); }
         if ('text' in seen) noteScreen(meetings.get(person.id)!, seen.text);
         note(person.name, seen, near || changed(person.name, seen) ? await shoot(person) : undefined);
+        await tapConsole(person.page);
         await collect(person);
       }
       await delay(10_000, undefined, { signal: stopped }).catch(() => undefined);
@@ -252,7 +288,8 @@ async function play(lab: StepLab, names: readonly unknown[]) {
   // who never came into the game, or was reached, keeps her own failure.
   const met = people.map((person, index) => {
     const meeting = watching.meetings.get(person.id)!;
-    noteDebugLog(meeting, evidence[index]!.debugLog);
+    // One call over both, so that a co-player either names counts once (noteDebugLog keeps the larger of its readings).
+    noteDebugLog(meeting, [...evidence[index]!.debugLog, ...consoleLines(person.name)]);
     return { person, meeting, alone: watching.inGame.has(person.id) ? judgeMeeting(meeting) : [] };
   });
   await lab.attach(jsonEvidence({ met: Object.fromEntries(met.map(({ person, meeting, alone }) => [person.name, { ...meeting, inGame: watching.inGame.has(person.id), alone }])) }));

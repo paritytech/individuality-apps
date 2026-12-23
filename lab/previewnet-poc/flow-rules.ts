@@ -139,7 +139,9 @@ export function scarcityRenames(book: readonly string[], shown: readonly string[
  * What a person's screens and Jollity's debug log said about meeting the others in her game (play-steps.ts). Read
  * from what the app itself says: the waiting room's "Connected to N of M" (lib/waiting-room.ts), the health notice's
  * headline (lib/health/copy.ts), and the debug log's seat lines (`seat <peer>: … → live`, lib/webrtc/seat-state.ts) and
- * "first video after". The debug sheet keeps its last 250 entries only, so the screens are read all game long.
+ * "first video after". The debug sheet keeps its last 250 entries only, so the screens are read all game long, and the
+ * page's console lines, collected every ten seconds, are read with the sheet (play-steps.ts, tapConsole): under a load
+ * test the sheet lost the game's first video lines, and the waiting room said "Blocked" until the start (Paseo game 454).
  */
 export type Meeting = { connectedMost: number; expected: number | null; everyone: boolean; seatsLive: number; firstVideo: number; troubles: string[] };
 
