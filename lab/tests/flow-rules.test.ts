@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { describe, expect, it } from 'vitest';
-import { bookWaitSaid, judgeAttendance, judgeDrawWalk, judgeLoneGames, judgeMeeting, judgeMinted, judgePieces, judgeScarcity, scarcityRenames, lastWhere, newMeeting, rowStands, noteDebugLog, noteScreen, scarcityNames, type Credit, type DrawPart, type Standing } from '../previewnet-poc/flow-rules.ts';
+import { bookWaitSaid, judgeAttendance, judgeDrawWalk, judgeLoneGames, judgeMeeting, judgeMinted, judgePieces, judgeScarcity, lateCredits, scarcityRenames, lastWhere, newMeeting, rowStands, noteDebugLog, noteScreen, scarcityNames, type Credit, type DrawPart, type Standing } from '../previewnet-poc/flow-rules.ts';
 
 // Facts as Paseo Next V2 held them on 30 November 2026 (ci/paseo-facts.mts), for games the bots played.
 const credit = (awardedAt: string, state: Credit['state'] = 'claimable'): Credit => ({ hash: '0x7d922e35', awardBlock: 3758361, awardedAt, state });
@@ -24,6 +24,42 @@ describe("the book's pieces against the chain's credits", () => {
   });
   it('passes on an empty book for a game that earned nothing (game 378)', () => {
     expect(judgePieces(0, [], 378)).toEqual([]);
+  });
+
+  // Paseo games 455 and 456 (23 December 2026, 2,005 and 2,500 players): the chain went on awarding credits for
+  // minutes after the first ones. The times are the games'; the books were last read as their covers were taken.
+  const at = (time: string, state: Credit['state'] = 'claimable') => credit(`2026-12-23T${time}.000Z`, state);
+  it("does not hold a book to credits awarded as it was read or after (game 456, the iOS bot: 4 pieces, 6 credits)", () => {
+    const credits = [...[1, 2, 3, 4].map(() => at('17:02:24', 'claimed')), at('17:04:48'), at('17:06:24')], readAt = '2026-12-23T17:05:10.011Z';
+    expect(judgePieces(4, credits, 456, readAt)).toEqual([]);
+    expect(lateCredits(4, credits, 456, readAt)).toBe('her book held 4 pieces for game 456 when it was last read at 17:05:10; the chain awarded her 6 credits, 2 of them too late for that book (17:04:48 claimable, 22 s before; 17:06:24 claimable, 74 s after)');
+  });
+  it('fails a book without credits awarded a minute before it was read (game 455, the notified bot: 4 pieces, 6 credits)', () => {
+    const credits = [...[1, 2, 3, 4].map(() => at('14:02:24', 'claimed')), at('14:04:00'), at('14:04:24')], readAt = '2026-12-23T14:05:22.466Z';
+    expect(judgePieces(4, credits, 455, readAt)[0]).toContain('her book shows 4 pieces for game 455, the chain awarded her 6 credits (');
+  });
+  it('fails a book without a credit claimed 42 s before it was read (game 456, the notified bot: 5 pieces, 6 credits)', () => {
+    const credits = [at('17:02:24', 'claimed'), at('17:02:24', 'claimed'), at('17:02:24', 'claimed'), at('17:02:48', 'claimed'), at('17:04:00', 'claimed'), at('17:06:00', 'claimed')];
+    expect(judgePieces(5, credits, 456, '2026-12-23T17:06:41.563Z')).toHaveLength(1);
+  });
+  it('passes a book that caught a late credit too, with nothing to warn of', () => {
+    const credits = [at('17:02:24'), at('17:02:24'), at('17:04:48')], readAt = '2026-12-23T17:05:10.011Z';
+    expect(judgePieces(3, credits, 456, readAt)).toEqual([]);
+    expect(lateCredits(3, credits, 456, readAt)).toBeNull();
+  });
+  it('names the owed credits when a late one is missing as well', () => {
+    const credits = [at('17:02:24'), at('17:02:24'), at('17:04:48')], wrong = judgePieces(1, credits, 456, '2026-12-23T17:05:10.011Z');
+    expect(wrong[0]).toContain('the chain awarded her 3 credits, 2 of them at least 30 s before her book was last read at 17:05:10');
+  });
+  it('owes a piece for a credit without a time, and fails a book with more pieces than credits', () => {
+    const untimed: Credit = { hash: '0x7d922e35', awardBlock: 4784230, awardedAt: null, state: 'claimable' };
+    expect(judgePieces(1, [at('17:02:24'), untimed], 456, '2026-12-23T17:05:10.011Z')).toHaveLength(1);
+    expect(judgePieces(3, [at('17:02:24'), at('17:02:24')], 456, '2026-12-23T17:05:10.011Z')).toHaveLength(1);
+  });
+  it('negative control: without the read time every credit is owed, as before (game 456, the iOS bot fails)', () => {
+    const credits = [...[1, 2, 3, 4].map(() => at('17:02:24', 'claimed')), at('17:04:48'), at('17:06:24')];
+    expect(judgePieces(4, credits, 456)).toHaveLength(1);
+    expect(lateCredits(4, credits, 456, null)).toBeNull();
   });
 });
 

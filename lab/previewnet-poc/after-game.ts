@@ -135,6 +135,9 @@ export type AfterGame = {
   pieces: number | null;
   /** how many it held when the book first lay still, before it was kept open; null: no book was met */
   piecesAtOpen: number | null;
+  /** when the screen's list was last read, at the latest as the cover was taken (ISO); null: no book was met. A credit
+   *  the chain awards after it cannot be in this book (flow-rules.ts, judgePieces) */
+  piecesAt?: string | null;
   /** the pieces' names in the screen's list when its count was last read, for the steps that look for them later (Scarcity); null: no book was met */
   pieceNames?: string[] | null;
   /** the last "Found N" read under the bubble before the book came, 0 for "Finding your collectables"; null: the line was never read */
@@ -162,7 +165,9 @@ export async function goOnAfterGame(page: Page, options: { waitMs: number; signa
   let coin: AfterGame['coin'] = 'not-asked', hold: AfterGame['hold'] = 'not-offered', book: AfterGame['book'] = 'not-shown', pieces: AfterGame['pieces'] = null, ended = 'the wait ran out', last: AfterGame['last'] = { unreadable: 'never read' };
   let coins = 0, holds = 0, drags = 0, sawPostGame = false, drawingSince = 0;
   let found: AfterGame['found'] = null, piecesAtOpen: AfterGame['piecesAtOpen'] = null, keptOpen = false, bookOpenMs = 0, pieceNames: string[] | null = null;
-  const named = (seen: AfterGameView) => { if (seen.names) pieceNames = seen.names; };
+  let piecesAt: string | null = null;
+  // Each read of the screen's list: its names, and when it was read.
+  const named = (seen: AfterGameView) => { if (seen.names) pieceNames = seen.names; piecesAt = new Date().toISOString(); };
   const count = (n: number | null) => `${n ?? 'no'} piece${n === 1 ? '' : 's'}`;
   const did = (what: string) => { trail.push({ at: new Date().toISOString(), did: what, path: 'path' in last ? last.path : '?' }); };
   /** Reads the page until `until` holds or the time is up; true when it held. */
@@ -291,5 +296,5 @@ export async function goOnAfterGame(page: Page, options: { waitMs: number; signa
     await pause(1_500);
   }
   if (ended === 'the wait ran out') ended = 'unreadable' in last ? `the wait ran out and the page could not be read (${last.unreadable})` : `the wait ran out on ${last.path} ("${last.text.slice(0, 140)}")`;
-  return { coin, hold, book, pieces, piecesAtOpen, pieceNames, found, bookOpenMs, ended, trail, last };
+  return { coin, hold, book, pieces, piecesAtOpen, piecesAt, pieceNames, found, bookOpenMs, ended, trail, last };
 }

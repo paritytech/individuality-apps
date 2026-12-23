@@ -49,13 +49,53 @@ export function judgeDrawWalk(part: DrawPart, walk: DrawWalk): string[] {
 export const PIECES_SHOWN_AT_MOST = 10;
 
 /**
+ * How long before her book was last read a credit must have been awarded for the book to owe it a piece: the chain's
+ * finality and the page's own read come between the award and the screen. The book is live until its cover is taken
+ * (Jollity's collectables-screen.ts, C7: claims that come while the game settles fly in), but under a load test the
+ * chain went on awarding credits for minutes: in Paseo game 456 (23 December 2026, 2,500 load bots) the iOS bot's
+ * book was read last at 17:05:10 with 4 pieces, and the chain awarded a fifth credit at 17:04:48 and a sixth at
+ * 17:06:24. In game 455 a credit stamped 6 s before Jollity began collecting was not in its book either.
+ */
+export const BOOK_OWES_AFTER_MS = 30_000;
+
+/** The credits her book owes a piece for: those awarded at least BOOK_OWES_AFTER_MS before it was last read. A credit
+ *  without a time is owed, so that no missing time can hide a missing piece; without the read's time, all are. */
+function creditsOwed(credits: readonly Credit[], readAt: string | null): readonly Credit[] {
+  if (readAt === null) return credits;
+  const cut = Date.parse(readAt) - BOOK_OWES_AFTER_MS;
+  return credits.filter(credit => credit.awardedAt === null || Date.parse(credit.awardedAt) <= cut);
+}
+
+const clock = (iso: string) => iso.slice(11, 19);
+
+/**
  * Her book against the chain: one piece per credit the game awarded her, up to the ten the screen lays out. Never
  * the "Found N" line under the bubble, which is a running count (game 383: "Found 2" with four credits on chain).
+ * With the time her book was last read (`readAt`), a credit awarded in the last BOOK_OWES_AFTER_MS before it or after
+ * it is not owed: the book passes holding it or not, and lateCredits says so.
  */
-export function judgePieces(pieces: number, credits: readonly Credit[], game: number): string[] {
-  const due = Math.min(credits.length, PIECES_SHOWN_AT_MOST);
-  if (pieces === due) return [];
-  return [`her book shows ${pieces} piece${pieces === 1 ? '' : 's'} for game ${game}, the chain awarded her ${credits.length} credit${credits.length === 1 ? '' : 's'}${credits.length > due ? ` (the screen lays out ${due})` : ''} (${credits.map(credit => `${credit.awardedAt ?? credit.awardBlock}: ${credit.state}`).join(', ') || 'none'})`];
+export function judgePieces(pieces: number, credits: readonly Credit[], game: number, readAt: string | null = null): string[] {
+  const owed = creditsOwed(credits, readAt);
+  const due = Math.min(owed.length, PIECES_SHOWN_AT_MOST), most = Math.min(credits.length, PIECES_SHOWN_AT_MOST);
+  if (pieces >= due && pieces <= most) return [];
+  const before = owed.length < credits.length && readAt !== null ? `, ${owed.length} of them at least ${BOOK_OWES_AFTER_MS / 1000} s before her book was last read at ${clock(readAt)}` : '';
+  return [`her book shows ${pieces} piece${pieces === 1 ? '' : 's'} for game ${game}, the chain awarded her ${credits.length} credit${credits.length === 1 ? '' : 's'}${before}${credits.length > most ? ` (the screen lays out ${most})` : ''} (${credits.map(credit => `${credit.awardedAt ?? credit.awardBlock}: ${credit.state}`).join(', ') || 'none'})`];
+}
+
+/**
+ * The credits her book could not have held, when it holds fewer pieces than the chain awarded: those awarded in the
+ * last BOOK_OWES_AFTER_MS before it was last read or after it, each with its time and its distance from that read.
+ * A warning for the run, never a failure; null when there is nothing to say.
+ */
+export function lateCredits(pieces: number, credits: readonly Credit[], game: number, readAt: string | null): string | null {
+  if (readAt === null || pieces >= Math.min(credits.length, PIECES_SHOWN_AT_MOST)) return null;
+  const owed = new Set(creditsOwed(credits, readAt)), read = Date.parse(readAt);
+  const late = credits.filter(credit => !owed.has(credit) && credit.awardedAt !== null).map(credit => {
+    const s = Math.round((Date.parse(credit.awardedAt!) - read) / 1000);
+    return `${clock(credit.awardedAt!)} ${credit.state}, ${s < 0 ? `${-s} s before` : `${s} s after`}`;
+  });
+  if (!late.length) return null;
+  return `her book held ${pieces} piece${pieces === 1 ? '' : 's'} for game ${game} when it was last read at ${clock(readAt)}; the chain awarded her ${credits.length} credit${credits.length === 1 ? '' : 's'}, ${late.length} of them too late for that book (${late.join('; ')})`;
 }
 
 /** What the walk read of her book while it lay open (after-game.ts), for the evidence and for a failure's words. */

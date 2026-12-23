@@ -73,6 +73,9 @@ describe('the way on after a game, with the book kept open', () => {
     // No finger on the page before the wait is over: the first pointer event is the cover's.
     expect(told.findIndex(line => line.startsWith('kept the book open'))).toBeLessThan(told.findIndex(line => line.startsWith('dragged the cover')));
     expect(page.sent[0]).toBe('pointerdown');
+    // The list's last read is the one as the cover is taken: after the wait, before the drag.
+    const kept = went.trail.find(entry => entry.did.startsWith('kept the book open'))!.at, dragged = went.trail.find(entry => entry.did.startsWith('dragged the cover'))!.at;
+    expect(went.piecesAt! >= kept && went.piecesAt! <= dragged).toBe(true);
   }, 20_000);
 
   it('takes the cover at once when it is not asked to keep the book open', async () => {

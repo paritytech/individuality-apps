@@ -4,12 +4,12 @@
 // The whole-flow sentences for a live game on Paseo Next V2: what a person's pages showed after her game, held
 // against what the chains hold (paseo-facts.ts), by rules that are tested apart (flow-rules.ts). They follow the play
 // steps in a scenario and read what those left (flow-state.ts). Each attaches the facts it judged, pass or fail.
-import { writeFileSync } from 'node:fs';
+import { appendFileSync, writeFileSync } from 'node:fs';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fail } from '@parity/product-lab';
 import { step } from '@parity/product-lab/steps';
 import { jsonEvidence } from '../shared/observations.ts';
-import { bookWaitSaid, judgeAttendance, judgeDrawWalk, judgePieces, lastWhere, rowStands } from './flow-rules.ts';
+import { bookWaitSaid, judgeAttendance, judgeDrawWalk, judgePieces, lateCredits, lastWhere, rowStands } from './flow-rules.ts';
 import { afterGames, gamesPlayed } from './flow-state.ts';
 import { paseoChains, readCredits, readDrawPart, readStanding } from './paseo-facts.ts';
 import { playerOf, world } from './people.ts';
@@ -122,10 +122,14 @@ step("{actor}'s book held a piece for each collectable the chain awarded her", a
     const deadline = Date.now() + 180_000;
     for (;;) {
       state.signal.throwIfAborted();
-      const read = await readCredits(chains, account, game.index), wrong = judgePieces(pieces, read.credits, game.index);
+      const readAt = went.piecesAt ?? null;
+      const read = await readCredits(chains, account, game.index), wrong = judgePieces(pieces, read.credits, game.index, readAt);
       if (!wrong.length || Date.now() >= deadline) {
         const open = { pieces: went.pieces, piecesAtOpen: went.piecesAtOpen, found: went.found, bookOpenMs: went.bookOpenMs }, names = went.pieceNames ?? null, said = went.book === 'closed' ? bookWaitSaid(open) : null;
-        await lab.attach(jsonEvidence({ collectables: { name: who.name, account, game: game.index, pieces, book: went.book, open: went.book === 'closed' ? { ...open, said, names } : null, chain: read, wrong } }));
+        // Credits that came too late for her book: a warning on the run (ci/raise-warnings.sh), never a failure.
+        const late = wrong.length ? null : lateCredits(pieces, read.credits, game.index, readAt);
+        await lab.attach(jsonEvidence({ collectables: { name: who.name, account, game: game.index, pieces, piecesAt: readAt, book: went.book, open: went.book === 'closed' ? { ...open, said, names } : null, chain: read, wrong, late } }));
+        if (late && process.env.PREVIEWNET_POC_WARNINGS_OUT) appendFileSync(process.env.PREVIEWNET_POC_WARNINGS_OUT, `${who.name}'s book after game ${game.index}: ${late.replace(/\s+/g, ' ')}\n`);
         // The book's items for the lab that looks for them in Scarcity afterwards (scarcity-steps.ts), pass or fail.
         if (process.env.PREVIEWNET_POC_PIECES_OUT) writeFileSync(process.env.PREVIEWNET_POC_PIECES_OUT, JSON.stringify({ game: game.index, names: names ?? [], credits: read.credits.length }));
         if (wrong.length) fail('screen-mismatch', `${wrong.join('; ')}${said ? ` (${said})` : ''}`);
