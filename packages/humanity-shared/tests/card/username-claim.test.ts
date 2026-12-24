@@ -21,7 +21,7 @@ function card(
     devicehoodRing: null,
     deviceKeyCheck: null,
     playerIdentities: { accountAddress: "5Candidate" },
-    state: { kind: "member", activeWeeks: 1, lastAttendedGame: 10, attendanceHistory: 0, window: 8 },
+    state: { kind: "member", activeWeeks: 1, lastAttendedGame: 10, attendanceHistory: 0, window: 8, tenureGames: 1 },
     snapshot: {
       membershipRing: null,
       devicehoodRing: null,
@@ -34,7 +34,9 @@ function card(
         reachedPersonhood: true,
         hasEverReachedPersonhood: true,
         recognition: "NotRecognized",
+        newlyRecognized: false,
         lastAttendedGame: 10,
+        attendedGamesWhileRecognized: 1,
       },
       personhoodThreshold: 8,
       policy: { allowedMisses: 1, window: 8 },

@@ -35,7 +35,9 @@ const participant = (
   reachedPersonhood: true,
   hasEverReachedPersonhood: true,
   recognition: "Recognized",
+  newlyRecognized: false,
   lastAttendedGame: 42,
+  attendedGamesWhileRecognized: 20,
   ...overrides,
 });
 
@@ -293,7 +295,7 @@ describe("deriveHumanityCardState devicehood ring", () => {
           devicehoodRing: { kind: "absent" },
         }),
       ),
-    ).toEqual({ kind: "member", activeWeeks: 0, lastAttendedGame: null, attendanceHistory: null, window: 8 });
+    ).toEqual({ kind: "member", activeWeeks: 0, lastAttendedGame: null, attendanceHistory: null, window: 8, tenureGames: null });
   });
 });
 
@@ -345,6 +347,7 @@ describe("deriveHumanityCardState payloads", () => {
       lastAttendedGame: 42,
       attendanceHistory: 0b11111111,
       window: 8,
+      tenureGames: 20,
     });
     expect(
       deriveHumanityCardState(
@@ -356,6 +359,7 @@ describe("deriveHumanityCardState payloads", () => {
       lastAttendedGame: 42,
       attendanceHistory: 0b11111111,
       window: 8,
+      tenureGames: 20,
     });
   });
 
@@ -367,7 +371,7 @@ describe("deriveHumanityCardState payloads", () => {
           ...BASES["membership-ready"],
         }),
       ),
-    ).toEqual({ kind: "membership-ready", activeWeeks: 4, lastAttendedGame: 42, attendanceHistory: 0b11111111, window: 8 });
+    ).toEqual({ kind: "membership-ready", activeWeeks: 4, lastAttendedGame: 42, attendanceHistory: 0b11111111, window: 8, tenureGames: 20 });
   });
 
   it("makes a member of an included key with no participant at all", () => {
@@ -380,7 +384,7 @@ describe("deriveHumanityCardState payloads", () => {
           membershipRing: { kind: "included", ringIndex: 0, ringPage: 0, ringPosition: 0 },
         }),
       ),
-    ).toEqual({ kind: "member", activeWeeks: 0, lastAttendedGame: null, attendanceHistory: null, window: 8 });
+    ).toEqual({ kind: "member", activeWeeks: 0, lastAttendedGame: null, attendanceHistory: null, window: 8, tenureGames: null });
   });
 
   it("cautions exactly when the next absence crosses the grace policy", () => {
@@ -394,6 +398,7 @@ describe("deriveHumanityCardState payloads", () => {
       misses: 2,
       allowedMisses: 1,
       window: 8,
+      tenureGames: 20,
       lastAttendedGame: 42,
       attendanceHistory: 0b11111110,
     });
@@ -407,6 +412,7 @@ describe("deriveHumanityCardState payloads", () => {
       misses: 1,
       allowedMisses: 0,
       window: 8,
+      tenureGames: 20,
       lastAttendedGame: 42,
       attendanceHistory: 0b11111111,
     });
@@ -422,6 +428,7 @@ describe("deriveHumanityCardState payloads", () => {
       lastAttendedGame: 42,
       attendanceHistory: 0b01111111,
       window: 8,
+      tenureGames: 20,
     });
   });
 
@@ -439,6 +446,7 @@ describe("deriveHumanityCardState payloads", () => {
       misses: 2,
       allowedMisses: 1,
       window: 8,
+      tenureGames: 20,
       lastAttendedGame: 42,
       attendanceHistory: 0b11111110,
     });
@@ -457,6 +465,7 @@ describe("deriveHumanityCardState payloads", () => {
       lastAttendedGame: 42,
       attendanceHistory: 0b11001111,
       window: 8,
+      tenureGames: 20,
     });
     // External recognition holds even when the personhood flag is unset.
     expect(
@@ -469,6 +478,7 @@ describe("deriveHumanityCardState payloads", () => {
       lastAttendedGame: 42,
       attendanceHistory: 0b11001111,
       window: 8,
+      tenureGames: 20,
     });
   });
 
@@ -482,7 +492,7 @@ describe("deriveHumanityCardState payloads", () => {
           }),
         }),
       ),
-    ).toEqual({ kind: "suspended", reason: "attendance" });
+    ).toEqual({ kind: "suspended", reason: "attendance", tenureGames: 20 });
   });
 
   it("names which suspension a card is in", () => {
@@ -490,10 +500,66 @@ describe("deriveHumanityCardState payloads", () => {
     // the score's. Keeping them apart is what lets the copy diverge later.
     expect(
       deriveHumanityCardState(snapshot({ membershipRing: { kind: "suspended" } })),
-    ).toEqual({ kind: "suspended", reason: "ring" });
+    ).toEqual({ kind: "suspended", reason: "ring", tenureGames: 20 });
     expect(
       deriveHumanityCardState(snapshot(BASES["suspended"])),
-    ).toEqual({ kind: "suspended", reason: "attendance" });
+    ).toEqual({ kind: "suspended", reason: "attendance", tenureGames: 20 });
+  });
+});
+
+describe("deriveHumanityCardState tenure", () => {
+  const tenureOf = (state: HumanityCardState): number | null | undefined =>
+    "tenureGames" in state ? state.tenureGames : undefined;
+
+  it("carries the record's tenure on every member-family state and on Suspended", () => {
+    const record = { participant: participant({ attendedGamesWhileRecognized: 39 }) };
+    const cases: Array<[HumanityCardState["kind"], Partial<HumanityCardSnapshot>]> = [
+      ["member", record],
+      ["membership-ready", { ...record, membershipRing: { kind: "onboarding", queuePage: 0, queuedAtSeconds: 0 } }],
+      ["caution", { ...record, policy: { allowedMisses: 0, window: 8 } }],
+      ["suspended", { ...record, membershipRing: { kind: "suspended" } }],
+      [
+        "suspended",
+        { participant: participant({ attendedGamesWhileRecognized: 39, reachedPersonhood: false }) },
+      ],
+    ];
+    for (const [kind, overrides] of cases) {
+      const state = deriveHumanityCardState(snapshot(overrides));
+      expect(state.kind).toBe(kind);
+      expect(tenureOf(state)).toBe(39);
+    }
+  });
+
+  it("keeps the tenure when a missed game resets the streak", () => {
+    const state = deriveHumanityCardState(
+      snapshot({
+        participant: participant({
+          streak: { tag: "Absent", count: 1 },
+          attendanceHistory: 0b11111110,
+          attendedGamesWhileRecognized: 26,
+        }),
+      }),
+    );
+    expect(state).toMatchObject({ activeWeeks: 0, tenureGames: 26 });
+  });
+
+  it("is not known (null) with no record to read it from, or a runtime that does not keep it", () => {
+    const included: RingPosition = { kind: "included", ringIndex: 0, ringPage: 0, ringPosition: 0 };
+    expect(tenureOf(deriveHumanityCardState(snapshot({ participant: null, membershipRing: included })))).toBeNull();
+    expect(
+      tenureOf(deriveHumanityCardState(snapshot({ participant: participant({ attendedGamesWhileRecognized: null }) }))),
+    ).toBeNull();
+  });
+
+  it("keeps a recorded tenure of no games apart from one not known", () => {
+    expect(
+      tenureOf(deriveHumanityCardState(snapshot({ participant: participant({ attendedGamesWhileRecognized: 0 }) }))),
+    ).toBe(0);
+  });
+
+  it("is not carried by the states before Membership", () => {
+    expect(tenureOf(deriveHumanityCardState(snapshot(BASES["candidate"])))).toBeUndefined();
+    expect(tenureOf(deriveHumanityCardState(snapshot(BASES["devicehood"])))).toBeUndefined();
   });
 });
 
@@ -533,7 +599,7 @@ describe("deriveHumanityCardState ring-first regressions", () => {
           participant: participant({ recognition: "ExternallyRecognized" }),
         }),
       ),
-    ).toEqual({ kind: "membership-ready", activeWeeks: 4, lastAttendedGame: 42, attendanceHistory: 0b11111111, window: 8 });
+    ).toEqual({ kind: "membership-ready", activeWeeks: 4, lastAttendedGame: 42, attendanceHistory: 0b11111111, window: 8, tenureGames: 20 });
   });
 
   it("reads Devicehood off the lite ring when no LitePeople record exists", () => {

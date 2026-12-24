@@ -87,10 +87,10 @@ describe("pocket card face state", () => {
 
   const resolveFace = () => createPocketCardDeps().resolveFace();
 
-  it("draws a member as a member, with their weeks", async () => {
-    chain.read = () => Promise.resolve(card({ kind: "member", activeWeeks: 7 }));
+  it("draws a member as a member, with their weeks and tenure", async () => {
+    chain.read = () => Promise.resolve(card({ kind: "member", activeWeeks: 7, tenureGames: 20 }));
     await expect(resolveFace()).resolves.toEqual({
-      face: { name: "erin.dot", state: { kind: "member", weeks: 7 } },
+      face: { name: "erin.dot", state: { kind: "member", weeks: 7, tenureGames: 20 } },
       floor: false,
     });
     expect(chain.args).toEqual([
@@ -109,30 +109,30 @@ describe("pocket card face state", () => {
 
   it("follows a claimed name the host has not caught up with", async () => {
     chain.read = () =>
-      Promise.resolve(card({ kind: "member", activeWeeks: 7 }, { primaryUsername: "erin", upgraded: true }));
+      Promise.resolve(card({ kind: "member", activeWeeks: 7, tenureGames: 20 }, { primaryUsername: "erin", upgraded: true }));
     await expect(resolveFace()).resolves.toEqual({
-      face: { name: "erin", state: { kind: "member", weeks: 7 } },
+      face: { name: "erin", state: { kind: "member", weeks: 7, tenureGames: 20 } },
       floor: false,
     });
     expect(chain.consumerArgs).toEqual([]);
   });
 
   it("draws a name claim as soon as it is in the best block, before finality", async () => {
-    chain.read = () => Promise.resolve(card({ kind: "member", activeWeeks: 7 }));
+    chain.read = () => Promise.resolve(card({ kind: "member", activeWeeks: 7, tenureGames: 20 }));
     chain.consumerAtBest = () =>
       Promise.resolve({ full_username: new TextEncoder().encode("erinfull") });
     await expect(resolveFace()).resolves.toEqual({
-      face: { name: "erinfull.dot", state: { kind: "member", weeks: 7 } },
+      face: { name: "erinfull.dot", state: { kind: "member", weeks: 7, tenureGames: 20 } },
       floor: false,
     });
     expect(chain.consumerArgs).toEqual([[OWNER, { at: "best" }]]);
   });
 
   it("keeps the finalized name when the best-block read fails", async () => {
-    chain.read = () => Promise.resolve(card({ kind: "member", activeWeeks: 7 }));
+    chain.read = () => Promise.resolve(card({ kind: "member", activeWeeks: 7, tenureGames: 20 }));
     chain.consumerAtBest = () => Promise.reject(new Error("rpc down"));
     await expect(resolveFace()).resolves.toEqual({
-      face: { name: "erin.dot", state: { kind: "member", weeks: 7 } },
+      face: { name: "erin.dot", state: { kind: "member", weeks: 7, tenureGames: 20 } },
       floor: false,
     });
   });

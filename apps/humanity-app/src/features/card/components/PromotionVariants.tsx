@@ -17,7 +17,7 @@ import type { HumanityCardState } from "@humanity/shared/card/humanity-card-stat
 import { useDebugStore } from "@features/debug/debug-store.ts";
 import { animationScope, pelletBurst, type AnimationScope } from "@shared/motion/motion.ts";
 import { backOut, power2In, power2InOut, power2Out, power3Out } from "@shared/motion/ease.ts";
-import { SILVER_BASE_VARS } from "./card-materials.ts";
+import { STAGE_LOOKS, cardFaceOf } from "@features/card/domain/card-look.ts";
 import { MemberCard } from "./MemberCard.tsx";
 import {
   BURST_COLORS,
@@ -27,6 +27,9 @@ import {
   PromotionTitle,
   type PromotionScreenProps,
 } from "./PromotionParts.tsx";
+
+/** The medal is struck in the first member rank's metal, as the card is. */
+const MEDAL_VARS = cardFaceOf(STAGE_LOOKS.member).vars as CSSProperties;
 
 /** The words and the way on rise together, a step apart. */
 const COPY_FROM = { opacity: 0, y: 14 };
@@ -227,7 +230,7 @@ export function CardlessPromotion({ onChooseName, onDismiss }: PromotionScreenPr
       <div className="hero-col promotion-hero" ref={heroRef}>
         <div className="promotion-medal-wrap" ref={medalRef} aria-hidden="true">
           <span className="promotion-medal-ring" ref={ringRef} />
-          <div className="promotion-medal" style={SILVER_BASE_VARS as CSSProperties}>
+          <div className="promotion-medal" style={MEDAL_VARS}>
             <div className="promotion-medal-face">
               <svg className="promotion-medal-check" viewBox="0 0 24 24">
                 <path d="M6.6 12.6l3.5 3.5 7.3-7.6" />

@@ -12,12 +12,12 @@
  *     --script apps/humanity-worker/scripts/publish-materials.mjs
  *
  * Each line it prints names a file and the ID Bulletin stored it under, which
- * must match `CARD_MATERIAL_IDS` in `@humanity/shared/pocket/card-designs.ts`.
+ * must match `CARD_MATERIALS` in `@humanity/shared/card-looks/materials.ts`.
  */
 import { readFileSync } from "node:fs";
 
-const DIR = "packages/humanity-shared/src/pocket/materials";
-const FILES = ["card-glass.glsl", "card-ink.glsl", "card-coat.glsl"];
+const DIR = "packages/humanity-shared/src/card-looks/materials";
+const FILES = ["card-body.glsl", "card-ink.glsl", "card-coat.glsl", "card-sticker.glsl", "card-progress.glsl"];
 
 const login = await truapi.account.requestLogin({ reason: undefined });
 if (login.isErr() && login.error?.tag !== "AlreadyConnected") {

@@ -318,7 +318,10 @@ const BLOCKER_DETAIL: Record<LiteSignUpBlocker["tag"], string> = {
     "the game left its registration phase, so Game.NoRegistration",
   RegistrationEnded:
     "past registrationEnds while still in the phase, so Game.NoRegistration",
-  AlreadyRegistered: "Game.Players[account].registered is already set",
+  AlreadyRegistered: "Game.Players[account] is registered already",
+  UnregisteredFromGame: "the account left this game with Game.unregister, and cannot sign up again until it ends",
+  NotActivePlayer:
+    "the runtime has no play deposit, so Game.sign_up_with_account takes an active player only; the lite route is still open",
   AccountVrfsNeedAnAccount:
     "draws only: an unrecognized person satisfies neither draw arm, the sign-up itself is fine",
   NoDrawsScheduled:

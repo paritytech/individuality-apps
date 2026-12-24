@@ -176,36 +176,38 @@ function chainApi() {
   // A runtime constant, not storage: the alias fallback asks for it once,
   // and only when the account key came back empty.
   const scoreContext = vi.fn().mockResolvedValue(SCORE_CONTEXT);
-  return {
-    client: { getFinalizedBlock: vi.fn().mockResolvedValue({ hash: "0xblock" }) },
-    api: {
-      query: {
-        Resources: {
-          UsernameOwnerOf: usernameOwnerOf,
-          Consumers: { getValue: vi.fn().mockResolvedValue(undefined) },
-        },
-        Score: {
-          Participants: participants,
-          PersonhoodThreshold: personhoodThreshold,
-          AbsenceGraceRatio: absenceGraceRatio,
-        },
-        People: {
-          AccountToAlias: aliases,
-          AccountToPersonalId: accountToPersonalId,
-          People: personRecords,
-        },
-        Members: {
-          Members: ringMembers,
-          RingKeysStatus: {
-            getValue: vi.fn().mockResolvedValue({ total: 1, included: 1 }),
-          },
-          Root: { getValue: vi.fn().mockResolvedValue({ revision: 1 }) },
-          StaleRings: { getEntries: vi.fn().mockResolvedValue([]) },
-        },
-        PeopleLite: { LitePeople: litePeople },
+  const api = {
+    query: {
+      Resources: {
+        UsernameOwnerOf: usernameOwnerOf,
+        Consumers: { getValue: vi.fn().mockResolvedValue(undefined) },
       },
-      constants: { Score: { score_context: scoreContext } },
+      Score: {
+        Participants: participants,
+        PersonhoodThreshold: personhoodThreshold,
+        AbsenceGraceRatio: absenceGraceRatio,
+      },
+      People: {
+        AccountToAlias: aliases,
+        AccountToPersonalId: accountToPersonalId,
+        People: personRecords,
+      },
+      Members: {
+        Members: ringMembers,
+        RingKeysStatus: {
+          getValue: vi.fn().mockResolvedValue({ total: 1, included: 1 }),
+        },
+        Root: { getValue: vi.fn().mockResolvedValue({ revision: 1 }) },
+        StaleRings: { getEntries: vi.fn().mockResolvedValue([]) },
+      },
+      PeopleLite: { LitePeople: litePeople },
     },
+    constants: { Score: { score_context: scoreContext } },
+  };
+  return {
+    // The untyped API reads the records whose shape differs between runtimes.
+    client: { getFinalizedBlock: vi.fn().mockResolvedValue({ hash: "0xblock" }), getUnsafeApi: () => api },
+    api,
     absenceGraceRatio,
     accountToPersonalId,
     aliases,
@@ -425,7 +427,7 @@ describe("useHumanityCard alias-keyed participant", () => {
     );
     // The score context is a further read, so it is never asked for here.
     expect(chain.scoreContext).not.toHaveBeenCalled();
-    expect(cardInputs().rawParticipant).toBe(ACCOUNT_PARTICIPANT);
+    expect(cardInputs().rawParticipant).toEqual(ACCOUNT_PARTICIPANT);
   });
 
   it("falls back to the game account's alias when the account key is empty", async () => {
@@ -470,7 +472,7 @@ describe("useHumanityCard alias-keyed participant", () => {
       ["Person", PERSON_ALIAS],
       expect.any(Object),
     );
-    expect(cardInputs().rawParticipant).toBe(PERSON_PARTICIPANT);
+    expect(cardInputs().rawParticipant).toEqual(PERSON_PARTICIPANT);
   });
 
   it("asks for the alias once when the owner is the game account", async () => {
@@ -520,7 +522,7 @@ describe("useHumanityCard alias-keyed participant", () => {
       ["Person", PERSON_ALIAS],
       expect.any(Object),
     );
-    expect(cardInputs().rawParticipant).toBe(PERSON_PARTICIPANT);
+    expect(cardInputs().rawParticipant).toEqual(PERSON_PARTICIPANT);
   });
 
   it("reads no alias beyond the game account when the name has no owner", async () => {
@@ -572,6 +574,7 @@ describe("useHumanityCard unregistered DotNS name", () => {
       lastAttendedGame: null,
       attendanceHistory: null,
       window: 6,
+      tenureGames: null,
     });
   });
 

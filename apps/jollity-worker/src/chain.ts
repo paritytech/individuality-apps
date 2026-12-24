@@ -26,6 +26,7 @@ import {
   readCurrentGame,
   readPersonhoodState,
   readPrizeStatus,
+  toPlayerRegistrationState,
   type AirdropDraw,
   type ClaimChain,
   type CurrentGameResult,
@@ -52,7 +53,7 @@ import {
 import { deriveAttendance, type AttendanceRow, type AttendanceView } from "@individuality/game-outcome"
 import { readGameCredits } from "@individuality/game-outcome/chain"
 import { CLAIM_RECOGNITIONS, prizeClaimEligibility, type ClaimStanding } from "@individuality/prize"
-import { submitToBestBlock, type DispatchResult } from "@individuality/people-chain"
+import { recognizedPersonId, submitToBestBlock, type DispatchResult, type ParticipantRow, type PlayerRow } from "@individuality/people-chain"
 import { playEndsSeconds, registrationOpensSeconds } from "@individuality/shared-records"
 import type { WorkerHost } from "./host"
 import type { MintCall } from "./mint"
@@ -151,6 +152,7 @@ function atBestBlock(client: PolkadotClient) {
     getFinalizedBlock: async () => (await client.getBestBlocks())[0]!,
     getBestBlocks: () => client.getBestBlocks(),
     getChainSpecData: () => client.getChainSpecData(),
+    getUnsafeApi: () => client.getUnsafeApi(),
   }
 }
 
@@ -406,7 +408,7 @@ function toChainRead(result: CurrentGameResult, clockOffsetMs: number): ChainRea
       reportingEnds: game.reportingEnds,
       airdropsScheduled: game.airdropsScheduled,
       registered:
-        registration.tag === "Registered" ? true : registration.tag === "NotRegistered" ? false : null,
+        registration.tag === "Registered" ? true : registration.tag === "NotRegistered" || registration.tag === "Unregistered" ? false : null,
       drawOpen: null,
     },
     upcoming,
@@ -505,12 +507,12 @@ export async function readNameReady(people: People, address: string): Promise<bo
   try {
     const at = { at: "best" }
     const participant = (await people.api.query.Score?.Participants?.getValue(Enum("Account", address), at)) as
-      | { recognition?: { type?: string; value?: bigint } }
+      | Pick<ParticipantRow, "recognition">
       | undefined
-    const recognition = participant?.recognition
-    if (recognition?.type === "ExternallyRecognized") return true
-    if (recognition?.type !== "Recognized" || recognition.value === undefined) return false
-    const person = (await people.api.query.People?.People?.getValue(recognition.value, at)) as { key?: unknown } | undefined
+    if (participant?.recognition.type === "ExternallyRecognized") return true
+    const personId = participant ? recognizedPersonId(participant.recognition) : null
+    if (personId === null) return false
+    const person = (await people.api.query.People?.People?.getValue(personId, at)) as { key?: unknown } | undefined
     if (person?.key === undefined) return false
     const member = (await people.api.query.Members?.Members?.getValue(PEOPLE_RING, person.key, at)) as
       | { type?: string; value?: { ring_index: number; ring_position: number } }
@@ -537,7 +539,7 @@ export async function readNameReady(people: People, address: string): Promise<bo
 export async function readAttendance(people: People, address: string, running: RunningGame): Promise<(AttendanceView & { votes: Votes }) | null | undefined> {
   if (running.phase !== "reporting" && running.phase !== "settling") return null
   try {
-    const raw = (await people.api.query.Game?.Players?.getValue(Enum("Account", address), { at: "best" })) as RawAttendanceRow | undefined
+    const raw = (await people.api.query.Game?.Players?.getValue(Enum("Account", address), { at: "best" })) as PlayerRow | undefined
     const slot = { index: running.index, state: { type: running.phase === "settling" ? "PlayerProcess" : "Reporting" } }
     const row = raw && attendanceRow(raw)
     const view = deriveAttendance(running.index, slot, row)
@@ -596,20 +598,10 @@ export async function readPastGames(people: People, address: string): Promise<Pa
   }
 }
 
-/** `Game.Players` as the unsafe API decodes it, as far as the verdict reads it. */
-interface RawAttendanceRow {
-  registered: boolean
-  sent_report: boolean
-  yes_person: number
-  no_not_person: number
-  expected_max_vote_weight: number
-  early_attendance_enactment?: { attendance: boolean } | null
-}
-
-function attendanceRow(raw: RawAttendanceRow): AttendanceRow {
+function attendanceRow(raw: PlayerRow): AttendanceRow {
   const enacted = raw.early_attendance_enactment
   return {
-    registered: raw.registered,
+    registered: toPlayerRegistrationState(raw) === "Registered",
     sent_report: raw.sent_report,
     yes_person: Number(raw.yes_person),
     no_not_person: Number(raw.no_not_person),

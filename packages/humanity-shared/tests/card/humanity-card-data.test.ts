@@ -35,6 +35,7 @@ type RawParticipant = {
   has_ever_reached_personhood: boolean;
   recognition: RawRecognition;
   last_attended_game?: number | undefined;
+  attended_games_while_recognized?: number | undefined;
 };
 
 /** A full PAPI-shaped participant; override any field per test. */
@@ -49,6 +50,7 @@ function rawParticipant(overrides: Partial<RawParticipant> = {}): RawParticipant
     has_ever_reached_personhood: true,
     recognition: { type: "Recognized", value: 5n },
     last_attended_game: 7_777,
+    attended_games_while_recognized: 30,
     ...overrides,
   };
 }
@@ -89,8 +91,30 @@ describe("toHumanityCardParticipant", () => {
       reachedPersonhood: true,
       hasEverReachedPersonhood: true,
       recognition: "Recognized",
+      newlyRecognized: false,
       lastAttendedGame: 7_777,
+      attendedGamesWhileRecognized: 30,
     });
+  });
+
+  it("reads the tenure, which the SDK's participant does not carry", () => {
+    expect(
+      toHumanityCardParticipant(rawParticipant({ attended_games_while_recognized: 0 })),
+    ).toEqual(expect.objectContaining({ attendedGamesWhileRecognized: 0 }));
+  });
+
+  it("maps a runtime without the tenure (no such key) to null", () => {
+    const { attended_games_while_recognized: _absent, ...raw } = rawParticipant();
+    expect(toHumanityCardParticipant(raw)).toEqual(
+      expect.objectContaining({ attendedGamesWhileRecognized: null }),
+    );
+  });
+
+  it.each([-1, 1.5, Number.NaN, "12"])("maps a tenure that is not a count (%s) to null", (value) => {
+    const raw = rawParticipant({ attended_games_while_recognized: value as number });
+    expect(toHumanityCardParticipant(raw)).toEqual(
+      expect.objectContaining({ attendedGamesWhileRecognized: null }),
+    );
   });
 
   it("carries both streak variants through under the chain's own names", () => {
@@ -199,6 +223,7 @@ describe("toHumanityCardResult", () => {
         lastAttendedGame: 7_777,
         attendanceHistory: 0b1101,
         window: 6,
+        tenureGames: 30,
       },
       playerIdentities: { accountAddress: CANDIDATE },
       // The snapshot is the derivation input, carried so a reader can see the
@@ -219,6 +244,43 @@ describe("toHumanityCardResult", () => {
     expect(toHumanityCardResult(reads({ participantKey: "person" })).participantKey).toBe("person");
     expect(toHumanityCardResult(reads({ participantKey: "account" })).participantKey).toBe("account");
     expect(toHumanityCardResult(reads({ rawParticipant: null })).participantKey).toBeNull();
+  });
+
+  it("ranks the card by the record's tenure, whichever key the record was under", () => {
+    // The alias-keyed record (`Person(alias)`, an externally recognised person
+    // enrolled in the games) is decoded by the same road as our own.
+    for (const participantKey of ["account", "person"] as const) {
+      const result = toHumanityCardResult(
+        reads({
+          participantKey,
+          rawParticipant: rawParticipant({
+            recognition: { type: "ExternallyRecognized", value: undefined },
+            attended_games_while_recognized: 52,
+          }),
+        }),
+      );
+      expect(result.state).toEqual(expect.objectContaining({ kind: "member", tenureGames: 52 }));
+    }
+  });
+
+  it("gives a member with no participant record a tenure not known (null)", () => {
+    // In the ring by another method, never enrolled in the games: Member,
+    // with nothing to count, which the card reads as plain Member.
+    const included = standing({ kind: "included", ringIndex: 0, ringPage: 0, ringPosition: 0 });
+    expect(
+      toHumanityCardResult(reads({ rawParticipant: null, membershipStanding: included })).state,
+    ).toEqual(expect.objectContaining({ kind: "member", tenureGames: null }));
+    const suspended = standing({ kind: "suspended" });
+    expect(
+      toHumanityCardResult(reads({ rawParticipant: null, membershipStanding: suspended })).state,
+    ).toEqual({ kind: "suspended", reason: "ring", tenureGames: null });
+  });
+
+  it("gives a runtime without the tenure field a tenure not known (null)", () => {
+    const { attended_games_while_recognized: _absent, ...raw } = rawParticipant();
+    expect(toHumanityCardResult(reads({ rawParticipant: raw })).state).toEqual(
+      expect.objectContaining({ kind: "member", tenureGames: null }),
+    );
   });
 
   it("shows the candidate account when the DotNS name has no owner on chain", () => {

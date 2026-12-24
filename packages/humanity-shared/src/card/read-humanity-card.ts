@@ -1,7 +1,7 @@
 // Copyright 2026 Parity Technologies (UK) Ltd.
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import { Binary, Enum } from "polkadot-api";
+import { Binary, type PolkadotClient } from "polkadot-api";
 
 import {
   readAtFinalized,
@@ -10,6 +10,7 @@ import {
 import type { usernameSigningContext } from "@humanity/shared/chain/username-signing-context.ts";
 import { getPeopleClient, type PeopleApi } from "@humanity/shared/chain/client.ts";
 import { tracedRead } from "@humanity/shared/chain/chain-read.ts";
+import { readParticipant } from "@humanity/shared/chain/runtime-records.ts";
 import {
   probeDevicehoodRing,
   toDeviceKeyCheck,
@@ -123,6 +124,7 @@ async function readMembershipStanding(
  * Returns the first record found across the given bindings, or `null`.
  */
 async function readAliasKeyedParticipant(
+  client: PolkadotClient,
   api: PeopleApi,
   bindings: ReadonlyArray<
     { ca: { context: string; alias: string } } | undefined
@@ -142,7 +144,7 @@ async function readAliasKeyedParticipant(
       continue;
     }
     const participant = await tracedRead("Score.Participants", () =>
-      api.query.Score.Participants.getValue(Enum("Person", binding.ca.alias), at),
+      readParticipant(client, { kind: "person", alias: binding.ca.alias }, at),
     );
     if (participant != null) return participant;
   }
@@ -234,7 +236,7 @@ export async function readHumanityCard({
     ] = await Promise.all([
       usernameOwner(at),
       tracedRead("Score.Participants", () =>
-        api.query.Score.Participants.getValue(Enum("Account", gameAccount), at),
+        readParticipant(client, { kind: "account", address: gameAccount }, at),
       ),
       tracedRead("People.AccountToAlias", () =>
         api.query.People.AccountToAlias.getValue(gameAccount, at),
@@ -292,6 +294,7 @@ export async function readHumanityCard({
     const participant =
       accountParticipant ??
       (await readAliasKeyedParticipant(
+        client,
         api,
         [gameAccountAlias, ownerAlias],
         at,
