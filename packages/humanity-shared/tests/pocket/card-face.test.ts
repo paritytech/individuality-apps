@@ -1,15 +1,13 @@
 // Copyright 2026 Parity Technologies (UK) Ltd.
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import type { RendererNode } from "@parity/truapi";
+import { RendererNode } from "@parity/truapi";
 import { describe, expect, it } from "vitest";
 
 import { blueprintFace } from "@humanity/shared/pocket/card-blueprint.ts";
-import type { CardArt } from "@humanity/shared/card-looks/layers.ts";
 import { cardFaceKind, materialsFace } from "@humanity/shared/pocket/card-face.ts";
 import type { PocketFace } from "@humanity/shared/pocket/humanity-face.ts";
 
-const ART: CardArt = { art: "0x89504e47", qr: "0x89504e47" };
 const member: PocketFace = { name: "alice.01", state: { kind: "member", weeks: 3, tenureGames: null } };
 const caution: PocketFace = { name: "alice.01", state: { kind: "caution", misses: 1, allowedMisses: 3, tenureGames: null } };
 const suspended: PocketFace = { name: "alice.01", state: { kind: "suspended", tenureGames: null } };
@@ -40,20 +38,19 @@ describe("cardFaceKind", () => {
 });
 
 describe("materialsFace", () => {
-  it("lays the design's stack over the blueprint, which the host draws while the materials load", () => {
-    const node = materialsFace(member, ART) as Extract<RendererNode, { tag: "Materials" }>;
+  it("lays the design's stack over the blueprint with the person's words, which the host draws while the materials load", () => {
+    const node = materialsFace(member) as Extract<RendererNode, { tag: "Materials" }>;
     expect(node.tag).toBe("Materials");
-    expect(node.value.children).toEqual([blueprintFace()]);
+    expect(node.value.children).toEqual([blueprintFace({ name: "alice.01", status: "Member" })]);
   });
 
   it("draws Caution's look, the member's card with its tab on top", () => {
-    const node = materialsFace(caution, { ...ART, overlay: "0x89504e47" }) as Extract<RendererNode, { tag: "Materials" }>;
+    const node = materialsFace(caution) as Extract<RendererNode, { tag: "Materials" }>;
     expect(node.tag).toBe("Materials");
-    expect(node.value.props.layers.length).toBe((materialsFace(member, ART) as typeof node).value.props.layers.length + 1);
+    expect(node.value.props.layers.length).toBe((materialsFace(member) as typeof node).value.props.layers.length + 1);
   });
 
-  it("adds little to the shader card: the blueprint under it is a small, fixed size", () => {
-    // The shader card carries its art inline; the blueprint must stay a rounding error next to it.
-    expect(JSON.stringify(blueprintFace()).length).toBeLessThan(16 * 1024);
+  it("is small: every face is sent whole, and the host stores each one", () => {
+    for (const face of [member, caution, suspended]) expect(RendererNode.enc(materialsFace(face)).length).toBeLessThan(4 * 1024);
   });
 });

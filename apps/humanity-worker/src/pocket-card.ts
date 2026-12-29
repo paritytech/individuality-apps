@@ -40,8 +40,6 @@ import { loggerFor } from "@humanity/shared/logging/logger.ts";
 import { runFlow } from "@humanity/shared/telemetry/flow.ts";
 import { withTimeout } from "@humanity/shared/utils/with-timeout.ts";
 
-import type { CardArtSource } from "./card-art.ts";
-
 const logger = loggerFor("worker", "pocket");
 
 /**
@@ -73,15 +71,6 @@ const STORAGE_POLL_INTERVAL_MS = 2_000;
  * has not answered by now is treated as one that does not.
  */
 const MATERIALS_ANSWER_MS = 2_000;
-
-/**
- * How long the card art may take before the card is drawn flat meanwhile.
- * Until then the host keeps the face it last showed (the materials card from
- * last time, or the blueprint of a card just added), so a slow canvas (over a
- * second on a phone whose worker is busy with its first reads) shows no flat
- * frame. Art that lands later still replaces the flat face.
- */
-const ART_DEADLINE_MS = 10_000;
 
 /**
  * How long a card whose materials the host reported falling back is drawn
@@ -133,8 +122,6 @@ export interface PocketCardDeps {
 export interface CardMaterials {
   /** Whether the host draws materials. Asked once, when the renderer starts. */
   supported(): Promise<boolean>;
-  /** The face's art as mask images, or null to draw it flat. */
-  art: CardArtSource;
   /**
    * Listens for the host's reports of a `Materials` node it drew plain
    * instead (`renderer.failureSubscribe`): a material missing from Bulletin or
@@ -279,9 +266,6 @@ export function createPocketCardRenderer(deps: PocketCardDeps): PocketCardRender
           void writeLastFill(share);
         };
 
-        // Bumped on every paint, so art that lands after a newer paint is dropped.
-        let painted = 0;
-
         // Whether the blueprint is what the host was last sent: it is the same
         // for everyone, so it is never sent twice in a row.
         let onBlueprint = false;
@@ -297,7 +281,6 @@ export function createPocketCardRenderer(deps: PocketCardDeps): PocketCardRender
           // A simulated standing is a card to draw, set up or not.
           const current = override == null ? face : { name: face?.name ?? "Your card", state: override };
           clearTimeout(tween);
-          const token = ++painted;
           const kind = cardFaceKind({ face: current, hostDrawsMaterials: materials != null, materialsFailed: materialsFailed() });
           if (current == null || kind === "blueprint") {
             settle(0);
@@ -305,34 +288,11 @@ export function createPocketCardRenderer(deps: PocketCardDeps): PocketCardRender
             return;
           }
           const state = current.state;
-          if (kind === "materials" && materials != null) {
-            // Drawn at its standing at once. The line's length is a material
-            // argument, but every frame of an ease would send the whole face
-            // again, its inline art included, for the host to decode and keep.
+          if (kind === "materials") {
+            // Drawn at its standing at once, not eased as the flat line is: the
+            // host decodes and keeps every face it is sent.
             settle(state.kind === "candidate" ? progressOf(state.score, state.threshold) : 0);
-            const startedAt = Date.now();
-            // Art that never lands would leave the card on its old face, so a
-            // very late one draws the flat face until it does.
-            const deadline = setTimeout(() => {
-              if (released || token !== painted) return;
-              logger.warn("card art not drawn in {ms} ms, drawing flat until it is", { ms: ART_DEADLINE_MS });
-              sendFace(flatFace(current));
-            }, ART_DEADLINE_MS);
-            void materials
-              .art(current)
-              .catch((error: unknown) => {
-                logger.warn("card art failed, drawing flat: {error}", { error: String(error) });
-                return null;
-              })
-              .then((art) => {
-                clearTimeout(deadline);
-                if (released || token !== painted) return;
-                logger.debug("card art ready in {elapsedMs} ms", { elapsedMs: Date.now() - startedAt });
-                sendFace(art === null ? flatFace(current) : materialsFace(current, art));
-              })
-              .catch((error: unknown) => {
-                logger.warn("card face not sent: {error}", { error: String(error) });
-              });
+            sendFace(materialsFace(current));
             return;
           }
           if (state.kind !== "candidate") {

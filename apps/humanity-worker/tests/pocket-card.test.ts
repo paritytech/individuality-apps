@@ -278,7 +278,6 @@ describe("pocket card follows the app's newer read", () => {
 });
 
 describe("pocket card materials", () => {
-  const ART = { art: "0x01", qr: "0x02" } as const;
   const member: PocketFace = { name: "frank.01", state: { kind: "member", weeks: 3, tenureGames: null } };
 
   beforeEach(() => {
@@ -291,12 +290,11 @@ describe("pocket card materials", () => {
     vi.useRealTimers();
   });
 
-  async function drawn(face: PocketFace, supported: boolean | Error, art: typeof ART | null = ART): Promise<unknown[]> {
+  async function drawn(face: PocketFace, supported: boolean | Error): Promise<unknown[]> {
     await createPocketCardRenderer({
       resolveFace: () => Promise.resolve({ face, floor: false }),
       materials: {
         supported: () => (supported instanceof Error ? Promise.reject(supported) : Promise.resolve(supported)),
-        art: () => Promise.resolve(art),
       },
     }).start();
     const sent: unknown[] = [];
@@ -324,7 +322,7 @@ describe("pocket card materials", () => {
   it("draws plain, and still draws, when the host never answers the question", async () => {
     const started = createPocketCardRenderer({
       resolveFace: () => Promise.resolve({ face: member, floor: false }),
-      materials: { supported: () => new Promise<boolean>(() => undefined), art: () => Promise.resolve(ART) },
+      materials: { supported: () => new Promise<boolean>(() => undefined) },
     }).start();
     await vi.advanceTimersByTimeAsync(2_000);
     await started;
@@ -336,52 +334,11 @@ describe("pocket card materials", () => {
     expect(sent).toEqual([member]);
   });
 
-  it("draws plain when the art could not be drawn", async () => {
-    expect(await drawn(member, true, null)).toEqual([member]);
-  });
-
-  async function drawnWithArt(art: () => Promise<typeof ART | null>): Promise<unknown[]> {
-    await createPocketCardRenderer({
-      resolveFace: () => Promise.resolve({ face: member, floor: false }),
-      materials: { supported: () => Promise.resolve(true), art },
-    }).start();
-    const sent: unknown[] = [];
-    const draw = host.draw;
-    if (draw == null) throw new Error("the card was never registered");
-    await draw((next) => sent.push(next));
-    return sent;
-  }
-
-  it("waits for slow art, with no plain face first", async () => {
-    const sent = await drawnWithArt(() => new Promise((resolve) => setTimeout(() => resolve(ART), 3_000)));
-    await vi.advanceTimersByTimeAsync(3_100);
-    expect(sent).toHaveLength(1);
-    expect(tagOf(sent[0])).toBe("Materials");
-  });
-
-  it("draws plain once the art is ten seconds late, and the materials when it lands", async () => {
-    let land: (art: typeof ART) => void = () => undefined;
-    const sent = await drawnWithArt(() => new Promise((resolve) => (land = resolve)));
-    await vi.advanceTimersByTimeAsync(9_900);
-    expect(sent).toEqual([]);
-    await vi.advanceTimersByTimeAsync(200);
-    expect(sent).toEqual([member]);
-    land(ART);
-    await vi.advanceTimersByTimeAsync(0);
-    expect(sent).toHaveLength(2);
-    expect(tagOf(sent[1])).toBe("Materials");
-  });
-
-  it("draws plain when drawing the art throws", async () => {
-    const sent = await drawnWithArt(() => Promise.reject(new Error("no canvas")));
-    await vi.advanceTimersByTimeAsync(0);
-    expect(sent).toEqual([member]);
-  });
-
   it("draws Caution and Suspended with materials too", async () => {
     const caution: PocketFace = { name: "frank.01", state: { kind: "caution", misses: 1, allowedMisses: 3, tenureGames: null } };
     const suspended: PocketFace = { name: "frank.01", state: { kind: "suspended", tenureGames: null } };
     expect((await drawn(caution, true)).map(tagOf)).toEqual(["Materials"]);
+    host.hint = null;
     expect((await drawn(suspended, true)).map(tagOf)).toEqual(["Materials"]);
   });
 
@@ -394,7 +351,6 @@ describe("pocket card materials", () => {
 });
 
 describe("pocket card materials that fall back", () => {
-  const ART = { art: "0x01", qr: "0x02" } as const;
   const member: PocketFace = { name: "frank.01", state: { kind: "member", weeks: 3, tenureGames: null } };
   const ours: MaterialsFallback = { context: { tag: "PocketCard", value: { cardId: "humanity" } }, reason: "NotFound" };
 
@@ -416,7 +372,6 @@ describe("pocket card materials that fall back", () => {
       resolveFace: () => Promise.resolve({ face: member, floor: false }),
       materials: {
         supported: () => Promise.resolve(true),
-        art: () => Promise.resolve(ART),
         fallbacks: (onFallback) => {
           listener = onFallback;
           return () => {

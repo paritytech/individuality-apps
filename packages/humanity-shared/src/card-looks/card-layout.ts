@@ -11,11 +11,11 @@
  * the QR glyph and the wordmark sit in the same place whichever one is
  * showing, and a swap from one to the next moves nothing.
  *
- * The materials card is the reference: its art is a canvas drawing
- * (`art.ts`) that places each part at exactly these numbers. The flat card
- * and the blueprint are renderer trees, which place text by its box rather
- * than its baseline and images by whole dp, so they carry their own offsets
- * for the same spots (`NAME.top`, `STATUS.top`).
+ * The materials card is the reference. Its fixed parts are images made at
+ * exactly these numbers (`MASKS` in `layers.ts`, `npm run
+ * humanity:pocket:images`), and its name and status are the host's own text.
+ * A renderer tree places text by its box rather than its baseline, so the text
+ * carries its box's offset too (`NAME.top`, `STATUS.top`).
  */
 
 /** Pocket cards are this tall on every host; their width is the column's. */
@@ -27,17 +27,14 @@ export const CARD_MIN_WIDTH = 330;
 /** The widest phone's Pocket column: the wordmark runs whole to here. */
 export const CARD_PHONE_MAX_WIDTH = 412;
 /**
- * Past the widest phone's column the wordmark fades out over this many dp
- * (`art.ts`), so a wider card sees it end softly rather than at a hard edge.
- * Short, as the art is a host image of at most 64 KiB: a 24dp fade, on an
- * art as much wider, put a caution or suspended card past it at the full
- * scale (`HOST_ART`), and this one costs about 1 KiB.
+ * Past the widest phone's column the wordmark fades out over this many dp,
+ * so a wider card sees it end softly rather than at a hard edge.
  */
 export const WORDMARK_FADE = 7;
 /**
- * The card art's canvas, drawn from the card's top-left: wider than any
+ * The wordmark images' width, from the card's left edge: wider than any
  * Pocket column, the wordmark's fade and 1dp of nothing past it. A card wider
- * still reads the art's last column again past it, which is black.
+ * still reads the image's last column again past it, which is black.
  */
 export const ART_WIDTH = CARD_PHONE_MAX_WIDTH + WORDMARK_FADE + 1;
 /** The inset of everything from the card's edges. */
@@ -50,17 +47,33 @@ export const EDGE = 16;
 export const MARK = { left: 16, top: 14, width: 39, height: 44, scale: 44 / 65 } as const;
 
 /**
- * The name beside the mark and the status word under it. The art sets the
- * type (`size`, `tracking`, `baseline`, in Inter): the name in Inter Medium at
- * 21 and the status in Inter Regular at 12. The flat card follows the art as
- * closely as the host's text presets let it: its name is `TitleMediumRegular`
- * (Inter Regular 16 on the phone, as the SDK has no preset between 16 and the
- * bold 32 of `HeadlineLarge`) and its status `BodySmallRegular`, which is the
- * art's exactly. `top` is where the flat card's `Text` starts, so that its
- * baseline lands on the art's (measured on Android).
+ * The name beside the mark and the status word under it, on every surface: the
+ * host's own text, in its presets (`style`), so it is set in the phone's type
+ * and read by its screen reader. `family`, `weight` and `size` say what a
+ * preset is on the phone, for the surfaces that set the type themselves (the
+ * app's card and the gallery): change them with `style`.
+ *
+ * `top` is where the `Text` node starts, and `baseline` where its baseline
+ * lands (measured on Android).
  */
-export const NAME = { left: 68, baseline: 38, size: 21, tracking: 0, top: 20 } as const;
-export const STATUS = { left: 69, baseline: 56, size: 12, tracking: 0.4, top: 44 } as const;
+export const NAME = {
+  left: 68,
+  top: 20,
+  baseline: 38,
+  style: "TitleMediumRegular",
+  family: "Manrope",
+  weight: 600,
+  size: 16,
+} as const;
+export const STATUS = {
+  left: 69,
+  top: 44,
+  baseline: 56,
+  style: "BodySmallRegular",
+  family: "Inter",
+  weight: 400,
+  size: 12,
+} as const;
 
 /** The QR glyph's box (`card-looks/assets/qr-code.svg`, a 24-unit icon, squared), anchored to the top-right corner. */
 export const QR_BOX = { right: 16, top: 16, size: 26 } as const;
@@ -70,6 +83,15 @@ export const QR_BOX = { right: 16, top: 16, size: 26 } as const;
  * of the QR glyph. A longer name is cut short with an ellipsis.
  */
 export const NAME_ROOM = CARD_MIN_WIDTH - NAME.left - QR_BOX.right - QR_BOX.size - 10;
+
+/**
+ * Where the materials card's name and status are read from the picture of the
+ * children under it: from beside the mark to short of the QR glyph (`right` is
+ * the inset from the card's right edge), above the progress line. The
+ * children lay the text on a solid ground here and draw nothing else in it
+ * (`pocket/card-blueprint.ts`), so anything brighter than the ground is text.
+ */
+export const TEXT_BOX = { left: 66, top: 12, right: QR_BOX.right + QR_BOX.size + 8, height: 52 } as const;
 
 /**
  * A candidate's stripe, under the status word: from the name's left edge,

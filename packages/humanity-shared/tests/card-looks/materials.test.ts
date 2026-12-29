@@ -47,7 +47,7 @@ describe("card materials", () => {
   });
 
   it("is a small set: every file is a publish per network", () => {
-    expect(NAMES.length).toBeLessThanOrEqual(5);
+    expect(NAMES.length).toBeLessThanOrEqual(6);
   });
 });
 

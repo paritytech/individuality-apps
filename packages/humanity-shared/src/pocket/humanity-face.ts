@@ -230,7 +230,7 @@ function cautionTab(): RendererNode[] {
   return [
     ...folded(shape, FLAT_CAUTION.vinyl),
     ...folded(field, FLAT_CAUTION.field),
-    // The "!": a rounded bar and a dot, where `art.ts` draws them.
+    // The "!": a rounded bar and a dot, where the materials card's mask has them.
     fromRight(
       patch({ width: stroke, height: Math.round(glyph.size * 0.8) }, token, rounded(Math.round(stroke / 2)), alpha),
       Math.round(glyph.y - glyph.size * 0.62),
@@ -306,10 +306,10 @@ export function humanityFace({ name, state, fill: shown }: PocketFace): Renderer
       ...overCard("sheen.png", flat.sheen),
       ...wordmark(flat.wordmark),
       at(print(toned("mark", flat.mark), MARK, flat.mark.alpha), MARK.top, MARK.left),
-      at(inkText(fitFlatName(name), "TitleMediumRegular", flat.name), NAME.top, NAME.left),
+      at(inkText(fitFlatName(name), NAME.style, flat.name), NAME.top, NAME.left),
       ...(look.status === null || flat.status === null
         ? []
-        : [at(inkText(look.status.toUpperCase(), "BodySmallRegular", flat.status), STATUS.top, STATUS.left)]),
+        : [at(inkText(look.status.toUpperCase(), STATUS.style, flat.status), STATUS.top, STATUS.left)]),
       fromRight(print(toned("qr", flat.qr), { width: QR_BOX.size, height: QR_BOX.size }, flat.qr.alpha), QR_BOX.top, QR_BOX.right),
       ...(flat.progress === null
         ? []

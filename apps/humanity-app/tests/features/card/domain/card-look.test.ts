@@ -15,7 +15,7 @@ import {
   candidatePrint,
   type CardDesign,
 } from "@humanity/shared/card-looks/designs.ts";
-import { cardLayers, type CardArt } from "@humanity/shared/card-looks/layers.ts";
+import { cardLayers } from "@humanity/shared/card-looks/layers.ts";
 import { lookOf } from "@humanity/shared/card-looks/look.ts";
 import { BODY_FIELD, LIGHT_AT_REST, foilAtRest } from "@humanity/shared/card-looks/material-constants.ts";
 import { CARD_MATERIALS, type CardMaterialName } from "@humanity/shared/card-looks/materials.ts";
@@ -72,7 +72,6 @@ const STATES: Record<string, HumanityCardState> = {
   suspended: suspended(52),
 };
 
-const ART: CardArt = { art: "0x01", qr: "0x02", overlay: "0x03" };
 const NAME_OF = Object.fromEntries(
   (Object.keys(CARD_MATERIALS) as CardMaterialName[]).map((name) => [CARD_MATERIALS[name].id, name]),
 );
@@ -101,24 +100,24 @@ describe("cardLookOf", () => {
 });
 
 describe("the layers the card draws", () => {
-  const stack = (state: HumanityCardState) => cardLayers(cardLookOf(state), ART).map((layer) => NAME_OF[layer.material]);
+  const stack = (state: HumanityCardState) => cardLayers(cardLookOf(state)).map((layer) => NAME_OF[layer.material]);
 
   it("draws each standing's stack", () => {
-    expect(stack(STATES["device"]!)).toEqual(["body", "ink", "ink", "ink", "coat"]);
-    expect(stack(STATES["not enrolled"]!)).toEqual(["body", "ink", "ink", "ink", "coat"]);
-    expect(stack(STATES["candidate 4/10"]!)).toEqual(["body", "ink", "ink", "ink", "ink", "progress", "coat"]);
-    for (const rank of TENURE_RANKS) expect(stack(member(rank.fromGames))).toEqual(["body", "ink", "ink", "ink", "coat"]);
-    expect(stack(caution(26))).toEqual(["body", "ink", "ink", "ink", "coat", "sticker"]);
-    expect(stack(suspended(52))).toEqual(["body", "ink", "ink", "ink", "coat", "ink", "ink", "ink"]);
+    expect(stack(STATES["device"]!)).toEqual(["body", "text", "ink", "ink", "coat"]);
+    expect(stack(STATES["not enrolled"]!)).toEqual(["body", "text", "ink", "ink", "coat"]);
+    expect(stack(STATES["candidate 4/10"]!)).toEqual(["body", "ink", "text", "ink", "ink", "progress", "coat"]);
+    for (const rank of TENURE_RANKS) expect(stack(member(rank.fromGames))).toEqual(["body", "text", "ink", "ink", "coat"]);
+    expect(stack(caution(26))).toEqual(["body", "text", "ink", "ink", "coat", "sticker"]);
+    expect(stack(suspended(52))).toEqual(["body", "text", "ink", "ink", "coat", "ink", "ink", "ink"]);
   });
 
   it("fills the progress line to the candidate's share", () => {
-    const progress = cardLayers(cardLookOf(candidate(4, 10)), ART).find((layer) => NAME_OF[layer.material] === "progress");
+    const progress = cardLayers(cardLookOf(candidate(4, 10))).find((layer) => NAME_OF[layer.material] === "progress");
     expect(float(progress?.args[1]?.value)).toBeCloseTo(0.4);
   });
 
   it("raises the wordmark out of a member's metal only", () => {
-    const relief = (state: HumanityCardState) => float(cardLayers(cardLookOf(state), ART)[0]?.args[8]?.value);
+    const relief = (state: HumanityCardState) => float(cardLayers(cardLookOf(state))[0]?.args[8]?.value);
     expect(relief(STATES["device"]!)).toBe(0);
     expect(relief(candidate(4, 10))).toBe(0);
     expect(relief(member(1))).toBeCloseTo(RANK_DESIGNS.fresh.body.relief);

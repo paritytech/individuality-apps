@@ -49,7 +49,7 @@ describe("the materials' constants", () => {
   });
 
   it("are every material's idle drift", () => {
-    for (const file of ["card-body.glsl", "card-coat.glsl", "card-ink.glsl", "card-progress.glsl", "card-sticker.glsl"]) {
+    for (const file of ["card-body.glsl", "card-coat.glsl", "card-ink.glsl", "card-progress.glsl", "card-sticker.glsl", "card-text.glsl"]) {
       expect(glsl(file), file).toContain(`vec2(sin(sl_time * ${f(DRIFT_RATE.x)}), cos(sl_time * ${f(DRIFT_RATE.y)})) * p_drift`);
     }
   });

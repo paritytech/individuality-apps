@@ -3,10 +3,10 @@
 
 import { describe, expect, it, vi } from "vitest";
 
-import { cardLayers, type CardArt, type PngHex } from "@humanity/shared/card-looks/layers.ts";
+import { cardLayers, MASKS } from "@humanity/shared/card-looks/layers.ts";
 import { lookOf } from "@humanity/shared/card-looks/look.ts";
 import { CARD_MATERIALS, type CardMaterialName } from "@humanity/shared/card-looks/materials.ts";
-import type { MaterialRenderer, PreparedStack } from "@humanity/shared/card-looks/webgl.ts";
+import type { BaseDrawing, MaterialRenderer, PreparedStack } from "@humanity/shared/card-looks/webgl.ts";
 import type { MaterialInstance } from "@parity/truapi";
 import { backLayers, createCardCanvas, type CardCanvasDeps } from "@features/card/components/card-canvas.ts";
 import {
@@ -20,8 +20,6 @@ import {
 import { cardLookOf } from "@features/card/domain/card-look.ts";
 import type { HumanityCardState } from "@humanity/shared/card/humanity-card-state.ts";
 
-const ART: CardArt = { art: "0x01", qr: "0x02", overlay: "0x03" };
-const NOTHING: PngHex = "0x00";
 const NAME_OF = Object.fromEntries(
   (Object.keys(CARD_MATERIALS) as CardMaterialName[]).map((name) => [CARD_MATERIALS[name].id, name]),
 );
@@ -54,7 +52,7 @@ describe("canvasPixels", () => {
 });
 
 describe("backLayers", () => {
-  const names = (state: HumanityCardState) => backLayers(cardLookOf(state), ART, NOTHING).map((l) => NAME_OF[l.material]);
+  const names = (state: HumanityCardState) => backLayers(cardLookOf(state)).map((l) => NAME_OF[l.material]);
 
   it("is the front's body and coat with nothing printed, the punch going through", () => {
     expect(names(member("member"))).toEqual(["body", "coat"]);
@@ -62,11 +60,11 @@ describe("backLayers", () => {
     expect(names(member("suspended"))).toEqual(["body", "coat", "ink", "ink", "ink"]);
   });
 
-  it("lays the body over blank art, in the front's materials", () => {
+  it("lays the body with no wordmark, in the front's materials", () => {
     const look = cardLookOf(member("member"));
-    const [body] = backLayers(look, ART, NOTHING);
-    const [front] = cardLayers(look, ART);
-    expect(body?.args[0]).toEqual({ tag: "SamplerVec4", value: { tag: "Source", value: { tag: "Inline", value: NOTHING } } });
+    const [body] = backLayers(look);
+    const [front] = cardLayers(look);
+    expect(body?.args[0]).toEqual({ tag: "SamplerVec4", value: { tag: "Source", value: { tag: "Archive", value: MASKS.none.file } } });
     expect(body?.args.slice(1)).toEqual(front?.args.slice(1));
   });
 });
@@ -78,16 +76,16 @@ function testRenderer(prepare?: (layers: readonly MaterialInstance[]) => Promise
     disposed: false,
     prepared: 0,
     drawn: [] as PreparedStack[],
-    retained: [] as (readonly PreparedStack[])[],
+    bases: [] as (BaseDrawing | undefined)[],
   };
-  const make = prepare ?? (async (layers) => ({ layers: [], images: layers.map((l) => l.material) }));
+  const make = prepare ?? (async () => ({ layers: [], base: null }));
   const renderer: MaterialRenderer = {
-    prepare(layers) {
+    prepare(layers, base) {
       state.prepared++;
+      state.bases.push(base);
       return make(layers);
     },
     draw: (stack) => void state.drawn.push(stack),
-    retain: (stacks) => void state.retained.push(stacks),
     lost: () => state.lost,
     dispose() {
       state.disposed = true;
@@ -118,7 +116,7 @@ const FACE: CanvasFace = { name: "alice", look: lookOf({ kind: "member", tenureG
 const OTHER: CanvasFace = { name: "bob", look: lookOf({ kind: "member", tenureGames: 0 }) };
 const FRAME = { back: false, tilt: [0, 0.4] as const, time: 0 };
 
-function setup(renderers: MaterialRenderer[], drawArt?: CardCanvasDeps["drawArt"]) {
+function setup(renderers: MaterialRenderer[], loadFonts?: CardCanvasDeps["loadFonts"]) {
   const element = new TestCanvas();
   const events = { onLost: vi.fn(), onRestored: vi.fn(), onFailed: vi.fn() } satisfies CardCanvasEvents;
   const queue = [...renderers];
@@ -129,8 +127,7 @@ function setup(renderers: MaterialRenderer[], drawArt?: CardCanvasDeps["drawArt"
   });
   const canvas = createCardCanvas(element as unknown as HTMLCanvasElement, events, {
     makeRenderer,
-    drawArt: drawArt ?? (async () => ART),
-    blankArt: async () => NOTHING,
+    loadFonts: loadFonts ?? (async () => undefined),
   });
   const lose = () => element.dispatchEvent(new Event("webglcontextlost", { cancelable: true }));
   const restore = () => element.dispatchEvent(new Event("webglcontextrestored"));
@@ -140,7 +137,7 @@ function setup(renderers: MaterialRenderer[], drawArt?: CardCanvasDeps["drawArt"
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 describe("createCardCanvas", () => {
-  it("prepares the front and the back, draws the side asked for, and lets the old art go", async () => {
+  it("prepares the front over the person's words and the back over nothing, and draws the side asked for", async () => {
     const { renderer, state } = testRenderer();
     const { canvas } = setup([renderer]);
     expect(canvas.draw(FRAME)).toBe(false);
@@ -149,7 +146,7 @@ describe("createCardCanvas", () => {
     expect(canvas.draw({ ...FRAME, back: true })).toBe(true);
     const [front, back] = state.drawn;
     expect(front).not.toBe(back);
-    expect(state.retained).toEqual([[front, back]]);
+    expect(state.bases).toEqual([expect.any(Function), undefined]);
   });
 
   it("matches the canvas's pixels to its box, and says when they changed", () => {
@@ -161,14 +158,15 @@ describe("createCardCanvas", () => {
   });
 
   it("never lands an older face over a newer one", async () => {
-    const slow = deferred<CardArt>();
+    const slow = deferred<void>();
     const { renderer, state } = testRenderer();
-    const { canvas } = setup([renderer], (face) => (face === FACE ? slow.promise : Promise.resolve(ART)));
+    let asked = 0;
+    const { canvas } = setup([renderer], () => (asked++ === 0 ? slow.promise : Promise.resolve()));
     const first = canvas.prepare(FACE);
     expect(await canvas.prepare(OTHER)).toBe(true);
-    slow.resolve(ART);
+    slow.resolve();
     expect(await first).toBe(false);
-    expect(state.retained).toHaveLength(1);
+    expect(state.prepared).toBe(2);
   });
 
   it("keeps the context's loss quiet: the browser may hand it back, and nothing draws until it does", async () => {
@@ -196,14 +194,14 @@ describe("createCardCanvas", () => {
   });
 
   it("waits for the context when it is lost before the first prepare reaches it", async () => {
-    const art = deferred<CardArt>();
+    const fonts = deferred<void>();
     const first = testRenderer();
     const second = testRenderer();
-    const { canvas, events, lose, restore } = setup([first.renderer, second.renderer], () => art.promise);
+    const { canvas, events, lose, restore } = setup([first.renderer, second.renderer], () => fonts.promise);
     const preparing = canvas.prepare(FACE);
     first.state.lost = true;
     lose();
-    art.resolve(ART);
+    fonts.resolve();
     expect(await preparing).toBe(false);
     expect(first.state.prepared).toBe(0);
     expect(events.onFailed).not.toHaveBeenCalled();

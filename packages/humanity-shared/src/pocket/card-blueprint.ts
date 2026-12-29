@@ -8,7 +8,7 @@
  * It stands in for the card until there is one to show: from the moment the
  * card is added (it is the card's published preview), while the first read of
  * the person's standing is under way or has failed, and while the person has
- * not shared who they are. It shows nothing about anyone, only the card's
+ * not shared who they are. There it shows nothing about anyone, only the card's
  * construction: a drafting grid with guide circles, a ruler along the top,
  * and the card's own parts traced in outline where `card-looks/card-layout.ts` puts them
  * (the Polkadot mark, the QR glyph, the wordmark bleeding off the bottom
@@ -20,6 +20,10 @@
  * are white line images from the worker archive
  * (`npm run humanity:pocket:images`); an image takes no colour token, so on a
  * light theme they would not show.
+ *
+ * It is also what lies under the materials card, there with the person's name
+ * and status on it (`CardWords`), which the host shows while it loads the
+ * materials and the materials then print.
  *
  * Built from the layouts both hosts draw alike, as the flat card is
  * (`humanity-face.ts`): Boxes that name their alignment, padding only on nodes
@@ -39,6 +43,7 @@ import {
   paddingEach,
   rounded,
   row,
+  text,
   width,
   type ContentAlignment,
   type Modifier,
@@ -50,9 +55,14 @@ import {
   CARD_RADIUS,
   EDGE,
   MARK,
+  NAME,
   QR_BOX,
+  STATUS,
+  TEXT_BOX,
   WORDMARK_CROP,
 } from "@humanity/shared/card-looks/card-layout.ts";
+import { INK as CARD_INK } from "@humanity/shared/card-looks/designs.ts";
+import { fitFlatName } from "@humanity/shared/pocket/flat-name.ts";
 import { wordmarkSlices } from "@humanity/shared/pocket/wordmark-slices.ts";
 
 /** How strongly each kind of line is drawn, 0 to 1. */
@@ -174,12 +184,48 @@ function parts(): RendererNode[] {
   ];
 }
 
-/** The card while it is being prepared. The same for everyone, so it shows nothing about anyone. */
-export function blueprintFace(): RendererNode {
+/** What a card says about its person: the name, and the status line under it where there is one. */
+export interface CardWords {
+  name: string;
+  status: string | null;
+}
+
+/**
+ * The person's name and status on a solid ground that covers the drafting
+ * lines behind them. The materials card prints this text in its own ink
+ * (`nameLayer` in `card-looks/layers.ts`), which reads everything brighter than
+ * the ground in `TEXT_BOX` as text: draw nothing else there, and keep the
+ * colours `BgSurfaceMain` and `FgPrimary`.
+ */
+function cardWords({ name, status }: CardWords): RendererNode[] {
+  const { left, top, right } = TEXT_BOX;
+  const ground = box([], { modifiers: [fillWidth(), height(TEXT_BOX.height), background("BgSurfaceMain")] });
+  const line = (node: RendererNode, at: { top: number; left: number }) =>
+    layer(node, "TopStart", [paddingEach({ top: at.top, end: 0, bottom: 0, start: at.left })]);
+  return [
+    layer(ground, "TopStart", [paddingEach({ top, end: right, bottom: 0, start: left })]),
+    line(text(fitFlatName(name), { style: NAME.style, color: "FgPrimary" }), NAME),
+    ...(status === null
+      ? []
+      : [
+          line(
+            text(status.toUpperCase(), { style: STATUS.style, color: "FgPrimary", modifiers: [alpha(CARD_INK.status)] }),
+            STATUS,
+          ),
+        ]),
+  ];
+}
+
+/**
+ * The card while it is being prepared. Without `words` it is the same for
+ * everyone and shows nothing about anyone: the published preview, and a card
+ * that is not set up. With them it is what the materials card is drawn over.
+ */
+export function blueprintFace(words?: CardWords): RendererNode {
   const edge = box([], {
     modifiers: [fillWidth(), fillHeight(), alpha(INK.edge), border(1, "FgPrimary", rounded(CARD_RADIUS))],
   });
-  return box([...grid(), ...markGuide(), ruler(), ...parts(), edge], {
+  return box([...grid(), ...markGuide(), ruler(), ...parts(), ...(words === undefined ? [] : cardWords(words)), edge], {
     modifiers: [fillWidth(), fillHeight(), background("BgSurfaceMain", rounded(CARD_RADIUS))],
     contentAlignment: "TopStart",
   });

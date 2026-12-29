@@ -17,24 +17,20 @@ A card is drawn in three steps, each in its own file:
 2. **Look to design** (`designs.ts`): the values each aspect is drawn with. `designOf(look)` picks the
    card's `CardDesign` (body, ink, mark, QR, coat, stipple); the candidate's print ramp, the progress
    line, the caution tab and the suspended punch have their own constants.
-3. **Design to layers** (`layers.ts`): `cardLayers(look, art)` returns the `MaterialInstance[]` the host
+3. **Design to layers** (`layers.ts`): `cardLayers(look)` returns the `MaterialInstance[]` the host
    draws, bottom first, one small function per aspect: `bodyLayer`, `wordmarkPrintLayer`, `nameLayer`,
    `markLayer`, `qrLayer`, `progressLayer`, `coatLayer`, `overlayLayers`.
 
-The masks the layers read (name and status, mark, wordmark, QR glyph, the overlays' shapes) are drawn on a
-2D canvas by `art.ts` (`drawCardArt`), as inline PNGs: for the host under its 64 KiB limit (`HOST_ART`,
-a lower scale when a mask comes out larger), for the app's own card at full scale with no cap. The worker
-calls it from `apps/humanity-worker/src/card-art.ts`; the gallery and the app call it in a browser. The
-brand shapes it draws are the SVG text in `assets.ts`, which the app's CSS card masks with too, so a page
-ships them once. Every part sits where `card-layout.ts` puts it, the geometry every surface shares. The
-wordmark runs whole to the widest phone's card (`CARD_PHONE_MAX_WIDTH`, 412dp) and fades out over the next
-`WORDMARK_FADE` dp, so a wider card sees it end softly; a longer fade means a wider art, and 24dp put the
-caution and suspended cards' art past the host's limit at full scale.
-
-Two canvas features `art.ts` leans on are WebKit risks: `ctx.letterSpacing` (the name's and status
-line's tracking) and `ctx.filter` (the blur that rounds the wordmark's relief). Safari came to both late;
-where one is missing the art still draws, untracked or with a sharp relief. Check them on an iPhone after
-touching that code.
+Nothing is drawn per person. The shapes the layers print (mark, wordmark, QR glyph, the overlays' shapes) are
+fixed images in the worker's archive, named in `MASKS` (`layers.ts`) and made from the SVGs in `assets/` and
+the shapes in `designs.ts` by `npm run humanity:pocket:images`: run it after changing either, and commit what
+changed. The host keeps the last face it was sent, which names these files, so a file's picture may change
+but its name may not. The name and status are the host's own text: the `Materials` node's children lay them on
+a solid ground in `TEXT_BOX` (`cardWords` in `pocket/card-blueprint.ts`), and the text material reads them
+from there and prints them in the design's ink. A page that draws the card itself has no host to set the text,
+so `card-words.ts` draws that same picture on a canvas. Every part sits where `card-layout.ts` puts it, the
+geometry every surface shares. The wordmark runs whole to the widest phone's card (`CARD_PHONE_MAX_WIDTH`,
+412dp) and fades out over the next `WORDMARK_FADE` dp, so a wider card sees it end softly.
 
 This folder stands alone. It imports nothing from `pocket/`, `card/` or the app (the renderer vocabulary
 aside, whose types `flat.ts` speaks): they import it. A surface hands `lookOf` its own record of a
@@ -86,8 +82,8 @@ ranks doc). The history of the design is in
   5. Run the gallery and look at the new row, flat column included: it draws every rank of
      `TENURE_RANKS`, as the debug panel lists them and the app's card and the Pocket card draw them.
 - **Add an overlay.** Add it to `CardOverlay` and `lookOf` in `look.ts`, give it a design constant in
-  `designs.ts` with the `box` its mask is drawn in (the type checker then asks `OVERLAY_BOX` in `layers.ts`
-  for it), draw its mask in `art.ts` (beside `tabMasks` and `punchMasks`) and its layers in
+  `designs.ts` with the `box` its mask is drawn in, name its mask in `MASKS` (`layers.ts`), draw it in
+  `apps/humanity-app/scripts/render-pocket-images.mts` (beside the tab's and the punch's), draw its layers in
   `overlayLayers`, and add its shapes to the box test in `tests/card-looks/layers.test.ts`. Overlays draw
   last, over the coat, and never change the card under them.
 - **Add an aspect.** A new field on `CardLook` (the shape of `look.ts` is shared with the app and the
@@ -105,14 +101,14 @@ under Caution and under Suspended, and a member whose tenure is not known):
 - that each number is finite and within its control's `min` and `max`;
 - the stack's materials, in order, and the aspect each layer draws (the fill, the relief, the catch, the
   cut);
-- that each overlay's shapes, as `art.ts` draws them, fit their `box` with room for soft edges.
+- that each overlay's shapes, as its mask has them, fit their `box` with room for soft edges.
 
 It cannot tell a right value under a wrong name (`relief: float(body.frost)` passes): the gallery is how
 that is seen.
 
 ## The materials
 
-Five materials in `materials/`, in the Shaderlab format (`// @material 1`, one `// @control` line per
+Six materials in `materials/`, in the Shaderlab format (`// @material 1`, one `// @control` line per
 argument, a `vec4 material(vec2 uv)`); the host passes arguments by position, in `@control` order. Each is
 named by the BLAKE2b-256 of its bytes (`materials.ts`, checked by `tests/card-looks/materials.test.ts`), so
 **an edited file is a new material** that has to be published on each network (POCKET.md, "Publishing and
@@ -122,6 +118,7 @@ renewing the materials").
 | :-- | :-- | :-- |
 | body | `card-body.glsl` | The card itself: plastic or metal, its gradient, sheen, frost, the raised wordmark (`relief`), the procedural stipple, lit by the tilt. |
 | ink | `card-ink.glsl` | One channel of a mask in a colour: satin band, grain, foil and its catch colour. With `cut` it erases instead (the punch). |
+| text | `card-text.glsl` | The name and status in satin ink, read by brightness from the node's children, in either theme. |
 | coat | `card-coat.glsl` | The glossy clear coat over everything beneath it: a softbox reflection and a highlight that slide with the tilt. |
 | sticker | `card-sticker.glsl` | The caution tab: a lifted, glossy sticker with its symbol. |
 | progress | `card-progress.glsl` | The candidate's progress line, inlaid, with no image. |
@@ -175,11 +172,11 @@ the design explorer's cards beside ours. Look at it after every change, the flat
   as far as the host's renderer nodes allow. Never shrink a look to what the flat card can draw.
 - **The app's own card** (`apps/humanity-app/src/features/card/components/MemberCard.tsx`) draws
   this card. It takes the card state the Pocket card's road (`toPocketFaceState`, then `lookOf`, in
-  `cardLookOf`), draws the art on a DOM canvas (`drawCardArt`) and the layers with `webgl.ts`, from the
-  local `material-sources.ts`, so nothing is fetched (`components/card-canvas.ts`, loaded with
-  `import()` so none of it is in the app's first chunk). The noise image the materials read (32768
+  `cardLookOf`), and draws the layers with `webgl.ts` over the words (`cardWordsBase`), from the
+  local `material-sources.ts` and the worker's own mask images (`components/card-mask-images.ts`), so nothing
+  is fetched (`components/card-canvas.ts`, loaded with `import()` so none of it is in the app's first chunk). The noise image the materials read (32768
   BLAKE2b hashes) is made a slice at a time while the page is idle (`noiseImageSoon`) and kept for the
-  page. The back it turns over to is the same body and coat with no art, mirrored. It is lit by the
+  page. The back it turns over to is the same body and coat with nothing on it, mirrored. It is lit by the
   device's orientation where the page may read it without a prompt, otherwise by a hovering pointer or a
   dragged finger, with the material's idle drift when nothing drives it (none of it under reduced
   motion), and it draws only on demand and only on screen (`domain/card-surface-engine.ts`, which the
@@ -210,9 +207,9 @@ presets and images from the worker archive. `flat.ts` turns a look's `CardDesign
   the ground's near-black or `FgPrimary`'s near-white, whichever the design's colour is on its body, at
   the opacity that lands on the colour the materials lay (`INK`'s amounts). The mark and QR glyph come in
   both (`mark.png`, `mark-light.png`, `qr.png`, `qr-light.png`).
-- **Name.** Cut short with three dots where it would run past `NAME_ROOM`, the room the materials card's
-  art cuts it to (`pocket/flat-name.ts`): a renderer node cannot measure or clip text, so its width is
-  estimated from Inter Regular's advances at the preset's size.
+- **Name.** Cut short with three dots where it would run past `NAME_ROOM`, here and under the
+  materials card alike (`pocket/flat-name.ts`): a renderer node cannot measure or clip text, so its width is
+  estimated from Manrope SemiBold's advances at the preset's size.
 - **Mark.** A member's foil mark is drawn as it looks at rest (`foilAtRest` in `material-constants.ts`,
   fitted to the gallery): mid grey on the silvers, near-white on the darker metals. It does not take the
   rank's catch colour: the flat card is the card at rest, and the catch is what the materials card shows
@@ -249,9 +246,8 @@ What the renderer leaves out, so the flat card cannot match:
   visible at rest) is left out.
 - **Theme.** The arithmetic is the dark theme's. In a light theme `BgSurfaceMain` and `FgPrimary` swap, so the
   card inverts (white plastic draws dark), while the images keep their colours.
-- **Text.** The name is `TitleMediumRegular` (16, regular) against the art's Inter Medium 21: no larger
-  preset below the bold 32 and no weight choice. Its cut is an estimate (see "Name"): a font the host
-  draws wider than Inter could still reach the QR glyph.
+- **Text.** The same host text as the materials card, without its satin and grain. Its cut is an estimate
+  (see "Name"): a font the host draws wider than Manrope could still reach the QR glyph.
 - **Width.** No fractional widths: the progress line is laid out for the narrowest card (`STRIPE_WIDTH`), so
   on a wider card it ends short of where the materials line does.
 - **Shapes.** No triangles, rotations or per-corner radii: the cut corner is a stair of 1dp rows, and the

@@ -10,13 +10,13 @@
  *   Either there is no read of the person's standing to draw (the card was
  *   just added, the first read failed, or they have not shared who they are),
  *   or the materials card is on its way: the blueprint is the materials
- *   node's children, which the host draws while it loads the materials. It
- *   shows nothing about anyone, so it is right before anything is known.
+ *   node's children, which the host draws while it loads the materials, and
+ *   there it carries the person's name and status. On its own it shows
+ *   nothing about anyone, so it is right before anything is known.
  * - **Materials** (`card-looks/layers.ts`): the card is set up and the host
  *   draws materials (shaders), and has not reported them failing for this
  *   card. Every standing has a look (`card-looks/look.ts`), Caution and
- *   Suspended included. The worker draws the art first; until it lands the
- *   host keeps showing the face it has.
+ *   Suspended included.
  * - **Flat** (`humanity-face.ts`): the card is set up, and the host draws no
  *   materials, or reported them failing (a material expired on Bulletin, say).
  *
@@ -27,7 +27,7 @@
  */
 import type { RendererNode } from "@parity/truapi";
 
-import { cardLayers, type CardArt } from "@humanity/shared/card-looks/layers.ts";
+import { cardLayers } from "@humanity/shared/card-looks/layers.ts";
 import { lookOf } from "@humanity/shared/card-looks/look.ts";
 import { blueprintFace } from "@humanity/shared/pocket/card-blueprint.ts";
 import { humanityFace, type PocketFace } from "@humanity/shared/pocket/humanity-face.ts";
@@ -52,10 +52,15 @@ export function cardFaceKind({ face, hostDrawsMaterials, materialsFailed }: Card
   return "flat";
 }
 
-/** The materials stack of `face`'s look over the blueprint, which the host draws while it loads the materials. */
-export function materialsFace(face: PocketFace, art: CardArt): RendererNode {
+/**
+ * The materials stack of `face`'s look over the blueprint with the person's
+ * name and status on it, which the host draws while it loads the materials
+ * and the stack then prints in the card's ink.
+ */
+export function materialsFace({ name, state }: PocketFace): RendererNode {
+  const look = lookOf(state);
   return {
     tag: "Materials",
-    value: { props: { layers: cardLayers(lookOf(face.state), art) }, children: [blueprintFace()] },
+    value: { props: { layers: cardLayers(look) }, children: [blueprintFace({ name, status: look.status })] },
   };
 }

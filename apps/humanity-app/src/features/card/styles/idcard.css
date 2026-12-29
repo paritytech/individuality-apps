@@ -198,13 +198,11 @@
   white-space: nowrap;
 }
 .idcard-name {
-  font-weight: 500;
   overflow: hidden;
   text-overflow: ellipsis;
   opacity: var(--c-name-o);
 }
 .idcard-status {
-  font-weight: 400;
   text-transform: uppercase;
   opacity: var(--c-status-o);
 }

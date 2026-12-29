@@ -18,8 +18,10 @@
  * `tests/card-looks/layers.test.ts` checks every look's stack against the
  * files.
  *
- * The masks the layers read (`CardArt`) are drawn by `art.ts`, where there is
- * a canvas: this module only places them.
+ * Nothing here is drawn per person: the shapes the layers print are fixed
+ * images (`MASKS`), and the name and status are the host's own text, read from
+ * the node's children (`nameLayer`). So a stack is a few KiB of arguments, on
+ * any host, with no canvas behind it.
  */
 import type { MaterialInstance, Parameter } from "@parity/truapi";
 
@@ -36,45 +38,69 @@ import {
   type CardDesign,
   type OverlayBox,
 } from "@humanity/shared/card-looks/designs.ts";
-import type { CardLook, CardOverlay } from "@humanity/shared/card-looks/look.ts";
+import type { CardLook } from "@humanity/shared/card-looks/look.ts";
 import { CARD_MATERIALS, type CardMaterialName, type ControlType } from "@humanity/shared/card-looks/materials.ts";
-import { ART_WIDTH, CARD_HEIGHT, QR_BOX, STRIPE_BOX } from "@humanity/shared/card-looks/card-layout.ts";
+import { DARK_THEME } from "@humanity/shared/card-looks/flat.ts";
+import {
+  ART_WIDTH,
+  CARD_HEIGHT,
+  MARK,
+  QR_BOX,
+  STRIPE_BOX,
+  TEXT_BOX,
+  WORDMARK,
+} from "@humanity/shared/card-looks/card-layout.ts";
 
-/** A PNG as `0x`-prefixed hex, at most 64 KiB (the host's inline image limit). */
-export type PngHex = `0x${string}`;
+type Box = readonly [x: number, y: number, width: number, height: number];
 
-/**
- * The mask images a look's layers read, drawn by `art.ts`.
- *
- * - `art`: `ART_WIDTH` x `CARD_HEIGHT` dp from the card's top-left. Red is the
- *   name and status, green the wordmark (a member's relief, blurred; a
- *   candidate's print, sharp; nothing on a device card), blue the Polkadot
- *   mark. The dark silver's stipple is the body material's own, not art.
- * - `qr`: the QR glyph in red, `QR_BOX.size` dp square.
- * - `overlay`: Caution's tab or Suspended's punch, in `OVERLAY_BOX` (see there
- *   for the channels), only on a card that has one.
- */
-export interface CardArt {
-  art: PngHex;
-  qr: PngHex;
-  overlay?: PngHex;
-}
+/** Room round a mask's shape, in dp, so its soft edge is not cut by the image's. */
+const MARGIN = 1;
 
 /**
- * Where each overlay's mask sits, in dp, anchored to the card's right edge
- * (`box` of `CAUTION_TAB` and `SUSPENDED_PUNCH`, beside the shapes it holds:
- * `tests/card-looks/layers.test.ts` checks each shape fits its box).
+ * The fixed images the layers read, white on black: one file each in the
+ * worker's archive, made from the brand's shapes by `npm run
+ * humanity:pocket:images`. `box` is what a file covers, in dp from the card's
+ * top-left, or from its right edge for the parts anchored there (`fromRight`:
+ * `x` is then the inset).
  *
- * - `caution`: the tab. Red is the die-cut shape, green the printed field
- *   (with the "!" drawn into it too, so the field runs solid under it), blue
- *   the "!" (`materials/card-sticker.glsl`).
- * - `suspended`: the punch. Red is the lit rim, green the shaded rim, blue the
+ * The host keeps the last face it was sent, which names these files, and draws
+ * it from the archive it has now: a file's picture may change, but renaming or
+ * removing one leaves that stored face without it.
+ *
+ * - `relief`: a member's wordmark as a height, blurred so the body's light
+ *   rounds its edges. The body material reads it over the whole card.
+ * - `print`: a candidate's wordmark, sharp.
+ * - `none`: nothing, for a body with no wordmark.
+ * - `mark`, `qr`: the Polkadot mark and the QR glyph.
+ * - `tab`: Caution's. Red is the die-cut shape, green the printed field (with
+ *   the "!" drawn into it too, so the field runs solid under it), blue the "!"
+ *   (`materials/card-sticker.glsl`).
+ * - `punch`: Suspended's. Red is the lit rim, green the shaded rim, blue the
  *   hole and the cut corner, taken out of the card.
  */
-export const OVERLAY_BOX: Readonly<Record<Exclude<CardOverlay, "none">, OverlayBox>> = {
-  caution: CAUTION_TAB.box,
-  suspended: SUSPENDED_PUNCH.box,
-};
+export const MASKS = {
+  relief: { file: "pocket/masks/relief.png", box: [0, 0, ART_WIDTH, CARD_HEIGHT] },
+  print: { file: "pocket/masks/print.png", box: [0, WORDMARK.top - 4, ART_WIDTH, CARD_HEIGHT - WORDMARK.top + 4] },
+  none: { file: "pocket/masks/none.png", box: [0, 0, 1, 1] },
+  mark: {
+    file: "pocket/masks/mark.png",
+    box: [MARK.left - MARGIN, MARK.top - MARGIN, MARK.width + 2 * MARGIN, MARK.height + 2 * MARGIN],
+  },
+  qr: {
+    file: "pocket/masks/qr.png",
+    box: [QR_BOX.right - MARGIN, QR_BOX.top - MARGIN, QR_BOX.size + 2 * MARGIN, QR_BOX.size + 2 * MARGIN],
+    fromRight: true,
+  },
+  tab: { file: "pocket/masks/tab.png", box: insetOf(CAUTION_TAB.box), fromRight: true },
+  punch: { file: "pocket/masks/punch.png", box: insetOf(SUSPENDED_PUNCH.box), fromRight: true },
+} as const satisfies Record<string, { file: string; box: Box; fromRight?: true }>;
+
+export type MaskName = keyof typeof MASKS;
+
+/** An overlay's box as the materials take it: right inset, top, width, height. */
+function insetOf({ x, y, width, height }: OverlayBox): Box {
+  return [x - width, y, width, height];
+}
 
 /** IEEE 754 single-precision bit patterns, which is how a material takes numbers. */
 function bits(value: number): number {
@@ -111,10 +137,16 @@ function rgb(hex: string): [number, number, number] {
 
 const vec3 = (hex: string): ArgumentOf<"vec3"> => ({ tag: "Vec3", value: rgb(hex).map(bits) });
 const tinted = ([colour, amount]: readonly [string, number]): ArgumentOf<"vec4"> => vec4([...rgb(colour), amount]);
-const image = (hex: PngHex): ArgumentOf<"samplerVec4"> => ({
+const image = (mask: MaskName): ArgumentOf<"samplerVec4"> => ({
   tag: "SamplerVec4",
-  value: { tag: "Source", value: { tag: "Inline", value: hex } },
+  value: { tag: "Source", value: { tag: "Archive", value: MASKS[mask].file } },
 });
+
+/** A colour's brightness, 0 to 1, as the text material measures it. */
+function brightnessOf(hex: string): number {
+  const [r, g, b] = rgb(hex);
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
 
 /** The light's arguments, the last five of every material. */
 const tilt = () => ({
@@ -125,14 +157,11 @@ const tilt = () => ({
   drift: float(TILT.drift),
 });
 
-const ANCHOR = { left: 0, right: 1, stretch: 2 } as const;
-const WHOLE = [0, 0, ART_WIDTH, CARD_HEIGHT] as const;
+const ANCHOR = { left: 0, right: 1 } as const;
 
 interface Ink {
-  image: PngHex;
-  channel: 0 | 1 | 2;
-  box: readonly [number, number, number, number];
-  anchor: (typeof ANCHOR)[keyof typeof ANCHOR];
+  mask: MaskName;
+  channel?: 0 | 1 | 2;
   colour: string;
   amount: number;
   grain: number;
@@ -142,13 +171,14 @@ interface Ink {
   cut?: number;
 }
 
-/** One layer of `materials/card-ink.glsl`. */
+/** One layer of `materials/card-ink.glsl`: a mask printed where it belongs. */
 function ink(layer: Ink): MaterialInstance {
+  const { box, ...placed } = MASKS[layer.mask];
   return materialLayer("ink", {
-    art: image(layer.image),
-    channel: float(layer.channel),
-    box: vec4(layer.box),
-    anchor: float(layer.anchor),
+    art: image(layer.mask),
+    channel: float(layer.channel ?? 0),
+    box: vec4(box),
+    anchor: float("fromRight" in placed ? ANCHOR.right : ANCHOR.left),
     colour: vec3(layer.colour),
     amount: float(layer.amount),
     grain: float(layer.grain),
@@ -161,12 +191,12 @@ function ink(layer: Ink): MaterialInstance {
   });
 }
 
-/** The card itself, and a member's wordmark (`art`'s green) and stipple standing out of it. */
-export function bodyLayer(design: CardDesign, art: CardArt): MaterialInstance[] {
+/** The card itself with its stipple, and `relief` standing out of it: a member's wordmark, or nothing. */
+export function bodyLayer(design: CardDesign, relief: "relief" | "none"): MaterialInstance[] {
   const { body } = design;
   return [
     materialLayer("body", {
-      art: image(art.art),
+      art: image(relief),
       tint: vec3(body.tint),
       tint2: vec3(body.tint2),
       sheen: tinted(body.sheen),
@@ -184,28 +214,47 @@ export function bodyLayer(design: CardDesign, art: CardArt): MaterialInstance[] 
 }
 
 /** A candidate's wordmark, printed in the ink of their progress; nothing on any other card. */
-export function wordmarkPrintLayer(look: CardLook, art: CardArt): MaterialInstance[] {
+export function wordmarkPrintLayer(look: CardLook): MaterialInstance[] {
   if (look.stage !== "candidate") return [];
-  const print = candidatePrint(look.progress ?? 0);
-  return [ink({ image: art.art, channel: 1, box: WHOLE, anchor: ANCHOR.left, ...print })];
+  return [ink({ mask: "print", ...candidatePrint(look.progress ?? 0) })];
 }
 
-/** The name and the status line, in satin ink. */
-export function nameLayer(design: CardDesign, art: CardArt): MaterialInstance[] {
+/** 1dp inside the ground the children lay, so the ground's own soft edge is never read as text. */
+const TEXT_INSET = 1;
+
+/**
+ * The name and the status line, in satin ink: the host's own text, which the
+ * node's children lay in `TEXT_BOX` (`cardWords` in `pocket/card-blueprint.ts`)
+ * in `FgPrimary` on `BgSurfaceMain`. The status is fainter there, so it prints
+ * fainter here.
+ */
+export function nameLayer(design: CardDesign): MaterialInstance[] {
   return [
-    ink({ image: art.art, channel: 0, box: WHOLE, anchor: ANCHOR.left, colour: design.ink, ...INK.name, satin: INK.satin }),
+    materialLayer("text", {
+      box: vec4([
+        TEXT_BOX.left + TEXT_INSET,
+        TEXT_BOX.top + TEXT_INSET,
+        TEXT_BOX.right + TEXT_INSET,
+        TEXT_BOX.height - 2 * TEXT_INSET,
+      ]),
+      // The two swap in a light theme, and are as far apart.
+      contrast: float(brightnessOf(DARK_THEME.FgPrimary) - brightnessOf(DARK_THEME.BgSurfaceMain)),
+      colour: vec3(design.ink),
+      amount: float(INK.name.amount),
+      grain: float(INK.name.grain),
+      satin: float(INK.satin),
+      cardHeight: float(CARD_HEIGHT),
+      ...tilt(),
+    }),
   ];
 }
 
 /** The Polkadot mark: printed, or foil that catches the rank's colour. */
-export function markLayer(design: CardDesign, art: CardArt): MaterialInstance[] {
+export function markLayer(design: CardDesign): MaterialInstance[] {
   const { mark } = design;
   return [
     ink({
-      image: art.art,
-      channel: 2,
-      box: WHOLE,
-      anchor: ANCHOR.left,
+      mask: "mark",
       colour: mark.colour,
       amount: 1,
       grain: mark.foil ? 0 : 0.5,
@@ -216,18 +265,8 @@ export function markLayer(design: CardDesign, art: CardArt): MaterialInstance[] 
 }
 
 /** The QR glyph in the top-right corner, in satin ink. */
-export function qrLayer(design: CardDesign, art: CardArt): MaterialInstance[] {
-  return [
-    ink({
-      image: art.qr,
-      channel: 0,
-      box: [QR_BOX.right, QR_BOX.top, QR_BOX.size, QR_BOX.size],
-      anchor: ANCHOR.right,
-      colour: design.qr,
-      ...INK.qr,
-      satin: INK.satin,
-    }),
-  ];
+export function qrLayer(design: CardDesign): MaterialInstance[] {
+  return [ink({ mask: "qr", colour: design.qr, ...INK.qr, satin: INK.satin })];
 }
 
 /** A candidate's progress line, filled to their progress; nothing on any other card. */
@@ -251,17 +290,14 @@ export function coatLayer(design: CardDesign): MaterialInstance[] {
   return [materialLayer("coat", { gloss: float(design.coat), sharpness: float(COAT.sharpness), ...tilt() })];
 }
 
-/** Box of an overlay's mask, as the materials take it: right inset, top, width, height. */
-const overlayBox = ({ x, y, width, height }: OverlayBox) => [x - width, y, width, height] as const;
-
 /** What a member's state adds on top of the unchanged card: Caution's tab, Suspended's hole and cut. */
-export function overlayLayers(look: CardLook, art: CardArt): MaterialInstance[] {
-  if (look.overlay === "none" || art.overlay === undefined) return [];
+export function overlayLayers(look: CardLook): MaterialInstance[] {
+  if (look.overlay === "none") return [];
   if (look.overlay === "caution") {
     return [
       materialLayer("sticker", {
-        art: image(art.overlay),
-        box: vec4(overlayBox(OVERLAY_BOX.caution)),
+        art: image("tab"),
+        box: vec4(MASKS.tab.box),
         anchor: float(ANCHOR.right),
         colour: vec3(CAUTION_TAB.colour),
         symbol: vec3(CAUTION_TAB.symbol),
@@ -272,8 +308,7 @@ export function overlayLayers(look: CardLook, art: CardArt): MaterialInstance[] 
       }),
     ];
   }
-  const box = overlayBox(OVERLAY_BOX.suspended);
-  const at = { image: art.overlay, box, anchor: ANCHOR.right, grain: 0 } as const;
+  const at = { mask: "punch", grain: 0 } as const;
   const { rim } = SUSPENDED_PUNCH;
   const shade = punchShadeOf(designOf(look));
   return [
@@ -283,17 +318,17 @@ export function overlayLayers(look: CardLook, art: CardArt): MaterialInstance[] 
   ];
 }
 
-/** The materials stack of `look` over its `art`, bottom first. */
-export function cardLayers(look: CardLook, art: CardArt): MaterialInstance[] {
+/** The materials stack of `look`, bottom first, over children that lay the card's words (`nameLayer`). */
+export function cardLayers(look: CardLook): MaterialInstance[] {
   const design = designOf(look);
   return [
-    ...bodyLayer(design, art),
-    ...wordmarkPrintLayer(look, art),
-    ...nameLayer(design, art),
-    ...markLayer(design, art),
-    ...qrLayer(design, art),
+    ...bodyLayer(design, look.stage === "member" ? "relief" : "none"),
+    ...wordmarkPrintLayer(look),
+    ...nameLayer(design),
+    ...markLayer(design),
+    ...qrLayer(design),
     ...progressLayer(look),
     ...coatLayer(design),
-    ...overlayLayers(look, art),
+    ...overlayLayers(look),
   ];
 }

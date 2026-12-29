@@ -5,7 +5,8 @@ import type { RendererNode } from "@parity/product-sdk/renderer";
 import { describe, expect, it } from "vitest";
 
 import { blueprintFace } from "@humanity/shared/pocket/card-blueprint.ts";
-import { MARK, QR_BOX, WORDMARK_CROP, WORDMARK_SLICES } from "@humanity/shared/card-looks/card-layout.ts";
+import { flatNameWidth } from "@humanity/shared/pocket/flat-name.ts";
+import { MARK, NAME, NAME_ROOM, QR_BOX, STATUS, TEXT_BOX, WORDMARK_CROP, WORDMARK_SLICES } from "@humanity/shared/card-looks/card-layout.ts";
 
 import { androidVerdict, hostLayoutProblems, imagesIn, missingImages } from "./face-rules.ts";
 
@@ -45,5 +46,39 @@ describe("blueprintFace", () => {
 
   it("is the same every time, so a host can be sent it once", () => {
     expect(JSON.stringify(blueprintFace())).toBe(JSON.stringify(face));
+  });
+});
+
+describe("blueprintFace with a person's words", () => {
+  const face = blueprintFace({ name: "alice.01", status: "Fresh Member" }) as RendererNode;
+  const layers = (node: RendererNode) => (node as Extract<RendererNode, { tag: "Box" }>).value.children;
+  /** The layers the words add, in drawing order. */
+  const added = layers(face).slice(layers(blueprintFace() as RendererNode).length - 1, -1);
+  const texts = (node: unknown): string[] => [...JSON.stringify(node).matchAll(/"text":"([^"]*)"/g)].map((m) => m[1]!);
+
+  it("is a face both hosts draw alike", () => {
+    expect(androidVerdict(face)).toEqual({ errors: [], warnings: [] });
+    expect(hostLayoutProblems(face, "blueprint with words")).toEqual([]);
+  });
+
+  it("adds a solid ground, then the name and the status over it, and nothing after them but the card's edge", () => {
+    expect(added).toHaveLength(3);
+    expect(JSON.stringify(added[0])).toContain('"color":"BgSurfaceMain"');
+    expect(JSON.stringify(added[0])).not.toContain("Opacity");
+    expect(added.map(texts)).toEqual([[], ["alice.01"], ["FRESH MEMBER"]]);
+  });
+
+  it("puts the ground where the text material reads, and the words inside it", () => {
+    const paddingOf = (node: unknown) => /"Padding","value":(\{[^}]*\})/.exec(JSON.stringify(node))![1]!;
+    expect(JSON.parse(paddingOf(added[0]))).toEqual({ top: TEXT_BOX.top, end: TEXT_BOX.right, bottom: 0, start: TEXT_BOX.left });
+    expect(JSON.parse(paddingOf(added[1]))).toEqual({ top: NAME.top, end: 0, bottom: 0, start: NAME.left });
+    expect(JSON.parse(paddingOf(added[2]))).toEqual({ top: STATUS.top, end: 0, bottom: 0, start: STATUS.left });
+  });
+
+  it("has no status line where the card has none, and cuts a long name short of the QR glyph", () => {
+    expect(texts(blueprintFace({ name: "alice.01", status: null }))).toEqual(["alice.01"]);
+    const [name] = texts(blueprintFace({ name: "wolfeschlegelsteinhausen.9999", status: null }));
+    expect(name).toMatch(/^wolfe.*\.\.\.$/);
+    expect(flatNameWidth(name!)).toBeLessThanOrEqual(NAME_ROOM);
   });
 });

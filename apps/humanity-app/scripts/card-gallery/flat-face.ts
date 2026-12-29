@@ -9,7 +9,7 @@
  * modifiers in Compose's order (`JsModifierExt.kt` in `trinity-user-agents`):
  * opacity, then the background and border, then the padding, then the size,
  * so a padding sits outside a fixed size and a fill takes what is left. Tokens
- * are the dark theme's (`DARK_THEME`), text is Inter in the SDK's presets, and
+ * are the dark theme's (`DARK_THEME`), text is the phone's in the SDK's presets, and
  * images come from the worker's `public/` (the archive the host reads them
  * from), the PNGs `npm run humanity:pocket:images` renders. It is a preview,
  * not the host: what it shows is right where the face rules (`face-rules.ts`)
@@ -18,13 +18,13 @@
 import { DARK_THEME } from "@humanity/shared/card-looks/flat.ts";
 import type { ColorToken, Modifier, RendererNode, Shape, TypographyStyle } from "@humanity/shared/renderer/index.ts";
 
-/** The SDK's text presets as the host sets them: size and line height in sp, weight. */
-const TYPE: Record<TypographyStyle, [number, number, number]> = {
-  HeadlineLarge: [32, 40, 700],
-  TitleMediumRegular: [16, 24, 400],
-  BodyLargeRegular: [16, 24, 400],
-  BodyMediumRegular: [14, 20, 400],
-  BodySmallRegular: [12, 16, 400],
+/** The SDK's text presets as the host sets them: size and line height in sp, weight, family. */
+const TYPE: Record<TypographyStyle, [number, number, number, string]> = {
+  HeadlineLarge: [32, 40, 700, "Manrope"],
+  TitleMediumRegular: [16, 24, 600, "Manrope"],
+  BodyLargeRegular: [16, 24, 400, "Inter"],
+  BodyMediumRegular: [14, 20, 400, "Inter"],
+  BodySmallRegular: [12, 16, 400, "Inter"],
 };
 
 const SELF: Record<string, string> = { Start: "start", Top: "start", Center: "center", End: "end", Bottom: "end" };
@@ -153,8 +153,8 @@ export function domOf(node: RendererNode): HTMLElement {
     }
     case "Text": {
       const el = document.createElement("div");
-      const [size, line, weight] = TYPE[(props["style"] as TypographyStyle | undefined) ?? "BodyMediumRegular"];
-      el.style.font = `${weight} ${size}px/${line}px "Humanity Inter", sans-serif`;
+      const [size, line, weight, family] = TYPE[(props["style"] as TypographyStyle | undefined) ?? "BodyMediumRegular"];
+      el.style.font = `${weight} ${size}px/${line}px "${family}", sans-serif`;
       el.style.whiteSpace = "nowrap";
       el.style.color = colour((props["color"] as ColorToken | undefined) ?? "FgPrimary");
       el.textContent = children.map((child) => (child as { value?: { text?: string } }).value?.text ?? "").join("");
