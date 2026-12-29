@@ -37,10 +37,12 @@ export interface RawStreak {
   value: number;
 }
 
-/** The raw `Score.Participants` recognition value exactly as papi decodes it. */
+/** The raw `Score.Participants` recognition value exactly as papi decodes it:
+ *  `Recognized(id)` before runtime 3_007_000, `Recognized { id,
+ *  newly_recognized }` from it on. `Suspended` carries the bare id in both. */
 export interface RawRecognition {
   type: string;
-  value: bigint | undefined;
+  value?: bigint | { id: bigint; newly_recognized: boolean } | undefined;
 }
 
 /** The raw PAPI-shaped participant; every field is treated as untrusted.
