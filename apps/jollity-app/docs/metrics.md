@@ -199,6 +199,9 @@ transport's submit hook, which carries no frame contents.
 | `app.front_door_held` | counter | | `app.route` | A page load that landed past the home page was sent home first. | `components/front-door.tsx` |
 | `app.previous_end` | counter | | `previous.end`, `previous.in_game` | How the previous page session ended, read at the next open. | `lib/telemetry/index.ts` |
 | `build.check_retries` | counter | | `build.stale` | Extra attempts the stale-build check needed for a definite answer. | `lib/release/use-stale-build.ts` |
+| `navigate.fallback` (Logs row) | log | | `navigate.host`, `navigate.outcome` = `fallback-location` | The host's `navigateTo` threw and the app loaded the target in its own WebView instead. Only the target's hostname is sent, never the link; the error text is masked and has the link cut out. | `lib/host/navigate.ts` via `lib/telemetry/index.ts` |
+| `chat.card.shown` | counter | | `slot`, `game`, `kickoff`, `registered` | The chat game card changed face. `kickoff` is the time to kickoff in a bucket: `before-10m`, `10m-1m`, `1m-0`, `0-5m`, `after-5m`; `registered` is `true` or `false`. A Logs row with the exact `kickoff_s` goes with it. | `apps/jollity-worker/src/index.ts` |
+| `chat.card.play_tapped` | counter | | `game`, `slot`, `kickoff` | The player pressed the card's open-game action. `slot` is the face on show (`none` before the first); `kickoff` as above, with `kickoff_s` in the Logs row. | `apps/jollity-worker/src/index.ts` |
 | `chat.worker.heartbeat` | counter | | `worker.status`, `worker.release`, `worker.expected_release` | One verdict per app open on the chat worker's heartbeat. | `lib/telemetry/index.ts` |
 | `chat.worker.heartbeat_age_ms` | distribution | millisecond | as above | Age of the heartbeat, when it could be read. | `lib/telemetry/index.ts` |
 
@@ -209,6 +212,7 @@ transport's submit hook, which carries no frame contents.
 | `chain.health` | distribution | millisecond | `chain.health.where`, `chain.health.outcome`, `chain.health.error_class` | Latency of each chain health probe. | `lib/game-source.ts` |
 | `chain.health` | counter | | `chain.health.where`, `chain.health.outcome` | One per probe that was not healthy. Sent under the same name as the distribution above; filter by metric type. | `lib/telemetry/index.ts` |
 | `chain.retries` | counter | | `chain.retry_reason`, `chain.retry_operation`, `chain.retry_succeeded` | One recovery from a block that was no longer pinned, or from an interrupted host read. | `lib/chain-retry.ts` |
+| `chain.health` (Logs row) | log | | `chain.health.where`, `chain.health.outcome` = `recovered`, `chain.health.stall_ms`, `chain.health.failed_probes`, `chain.health.first_error_class`, `chain.health.registered` | The first healthy probe after failed ones: the host's chain connection came back by itself. `stall_ms` runs on the wall clock, from the first failed probe; declined probes neither start nor end the streak. Healthy probes with no failure before them log nothing. | `lib/telemetry/index.ts` |
 | `chain.reconnecting_shown` | counter | | `chain.health.where`, `chain.reconnecting_reason` | The "reconnecting" notice was shown. | `lib/use-reconnect-window.ts` |
 | `chain.reconnecting_escalated` | counter | | as above | The notice escalated to the restart advice. | `lib/use-reconnect-window.ts` |
 | `chain.reconnecting_recovered_ms` | distribution | millisecond | as above | Time from the notice to recovery without a restart. | `lib/use-reconnect-window.ts` |

@@ -14,10 +14,13 @@ vi.mock("@parity/product-sdk-host", () => ({
   },
 }))
 vi.mock("../debug/log-store", () => ({ devLog: vi.fn() }))
+vi.mock("../telemetry", () => ({ reportNavigateFallback: vi.fn() }))
 
 import { openLink, openNotificationSettings } from "./navigate"
+import { reportNavigateFallback } from "../telemetry"
 
 afterEach(() => {
+  vi.mocked(reportNavigateFallback).mockClear()
   host.inside = true
   host.error = null
   host.refusal = null
@@ -32,6 +35,7 @@ describe("openLink", () => {
     await openLink("polkadotapp://pocket/open?product=peopl.paseo&card=humanity")
     expect(host.opened).toEqual(["polkadotapp://pocket/open?product=peopl.paseo&card=humanity"])
     expect(location.href).toBe("")
+    expect(reportNavigateFallback).not.toHaveBeenCalled()
   })
 
   it("swallows a host refusal and falls back to the browser location", async () => {
@@ -41,6 +45,7 @@ describe("openLink", () => {
     await expect(openLink("https://peopl.paseo")).resolves.toBeUndefined()
     expect(host.opened).toEqual(["https://peopl.paseo"])
     expect(location.href).toBe("https://peopl.paseo")
+    expect(reportNavigateFallback).toHaveBeenCalledWith("https://peopl.paseo", host.error)
   })
 })
 
