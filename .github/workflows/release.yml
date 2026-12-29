@@ -173,7 +173,7 @@ jobs:
       - uses: actions/checkout@v7
 
       - name: Restore the staged CIDs
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v6
         with:
           path: .deploy-result/paseo-next-v2.json
           key: release-cid-${{ github.sha }}
@@ -292,7 +292,7 @@ jobs:
 
       - name: Create the release
         id: release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           tag_name: ${{ needs.version.outputs.tag }}
           name: Jollity ${{ needs.version.outputs.version }}

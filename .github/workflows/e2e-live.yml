@@ -309,9 +309,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version-file: .nvmrc
           check-latest: true
@@ -362,9 +362,9 @@ jobs:
       contents: read
       actions: read
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version-file: .nvmrc
           check-latest: true
@@ -429,7 +429,7 @@ jobs:
       - name: Already played this game?
         id: played
         if: steps.probe.outputs.decision == 'play'
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v6
         with:
           path: played.txt
           key: ${{ steps.probe.outputs.dedupe_key }}
@@ -456,7 +456,7 @@ jobs:
         if: steps.final.outputs.decision == 'play' && inputs.bots == 'rotate'
         run: echo "${{ inputs.network || 'previewnet' }} ${{ steps.rotation.outputs.rotation_half }}" > rotation-play.txt
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: steps.final.outputs.decision == 'play' && inputs.bots == 'rotate'
         with:
           name: e2e-rotation-play-${{ inputs.network || 'previewnet' }}-${{ github.run_id }}-${{ steps.rotation.outputs.rotation_half }}
@@ -570,9 +570,9 @@ jobs:
       E2E_IDENTITIES: ${{ vars[inputs.network == 'paseo-next-v2' && 'E2E_IDENTITIES' || 'E2E_IDENTITIES_PREVIEWNET'] }}
       E2E_FRESH_IDENTITIES: ${{ vars[inputs.network == 'paseo-next-v2' && 'E2E_FRESH_IDENTITIES' || 'E2E_FRESH_IDENTITIES_PREVIEWNET'] }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version-file: .nvmrc
           check-latest: true
@@ -607,7 +607,7 @@ jobs:
           echo "version=$(node -p "require('@playwright/test/package.json').version")" >> "$GITHUB_OUTPUT"
           echo "PLAYWRIGHT_BROWSERS_PATH=$RUNNER_TEMP/ms-playwright" >> "$GITHUB_ENV"
 
-      - uses: actions/cache@v4
+      - uses: actions/cache@v6
         id: browsers
         with:
           path: ${{ runner.temp }}/ms-playwright
@@ -766,7 +766,7 @@ jobs:
       # Named files only: nothing here can reach a host state dir, which is
       # under $RUNNER_TEMP anyway. TWO artifacts per runner (names are defined
       # in scripts/e2e-live/result.ts): the small one is all gather downloads.
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: e2e-live-${{ github.run_id }}-attempt-${{ github.run_attempt }}-${{ env.E2E_EXECUTION_KEY }}-bot${{ matrix.bot1 }}-result
@@ -776,7 +776,7 @@ jobs:
             /tmp/e2e-live-out/bot-${{ matrix.bot1 }}/result-${{ matrix.bot1 }}.json
             /tmp/e2e-live-out/bot-${{ matrix.bot1 }}/screenshots-${{ matrix.bot1 }}.jsonl
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: e2e-live-${{ github.run_id }}-attempt-${{ github.run_attempt }}-${{ env.E2E_EXECUTION_KEY }}-bot${{ matrix.bot1 }}
@@ -804,7 +804,7 @@ jobs:
             /tmp/e2e-live-out/bot-${{ matrix.bot1 }}/screenshots/**
             /tmp/e2e-live-out/bot-${{ matrix.bot1 }}/narration-proof/**
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always() && matrix.bot2
         with:
           name: e2e-live-${{ github.run_id }}-attempt-${{ github.run_attempt }}-${{ env.E2E_EXECUTION_KEY }}-bot${{ matrix.bot2 }}-result
@@ -814,7 +814,7 @@ jobs:
             /tmp/e2e-live-out/bot-${{ matrix.bot2 }}/result-${{ matrix.bot2 }}.json
             /tmp/e2e-live-out/bot-${{ matrix.bot2 }}/screenshots-${{ matrix.bot2 }}.jsonl
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always() && matrix.bot2
         with:
           name: e2e-live-${{ github.run_id }}-attempt-${{ github.run_attempt }}-${{ env.E2E_EXECUTION_KEY }}-bot${{ matrix.bot2 }}
@@ -841,7 +841,7 @@ jobs:
             /tmp/e2e-live-out/bot-${{ matrix.bot2 }}/taps-*.log
             /tmp/e2e-live-out/bot-${{ matrix.bot2 }}/screenshots/**
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always() && matrix.bot3
         with:
           name: e2e-live-${{ github.run_id }}-attempt-${{ github.run_attempt }}-${{ env.E2E_EXECUTION_KEY }}-bot${{ matrix.bot3 }}-result
@@ -851,7 +851,7 @@ jobs:
             /tmp/e2e-live-out/bot-${{ matrix.bot3 }}/result-${{ matrix.bot3 }}.json
             /tmp/e2e-live-out/bot-${{ matrix.bot3 }}/screenshots-${{ matrix.bot3 }}.jsonl
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always() && matrix.bot3
         with:
           name: e2e-live-${{ github.run_id }}-attempt-${{ github.run_attempt }}-${{ env.E2E_EXECUTION_KEY }}-bot${{ matrix.bot3 }}
@@ -889,9 +889,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: ${{ fromJSON(needs.probe.outputs.job_minutes || '30') }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version-file: .nvmrc
           check-latest: true
@@ -946,7 +946,7 @@ jobs:
           E2E_RUN_BOT_ACCOUNTS: ${{ needs.probe.outputs.run_bot_accounts }}
         run: npx tsx scripts/e2e-live/redact-players.mts chain-reports
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: e2e-live-${{ github.run_id }}-attempt-${{ github.run_attempt }}-${{ env.E2E_EXECUTION_KEY }}-chain-stages
@@ -990,9 +990,9 @@ jobs:
       CREW_INPUTS: ${{ toJSON(inputs) }}
       CREW_PLAY_CONCLUSION: ${{ needs.play.result }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version-file: .nvmrc
           check-latest: true
@@ -1000,7 +1000,7 @@ jobs:
 
       - run: npm ci
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         continue-on-error: true
         with:
           name: e2e-live-${{ github.run_id }}-attempt-${{ github.run_attempt }}-${{ env.E2E_EXECUTION_KEY }}-chain-stages
@@ -1124,7 +1124,7 @@ jobs:
           E2E_FRESH_IDENTITIES: ${{ vars[inputs.network == 'paseo-next-v2' && 'E2E_FRESH_IDENTITIES' || 'E2E_FRESH_IDENTITIES_PREVIEWNET'] }}
         run: npx tsx scripts/e2e-live/redact-players.mts gather-selected publication-out chain-reports
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() && (inputs.network || 'previewnet') == 'previewnet' }}
         with:
           name: crew-publication-${{ github.run_id }}-attempt-${{ github.run_attempt }}-${{ env.E2E_EXECUTION_KEY }}
@@ -1132,7 +1132,7 @@ jobs:
           if-no-files-found: error
           retention-days: 3
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}
         with:
           name: e2e-live-${{ github.run_id }}-attempt-${{ github.run_attempt }}-${{ env.E2E_EXECUTION_KEY }}-gather-evidence
@@ -1145,7 +1145,7 @@ jobs:
       # The annotation matrix consumes exactly the attempt set gather selected.
       # This is separate from the original heavy artifacts: derived videos can
       # never replace or mutate the WebRTC evidence they explain.
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}
         continue-on-error: true
         with:
@@ -1164,7 +1164,7 @@ jobs:
         if: ${{ !cancelled() && steps.gather.outputs.all_played == 'true' }}
         run: echo "game at ${{ needs.probe.outputs.game_at }} ${{ env.RUN_URL }}" > played.txt
 
-      - uses: actions/cache/save@v4
+      - uses: actions/cache/save@v6
         if: ${{ !cancelled() && steps.remember.outcome == 'success' }}
         with:
           path: played.txt
