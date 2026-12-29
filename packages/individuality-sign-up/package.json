@@ -28,9 +28,9 @@
     "@individuality/name-link": "*",
     "@individuality/people-chain": "*",
     "@individuality/shared-records": "*",
-    "@noble/curves": "^2.3.0",
-    "@noble/hashes": "^2.3.0",
-    "@scure/sr25519": "2.4.0"
+    "@noble/curves": "^2.5.2",
+    "@noble/hashes": "^2.5.1",
+    "@scure/sr25519": "2.5.0"
   },
   "peerDependencies": {
     "@parity/product-sdk-individuality": "0.13.1",

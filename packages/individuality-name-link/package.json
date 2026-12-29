@@ -23,8 +23,8 @@
   },
   "dependencies": {
     "@individuality/people-chain": "*",
-    "@noble/hashes": "^2.3.0",
-    "@scure/sr25519": "^2.3.0"
+    "@noble/hashes": "^2.5.1",
+    "@scure/sr25519": "^2.5.0"
   },
   "peerDependencies": {
     "@parity/product-sdk-individuality": "0.13.1",

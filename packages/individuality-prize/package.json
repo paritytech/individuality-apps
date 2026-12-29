@@ -30,7 +30,7 @@
     "polkadot-api": "^3.2.1"
   },
   "devDependencies": {
-    "@noble/hashes": "^2.3.0",
+    "@noble/hashes": "^2.5.1",
     "@parity/product-sdk-individuality": "0.13.1",
     "polkadot-api": "^3.2.1"
   }
