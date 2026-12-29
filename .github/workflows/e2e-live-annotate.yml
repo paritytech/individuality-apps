@@ -60,8 +60,8 @@ jobs:
       E2E_EXECUTION_KEY: ${{ matrix.execution_key }}
       SOURCE_ATTEMPT: ${{ matrix.source_attempt }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version-file: .nvmrc
           check-latest: true
@@ -78,7 +78,7 @@ jobs:
           echo "approved=true" >> "$GITHUB_OUTPUT"
       - name: Download the source publication bundle
         if: steps.approval.outputs.approved == 'true'
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: ${{ matrix.artifact_name }}
           path: selected-results
@@ -87,7 +87,7 @@ jobs:
           run-id: ${{ github.event.workflow_run.id }}
       - name: Download every annotated player POV
         if: steps.approval.outputs.approved == 'true'
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           pattern: e2e-live-${{ github.event.workflow_run.id }}-attempt-${{ matrix.source_attempt }}-${{ matrix.execution_key }}-crew-hud-*-annotation-${{ github.run_attempt }}
           path: annotated-artifacts
@@ -100,7 +100,7 @@ jobs:
           selected-results/publication-out/publication-bundle.json
           annotated-artifacts released-publication-bundle.json
           --repository "$RELEASE_REPOSITORY"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: steps.approval.outputs.approved == 'true'
         with:
           name: e2e-live-${{ github.event.workflow_run.id }}-public-records-attempt-${{ matrix.source_attempt }}${{ github.event.workflow_run.path == '.github/workflows/e2e-live-nightly.yml' && format('-{0}', matrix.execution_key) || '' }}
@@ -128,10 +128,10 @@ jobs:
       SOURCE_RUN_ID: ${{ inputs.source_run_id || github.event.workflow_run.id }}
       SOURCE_ATTEMPT: ${{ inputs.source_run_attempt || github.event.workflow_run.run_attempt }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ github.event.repository.default_branch }}
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version-file: .nvmrc
           check-latest: true
@@ -177,10 +177,10 @@ jobs:
       EXECUTION_DIR: work/${{ matrix.directory }}
       BOTS: ${{ matrix.bots_label }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ github.event.repository.default_branch }}
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version-file: .nvmrc
           check-latest: true
@@ -198,7 +198,7 @@ jobs:
           ffmpeg -version
           ffprobe -version
       - name: Download the source run's selected result set
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         continue-on-error: true
         with:
           name: ${{ matrix.artifact_name }}
@@ -254,7 +254,7 @@ jobs:
             jq -n --arg runId "$RUN_ID" --argjson slot "$bot" --arg detail "recording renderer did not start; inspect the install and renderer preparation steps" '{version:1, runId:$runId, slot:$slot, detail:$detail}' > "annotated-recordings/bot-${bot}/annotation-unavailable.json"
           done
           jq -s --arg runId "$RUN_ID" '{version:1, runId:$runId, bots: map({slot:.slot, status:"unavailable", detail:.detail})}' annotated-recordings/bot-*/annotation-unavailable.json > annotated-recordings/annotation-summary.json
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always() && !cancelled()
         continue-on-error: true
         with:
