@@ -7,8 +7,8 @@
  * away instead gives the page the whole screen and a `resize`.
  *
  * Holds are counted here, in one place, so overlapping surfaces cannot flicker
- * the face: the first hold sends `shown: false`, the last release sends
- * `shown: true`. The release waits one tick, so a surface that replaces
+ * the face: the first hold hides it, the last release shows it again. The
+ * release waits one tick, so a surface that replaces
  * another (a route change, a StrictMode remount) takes the hold over without
  * the face coming back in between.
  *
@@ -107,7 +107,9 @@ async function setFaceShown(shown: boolean, onUserMoving?: () => void): Promise<
       logger.debug("No host API; the card face stays as it is (shown: {shown})", { shown });
       return;
     }
-    const result = await truApi.expandedCard.setFaceShown({ shown });
+    // shortcut: hosts read this call as setCardCovered({ covered }), the inverse of
+    // `shown`; call expandedCard.setCardCovered once the SDK is on @parity/truapi 0.34.
+    const result = await truApi.expandedCard.setFaceShown({ shown: !shown });
     if (result.isOk()) {
       logger.debug("Card face {state}", { state: shown ? "shown" : "hidden" });
       return;
