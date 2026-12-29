@@ -34,7 +34,9 @@ Every standing has a materials face, Caution and Suspended included.
   draws them. It shows nothing about anyone. It is the card's published preview, so it is what a card
   shows from the moment it is added until the worker first draws it, and it is the `Materials` node's
   children, which a host draws while it loads the materials. So the blueprint means the materials card
-  is coming.
+  is coming. The Polkadot app's iOS and Android apps bundle a copy of `blueprint.json` and the `blueprint-*`
+  images (`AssetPinnedPocketCards` in `trinity-user-agents`) as the card's placeholder at first launch: copy
+  them there again whenever they change.
 - **Materials** (`card-looks/layers.ts`): see [Materials](#materials).
 - **Flat** (`humanity-face.ts`): the materials card at rest, for a host that draws none or
   reports them failing (`renderer.failureSubscribe`: an expired material, one it could not check or
@@ -52,7 +54,7 @@ archive — where a published `pocket.cards[].preview` path resolves from. No bu
 ## Publishing it
 
 The Polkadot app pins a `humanity` card for the `peopl` product on its own, drawn from a face bundled
-with the app: the dark "Humanity / Proof of personhood" placeholder. A host asks this worker to draw
+with the app: a copy of the blueprint. A host asks this worker to draw
 the card only once the worker's record on `worker.<label>.<tld>` lists it, which is the worker entry in
 `apps/humanity-app/deploy/bulletin-deploy.config.ts`:
 
@@ -146,7 +148,10 @@ fake here, and has been raised with the host:
 - **Transforms.** No rotate, skew or offset, and no triangle: Suspended's cut corner is a stair of
   1dp rows. The wordmark bleeds off the left edge only because its image is
   cut that way, and off the right as a row of 12dp slices past the narrowest card (`WORDMARK_SLICES`):
-  Android fits an image wider than its card into the card instead of clipping it.
+  Android fits an image wider than its card into the card instead of clipping it. The blueprint draws one
+  crop scaled to the card's width instead (`BLUEPRINT_WORDMARK`), so its letters can move a little when the
+  real card takes over. Once Android clips ([issue](https://github.com/paritytech/trinity-user-agents/issues/2827)),
+  one image at its real size can serve both, and the blueprint then matches the materials card exactly.
 - **Layout.** No flex weight or fractional fill, so the progress line is sized for a 330dp card and
   ends short of the materials line on a wider one. No per-corner radius (the caution tab squares its
   right-hand corners with a second box), no `Clip`.

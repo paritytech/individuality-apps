@@ -23,9 +23,8 @@
  * - `sheen.png`: the body's broad sheen at rest, a soft diagonal band of
  *   `FgPrimary`'s near-white where `card-body.glsl` lays it (`bodySheenAt`),
  *   stretched over the card.
- * - `blueprint-mark.png`, `blueprint-qr.png`, `blueprint-wordmark.png` and
- *   `blueprint-wordmark-slices/`: the blueprint's, the same shapes traced in
- *   a 1dp white line.
+ * - `blueprint-mark.png`, `blueprint-qr.png` and `blueprint-wordmark-crop.png`:
+ *   the blueprint's, the same shapes traced in a 1dp white line.
  *
  * Each is rendered at 3x. Re-run after editing an SVG, the layout or the
  * body material's field (`card-looks/material-constants.ts`):
@@ -39,6 +38,7 @@ import { fileURLToPath } from "node:url";
 import sharp from "sharp";
 
 import {
+  BLUEPRINT_WORDMARK,
   CARD_HEIGHT,
   CARD_MIN_WIDTH,
   MARK,
@@ -135,11 +135,10 @@ await ramp("sheen.png", LIGHT, sheen);
 
 await render("blueprint-mark.png", markBox, mark, markAt, { stroke: LINE, line: 1 });
 await render("blueprint-qr.png", qrBox, qr, qrAt, { stroke: LINE, line: 1, square: true });
-await render("blueprint-wordmark.png", WORDMARK_CROP, wordmark, wordmarkAt, { stroke: LINE, line: 1 });
+await render(BLUEPRINT_WORDMARK.file, BLUEPRINT_WORDMARK, wordmark, wordmarkAt, { stroke: LINE, line: 1 });
 
-// The rest of the wordmark, past the crop, a slice at a time (`WORDMARK_SLICES`).
+// The rest of the flat card's wordmark, past the crop, a slice at a time (`WORDMARK_SLICES`).
 for (const slice of WORDMARK_SLICES) {
   const at = { ...wordmarkAt, x: wordmarkAt.x - slice.start };
   await render(`wordmark-slices/${slice.file}`, slice, wordmark, at, { fill: INK });
-  await render(`blueprint-wordmark-slices/${slice.file}`, slice, wordmark, at, { stroke: LINE, line: 1 });
 }
