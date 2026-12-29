@@ -30,13 +30,13 @@
     "@jollity/protocol": "*",
     "@next/env": "16.4.6",
     "@noble/hashes": "^2.4.0",
-    "@parity/product-sdk-host": "0.35.0",
-    "@parity/product-sdk-individuality": "0.13.1",
-    "@parity/product-sdk-nfts": "0.4.1",
-    "@parity/product-sdk-tx": "0.5.7",
-    "@parity/truapi": "^0.32.0",
-    "@polkadot-api/signers-common": "^0.4.0",
-    "polkadot-api": "^3.2.1"
+    "@parity/product-sdk-host": "0.38.1",
+    "@parity/product-sdk-individuality": "0.13.3",
+    "@parity/product-sdk-nfts": "0.5.1",
+    "@parity/product-sdk-tx": "0.5.17",
+    "@parity/truapi": "^0.34.0",
+    "@polkadot-api/signers-common": "^0.4.2",
+    "polkadot-api": "^3.3.2"
   },
   "devDependencies": {
     "esbuild": "^0.28.2",

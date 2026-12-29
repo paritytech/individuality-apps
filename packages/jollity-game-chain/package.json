@@ -29,10 +29,10 @@
     "@jollity/protocol": "*",
     "@noble/curves": "^2.3.0",
     "@noble/hashes": "^2.3.0",
-    "@parity/product-sdk-descriptors": "0.17.0",
-    "@parity/product-sdk-individuality": "0.13.1",
-    "@polkadot-api/signers-common": "^0.4.0",
-    "polkadot-api": "^3.2.1"
+    "@parity/product-sdk-descriptors": "0.18.0",
+    "@parity/product-sdk-individuality": "0.13.3",
+    "@polkadot-api/signers-common": "^0.4.2",
+    "polkadot-api": "^3.3.2"
   },
   "devDependencies": {}
 }
