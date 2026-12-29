@@ -1,0 +1,112 @@
+# Copyright 2026 Parity Technologies (UK) Ltd.
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+name: Run a Humanity registration fork scenario
+on:
+  workflow_call:
+    inputs:
+      lane:
+        type: string
+        required: true
+      runner:
+        type: string
+        required: true
+permissions:
+  contents: read
+jobs:
+  qualify:
+    name: ${{ inputs.lane }}
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: ${{ inputs.lane == 'two-games' && 90 || 45 }}
+    env:
+      PRODUCT_LAB_FORK_PORT_BASE: '10000'
+      HUMANITY_SCENARIOS_IMPORTED_GAME_WAIT_MS: '180000'
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: candidate
+          persist-credentials: false
+      - name: Check out the fork and host adapters
+        uses: actions/checkout@v7
+        with:
+          path: lab-support
+          ref: b2cb02ed9fdf9af14997a35e8d8ccbd6ca2dd157
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: candidate/.nvmrc
+          cache: npm
+          cache-dependency-path: |
+            candidate/package-lock.json
+            lab-support/package-lock.json
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version: '1.4.2'
+      - name: Install both checkouts
+        run: |
+          npm ci --prefix candidate
+          npm ci --prefix lab-support
+      - name: Prepare the locked Engine, host and browser
+        working-directory: lab-support
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PRODUCT_LAB_FORK_BUNDLE: fresh
+        run: |
+          private_dir=$(mktemp -d "$RUNNER_TEMP/weekly-registration.XXXXXX")
+          echo "WEEKLY_LAB_DIR=$private_dir" >> "$GITHUB_ENV"
+          export PRODUCT_LAB_CACHE_DIR="$private_dir/cache"
+          echo "PRODUCT_LAB_CACHE_DIR=$PRODUCT_LAB_CACHE_DIR" >> "$GITHUB_ENV"
+          npm run humanity:lab:prepare -- --engine locked
+      - name: Identify the published Paseo copy
+        id: lookup
+        working-directory: lab-support
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node_modules/.bin/tsx apps/humanity-app/scripts/lab/scenarios-ci.mts bundle-lookup
+      - name: Pin the Paseo copy
+        id: pin
+        working-directory: lab-support
+        env:
+          ASSET_KEY: ${{ steps.lookup.outputs.asset-key }}
+          GH_TOKEN: ${{ github.token }}
+        run: node_modules/.bin/tsx apps/humanity-app/scripts/lab/scenarios-ci.mts bundle-pin "$WEEKLY_LAB_DIR/bundle" "$WEEKLY_LAB_DIR/pin"
+      - name: Verify and install the pinned copy
+        working-directory: lab-support
+        env:
+          BUNDLE_SHA256: ${{ steps.pin.outputs.manifest-sha256 }}
+        run: node_modules/.bin/tsx apps/humanity-app/scripts/lab/scenarios-ci.mts bundle-install "$WEEKLY_LAB_DIR/bundle"
+      - name: Build the game client for the two-player run
+        if: inputs.lane == 'two-games'
+        working-directory: candidate
+        env:
+          NEXT_PUBLIC_NETWORK_NAME: paseo
+          NEXT_PUBLIC_PRODUCT_DOTNS: dim2.paseo
+          NEXT_PUBLIC_SIGNUP_ACCOUNT_INDEX: '1'
+          NEXT_PUBLIC_VERSION_URL: ''
+          NEXT_TELEMETRY_DISABLED: '1'
+          # The read-only test hook that exports each player's game log; no DSN is set, so nothing is sent.
+          NEXT_PUBLIC_E2E_HARNESS: '1'
+          NEXT_PUBLIC_SENTRY_TAG: weekly-two-game-lab
+        run: npm run build --workspace @jollity/app
+      - name: Run the candidate on the owned fork
+        env:
+          LAB_LANE: ${{ inputs.lane }}
+        run: |
+          export LAB_REPO="$GITHUB_WORKSPACE/candidate" LAB_SUPPORT_REPO="$GITHUB_WORKSPACE/lab-support"
+          export LAB_RUN_DIR="$WEEKLY_LAB_DIR/run" WEEKLY_EVIDENCE_DIR="$WEEKLY_LAB_DIR/evidence"
+          export LAB_JOLLITY_BUILD="$LAB_REPO/apps/jollity-app/out"
+          "$LAB_REPO/apps/humanity-app/scripts/lab/qualify-weekly-registration.sh" "$LAB_LANE"
+      - name: Keep the game logs of a failed two-player run
+        if: failure() && inputs.lane == 'two-games'
+        uses: actions/upload-artifact@v4
+        with:
+          name: weekly-two-game-logs
+          path: ${{ env.WEEKLY_LAB_DIR }}/evidence
+          if-no-files-found: ignore
+          retention-days: 7
+      - name: Remove the temporary fork and host state
+        if: always()
+        run: |
+          case "$WEEKLY_LAB_DIR" in
+            "$RUNNER_TEMP"/weekly-registration.*) rm -rf -- "$WEEKLY_LAB_DIR" ;;
+          esac

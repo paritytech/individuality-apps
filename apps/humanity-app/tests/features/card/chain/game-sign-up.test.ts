@@ -79,14 +79,14 @@ vi.mock("../../../../../jollity-app/lib/host/game-registration", () => ({
 vi.mock("../../../../../jollity-app/lib/host/storage", () => ({ hostStorage: async () => null }));
 vi.mock("../../../../../jollity-app/lib/debug/log-store", () => ({ devLog: vi.fn() }));
 
-async function expectJollityCanSignal(identifier: Uint8Array) {
+async function expectJollityCanSignal(identifier: Uint8Array, account = SEAT) {
   // Load the real module at runtime. Jollity typechecks its dependencies with
   // its own tsconfig, while Humanity enables noUncheckedIndexedAccess.
   const { signallingSecret } = await vi.importActual<{
     signallingSecret(player: string, engine: Pick<GameEngine, "communicationIdentifier" | "game">): Promise<Uint8Array | null>;
   }>("../../../../../jollity-app/lib/host/communication-key");
   const fallback = vi.fn(async () => undefined);
-  const secret = await signallingSecret(SEAT, { communicationIdentifier: async () => identifier, game: fallback });
+  const secret = await signallingSecret(account, { communicationIdentifier: async () => identifier, game: fallback });
   expect(fallback).not.toHaveBeenCalled();
   expect(secret?.length).toBe(32);
   // Assert the wire fields independently, too: coordinated writer and reader
@@ -242,17 +242,17 @@ describe("one returning-player registration", () => {
     return surface.submitRegistration(options);
   }
 
-  async function realManualFlow(onFinish = vi.fn(), tickets = vi.fn()) {
+  async function realManualFlow(onFinish = vi.fn(), tickets = vi.fn(), gameIndex = index) {
     const { createSignUpFlow } = await vi.importActual<typeof import("@individuality/sign-up")>("@individuality/sign-up");
     const flow = createSignUpFlow({ ...manualFlowOptions(), confirmDrawTickets: tickets, nameGate: null, telemetry: {
       journey: () => ({ set: vi.fn(), markSad: vi.fn(), step: () => ({ end: vi.fn() }), end: onFinish }),
       count: vi.fn(), distribution: vi.fn(), failure: vi.fn(),
     } });
-    flow.setSlot(index, { index, registrationEnds: ends(), gamePlayTime: ends() + 300 });
+    flow.setSlot(gameIndex, { index: gameIndex, registrationEnds: ends(), gamePlayTime: ends() + 300 });
     return flow;
   }
 
-  async function prepare(path = "returning", sign = async () => "signed", gameIndex = index, personhood?: PersonhoodProver) {
+  async function prepare(path = "returning", sign = async () => "signed", gameIndex = index, personhood?: PersonhoodProver, account = SEAT) {
     const seat = { ready: true, open: true, registered: false, path, required: 0n, funds: { free: 1n, deposit: 0n }, requirement: { gameIndex } };
     const readSeat = vi.fn(async () => seat);
     const game = vi.fn(async () => ({ index: gameIndex, state: { type: "Registration" }, registration_ends: ends() }));
@@ -267,8 +267,8 @@ describe("one returning-player registration", () => {
     });
     const player = vi.fn(async () => ({ registered: false }));
     mocks.signUpFlowChain.mockReturnValue({ seat: readSeat, player, game, register });
-    mocks.hostGameRegistrationCapabilities.mockResolvedValue({ ok: true, value: { account: { address: SEAT }, signer, submit, personhood } });
-    const signUp = await createGameSignUp(SEAT, OTHER);
+    mocks.hostGameRegistrationCapabilities.mockResolvedValue({ ok: true, value: { account: { address: account }, signer, submit, personhood } });
+    const signUp = await createGameSignUp(account, OTHER);
     if (!signUp) throw new Error("fixture has no sign-up");
     const renew = (seconds = 60, signal = new AbortController().signal) => signUp.renew({ index: gameIndex, ends: Math.floor(Date.now() / 1000) + seconds, signal });
     return { seat, readSeat, player, game, register, submit, renew };
@@ -282,7 +282,7 @@ describe("one returning-player registration", () => {
     });
     afterEach(() => { vi.useRealTimers(); });
 
-    async function ticketPlayer({ established = false, stalledRead = false } = {}) {
+    async function ticketPlayer({ established = false, stalledRead = false, account = SEAT } = {}) {
       const finalizedBlock$ = new BehaviorSubject({ hash: established ? "rebuilt" : "old" });
       const key = "0x" + "ab".repeat(32);
       mocks.readDeclaredRingKey.mockResolvedValue({ kind: "found", key });
@@ -307,15 +307,15 @@ describe("one returning-player registration", () => {
         return { ringIndex: 0, ringRevision: 5, proof: Uint8Array.of(1),
           contextualAlias: { alias: new Uint8Array(32), context: productContext(context.productId, suffix) } };
       });
-      const { register, submit, renew, game } = await prepare("returning", async () => "signed", index, { holds: async () => true, prove });
+      const { register, submit, renew, game } = await prepare("returning", async () => "signed", index, { holds: async () => true, prove }, account);
       game.mockResolvedValue({ index, state: { type: "Registration" }, registration_ends: start / 1000 + 60 });
-      if (!established) writePersonhoodRegistration(OTHER, { status: "sent", candidate: SEAT, txHash: "0xfeed", at: start, nonce: 7 });
+      if (!established) writePersonhoodRegistration(OTHER, { status: "sent", candidate: account, txHash: "0xfeed", at: start, nonce: 7 });
       const preparing = Promise.withResolvers<void>();
       register.mockImplementation(async (caps) => {
         preparing.resolve();
         const ring = { key: "full", owner: "peopl.paseo", ring: peopleRing("0x00") } as const;
         const entries = await mintAliasAirdropVrfs((context, message) => caps.personhood!.prove(ring, context, message), {
-          eventIds: ["0x" + "00".repeat(32)], productId: "dim2.paseo", registrant: { tag: "Account", accountAddress: SEAT },
+          eventIds: ["0x" + "00".repeat(32)], productId: "dim2.paseo", registrant: { tag: "Account", accountAddress: account },
         });
         await caps.submit({ ticket: entries.ok ? entries.value.revision : null }, Object.assign(
           () => signAtTip(caps.signer, 102, async () => 8), caps.signer), {});
@@ -324,6 +324,31 @@ describe("one returning-player registration", () => {
       const flow = await realManualFlow();
       return { finalizedBlock$, member, key, staleRings, hostReady, prove, submit, renew, tap: flow.register!, preparing: preparing.promise };
     }
+
+    it("keeps one ticketed renewal per returning player after each opted in the previous game", async () => {
+      for (const account of [SEAT, OTHER]) {
+        // Each host has its own storage. Generate the previous receipt through a real manual flow.
+        mocks.markers.clear();
+        localStorage.clear();
+        const previous = await prepare("free", undefined, index - 1, undefined, account);
+        const first = await realManualFlow(undefined, undefined, index - 1);
+        await first.register!();
+        expect(previous.submit).toHaveBeenCalledOnce();
+        expect(mocks.markers.get("humanity.weekly-registration.test." + account + ".16.submitted")).toBe(true);
+
+        const established = account === SEAT;
+        const player = await ticketPlayer({ account, established });
+        const attempt = player.renew();
+        await player.preparing;
+        if (!established) {
+          // The promotion receipt has nonce 7. The rebuilt ring can now prove this member.
+          player.finalizedBlock$.next({ hash: "rebuilt" });
+        }
+        expect(await attempt).toBe("registered");
+        expect(await player.renew()).toBe("pending");
+        expect(player.submit.mock.calls.map(([tx]) => tx)).toEqual([{ ticket: 5 }]);
+      }
+    });
 
     it.each(["renewal", "manual tap"])("%s issues an established member’s ticket immediately when coverage reads would fail", async (source) => {
       const { renew, tap, preparing, submit, staleRings, prove } = await ticketPlayer({ established: true });
@@ -969,6 +994,41 @@ describe("one returning-player registration", () => {
     expect(await reloaded.renew()).toBe("manual");
     expect(await submitManual({ gameIndex: index, preparedRoute: "returning" })).toEqual({ ok: true });
     expect(sign).toHaveBeenCalledTimes(2);
+  });
+
+  it("hands each of two Humanity registrations to Jollity with its own signalling key", async () => {
+    const identifiers: Uint8Array[] = [];
+    for (const account of [SEAT, OTHER]) {
+      mocks.markers.clear();
+      localStorage.clear();
+      const { register } = await prepare("free", undefined, index, undefined, account);
+      const flow = await realManualFlow();
+      await flow.register!();
+      expect(register).toHaveBeenCalledOnce();
+      const identifier = register.mock.calls[0]![1];
+      await expectJollityCanSignal(identifier, account);
+      identifiers.push(identifier);
+    }
+    expect(identifiers[0]).not.toEqual(identifiers[1]);
+  });
+
+  it("a first-game tap signs once across a second client and a reopened client", async () => {
+    mocks.markers.clear(); // No previous game or registration receipt.
+    const sign = vi.fn(async () => "signed");
+    const first = await prepare("free", sign);
+    const flow = await realManualFlow();
+    await flow.register!();
+    expect(flow.optimistic().registered).toBe(true);
+    expect(first.register).toHaveBeenCalledOnce();
+    expect(sign).toHaveBeenCalledOnce();
+
+    for (const visit of ["second tab", "reload"]) {
+      const client = await prepare("free", sign);
+      client.player.mockResolvedValue({ registered: true });
+      expect(await client.renew(), visit).toBe("already-registered");
+      expect(client.register, visit).not.toHaveBeenCalled();
+    }
+    expect(sign).toHaveBeenCalledOnce();
   });
 
   it("rechecks a released sign-up on a tap and on reload without signing twice", async () => {

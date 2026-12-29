@@ -1,0 +1,104 @@
+{
+  "version": 1,
+  "played": {
+    "game": 365,
+    "players": [
+      {
+        "player": "A",
+        "registeredInHumanity": true,
+        "framesFrom": [
+          "B"
+        ],
+        "lastAttended": 365,
+        "score": 1
+      },
+      {
+        "player": "B",
+        "registeredInHumanity": true,
+        "framesFrom": [
+          "A"
+        ],
+        "lastAttended": 365,
+        "score": 1
+      }
+    ]
+  },
+  "renewal": {
+    "scan": {
+      "game": 366,
+      "opens": 219546,
+      "closes": 220020,
+      "from": 219546,
+      "through": 220027,
+      "undecoded": 0,
+      "calls": [
+        {
+          "player": "B",
+          "method": "Score.register",
+          "nonce": 7,
+          "block": 219692,
+          "index": 2,
+          "events": [
+            "Members.MemberAdded",
+            "People.PersonhoodRecognized",
+            "Score.PersonhoodRecognized",
+            "System.ExtrinsicSuccess"
+          ]
+        },
+        {
+          "player": "A",
+          "method": "Game.sign_up_with_account",
+          "nonce": 11,
+          "block": 219699,
+          "index": 2,
+          "events": [
+            "Airdrop.AliasRegistered",
+            "Game.SignedUp",
+            "System.ExtrinsicSuccess"
+          ]
+        },
+        {
+          "player": "B",
+          "method": "Game.sign_up_with_account",
+          "nonce": 8,
+          "block": 219700,
+          "index": 2,
+          "events": [
+            "Game.SignedUp",
+            "System.ExtrinsicSuccess"
+          ]
+        }
+      ]
+    },
+    "players": [
+      {
+        "player": "A",
+        "attendedGame": 365,
+        "registerTaps": 0,
+        "promotionDue": false,
+        "signatures": [
+          {
+            "method": "Game.sign_up_with_account",
+            "nonce": 11
+          }
+        ]
+      },
+      {
+        "player": "B",
+        "attendedGame": 365,
+        "registerTaps": 0,
+        "promotionDue": true,
+        "signatures": [
+          {
+            "method": "Score.register",
+            "nonce": 7
+          },
+          {
+            "method": "Game.sign_up_with_account",
+            "nonce": 8
+          }
+        ]
+      }
+    ]
+  }
+}
