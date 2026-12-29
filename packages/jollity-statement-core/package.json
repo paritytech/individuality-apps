@@ -21,12 +21,12 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@noble/curves": "^2.3.0",
-    "@noble/hashes": "^2.3.0",
+    "@noble/curves": "^2.5.2",
+    "@noble/hashes": "^2.5.1",
     "scale-ts": "^1.6.1"
   },
   "devDependencies": {
-    "@scure/sr25519": "^2.3.0",
+    "@scure/sr25519": "^2.5.0",
     "fast-check": "^4.10.2"
   }
 }
