@@ -4,6 +4,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  nextAttemptAt,
   registrationGate,
   stopBackoffMs,
   type RegistrationGateInput,
@@ -47,5 +48,26 @@ describe("registrationGate", () => {
     expect(gate.kind).toBe("holding");
     expect(gate.detail).toContain("stopped (refused, 2x)");
     expect(gate.detail).toContain(new Date(base.now + stopBackoffMs(2)).toISOString());
+  });
+
+  it("holds for the session once its automatic attempts are spent, after any receipt hold", () => {
+    expect(registrationGate({ ...base, attemptsSpent: true })).toMatchObject({
+      kind: "paused", detail: expect.stringContaining("spent until the next open"),
+    });
+    const sent = { status: "sent" as const, candidate: "5C", at: base.now, txHash: "0x1" };
+    expect(registrationGate({ ...base, attemptsSpent: true, record: sent }).kind).toBe("holding");
+  });
+});
+
+describe("nextAttemptAt", () => {
+  const stop = { status: "stopped" as const, candidate: "5C", at: base.now, kind: "failed" as const, attempts: 4 };
+
+  it("waits the first step only for a stop a fresh attempt can clear", () => {
+    expect(nextAttemptAt({ ...stop, notIncluded: true, retrySoon: true })).toBe(base.now + stopBackoffMs(1));
+  });
+
+  it("keeps the growing backoff for a rejection a re-sign cannot clear", () => {
+    expect(nextAttemptAt({ ...stop, notIncluded: true })).toBe(base.now + stopBackoffMs(4));
+    expect(nextAttemptAt(stop)).toBe(base.now + stopBackoffMs(4));
   });
 });
