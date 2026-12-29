@@ -14,9 +14,9 @@ host SDK; each product hands the store its own storage handle.
   a sign-up is on its way, so another surface does not start a second one.
   `GAME_REGISTRATION_KEY`, its lifetimes (`REGISTERING_TTL_MS`, `SENT_TTL_MS`,
   `ENDED_TTL_MS`, `REGISTRATION_WATCH_MS`, `MAX_CLOCK_SKEW_MS`),
-  `registrationInFlight`, `liveGameRegistration`, `latestGameRegistration`,
-  and the types `GameRegistration`, `RegistrationPhase`,
-  `RegistrationSurface`.
+  `registrationInFlight`, `storedGameRegistration`, `liveGameRegistration`,
+  `latestGameRegistration`, and the types `GameRegistration`,
+  `RegistrationPhase`, `RegistrationSurface`.
 - `game-registration-store.ts`: `gameRegistrationStore`, `decodeStoredJSON`,
   with `GameRegistrationStore` and `JSONStorage`.
 - `game-timing.ts`: `TURN_SECONDS`, `ROUND_GAP_SECONDS`, `playEndsSeconds`,
