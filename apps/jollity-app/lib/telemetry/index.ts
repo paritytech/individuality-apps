@@ -110,6 +110,27 @@ export function reportLinkFailed(event: LinkFailure, link: Record<string, string
   }
 }
 
+let localGatherStallReported = false
+
+/** The phone gathered no local ICE candidate on any link (#1029): once per
+ * page. Counts only, as text (attributes are text); no identity, no address. */
+export function reportLocalGatherStall(evidence: { peers: number; gatheringS: number; iceServers: number; turnServers: number }): void {
+  try {
+    if (localGatherStallReported || !telemetryLive()) return
+    localGatherStallReported = true
+    applyScope()
+    logEvent("rtc.local_gather_stall", "warn", {
+      "rtc.gather_stall.peers": String(evidence.peers),
+      "rtc.gather_stall.gathering_s": String(evidence.gatheringS),
+      "rtc.gather_stall.ice_servers": String(evidence.iceServers),
+      "rtc.gather_stall.turn_servers": String(evidence.turnServers),
+      "rtc.gather_stall.turn_present": String(evidence.turnServers > 0),
+    })
+  } catch {
+    /* diagnostics never break the mesh */
+  }
+}
+
 /** One typed Logs row for a peer's completed away period. */
 export function reportAwayPeriod(event: AwayPeriodEvent, link: Record<string, string>): void {
   try {

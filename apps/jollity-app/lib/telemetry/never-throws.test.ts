@@ -38,7 +38,7 @@ vi.mock("@sentry/react", () => {
   }
 })
 
-import { previousSessionEnd, reportFailure, sendGameLog, setGameIndex, setPlayer, startJourney, startTelemetry, turnReceiptSpan, waitingNetworkCheckSpan } from "./index"
+import { previousSessionEnd, reportFailure, reportLocalGatherStall, sendGameLog, setGameIndex, setPlayer, startJourney, startTelemetry, turnReceiptSpan, waitingNetworkCheckSpan } from "./index"
 import { sendLogEnvelope, startTelemetryWith } from "./init"
 import { testConfig } from "./test-transport"
 
@@ -50,6 +50,7 @@ describe("telemetry never throws", () => {
     expect(() => setGameIndex(4)).not.toThrow()
     expect(() => reportFailure("peer-failed", { reason: "failed" })).not.toThrow()
     expect(() => turnReceiptSpan({ received: "true", source: "warmup", stage: "issue" })).not.toThrow()
+    expect(() => reportLocalGatherStall({ peers: 2, gatheringS: 16, iceServers: 9, turnServers: 8 })).not.toThrow()
     expect(() => waitingNetworkCheckSpan({
       result: "blocked",
       reason: "dwell",

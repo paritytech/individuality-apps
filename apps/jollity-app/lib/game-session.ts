@@ -370,6 +370,8 @@ export interface GameSessionView {
   playerNetworkIsolated: boolean
   /** Local ICE gathering proves there is no public or relay path to any peer. */
   noUsablePath: boolean
+  /** No link of this phone gathered a local ICE candidate (#1029): restart the app. */
+  localGatherStalled: boolean
   /** App opens in a row that found the host stuck, for the second-open copy. */
   hostStuckConsecutiveOpens: number
   /** player queries for the tiles */
@@ -2387,6 +2389,7 @@ export function useGameSession(): GameSessionView {
     isolated,
     playerNetworkIsolated,
     noUsablePath: mesh.noUsablePath,
+    localGatherStalled: mesh.localGatherStalled,
     hostStuckConsecutiveOpens,
     variantFor,
     roleFor,

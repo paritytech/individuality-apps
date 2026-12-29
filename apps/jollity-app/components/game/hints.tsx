@@ -9,6 +9,10 @@
  * tutorial's three-pill sequence all come from components/game/animations.ts,
  * and the page runs that sequence — the second pill is also the tiles' cue.
  *
+ * The gather-stall pill (#1029) is the one exception: not a cue of the
+ * round but a fixed strip the camera gate mounts, in the waiting room and in
+ * play alike, while the phone gathers no ICE candidate.
+ *
  * All four pills stay mounted so an exit animates. Only one of them is ever
  * visible, and a missing host wins over the tutorial — the glowing pill is the
  * only cue then.
@@ -26,6 +30,7 @@ import {
 } from "@/components/game/animations"
 // "generated portrait" by Thomas Meerseman, from the Noun Project
 import portrait from "@/components/game/tile/portrait.png"
+import { WEBRTC_RESTART_NOTICE } from "@/lib/webrtc/waiting-network-check"
 
 /** the pill's own surface — the two hint tokens, one shape for all four */
 const PILL_SURFACE = {
@@ -237,6 +242,25 @@ export function GameHints({
           </div>
         </div>
       </HintBox>
+    </div>
+  )
+}
+
+/** The phone gathers no ICE candidate (#1029): the hint pill's surface and
+ *  type, fixed at the top over every screen of /game and taking no pointer,
+ *  so the player keeps playing while told to restart the app. The words are
+ *  the waiting room's restart notice. It may wrap on a narrow phone, so it
+ *  takes no fixed height. */
+export function GatherStallPill() {
+  return (
+    <div className="pointer-events-none fixed inset-x-0 top-0 z-50 flex justify-center px-3 pt-2" data-testid="gather-stall-hint">
+      <div
+        role="alert"
+        className="max-w-sm px-5 py-2 text-center"
+        style={{ background: PILL_SURFACE.background, borderRadius: PILL_SURFACE.borderRadius }}
+      >
+        <span style={{ ...PILL_TEXT, whiteSpace: "normal" }}>{WEBRTC_RESTART_NOTICE.body}</span>
+      </div>
     </div>
   )
 }
