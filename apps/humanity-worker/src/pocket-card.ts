@@ -227,7 +227,7 @@ export function createPocketCardRenderer(deps: PocketCardDeps): PocketCardRender
         // The first draw after the card comes on screen is the flow; a
         // `floor` read failed, and a card not set up drew no standing.
         const own = runFlow("pocket.render", () => deps.resolveFace(), {
-          outcome: ({ face, floor }) => ({ kind: face?.state.kind ?? (floor ? "failed" : "not-set-up"), ok: !floor }),
+          outcome: ({ face, floor }) => ({ kind: face?.state.stage ?? (floor ? "failed" : "not-set-up"), ok: !floor }),
         });
         // Caught here so a rejection during the awaits below is never unhandled.
         own.catch(() => undefined);
@@ -309,7 +309,7 @@ export function createPocketCardRenderer(deps: PocketCardDeps): PocketCardRender
             // Drawn at its standing at once. The line's length is a material
             // argument, but every frame of an ease would send the whole face
             // again, its inline art included, for the host to decode and keep.
-            settle(state.kind === "candidate" ? progressOf(state.score, state.threshold) : 0);
+            settle(state.stage === "candidate" ? progressOf(state.score, state.threshold) : 0);
             const startedAt = Date.now();
             // Art that never lands would leave the card on its old face, so a
             // very late one draws the flat face until it does.
@@ -335,7 +335,7 @@ export function createPocketCardRenderer(deps: PocketCardDeps): PocketCardRender
               });
             return;
           }
-          if (state.kind !== "candidate") {
+          if (state.stage !== "candidate") {
             // No stripe on this face, and that is what the host will show next time.
             settle(0);
             sendFace(flatFace(current));
@@ -394,7 +394,7 @@ export function createPocketCardRenderer(deps: PocketCardDeps): PocketCardRender
               onFloor = false;
               if (face != null && sameFace(hint.face, face)) return;
               face = hint.face;
-              logger.info("pocket card drawing a newer stored read {kind}", { kind: hint.face.state.kind });
+              logger.info("pocket card drawing a newer stored read {kind}", { kind: hint.face.state.stage });
               paint();
             })
             .catch((error: unknown) => {
@@ -405,7 +405,7 @@ export function createPocketCardRenderer(deps: PocketCardDeps): PocketCardRender
             .then((next) => {
               if (JSON.stringify(next) === JSON.stringify(override)) return;
               override = next;
-              logger.info("pocket card drawing simulated standing {kind}", { kind: next?.kind ?? "none" });
+              logger.info("pocket card drawing simulated standing {kind}", { kind: next?.stage ?? "none" });
               paint();
             })
             .catch((error: unknown) => {

@@ -19,18 +19,14 @@ import type { HumanityCardState } from "@humanity/shared/card/humanity-card-stat
 import type { CurrentGameResult } from "@features/card/domain/current-game.ts";
 import { useDebugStore } from "@features/debug/debug-store.ts";
 
+import { state } from "../../../support/card-states.ts";
+
 vi.mock("@features/card/hooks/use-register-for-game.ts", () => ({
   useRegisterForGame: () => ({ register: () => undefined, registering: false, registeringLabel: null, error: null }),
 }));
 vi.mock("qrcode", () => ({ toDataURL: () => Promise.resolve("data:image/png;base64,QR") }));
 
-const MEMBER: HumanityCardState = {
-  kind: "member",
-  activeWeeks: 4,
-  lastAttendedGame: 42,
-  attendanceHistory: 0xff,
-  window: 8,
-};
+const MEMBER: HumanityCardState = state.member();
 
 beforeEach(() => {
   useDebugStore.setState({ cardHidden: true });

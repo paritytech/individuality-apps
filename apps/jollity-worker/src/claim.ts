@@ -34,6 +34,8 @@ export interface ClaimDependencies {
 export interface Claims {
   /** Undefined for a game with no claim sent from this run of the worker. */
   state(gameIndex: number): ClaimState | undefined
+  /** Whether a claim is being signed or sent, which takes a nonce of the account the sign-up signs with. */
+  busy(): boolean
   subscribe(listener: () => void): () => void
   claim(gameIndex: number, airdropIndex: number): Promise<void>
 }
@@ -105,6 +107,7 @@ export function createClaims(dependencies: ClaimDependencies): Claims {
 
   return {
     state: (gameIndex) => states.get(gameIndex),
+    busy: () => [...states.values()].some((state) => state.kind === "busy"),
     subscribe(listener) {
       listeners.add(listener)
       return () => listeners.delete(listener)

@@ -44,18 +44,11 @@ vi.mock("@shared/navigation/humanity-action-session.tsx", () => ({
 }));
 
 import { UsernameClaimPage } from "@features/card/pages/UsernameClaimPage.tsx";
+import { cardOf, read } from "../../../support/card-states.ts";
 
 const ACCOUNT = "5GrwvaEF5zXb26Fz9rcQpDWS57CtERHpNehXCPcNoHGKutQY";
-const member = { kind: "member", activeWeeks: 3, lastAttendedGame: 42, attendanceHistory: 0xff, window: 8 } as const;
-
 function cardNamed(primaryUsername: string) {
-  return {
-    kind: "card",
-    accountAddress: ACCOUNT,
-    primaryUsername,
-    state: member,
-    snapshot: { isUpgradedIdentity: false, participant: { recognition: "NotRecognized" } },
-  };
+  return cardOf(read.member(), { accountAddress: ACCOUNT, primaryUsername });
 }
 
 function offer(overrides: Partial<UsernameUpgradeAction> = {}) {

@@ -67,8 +67,8 @@
 /* Suspended: the hole and the cut corner go through the card, the slab under
    it included, so what is behind the card shows. Over the materials the
    canvas is transparent there by itself; only the slab needs the mask. */
-.idcard.has-suspended .idcard-edge,
-.idcard.has-suspended[data-render="css"] .idcard-inner {
+.idcard.has-cut .idcard-edge,
+.idcard.has-cut[data-render="css"] .idcard-inner {
   -webkit-mask: var(--punch-mask);
   mask: var(--punch-mask);
   -webkit-mask-composite: source-in;
@@ -224,7 +224,7 @@
   background: linear-gradient(180deg, color-mix(in srgb, var(--c-progress) 70%, #fff), var(--c-progress) 60%);
   transition: width 0.6s cubic-bezier(0.22, 1, 0.36, 1);
 }
-/* Caution's tab: white die-cut vinyl (as card-sticker.glsl draws it) with the amber field and its "!". */
+/* The tab: white die-cut vinyl (as card-sticker.glsl draws it) with the amber field and its "!". */
 .idcard-tab {
   position: absolute;
   background: #f5f5f2;

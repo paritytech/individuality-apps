@@ -18,39 +18,61 @@ export const NEXT_GAME = "Next game"
 export const GAME_CARD_ALT = "Your weekly game. Tap to join or see results."
 /** The button that signs the player up for the next game. */
 export const ILL_BE_THERE = "I'll be there"
+/**
+ * The one tap of a brand-new account, in place of I'll be there wherever it
+ * would be and before the sign-up opens too: it turns the weekly sign-up on
+ * for good, and signs up at once while the sign-up is open.
+ */
+export const JOIN_WEEKLY_GAME = "Join the weekly game"
 /** The label on the slide that registers, where the host draws one in place of I'll be there. */
 export const SLIDE_TO_REGISTER = "Slide to register"
 /** The line under the card of a player who declined the camera. */
 export const CAMERA_OFF = "Camera is off. Turn it on to play."
 /** The button beside the camera line. */
 export const TURN_ON = "Turn on"
+/** Under the card of a game ahead, for a player who takes part or skips a game: one quiet centred line, the whole of it a link to the weekly games on the Humanity card, where the player opts out. This one is for a player whose Membership the misses put at stake. */
+export const OPT_OUT = "Opt out of Polkadot membership"
+/** The same line for everyone else, who only leaves the games: a new player, a candidate, an account whose Membership has ended. */
+export const OPT_OUT_GAMES = "Opt out of the weekly games"
+/** Where a player who skips this game stands, at the right of the foot of the card of a game ahead, over Play after all. */
+export const SKIPPING = "Skipping this game"
+/** Where a player who is in, or whom the worker signs up by itself, stands, at the right of the foot of the card of a game ahead, on every day. */
+export const GOING = "You're going"
+/** The button of a player who opted out, on the card a player who never signed up sees, in place of I'll be there. */
+export const ILL_JOIN_AGAIN = "I'll join again"
+/** The way back in for a player who skips this game, which signs nothing. */
+export const PLAY_AFTER_ALL = "Play after all"
 export const REGISTERED = "Registered"
 export const HOW_TO_PLAY = "How to play"
-/** The disabled button before sign-up opens. It names no time, because the
- *  chain opens sign-up when it creates the game, which is only projected
- *  until then. The native Polkadot Prizes card says the same. */
-export const OPENING_SOON = "Opening soon"
-/** Heads the countdown of the last five minutes, on the pill of a host or on the card. */
+/** Heads the countdown of the last five minutes, on the pill of a host. */
 export const GAME_STARTING_IN = "Game starting in"
-/** Heads the countdown to the join on the card of a registered player, in the join window. */
-export const LEFT_TO_JOIN = "Left to join"
-/** Heads the start time on the card of a registered player, from the sign-up until the join window. */
-export const SEE_YOU_SOON = "See you soon - the next game is at"
-/** It stands where the date was once registration has shut. */
-export const REGISTRATION_CLOSED = "Registration closed"
+/** Over the start time in the right half of the leaf of a game ahead, the weekday being over the day in the left. */
+export const STARTS_AT = "Starts at"
+/** The large word of the left half of the leaf on the day of the game, under the weekday and the day. */
+export const TODAY = "Today"
+/** At the left of the foot of the card of a game ahead: how many signed up so far, "558 going", and while the game is on, "558 playing". */
+export const PLAYERS_GOING = "going"
+export const PLAYERS_PLAYING = "playing"
+/**
+ * It stands where the date was when the chain lists no game ahead: the card of
+ * a game the player is not in gives way to the next one once its sign-up has
+ * shut, and says this only while no next one is listed. Never "Registration
+ * closed": the chat signs a player who takes part up for every game.
+ */
+export const NOT_SCHEDULED = "Not scheduled yet"
 export const GAME_CANCELLED = "Game cancelled"
 /** The way into a running game from the card. */
 export const START_PLAYING = "Start playing"
-/** Heads the card once the game has started, for a registered player. */
+/** Where a player who is in stands once the game is on, beside the red dot. */
 export const LIVE_NOW = "Live now"
-/** Along the top of the card of a game ahead, beside a circle for each game still between a candidate and membership. */
+/** Along the top of the card of a sign-up that has closed, beside a circle for each game still between a candidate and membership. */
 export const GAMES_TO_MEMBERSHIP = (count: number) => `${count} ${count === 1 ? "game" : "games"} to Membership`
-/** Beside the circles of the countdown to the join, where the card already speaks of the game ahead. */
-export const GAMES_LEFT = (count: number) => `${count} ${count === 1 ? "game" : "games"} left`
 
 export const REGISTRATION_CLOSED_NOTICE = "You just missed this one. Stay tuned for the next game."
 /** The notice under I'll be there when a sign-up from the chat did not go through. */
 export const SIGN_UP_FAILED = "Couldn't sign you up."
+/** The same, under I'll be there, for a sign-up the worker started without a tap, worded apart so the player does not read it as their own tap's. */
+export const AUTO_SIGN_UP_FAILED = "Couldn't sign you up for this game."
 /** The notice under I'll be there, here and in the app, while the People chain says nobody owns the username of the player. */
 export const NAME_UNOWNED = "Your username isn't registered. Open your membership card to set it up."
 /** The notice under I'll be there while the host or the phone refuses the reminders of the game. */
@@ -133,7 +155,32 @@ export const PLAYED_NOT_PASSED = "You played but didn't pass."
 export const PLAYED_EARNED = (count: number) => `You earned ${count} ${count === 1 ? "collectible" : "collectibles"}.`
 export const PLAYED_CLAIM_IN_STASH = (count: number) => `Open your Stash to claim ${count === 1 ? "it" : "them"}.`
 export const OPEN_STASH = "Open Stash"
-/** For a member with no allowed miss left. */
-export const LAST_MISS = "Miss the next game and your Membership pauses."
-export const MISSED_PAUSED = "Your Membership is on pause until you play again."
-export const PLAYED_PAUSED = "Your Membership is on pause until you pass a game."
+
+// Where the player stands (@individuality/standing), in the words Humanity
+// says it with. A line of two sentences is drawn a sentence a line on the
+// centred missed card.
+/** Under a missed game, for a member whose next recorded miss suspends them. */
+export const AT_RISK_LINE = "Miss the next game and your Membership is suspended."
+/** Under a missed game and under the card of a game ahead, for a suspended member. */
+export const SUSPENDED_LINE = "Your Membership is suspended."
+/** The same two places, for a player the chain archived: no miss is recorded, and a sign-up brings them back. */
+export const OUT_OF_GAMES = "You're out of the games. Sign up to play again."
+/** Under the card of a game ahead, for an archived player the chain gives no way back on this account: the card offers no sign-up. */
+export const CANNOT_REJOIN = "You can't rejoin the games on this account."
+/** Under the card of a game ahead, for a member at risk who takes part. */
+export const PLAY_THIS_GAME = "Play this game to keep your Membership."
+/** The same on the day of the game. */
+export const PLAY_TODAY = "Play today to keep your Membership."
+/** The same place, for a member at risk who sits the game out by a skip or an opt-out, or left it. */
+export const MISSING_SUSPENDS = "Missing this game suspends your Membership."
+/**
+ * The same place, for a member at risk not in the game the chain runs, whose
+ * sign-up has shut: the card shows the game after it. Names the shut game by
+ * its start, in the card's own clock (`formatClock`), so it reads the same
+ * across midnight.
+ */
+export const missedGameSuspends = (clock: string) => `You're not in the ${clock} game. Missing it suspends your Membership.`
+/** The same place, for a member archived for longer than the chain keeps one. */
+export const REMOVABLE = "Anyone can now remove your Membership. Play the next game to keep it."
+/** The same place, for an account whose Membership was removed: the card offers it no sign-up, only the way into a game the chain holds it for. */
+export const MEMBERSHIP_ENDED = "Your Membership has ended."

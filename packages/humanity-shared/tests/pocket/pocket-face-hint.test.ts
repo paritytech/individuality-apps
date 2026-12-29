@@ -12,7 +12,7 @@ import {
 import { getLocalKvStore, resetLocalKvStore } from "@humanity/shared/storage/local-kv.ts";
 import { lookOf } from "@humanity/shared/card-looks/look.ts";
 
-const face = (name: string) => ({ name, state: { kind: "member" as const, weeks: 3, tenureGames: 3 } });
+const face = (name: string) => ({ name, state: { stage: "member" as const, mark: null, tenureGames: 3 } });
 
 describe("pocket face hint", () => {
   beforeEach(() => {
@@ -48,23 +48,31 @@ describe("pocket face hint", () => {
     expect((await readPocketFaceHint())?.face.name).toBe("erin");
   });
 
-  it("reads a face an older build stored, with no tenure, as one whose tenure is not known", async () => {
+  it("reads a face stored with no tenure as one whose tenure is not known", async () => {
     const store = await getLocalKvStore();
-    await store.setJSON(POCKET_FACE_HINT_KEY, { face: { name: "dave", state: { kind: "member", weeks: 3 } }, readAt: 1_000 });
+    await store.setJSON(POCKET_FACE_HINT_KEY, { face: { name: "dave", state: { stage: "member" } }, readAt: 1_000 });
     const hint = await readPocketFaceHint();
-    expect(hint?.face.state).toEqual({ kind: "member", weeks: 3, tenureGames: null });
+    expect(hint?.face.state).toEqual({ stage: "member", mark: null, tenureGames: null });
     expect(lookOf(hint!.face.state)).toMatchObject({ rank: null, status: "Member" });
   });
 
   it("round-trips a face's tenure", async () => {
-    const ranked = { name: "dave", state: { kind: "caution" as const, misses: 1, allowedMisses: 1, tenureGames: 39 } };
+    const ranked = { name: "dave", state: { stage: "member" as const, mark: "at-risk" as const, tenureGames: 39 } };
     await writePocketFaceHint({ face: ranked, readAt: 1_000 });
     expect((await readPocketFaceHint())?.face).toEqual(ranked);
   });
 
+  it("keeps its faces under a key of their own shape, which a build from before the standing never reads", () => {
+    expect(POCKET_FACE_HINT_KEY).toBe("pocket:face-hint:standing");
+  });
+
   it("reads a malformed or future-dated value as no hint", async () => {
     const store = await getLocalKvStore();
-    await store.setJSON(POCKET_FACE_HINT_KEY, { face: { name: "x", state: { kind: "gold" } }, readAt: 1 });
+    await store.setJSON(POCKET_FACE_HINT_KEY, { face: { name: "x", state: { stage: "gold" } }, readAt: 1 });
+    expect(await readPocketFaceHint()).toBeNull();
+
+    // The shape of the builds before the standing, under this key: not a face.
+    await store.setJSON(POCKET_FACE_HINT_KEY, { face: { name: "x", state: { kind: "member", weeks: 3, tenureGames: 3 } }, readAt: 1 });
     expect(await readPocketFaceHint()).toBeNull();
 
     await store.setJSON(POCKET_FACE_HINT_KEY, { face: face("x"), readAt: "soon" });

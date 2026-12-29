@@ -29,8 +29,8 @@ point, not a spec.
 - It only grows. A missed week adds nothing and takes nothing away, so a rank
   is never lost; the streak, which restarts at a miss, is a different number.
 - A game missed doesn't count, and nor does one played while **Suspended**,
-  when the member is not recognised. A game played under **Caution** counts:
-  Caution is only a warning, and the member is still recognised.
+  when the member is not recognised. A game played while **at risk** counts:
+  at risk is only a warning, and the member is still recognised.
 - A member with no participant record (recognised by another method and never
   in the games), or on a runtime that does not keep the count, has a tenure
   that is not known. The card is the first rank's metal and its status line
@@ -177,8 +177,8 @@ The notes' "background/texture variation" per rank isn't designed yet.
 - **No score marks.** The notes put diagonal score marks across a card to show
   progress within a card family. They're left off. How the card says how far
   along a member is will be worked out separately, together with the wording.
-- **Caution doesn't change the card.** A member under Caution is still a
-  member, only at risk, so the card keeps its rank, colour and light. Caution
+- **At risk doesn't change the card.** A member at risk is still a
+  member, only at risk, so the card keeps its rank, colour and light. At risk
   only adds a mark on top, most likely a sticker. Which sticker is still being
   explored.
 - **Suspended greys the card out and cancels it.** The card's own effects are

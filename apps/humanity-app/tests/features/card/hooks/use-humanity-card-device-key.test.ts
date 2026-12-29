@@ -94,7 +94,7 @@ vi.mock("@features/card/hooks/use-username-upgrade-marker.ts", () => ({
   useUsernameUpgradeOverlay: (card: unknown) => card,
 }));
 vi.mock("@humanity/shared/logging/logger.ts", () => ({
-  loggerFor: () => ({ debug: vi.fn(), info: vi.fn(), warning: vi.fn() }),
+  loggerFor: () => ({ debug: vi.fn(), info: vi.fn(), warning: vi.fn(), error: vi.fn() }),
 }));
 
 import { useHumanityCard } from "@features/card/hooks/use-humanity-card.ts";
@@ -119,6 +119,9 @@ function chainApi(litePerson: { ring_vrf_key: string; method: { type: string } }
   const api = {
     constants: {
       Score: { score_context: vi.fn().mockResolvedValue(`0x${"00".repeat(32)}`) },
+      // What the standing's rules read, once per runtime.
+      Game: { NonPlayingKickoutTime: vi.fn().mockResolvedValue(1_000) },
+      System: { Version: vi.fn().mockResolvedValue({ spec_version: 3_007_000 }) },
     },
     query: {
       Resources: {
@@ -126,7 +129,7 @@ function chainApi(litePerson: { ring_vrf_key: string; method: { type: string } }
         Consumers: { getValue: vi.fn().mockResolvedValue(undefined) },
       },
       Score: {
-        Participants: { getValue: vi.fn().mockResolvedValue(null) },
+        Participants: { getValue: vi.fn().mockResolvedValue(undefined) },
         PersonhoodThreshold: { getValue: vi.fn().mockResolvedValue(7) },
         AbsenceGraceRatio: { getValue: vi.fn().mockResolvedValue("0x0506") },
       },
@@ -135,13 +138,20 @@ function chainApi(litePerson: { ring_vrf_key: string; method: { type: string } }
         AccountToPersonalId: { getValue: vi.fn().mockResolvedValue(undefined) },
         People: { getValue: vi.fn().mockResolvedValue(undefined) },
       },
+      // The shared standing read: no seat, at the same pinned block.
+      Game: {
+        Players: { getValue: vi.fn().mockResolvedValue(undefined) },
+        ArchivedPlayers: { getValue: vi.fn().mockResolvedValue(undefined) },
+      },
+      Timestamp: { Now: { getValue: vi.fn().mockResolvedValue(1_800_000_000_000) } },
       Members: { Members: members },
       PeopleLite: { LitePeople: litePeople },
     },
   };
   return {
     client: {
-      getFinalizedBlock: vi.fn().mockResolvedValue({ hash: "0xblock89396" }),
+      getFinalizedBlock: vi.fn().mockResolvedValue({ hash: "0xblock89396", number: 89_396 }),
+      getChainSpecData: vi.fn().mockResolvedValue({ genesisHash: "0x9e", name: "People", properties: {} }),
       getUnsafeApi: () => api,
     },
     api,

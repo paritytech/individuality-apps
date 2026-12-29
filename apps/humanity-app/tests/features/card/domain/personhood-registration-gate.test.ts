@@ -9,7 +9,10 @@ import {
   type RegistrationGateInput,
 } from "@features/card/domain/personhood-registration.ts";
 
-const ready = { kind: "membership-ready", activeWeeks: 1, lastAttendedGame: 4, attendanceHistory: 1, window: 8, tenureGames: 1 } as const;
+import { NO_SEAT, OUT, read, state, stateOf } from "../../../support/card-states.ts";
+
+/** Cleared the threshold, the key not sent: the card the first registration is for. */
+const ready = state.finishingRegister();
 const base: RegistrationGateInput = {
   live: true,
   card: { kind: "card", owner: "5Owner", state: ready, playAccount: "5Play" },
@@ -31,8 +34,54 @@ describe("registrationGate", () => {
     );
     expect(registrationGate(base)).toEqual({
       kind: "firing",
-      detail: "card is membership-ready; owner 5Owner, card plays as 5Play",
+      send: "register",
+      detail: "register: card is finishing; owner 5Owner, card plays as 5Play",
     });
+  });
+
+  it("is not ready for a card that calls for no send, and says which card it is", () => {
+    const gate = (card: RegistrationGateInput["card"]) => registrationGate({ ...base, card });
+    const of = (cardState: typeof ready) => ({ kind: "card", owner: "5Owner", state: cardState, playAccount: "5Play" }) as const;
+    expect(gate(of(state.member()))).toEqual({ kind: "not-ready", detail: "card is member; owner 5Owner, card plays as 5Play" });
+    expect(gate(of(state.candidate(4))).detail).toContain("card is candidate, score 4/10");
+    expect(gate(of(state.finishingRing())).kind).toBe("not-ready");
+    expect(gate(of(state.devicehood())).detail).toContain("card is devicehood");
+    // A removed person's registration would send the same key again, and be refused over and over.
+    expect(gate(of(state.removed()))).toEqual({ kind: "not-ready", detail: "card is removed; owner 5Owner, card plays as 5Play" });
+  });
+
+  it("fires the restore for a suspended member the standing says to send for, under the same holds", () => {
+    const restoring = { kind: "card", owner: "5Owner", state: state.restoring(), playAccount: "5Play" } as const;
+    const input: RegistrationGateInput = { ...base, card: restoring, signUpOnItsWay: false };
+    expect(registrationGate(input)).toEqual({
+      kind: "firing",
+      send: "restore",
+      detail: "restore: card is suspended; owner 5Owner, card plays as 5Play",
+    });
+    // The same record, the same backoff, the same holds as the first registration.
+    expect(registrationGate({ ...input, busy: true }).kind).toBe("in-flight");
+    expect(registrationGate({ ...input, pausedUntil: base.now + 1 }).kind).toBe("paused");
+    expect(registrationGate({ ...input, hasSubmissionLock: false }).kind).toBe("unsupported-host");
+    const stopped = { status: "stopped" as const, candidate: "5C", at: base.now, kind: "failed" as const, attempts: 1 };
+    expect(registrationGate({ ...input, record: stopped }).kind).toBe("holding");
+  });
+
+  it("holds the restore back, with the reason, until it may go", () => {
+    const of = (cardState: typeof ready, ownRow = true) =>
+      ({ kind: "card", owner: "5Owner", state: cardState, playAccount: "5Play", ownRow }) as const;
+    const gate = (card: RegistrationGateInput["card"], signUpOnItsWay: boolean | null) => registrationGate({ ...base, card, signUpOnItsWay });
+    // never while a sign-up is on its way: it shares the account's fee-free allowance, one at a time
+    expect(gate(of(state.restoring()), true)).toEqual({
+      kind: "not-ready",
+      detail: "suspended, restore waits on sign-up; owner 5Owner, card plays as 5Play",
+    });
+    expect(gate(of(state.restoring()), null).detail).toContain("restore waits on sign-up-unread");
+    expect(registrationGate({ ...base, card: of(state.restoring()) }).detail).toContain("restore waits on sign-up-unread");
+    expect(gate(of(state.suspended()), false).detail).toContain("restore not sent (needs-games)");
+    expect(gate(of(stateOf(read.suspended({ row: { score: 10 }, seat: NO_SEAT }))), false).detail).toContain("restore not sent (no-seat)");
+    // parked: only at score 0, so it takes games first
+    expect(gate(of(stateOf(read.suspended({ row: { score: 10 }, seat: OUT }))), false).detail).toContain("restore not sent (needs-games)");
+    expect(gate(of(state.restoring(), false), false).detail).toContain("the score row is not under the game account");
   });
 
   it("says when a held registration may try again", () => {

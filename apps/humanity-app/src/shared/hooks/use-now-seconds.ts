@@ -16,7 +16,12 @@ const HOUR_SECONDS = 60 * 60;
  *  it is positive and at most one hour away, so the countdown shows live
  *  seconds. The cadence is re-decided from the clock on every tick, so the
  *  hook drops back to minute ticks the moment the target passes or is more
- *  than an hour out — no second-level wakeups lingering past the deadline. */
+ *  than an hour out — no second-level wakeups lingering past the deadline.
+ *
+ *  A page the host put away has its timers held, so it comes back with the
+ *  time it left at: the clock is read again the moment the page is shown,
+ *  before a face drawn for that old time (a Start playing for a game since
+ *  played) can stay on screen. */
 export function useNowSeconds(targetSeconds?: number): number {
   const [now, setNow] = useState(() => Math.floor(Date.now() / 1000));
   useEffect(() => {
@@ -34,8 +39,20 @@ export function useNowSeconds(targetSeconds?: number): number {
         schedule();
       }, delay);
     };
+    const shown = () => {
+      if (document.visibilityState === "hidden") return;
+      window.clearTimeout(timer);
+      setNow(Math.floor(Date.now() / 1000));
+      schedule();
+    };
     schedule();
-    return () => window.clearTimeout(timer);
+    document.addEventListener("visibilitychange", shown);
+    window.addEventListener("pageshow", shown);
+    return () => {
+      window.clearTimeout(timer);
+      document.removeEventListener("visibilitychange", shown);
+      window.removeEventListener("pageshow", shown);
+    };
   }, [targetSeconds]);
   return now;
 }

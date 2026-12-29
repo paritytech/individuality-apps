@@ -9,11 +9,13 @@ import {
   serializeLastCard,
 } from "@features/card/domain/last-card-snapshot.ts";
 
+import { state } from "../../../support/card-states.ts";
+
 const card = {
   kind: "card" as const,
   primaryUsername: "alice.42.paseo",
   accountAddress: "5Alice",
-  state: { kind: "member" as const },
+  state: state.member(),
 };
 
 describe("last-card snapshot", () => {
@@ -67,8 +69,12 @@ describe("last-card snapshot", () => {
     // `lite` was a card state until 2026-09-04. A browser that last resolved
     // a card on that build still holds it, and the face would be handed a
     // state with no material behind it.
+    // The card kinds went the same way when the state became the shared standing.
     const stale: Record<string, unknown>[] = [
       { ...card, state: { kind: "lite" } },
+      { ...card, state: { kind: "member", activeWeeks: 3, tenureGames: 3 } },
+      { ...card, state: { stage: "caution" } },
+      { ...card, state: { stage: "new" } },
       { ...card, state: {} },
       { ...card, state: null },
       { kind: card.kind, primaryUsername: card.primaryUsername, accountAddress: card.accountAddress },

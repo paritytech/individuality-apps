@@ -148,7 +148,7 @@
   <path d="M 20 2356 H 64 L 72 2364 V 2376 H 20 Z" fill="#ffffff" stroke="#606060" stroke-width="1.2"/>
   <text x="26" y="2371" text-anchor="start" font-size="11" font-weight="bold" fill="#3a3a3a">alt</text>
   <text x="86" y="2371" text-anchor="start" font-size="11" font-weight="bold" fill="#606060">[ registration not open yet, or its draws not open yet ]</text>
-  <text x="436" y="2408" text-anchor="middle" fill="#606060">Opening soon</text>
+  <text x="436" y="2408" text-anchor="middle" fill="#606060">Thu, Dec 17 at 17:20</text>
   <text x="436" y="2392" text-anchor="middle" fill="#606060">Next game</text>
   <line x1="736" y1="2414" x2="136" y2="2414" stroke="#606060" stroke-width="1.2" stroke-dasharray="5,3" marker-end="url(#arrow)"/>
   <line x1="20" y1="2456" x2="1160" y2="2456" stroke="#606060" stroke-width="1" stroke-dasharray="6,4"/>

@@ -26,19 +26,13 @@ const TARGET = {
   suggestedUsername: "marlow",
 } as const;
 
-vi.mock("@features/card/hooks/weekly-game-session.tsx", () => ({
-  useWeeklyGameSession: () => ({ rawCard: {
-    data: {
-      kind: "card",
-      accountAddress: ACCOUNT,
-      primaryUsername: "marlow.42",
-      state: { kind: "member", activeWeeks: 3, lastAttendedGame: 42, attendanceHistory: 0xff, window: 8 },
-      snapshot: { isUpgradedIdentity: false, participant: { recognition: "NotRecognized" } },
-    },
-    isPending: false,
-    error: null,
-  } }),
-}));
+vi.mock("@features/card/hooks/weekly-game-session.tsx", async () => {
+  const { cardOf, read } = await import("../../../support/card-states.ts");
+  // Built once, on first use: the page memoises on the card it is handed.
+  let data: ReturnType<typeof cardOf> | undefined;
+  const card = () => (data ??= cardOf(read.member(), { accountAddress: ACCOUNT, primaryUsername: "marlow.42" }));
+  return { useWeeklyGameSession: () => ({ rawCard: { data: card(), isPending: false, error: null } }) };
+});
 vi.mock("@features/card/hooks/use-username-upgrade-action.ts", () => ({
   useUsernameUpgradeAction: () => ({
     target: TARGET,

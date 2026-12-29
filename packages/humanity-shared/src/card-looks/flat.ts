@@ -365,7 +365,7 @@ export function nearestToken(colour: string): ColorToken {
 }
 
 /**
- * Caution's tab, flat: the white die-cut vinyl, the amber field printed on it
+ * The tab, flat: the white die-cut vinyl, the amber field printed on it
  * and the "!" in the symbol's near-black, at `CAUTION_TAB`'s geometry.
  */
 export const FLAT_CAUTION = {

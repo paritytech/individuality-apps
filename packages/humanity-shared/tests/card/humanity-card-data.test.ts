@@ -3,11 +3,13 @@
 
 import { describe, expect, it } from "vitest";
 
+import type { ChainStanding, StandingRules } from "@individuality/standing";
+
 import {
-  decodeAbsenceGracePolicy,
+  ringStandingOf,
+  toChainRow,
   toDeviceKeyCheck,
   toDevicehood,
-  toHumanityCardParticipant,
   toHumanityCardResult,
   type HumanityCardReadInputs,
   type RawLitePerson,
@@ -55,66 +57,35 @@ function rawParticipant(overrides: Partial<RawParticipant> = {}): RawParticipant
   };
 }
 
-describe("decodeAbsenceGracePolicy", () => {
-  it("decodes the serialized [allowed_misses, window] pair", () => {
-    expect(decodeAbsenceGracePolicy("0x0506")).toEqual({
-      allowedMisses: 5,
-      window: 6,
-    });
-  });
-
-  it("preserves zeroes in 0x0000", () => {
-    expect(decodeAbsenceGracePolicy("0x0000")).toEqual({
-      allowedMisses: 0,
-      window: 0,
-    });
-  });
-
-  it.each([
-    ["0x", "empty value"],
-    ["0x05", "one byte"],
-    ["0x050", "odd length"],
-    ["0x050607", "three bytes"],
-    ["0x0g06", "non-hex digit"],
-    ["0506", "missing 0x prefix"],
-  ])("throws on %s (%s)", (value) => {
-    expect(() => decodeAbsenceGracePolicy(value)).toThrow();
-  });
-});
-
-describe("toHumanityCardParticipant", () => {
+describe("toChainRow", () => {
   it("maps every field of a representative participant", () => {
-    expect(toHumanityCardParticipant(rawParticipant())).toEqual({
-      score: 42,
-      streak: { tag: "Attended", count: 3 },
-      attendanceHistory: 0b1101,
-      reachedPersonhood: true,
-      hasEverReachedPersonhood: true,
-      recognition: "Recognized",
-      newlyRecognized: false,
-      lastAttendedGame: 7_777,
-      attendedGamesWhileRecognized: 30,
+    expect(toChainRow(rawParticipant())).toEqual({
+      participant: {
+        score: 42,
+        streak: { tag: "Attended", count: 3 },
+        attendanceHistory: 0b1101,
+        reachedPersonhood: true,
+        hasEverReachedPersonhood: true,
+        recognition: "Recognized",
+        newlyRecognized: false,
+        lastAttendedGame: 7_777,
+      },
+      tenureGames: 30,
     });
   });
 
   it("reads the tenure, which the SDK's participant does not carry", () => {
-    expect(
-      toHumanityCardParticipant(rawParticipant({ attended_games_while_recognized: 0 })),
-    ).toEqual(expect.objectContaining({ attendedGamesWhileRecognized: 0 }));
+    expect(toChainRow(rawParticipant({ attended_games_while_recognized: 0 })).tenureGames).toBe(0);
   });
 
   it("maps a runtime without the tenure (no such key) to null", () => {
     const { attended_games_while_recognized: _absent, ...raw } = rawParticipant();
-    expect(toHumanityCardParticipant(raw)).toEqual(
-      expect.objectContaining({ attendedGamesWhileRecognized: null }),
-    );
+    expect(toChainRow(raw).tenureGames).toBeNull();
   });
 
   it.each([-1, 1.5, Number.NaN, "12"])("maps a tenure that is not a count (%s) to null", (value) => {
     const raw = rawParticipant({ attended_games_while_recognized: value as number });
-    expect(toHumanityCardParticipant(raw)).toEqual(
-      expect.objectContaining({ attendedGamesWhileRecognized: null }),
-    );
+    expect(toChainRow(raw).tenureGames).toBeNull();
   });
 
   it("carries both streak variants through under the chain's own names", () => {
@@ -123,11 +94,7 @@ describe("toHumanityCardParticipant", () => {
       [{ type: "Absent", value: 2 }, "Absent"],
     ];
     for (const [streak, expected] of cases) {
-      expect(toHumanityCardParticipant(rawParticipant({ streak }))).toEqual(
-        expect.objectContaining({
-          streak: { tag: expected, count: streak.value },
-        }),
-      );
+      expect(toChainRow(rawParticipant({ streak })).participant.streak).toEqual({ tag: expected, count: streak.value });
     }
   });
 
@@ -139,22 +106,18 @@ describe("toHumanityCardParticipant", () => {
       [{ type: "Recognized", value: 5n }, "Recognized"],
     ];
     for (const [recognition, expected] of cases) {
-      expect(toHumanityCardParticipant(rawParticipant({ recognition }))).toEqual(
-        expect.objectContaining({ recognition: expected }),
-      );
+      expect(toChainRow(rawParticipant({ recognition })).participant.recognition).toBe(expected);
     }
   });
 
   it("maps a missing last_attended_game to null", () => {
-    expect(
-      toHumanityCardParticipant(rawParticipant({ last_attended_game: undefined })),
-    ).toEqual(expect.objectContaining({ lastAttendedGame: null }));
+    expect(toChainRow(rawParticipant({ last_attended_game: undefined })).participant.lastAttendedGame).toBeNull();
   });
 
   it("throws on an unknown streak variant", () => {
     const raw = rawParticipant();
     raw.streak = { type: "Maybe", value: 1 } as unknown as RawStreak;
-    expect(() => toHumanityCardParticipant(raw)).toThrow();
+    expect(() => toChainRow(raw)).toThrow();
   });
 
   it("throws on an unknown recognition variant", () => {
@@ -163,7 +126,7 @@ describe("toHumanityCardParticipant", () => {
       type: "Provisional",
       value: undefined,
     } as unknown as RawRecognition;
-    expect(() => toHumanityCardParticipant(raw)).toThrow();
+    expect(() => toChainRow(raw)).toThrow();
   });
 });
 
@@ -186,21 +149,38 @@ describe("toHumanityCardResult", () => {
     };
   }
 
-  function reads(
-    overrides: Partial<HumanityCardReadInputs> = {},
-  ): HumanityCardReadInputs {
+  const AT = { hash: "0xb10c", number: 500, timestampMs: 1_800_000_000_000 };
+  const RULES: StandingRules = {
+    personhoodThreshold: 6,
+    absence: { allowedMisses: 5, window: 6 },
+    kickoutDelayBlocks: 1_000,
+    blockTimeMs: null,
+  };
+
+  /** What the shared read hands back: the row (none for null), a seat among the players, and no ring asked. */
+  function chainRead(raw: RawParticipant | null = rawParticipant()): ChainStanding {
+    return {
+      at: AT,
+      row: raw === null ? null : toChainRow(raw),
+      seat: { list: "players", registration: "Registered" },
+      ring: null,
+    };
+  }
+
+  type Overrides = Partial<HumanityCardReadInputs> & { rawParticipant?: RawParticipant | null };
+
+  function reads({ rawParticipant: raw, ...overrides }: Overrides = {}): HumanityCardReadInputs {
     return {
       primaryUsername: "Alice.dot",
       ownerAccount: OWNER,
       gameAccount: CANDIDATE,
-      rawParticipant: rawParticipant(),
+      standing: chainRead(raw === undefined ? rawParticipant() : raw),
+      rules: RULES,
       litePerson: null,
       membershipStanding: null,
       devicehoodRing: null,
       deviceKeyCheck: null,
       isUpgradedIdentity: false,
-      personhoodThreshold: 6,
-      absenceGraceRatio: "0x0506",
       ...overrides,
     };
   }
@@ -212,30 +192,32 @@ describe("toHumanityCardResult", () => {
       primaryUsername: "Alice.dot",
       accountAddress: OWNER,
       ownerAccount: OWNER,
-      participant: toHumanityCardParticipant(rawParticipant()),
+      participant: toChainRow(rawParticipant()).participant,
       devicehood: null,
       membershipStanding: null,
       devicehoodRing: null,
       deviceKeyCheck: null,
+      // Registered for the game the chain runs, with no choice read: playing.
       state: {
-        kind: "member",
+        stage: "member",
+        origin: "games",
+        // three misses in the six-game window after one more, within the five allowed
+        atRisk: false,
+        tenureGames: 30,
+        recent: { history: 0b1101, window: 6 },
+        seat: "playing",
         activeWeeks: 3,
         lastAttendedGame: 7_777,
-        attendanceHistory: 0b1101,
-        window: 6,
-        tenureGames: 30,
       },
       playerIdentities: { accountAddress: CANDIDATE },
-      // The snapshot is the derivation input, carried so a reader can see the
-      // threshold and grace policy on every state, not just the ones quoting them.
+      // The snapshot is the derivation input, carried so a reader can see
+      // what the state was derived from, and the home can derive it again.
       snapshot: {
         isLitePerson: false,
         isUpgradedIdentity: false,
-        membershipRing: null,
+        chain: chainRead(),
+        rules: RULES,
         devicehoodRing: null,
-        participant: toHumanityCardParticipant(rawParticipant()),
-        personhoodThreshold: 6,
-        policy: { allowedMisses: 5, window: 6 },
       },
     });
   });
@@ -259,7 +241,9 @@ describe("toHumanityCardResult", () => {
           }),
         }),
       );
-      expect(result.state).toEqual(expect.objectContaining({ kind: "member", tenureGames: 52 }));
+      expect(result.state).toEqual(expect.objectContaining({ stage: "member", tenureGames: 52 }));
+      // A row under the alias is not the game account's to restore.
+      expect(result.snapshot.aliasRow).toBe(participantKey === "person" ? true : undefined);
     }
   });
 
@@ -269,17 +253,18 @@ describe("toHumanityCardResult", () => {
     const included = standing({ kind: "included", ringIndex: 0, ringPage: 0, ringPosition: 0 });
     expect(
       toHumanityCardResult(reads({ rawParticipant: null, membershipStanding: included })).state,
-    ).toEqual(expect.objectContaining({ kind: "member", tenureGames: null }));
+    ).toEqual(expect.objectContaining({ stage: "member", origin: "other", tenureGames: null }));
+    // The key suspended with no row behind it: the Membership ended.
     const suspended = standing({ kind: "suspended" });
     expect(
       toHumanityCardResult(reads({ rawParticipant: null, membershipStanding: suspended })).state,
-    ).toEqual({ kind: "suspended", reason: "ring", tenureGames: null });
+    ).toEqual({ stage: "removed" });
   });
 
   it("gives a runtime without the tenure field a tenure not known (null)", () => {
     const { attended_games_while_recognized: _absent, ...raw } = rawParticipant();
     expect(toHumanityCardResult(reads({ rawParticipant: raw })).state).toEqual(
-      expect.objectContaining({ kind: "member", tenureGames: null }),
+      expect.objectContaining({ stage: "member", tenureGames: null }),
     );
   });
 
@@ -311,15 +296,15 @@ const liteRecord = (): RawLitePerson => ({
     expect(
       toHumanityCardResult(reads({ rawParticipant: null, litePerson: liteRecord() }))
         .state,
-    ).toEqual({ kind: "devicehood", personhoodThreshold: 6 });
+    ).toEqual({ stage: "new", devicehood: true, personhoodThreshold: 6 });
     expect(
       toHumanityCardResult(reads({ rawParticipant: null, litePerson: null }))
         .state,
-    ).toEqual({ kind: "not-enrolled" });
+    ).toEqual({ stage: "new", devicehood: false, personhoodThreshold: 6 });
   });
 
-  it("puts each ring standing's position on the snapshot and keeps the standing", () => {
-    // The snapshot carries only the position the state derives from; the
+  it("puts each ring's answer on the snapshot and keeps the standing", () => {
+    // The snapshot carries only the answer the state derives from; the
     // full standing stays on the result for the debug panel's key rows.
     const membership = standing({ kind: "absent" }, `0x${"22".repeat(32)}`);
     const devicehood = standing({ kind: "included", ringIndex: 1, ringPage: 0, ringPosition: 0 });
@@ -331,7 +316,7 @@ const liteRecord = (): RawLitePerson => ({
       }),
     );
 
-    expect(result.snapshot.membershipRing).toEqual({ kind: "absent" });
+    expect(result.snapshot.chain.ring).toBe("absent");
     expect(result.snapshot.devicehoodRing).toEqual({
       kind: "included",
       ringIndex: 1,
@@ -341,14 +326,28 @@ const liteRecord = (): RawLitePerson => ({
     expect(result.membershipStanding).toBe(membership);
     expect(result.devicehoodRing).toMatchObject({ kind: "placed", standing: devicehood });
     // Devicehood off the lite ring, with no LitePeople record read at all.
-    expect(result.state).toEqual({ kind: "devicehood", personhoodThreshold: 6 });
+    expect(result.state).toEqual({ stage: "new", devicehood: true, personhoodThreshold: 6 });
+  });
+
+  it("reads an included key as included only once the ring's root covers its position", () => {
+    const included: RingPosition = { kind: "included", ringIndex: 0, ringPage: 0, ringPosition: 3 };
+    const ring = { ringIndex: 0, totalKeys: 9, immutableSinceSeconds: null, rootRevision: 1, stale: false };
+    expect(ringStandingOf({ ...standing(included), ring: { ...ring, includedKeys: 4 } })).toBe("included");
+    // The slot is assigned, the root not rebuilt over it yet: a proof against it fails, so it waits like a queued key.
+    expect(ringStandingOf({ ...standing(included), ring: { ...ring, includedKeys: 3 } })).toBe("onboarding");
+    // No build state read: the position is all there is to go by.
+    expect(ringStandingOf(standing(included))).toBe("included");
+    expect(ringStandingOf(standing({ kind: "onboarding", queuePage: 0, queuedAtSeconds: 0 }))).toBe("onboarding");
+    expect(ringStandingOf(standing({ kind: "suspended" }))).toBe("suspended");
+    expect(ringStandingOf(standing({ kind: "absent" }))).toBe("absent");
+    expect(ringStandingOf(null)).toBeNull();
   });
 
   it("leaves a ring position null when the standing is unanswerable", () => {
     const snapshot = toHumanityCardResult(
       reads({ membershipStanding: null, devicehoodRing: null }),
     ).snapshot;
-    expect(snapshot.membershipRing).toBeNull();
+    expect(snapshot.chain.ring).toBeNull();
     expect(snapshot.devicehoodRing).toBeNull();
   });
 
@@ -363,7 +362,7 @@ const liteRecord = (): RawLitePerson => ({
           isUpgradedIdentity: true,
         }),
       ).state,
-    ).toEqual({ kind: "devicehood", personhoodThreshold: 6 });
+    ).toEqual({ stage: "new", devicehood: true, personhoodThreshold: 6 });
     // Still carried for the username-claim flow and the debug panel.
     expect(
       toHumanityCardResult(reads({ isUpgradedIdentity: true })).snapshot
@@ -382,10 +381,10 @@ const liteRecord = (): RawLitePerson => ({
         }),
       }),
     );
-    expect(result.state).toEqual({
-      kind: "candidate",
-      score: 4,
-      personhoodThreshold: 6, gamesRemaining: 1
+    expect(result.state).toMatchObject({
+      stage: "candidate",
+      progress: { score: 4, threshold: 6 },
+      gamesToMembership: 1,
     });
   });
 });

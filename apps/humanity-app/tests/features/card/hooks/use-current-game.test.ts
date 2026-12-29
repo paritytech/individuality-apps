@@ -17,6 +17,7 @@ vi.mock("@tanstack/react-query", () => ({
     mocks.queries.push(query);
     return { data: undefined, error: null, isPending: false };
   },
+  useQueryClient: () => ({ getQueryData: () => undefined }),
 }));
 vi.mock("@humanity/shared/logging/logger.ts", () => ({
   loggerFor: () => ({ debug: vi.fn() }),

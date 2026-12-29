@@ -10,15 +10,16 @@ import { describe, expect, it } from "vitest";
 
 import { useCardPromotion, type CardPromotionResult } from "@features/card/hooks/use-card-promotion.ts";
 import type { HumanityCardState } from "@humanity/shared/card/humanity-card-state.ts";
+import { state } from "../../../support/card-states.ts";
 
-const candidate: HumanityCardState = { kind: "candidate", score: 5, personhoodThreshold: 6, gamesRemaining: 1 };
-const member: HumanityCardState = { kind: "member", activeWeeks: 6, lastAttendedGame: 42, attendanceHistory: 0xff, window: 8 };
+const candidate: HumanityCardState = state.candidate(5, 6);
+const member: HumanityCardState = state.member();
 
 const renders: { kind: string; promoted: boolean }[] = [];
 let latest: CardPromotionResult | null = null;
 function Probe({ state }: { state: HumanityCardState | undefined }) {
   latest = useCardPromotion(state);
-  renders.push({ kind: state?.kind ?? "none", promoted: latest.promotion != null });
+  renders.push({ kind: state?.stage ?? "none", promoted: latest.promotion != null });
   return null;
 }
 

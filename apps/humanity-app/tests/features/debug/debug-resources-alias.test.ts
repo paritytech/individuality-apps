@@ -6,6 +6,7 @@ import { describe, expect, it } from "vitest";
 import { resourcesAliasRows } from "@features/debug/debug-resources-alias.ts";
 import type { ResourcesAliasDiagnostics } from "@humanity/shared/chain/resources-alias.ts";
 import type { HumanityCardResult } from "@humanity/shared/card/read-humanity-card.ts";
+import { cardOf, read } from "../../support/card-states.ts";
 
 const DERIVED = `0x${"a1".repeat(32)}`;
 const OTHER = `0x${"b2".repeat(32)}`;
@@ -15,35 +16,7 @@ const ALIAS = `0x${"c3".repeat(32)}`;
  *  the card is the least the type admits — a richer fixture would imply the
  *  row consults state it never reads. */
 function unUpgradedCard(): HumanityCardResult {
-  return {
-    kind: "card",
-    primaryUsername: "bob.02",
-    accountAddress: "5GrwvaEF5zXb26Fz9rcQpDWS57CtERHpNehXCPcNoHGKutQY",
-    ownerAccount: "5GrwvaEF5zXb26Fz9rcQpDWS57CtERHpNehXCPcNoHGKutQY",
-    participant: null,
-    devicehood: null,
-    membershipStanding: null,
-    devicehoodRing: null,
-    deviceKeyCheck: null,
-    state: {
-      kind: "candidate",
-      score: 4,
-      personhoodThreshold: 7,
-      gamesRemaining: 1,
-    },
-    playerIdentities: {
-      accountAddress: "5FHneW46xGXgs5mUiveU4sbTyGBzmstUspZC92UhjJM694ty",
-    },
-    snapshot: {
-      isLitePerson: false,
-      isUpgradedIdentity: false,
-      participant: null,
-      personhoodThreshold: 7,
-      policy: { allowedMisses: 5, window: 6 },
-      membershipRing: null,
-      devicehoodRing: null,
-    },
-  };
+  return cardOf(read.candidate(), { primaryUsername: "bob.02" });
 }
 
 function row(

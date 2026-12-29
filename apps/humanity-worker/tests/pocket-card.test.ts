@@ -68,7 +68,7 @@ vi.mock("@humanity/shared/pocket/card-blueprint.ts", () => ({
 
 const candidate = (score: number): PocketFace => ({
   name: "frank.01",
-  state: { kind: "candidate", score, threshold: 10 },
+  state: { stage: "candidate", score, threshold: 10 },
 });
 
 describe("pocket card stripe fill", () => {
@@ -158,7 +158,7 @@ describe("pocket card stripe fill", () => {
   });
 
   it("draws any other standing once, with no frames", async () => {
-    const { sent } = await onScreen(() => ({ name: "x", state: { kind: "member", weeks: 3, tenureGames: null } }));
+    const { sent } = await onScreen(() => ({ name: "x", state: { stage: "member", mark: null, tenureGames: null } }));
     await vi.advanceTimersByTimeAsync(1_000);
 
     expect(sent).toHaveLength(1);
@@ -167,7 +167,7 @@ describe("pocket card stripe fill", () => {
 });
 
 describe("pocket card follows the app's newer read", () => {
-  const member = (name: string): PocketFace => ({ name, state: { kind: "member", weeks: 3, tenureGames: null } });
+  const member = (name: string): PocketFace => ({ name, state: { stage: "member", mark: null, tenureGames: null } });
 
   beforeEach(() => {
     vi.useFakeTimers();
@@ -227,7 +227,7 @@ describe("pocket card follows the app's newer read", () => {
   });
 
   it("keeps a face from a read that worked when a later read fails", async () => {
-    const floor = { face: { name: "dave.01", state: { kind: "devicehood" } } as PocketFace, floor: true };
+    const floor = { face: { name: "dave.01", state: { stage: "new" } } as PocketFace, floor: true };
     const { sent } = await onScreen(member("dave"), floor);
     await vi.advanceTimersByTimeAsync(61_000);
     expect(sent.map((face) => face.name)).toEqual(["dave"]);
@@ -235,7 +235,7 @@ describe("pocket card follows the app's newer read", () => {
   });
 
   it("draws the blueprint for a read with no card only until a read works, and never stores it", async () => {
-    const floor = { face: { name: "dave.01", state: { kind: "devicehood" } } as PocketFace, floor: true };
+    const floor = { face: { name: "dave.01", state: { stage: "new" } } as PocketFace, floor: true };
     const { sent } = await onScreen(floor, member("dave"));
     expect(host.hint).toBeNull();
     expect(sent).toEqual([BLUEPRINT]);
@@ -252,7 +252,7 @@ describe("pocket card follows the app's newer read", () => {
   });
 
   it("sends the blueprint once while reads keep finding no card", async () => {
-    const floor = { face: { name: "dave.01", state: { kind: "devicehood" } } as PocketFace, floor: true };
+    const floor = { face: { name: "dave.01", state: { stage: "new" } } as PocketFace, floor: true };
     const { sent } = await onScreen(floor);
     await vi.advanceTimersByTimeAsync(3 * 61_000);
     expect(sent).toEqual([BLUEPRINT]);
@@ -279,7 +279,7 @@ describe("pocket card follows the app's newer read", () => {
 
 describe("pocket card materials", () => {
   const ART = { art: "0x01", qr: "0x02" } as const;
-  const member: PocketFace = { name: "frank.01", state: { kind: "member", weeks: 3, tenureGames: null } };
+  const member: PocketFace = { name: "frank.01", state: { stage: "member", mark: null, tenureGames: null } };
 
   beforeEach(() => {
     vi.useFakeTimers();
@@ -379,8 +379,8 @@ describe("pocket card materials", () => {
   });
 
   it("draws Caution and Suspended with materials too", async () => {
-    const caution: PocketFace = { name: "frank.01", state: { kind: "caution", misses: 1, allowedMisses: 3, tenureGames: null } };
-    const suspended: PocketFace = { name: "frank.01", state: { kind: "suspended", tenureGames: null } };
+    const caution: PocketFace = { name: "frank.01", state: { stage: "member", mark: "at-risk", tenureGames: null } };
+    const suspended: PocketFace = { name: "frank.01", state: { stage: "suspended", restoring: false, tenureGames: null } };
     expect((await drawn(caution, true)).map(tagOf)).toEqual(["Materials"]);
     expect((await drawn(suspended, true)).map(tagOf)).toEqual(["Materials"]);
   });
@@ -395,7 +395,7 @@ describe("pocket card materials", () => {
 
 describe("pocket card materials that fall back", () => {
   const ART = { art: "0x01", qr: "0x02" } as const;
-  const member: PocketFace = { name: "frank.01", state: { kind: "member", weeks: 3, tenureGames: null } };
+  const member: PocketFace = { name: "frank.01", state: { stage: "member", mark: null, tenureGames: null } };
   const ours: MaterialsFallback = { context: { tag: "PocketCard", value: { cardId: "humanity" } }, reason: "NotFound" };
 
   beforeEach(() => {

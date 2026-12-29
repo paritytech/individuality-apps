@@ -3,9 +3,9 @@
 
 /** Pure one-shot promotion tracker for the humanity card: the moment the
  *  person becomes a member, as Jollity tells them — the score clears the
- *  threshold (`membership-ready`), before the ring key lands. No React, no
+ *  threshold (`finishing`), before the ring key lands. No React, no
  *  storage — feed it observed card states and it latches the first move from
- *  devicehood or candidate to membership-ready or member, once, until
+ *  devicehood or candidate to finishing or member, once, until
  *  dismissed. The first
  *  observed state seeds the baseline without firing:
  *  that state is the previous-session card hydrated by the react-query
@@ -16,7 +16,7 @@
 import type { HumanityCardState } from "@humanity/shared/card/humanity-card-state.ts";
 
 /** The latched promotion: the pre-membership state the card moved from, and
- *  the fresh membership-ready or member state it moved to. */
+ *  the fresh finishing or member state it moved to. */
 export interface CardPromotion {
   from: HumanityCardState;
   to: HumanityCardState;
@@ -39,8 +39,8 @@ export function createCardPromotionTracker(): CardPromotionTracker {
  *  - A latched promotion ignores everything until `dismissCardPromotion`.
  *  - The same state object observed again is a no-op.
  *  - The first observed state seeds the baseline without firing.
- *  - A later move from devicehood or candidate to membership-ready or member
- *    latches once; membership-ready to member does not, it was celebrated. */
+ *  - A later move from devicehood or candidate to finishing or member
+ *    latches once; finishing to member does not, it was celebrated. */
 export function trackCardPromotion(
   tracker: CardPromotionTracker,
   next: HumanityCardState | undefined,
@@ -56,13 +56,14 @@ export function trackCardPromotion(
     return tracker;
   }
   // The celebration is for earning membership, as Jollity's results card has
-  // it: the score clearing the threshold (`membership-ready`) is the moment,
+  // it: the score clearing the threshold (`finishing`) is the moment,
   // and the wait from there for `Score.register` and the ring key
   // (`use-auto-register-personhood.ts`) is not a second one. What only the
   // ring key allows, the name, waits for it on its own (`usernameClaimTarget`).
   const wasOnTheWay =
-    previous !== null && (previous.kind === "devicehood" || previous.kind === "candidate");
-  if (wasOnTheWay && (next.kind === "membership-ready" || next.kind === "member")) {
+    previous !== null &&
+    ((previous.stage === "new" && previous.devicehood) || previous.stage === "candidate");
+  if (wasOnTheWay && (next.stage === "finishing" || next.stage === "member")) {
     return { baseline: next, promotion: { from: previous, to: next } };
   }
   return { baseline: next, promotion: null };

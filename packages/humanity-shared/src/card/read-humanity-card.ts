@@ -2,6 +2,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { Binary, type PolkadotClient } from "polkadot-api";
+import { archivedPlayerRows, playerRows } from "@individuality/people-chain";
+import type { ChainSeat } from "@individuality/standing";
+import { readChainStanding } from "@individuality/standing/chain";
+import { toPlayerRegistrationState } from "@parity/product-sdk/individuality";
 
 import {
   readAtFinalized,
@@ -11,8 +15,10 @@ import type { usernameSigningContext } from "@humanity/shared/chain/username-sig
 import { getPeopleClient, type PeopleApi } from "@humanity/shared/chain/client.ts";
 import { tracedRead } from "@humanity/shared/chain/chain-read.ts";
 import { readParticipant } from "@humanity/shared/chain/runtime-records.ts";
+import { standingRulesAt } from "@humanity/shared/card/standing-rules.ts";
 import {
   probeDevicehoodRing,
+  toChainRow,
   toDeviceKeyCheck,
   toHumanityCardResult,
   type RawParticipant,
@@ -121,7 +127,8 @@ async function readMembershipStanding(
  * up. Lite people are not read: `sign_up_with_lite_invite` also lands on an
  * `Account` key, and `ensure_person` never accepts a lite alias.
  *
- * Returns the first record found across the given bindings, or `null`.
+ * Returns the first record found across the given bindings, with the alias
+ * it sits under, or `null`.
  */
 async function readAliasKeyedParticipant(
   client: PolkadotClient,
@@ -130,7 +137,7 @@ async function readAliasKeyedParticipant(
     { ca: { context: string; alias: string } } | undefined
   >,
   at: ReadOptions,
-): Promise<RawParticipant | null> {
+): Promise<{ participant: RawParticipant; alias: string } | null> {
   const scoreContext = (
     await tracedRead("Score.score_context", () => api.constants.Score.score_context())
   ).toLowerCase();
@@ -146,9 +153,25 @@ async function readAliasKeyedParticipant(
     const participant = await tracedRead("Score.Participants", () =>
       readParticipant(client, { kind: "person", alias: binding.ca.alias }, at),
     );
-    if (participant != null) return participant;
+    if (participant != null) return { participant, alias: binding.ca.alias };
   }
   return null;
+}
+
+/**
+ * The game seat of a person who plays under their alias: `Game.Players` and
+ * `Game.ArchivedPlayers` hold it under `Person(alias)`, where the shared
+ * read, which asks under the account, finds none.
+ */
+async function readAliasSeat(client: PolkadotClient, alias: string, at: SnapshotAt): Promise<ChainSeat> {
+  const key = { type: "Person" as const, value: alias };
+  const [player, archived] = await Promise.all([
+    tracedRead("Game.Players", () => playerRows(client).getValue(key, { at: at.at })),
+    tracedRead("Game.ArchivedPlayers", () => archivedPlayerRows(client).getValue(key, { at: at.at })),
+  ]);
+  if (player !== undefined) return { list: "players", registration: toPlayerRegistrationState(player) };
+  if (archived === undefined) return { list: "none" };
+  return { list: "archived", archivedSince: archived.type === "Kickable" ? archived.value.archived_since : null };
 }
 
 /**
@@ -211,7 +234,7 @@ export async function readHumanityCard({
     readPersonhoodRingKey(network, "people-lite"),
   ]);
   signal.throwIfAborted();
-  return readAtFinalized(client, signal, async (at) => {
+  return readAtFinalized(client, signal, async (at, block) => {
     // What the card is, the rings say. Membership is inclusion of this
     // person's key #0 in the `people` ring; Devicehood is inclusion of
     // key #1 in `people-lite`. The score is one road into the
@@ -226,26 +249,24 @@ export async function readHumanityCard({
     // hand a ring is one point read and needs nothing else on chain.
     // The host gives us the keys because we are the product they
     // belong to, and it throws rather than shrugging if it refuses.
-    const [
-      ownerAccount,
-      accountParticipant,
-      gameAccountAlias,
-      personhoodThreshold,
-      absenceGraceRatio,
-      signingContext,
-    ] = await Promise.all([
+    //
+    // The score row, the game seat (`Game.Players`, or
+    // `Game.ArchivedPlayers` with `archived_since`), the block's time and
+    // the tier in force come from the shared read
+    // (`@individuality/standing/chain`), at this same block. Its ring read
+    // is skipped: the ring is asked below with the key the host holds, which
+    // also brings the detail the debug panel shows.
+    const [ownerAccount, shared, gameAccountAlias, signingContext] = await Promise.all([
       usernameOwner(at),
-      tracedRead("Score.Participants", () =>
-        readParticipant(client, { kind: "account", address: gameAccount }, at),
+      tracedRead("standing", () =>
+        readChainStanding(client, {
+          account: gameAccount,
+          at: { hash: block.hash, number: block.number },
+          ring: "skip",
+        }),
       ),
       tracedRead("People.AccountToAlias", () =>
         api.query.People.AccountToAlias.getValue(gameAccount, at),
-      ),
-      tracedRead("Score.PersonhoodThreshold", () =>
-        api.query.Score.PersonhoodThreshold.getValue(at),
-      ),
-      tracedRead("Score.AbsenceGraceRatio", () =>
-        api.query.Score.AbsenceGraceRatio.getValue(at),
       ),
       readSigningContext?.(client, at) ?? null,
     ]);
@@ -269,7 +290,7 @@ export async function readHumanityCard({
     const deviceKeyCheckRead = litePersonRead.then((lite) =>
       resolveDeviceKeyCheck(network, lite ?? null),
     );
-    const [litePerson, consumer, ownerAlias, membershipStanding] =
+    const [litePerson, consumer, ownerAlias, membershipStanding, rules] =
       await Promise.all([
         litePersonRead,
         owner == null
@@ -284,6 +305,7 @@ export async function readHumanityCard({
               api.query.People.AccountToAlias.getValue(owner, at),
             ),
         readMembershipStanding(api, membershipKey, gameAccount, owner, at),
+        standingRulesAt(client, network.peopleChain.genesisHash, shared.tier, shared.standing.at),
       ]);
     signal.throwIfAborted();
 
@@ -291,14 +313,20 @@ export async function readHumanityCard({
     // only when it is empty is the alias key worth a further read. The
     // game account is the binding an app-made person would name; the
     // username owner is the other account we hold.
-    const participant =
-      accountParticipant ??
-      (await readAliasKeyedParticipant(
-        client,
-        api,
-        [gameAccountAlias, ownerAlias],
-        at,
-      ));
+    const accountRow = shared.standing.row;
+    const aliasParticipant =
+      accountRow != null
+        ? null
+        : await readAliasKeyedParticipant(client, api, [gameAccountAlias, ownerAlias], at);
+    const standing =
+      aliasParticipant == null
+        ? shared.standing
+        : {
+            ...shared.standing,
+            row: toChainRow(aliasParticipant.participant),
+            seat: await readAliasSeat(client, aliasParticipant.alias, at),
+          };
+    const participant = standing.row?.participant ?? null;
     signal.throwIfAborted();
 
     logger.debug(
@@ -313,10 +341,10 @@ export async function readHumanityCard({
         participantKey:
           participant == null
             ? "none"
-            : accountParticipant != null
+            : accountRow != null
               ? "account"
               : "person",
-        lastAttendedGame: participant?.last_attended_game ?? null,
+        lastAttendedGame: participant?.lastAttendedGame ?? null,
         hasMembershipKey: membershipKey != null,
         hasDevicehoodKey: devicehoodKey != null,
       },
@@ -375,12 +403,11 @@ export async function readHumanityCard({
       primaryUsername: cardIdentity.primaryUsername,
       ownerAccount: owner,
       gameAccount,
-      rawParticipant: participant ?? null,
-      participantKey: participant == null ? null : accountParticipant != null ? "account" : "person",
+      standing,
+      rules,
+      participantKey: participant == null ? null : accountRow != null ? "account" : "person",
       litePerson: litePerson ?? null,
       isUpgradedIdentity: cardIdentity.isUpgraded,
-      personhoodThreshold,
-      absenceGraceRatio,
       membershipStanding,
       devicehoodRing,
       deviceKeyCheck,

@@ -36,7 +36,13 @@ const logger = loggerFor("pocket", "face-hint");
  *  until the clock caught up, so it is treated as no hint at all. */
 const FUTURE_SLACK_MS = 60_000;
 
-export const POCKET_FACE_HINT_KEY = "pocket:face-hint";
+/**
+ * The key carries the face's shape: `standing` since the faces follow
+ * `@individuality/standing`. A worker and an app of two builds, one from
+ * before it, then never read each other's hint: each reads none, and draws
+ * from its own chain read.
+ */
+export const POCKET_FACE_HINT_KEY = "pocket:face-hint:standing";
 
 export interface PocketFaceHint {
   face: PocketFace;

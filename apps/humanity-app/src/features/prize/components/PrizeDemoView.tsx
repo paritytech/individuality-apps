@@ -9,11 +9,13 @@ import type { OnboardingHintId } from "@features/card/storage/onboarding-hints-s
 import {
   devCardFixture,
   devGameFixture,
+  devChoiceFixture,
   devTicketOpen,
   devUsernameClaimFixture,
   type PrizeDemoState,
 } from "@features/prize/domain/prize-demo.ts";
 import { formatDateLabel } from "@features/prize/domain/live-prize-surface.ts";
+import { scenarioState } from "@features/debug/debug-scenarios.ts";
 import type { PrizePageRouting } from "@features/prize/hooks/use-prize-page-routing.ts";
 import {
   DailyPrizeScreen,
@@ -50,7 +52,7 @@ export function PrizeDemoView({
       <PromotionScreen
         fromState={fixture.state}
         // Fresh silver: the first week of membership, whatever the streak.
-        toState={{ kind: "member", activeWeeks: 1, lastAttendedGame: 42, attendanceHistory: 0b0011_1111, window: 8, tenureGames: 1 }}
+        toState={scenarioState("member", undefined, 1, 1)}
         accountAddress={fixture.accountAddress}
         displayName={fixture.displayName}
         onChooseName={() => void navigate({ to: "/claim-username", search: { demo: "member-new" } })}
@@ -72,6 +74,8 @@ export function PrizeDemoView({
   }
 
   const fixture = devCardFixture(demoState);
+  // Acts go nowhere in a demo.
+  const choice = devChoiceFixture(demoState);
   return (
     <MemberHomeScreen
       state={fixture.state}
@@ -85,7 +89,8 @@ export function PrizeDemoView({
       usernameClaim={devUsernameClaimFixture(demoState)}
       qrPayload={fixture.accountAddress}
       hints={{ enabled: hint !== false, persist: false, only: typeof hint === "string" ? hint : undefined }}
-      cautionSheet={{ enabled: true, persist: false }}
+      atRiskSheet={{ enabled: true, persist: false }}
+      participation={choice === undefined ? undefined : { standing: choice, act: () => Promise.resolve(true), acting: false, error: null }}
     />
   );
 }

@@ -9,7 +9,7 @@ import { blockingError } from "@shared/chain/query-state.ts";
 import { usernameSigningContext } from "@humanity/shared/chain/username-signing-context.ts";
 import type { QueryView } from "@shared/chain/query-view.ts";
 import type { ResolvedHumanityCard } from "@humanity/shared/card/humanity-card-data.ts";
-import { isHumanityCardStateKind } from "@humanity/shared/card/humanity-card-state.ts";
+import { cardStateTag, isHumanityCardState } from "@humanity/shared/card/humanity-card-state.ts";
 import {
   readHumanityCard,
   type AccountUnavailable,
@@ -24,6 +24,7 @@ import { useGameAccount } from "./use-game-account.ts";
 import { useUsernameUpgradeOverlay } from "./use-username-upgrade-marker.ts";
 import { useCandidateOverlay } from "./use-candidate-overlay.ts";
 import { usePocketFaceHint } from "./use-pocket-face-hint.ts";
+import { useRemovedRecord } from "./use-removed-record.ts";
 import { loggerFor } from "@humanity/shared/logging/logger.ts";
 import { cardLoad } from "@features/card/telemetry/card-load.ts";
 import {
@@ -65,8 +66,7 @@ export type HumanityCardQueryWithFinalized = HumanityCardQuery & {
 /**
  * A card the hydrated query cache hands back may predate this build. The
  * persisted cache is busted per network and schema version, not per deploy,
- * so a `state.kind` retired since (`lite`, for one) can arrive
- * typed as a card with no face to render it. Treat it as no data: the
+ * so a state this build has no face for can arrive typed as a card. Treat it as no data: the
  * mount-time refetch replaces it, and the durable snapshot (validated the
  * same way) covers the wait.
  */
@@ -74,12 +74,7 @@ function renderable(
   data: HumanityCardResult | undefined,
 ): HumanityCardResult | undefined {
   if (data == null || data.kind !== "card") return data;
-  const state: unknown = (data as { state?: unknown }).state;
-  return typeof state === "object" &&
-    state != null &&
-    isHumanityCardStateKind((state as { kind?: unknown }).kind)
-    ? data
-    : undefined;
+  return isHumanityCardState((data as { state?: unknown }).state) ? data : undefined;
 }
 
 /** Shared so callers memoising on `data` never see a fresh object per render. */
@@ -201,7 +196,7 @@ export function useHumanityCard(enabled = true): HumanityCardQueryWithFinalized 
       cardLoad.finish({ kind: "account-unavailable", ok: false });
     } else if (cardReadLanded && cardData?.kind === "card") {
       cardLoad.set({ "card.cached": storedSnapshot != null });
-      cardLoad.finish({ kind: cardData.state?.kind ?? "card", ok: true });
+      cardLoad.finish({ kind: cardData.state == null ? "card" : cardStateTag(cardData.state), ok: true });
     }
   }, [identityUnavailable, cardData, storedSnapshot]);
   // Account unavailability only reports a failed account lookup, never membership.
@@ -235,6 +230,8 @@ export function useHumanityCard(enabled = true): HumanityCardQueryWithFinalized 
     enabled && identity && identityQuery.isSuccess && identityQuery.isFetchedAfterMount &&
     cardQuery.isSuccess && cardQuery.isFetchedAfterMount && cardData?.kind === "card" &&
     gameAccount === cardData.playerIdentities.accountAddress ? cardData : undefined;
+  // Jollity reads from this product's storage whether the Membership ended.
+  useRemovedRecord(signedInCard);
   return {
     ...resolved, data, finalizedData: resolved.data, signedInCard,
     signedInAt: signedInCard ? Math.min(identityQuery.dataUpdatedAt, cardQuery.dataUpdatedAt) : undefined,

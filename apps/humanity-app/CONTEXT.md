@@ -96,28 +96,70 @@ What a person reaches when a key of theirs is in the Membership ring. Carries
 an upgraded username, and can be upgraded further.
 _Avoid_: Personhood, Recognition, Recognized (in anything person-facing)
 
-**Membership Ready**:
-Score cleared, but no key in the Membership ring yet. A real waiting room, not
-a rounding error: recognition and ring inclusion are separate steps, so a
-person can have earned Membership and still be unable to prove it. The person
-is told they are a member here, as DIM2 tells them; what needs the ring key,
-the name, waits for it.
-_Avoid_: treating this as Membership in anything that needs a proof
+**Standing**:
+Where a person stands with the People chain, defined once for Humanity and
+Jollity in `@individuality/standing`: a stage, a seat, and whether they are at
+risk. The card's state is the standing; Humanity only adds Devicehood, which
+splits the stage New.
+_Avoid_: card kind, status (for the whole of it)
+
+**Stage**:
+Where the Membership is: New, Candidate, Finishing, Member, Suspended,
+Removed.
+
+**Finishing**:
+Score cleared, Membership not provable yet. Two steps: `register`, where the
+key has not been sent and Humanity sends it by itself, and `ring`, where the
+key waits for the chain to build the ring over it. A real waiting room, not a
+rounding error: recognition and ring inclusion are separate steps, so a person
+can have earned Membership and still be unable to prove it. The person is told
+they are a member here, as DIM2 tells them; what needs the ring key, the name,
+waits for it.
+_Avoid_: Membership Ready; treating this as Membership in anything that needs a proof
 
 **Personhood**:
 The chain's and this codebase's concept behind Membership — the score, the
 threshold, the runtime's recognition. Never shown to a person.
 
-**Caution**:
-A Member who has missed enough games to be at risk of losing Membership.
+**At risk**:
+A flag on a Member, not a state: the next recorded miss suspends their
+Membership. Only ever true for Membership reached through the games.
+_Avoid_: Caution
 
 **Suspended**:
-A Member who has lost Membership through missed games.
+A Member whose Membership is suspended: by the score, for missed games, or by
+the method that granted it. It is about the Membership only, never about the
+game seat. Suspended by the score, it comes back with the restore once the
+score qualifies again.
+_Avoid_: paused, on pause
+
+**Restore**:
+`Score.register` with no key, which makes a member suspended by the score a
+member again. Humanity sends it by itself when the score qualifies, the person
+still holds a seat among the players, and no game's sign-up is open.
+
+**Removed**:
+The Membership has ended for good on this account: a Member or a Suspended
+member who was kicked out of the games or offboarded. They can only come back
+as a new person, with a new key.
+_Avoid_: kicked out (a person sudo suspended who never played reads the same)
+
+**Seat**:
+Where a person's game seat is, apart from their Membership: Playing, Sitting
+out (opted out, skipping one game, or no choice on record), Out of the games,
+or out long enough that anyone can remove them. A Member can be out of the
+games and still a Member.
+_Avoid_: archived (in anything person-facing)
+
+**Choice**:
+The player's word on the weekly games: taking part, skipping one game, or
+opted out. It moves the seat between Playing and Sitting out, and nothing
+else.
 
 **Membership origin**:
 Which method put a person's key in the Membership ring, and therefore whether
 their Membership can degrade. Membership reached through DIM2 is
-score-administered: it can become Caution and then Suspended. Membership
+score-administered: it can be at risk and then Suspended. Membership
 reached through another method is permanent as far as the score is concerned —
 only the method that granted it can take it away. Not a state, a property of
 one.
@@ -167,7 +209,7 @@ _Avoid_: bandersnatch key (the curve is not the concept), personhood key
 **Ring position**:
 Where a key stands with a ring: queued to join, included in it, or suspended
 from it. Being recognised and being included are not the same thing — the gap
-between them is what Membership Ready names.
+between them is the `ring` step of Finishing.
 
 ### Methods
 
@@ -220,7 +262,14 @@ Deliberately absent, rather than guessed at:
 - Person-facing copy for the difference between Membership that can degrade
   and Membership that cannot. The distinction is real on chain and the card
   says nothing about it.
-- **Two different suspensions share one word.** A key can be suspended from a
-  ring, and a participant can be suspended for missing games. Whether those
-  are one event or two is unsettled, and until it is, "Suspended" alone is
-  ambiguous — say which one.
+
+## Settled
+
+- **Suspended is one event, about the Membership.** A participant suspended
+  for missing games has their key suspended in the Membership ring by the same
+  event, so the two are not told apart: the standing says Suspended, with the
+  cause (`missed-games`, or `administrative` for a key suspended while the
+  score still recognises the person). What used to be mistaken for a second
+  suspension is the seat: a person whose score reached 0 is out of the games
+  (archived), which happens to candidates and members alike and leaves a
+  Membership standing.

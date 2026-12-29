@@ -7,12 +7,14 @@
  * The tests check what a game read and an outcome read become, and which
  * account and chain the reads ask for.
  */
-import { isMemberStanding } from "./membership/chat"
+import { playerStanding } from "@individuality/standing"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import type { WorkerHost } from "./host"
 import { decodeTelemetryEnvelope, telemetryRecords, type TelemetryRecord } from "./testing/telemetry-envelope"
 
-vi.mock("@parity/product-sdk-individuality", () => ({
+vi.mock("@parity/product-sdk-individuality", async (original) => ({
+  // the standing reads decode with the SDK's own functions
+  ...(await original<typeof import("@parity/product-sdk-individuality")>()),
   fromPapi: vi.fn((client: unknown, api: unknown) => ({ individuality: api, raw: { individuality: client } })),
   confirmClaim: vi.fn(),
   readCurrentGame: vi.fn(),
@@ -47,16 +49,49 @@ const at = { blockHash: "0x00", blockNumber: 1 }
 
 const CASH = { decimals: 6, symbol: "0x43415348" }
 
+const GENESIS = "0x9e"
+const BEST = { hash: "0xbe57", number: 500 }
+
+/** What the standing reads find on the chain: the score row, the seat, and the ring behind the row. */
+interface OnChain {
+  participant?: unknown
+  player?: unknown
+  archived?: unknown
+  member?: unknown
+  included?: number
+  threshold?: number
+  /** `Score.AbsenceGraceRatio`: allowed misses, then the window, a byte each. */
+  ratio?: string
+  fail?: boolean
+}
+let onChain: OnChain = {}
+
 function people(chainNowMs = Date.now()) {
-  return {
-    client: {},
-    chain: {},
-    api: {
-      query: {
-        Timestamp: { Now: { getValue: vi.fn().mockResolvedValue(BigInt(chainNowMs)) } },
-        Assets: { Metadata: { getValue: vi.fn().mockResolvedValue(CASH) } },
+  const value = (read: () => unknown) => ({
+    getValue: vi.fn(async () => {
+      if (onChain.fail) throw new Error("down")
+      return read()
+    }),
+  })
+  const api = {
+    query: {
+      Timestamp: { Now: { getValue: vi.fn().mockResolvedValue(BigInt(chainNowMs)) } },
+      Assets: { Metadata: { getValue: vi.fn().mockResolvedValue(CASH) } },
+      Score: {
+        Participants: value(() => onChain.participant),
+        PersonhoodThreshold: value(() => onChain.threshold ?? 3),
+        AbsenceGraceRatio: value(() => onChain.ratio ?? "0x0506"),
       },
+      Game: { Players: value(() => onChain.player), ArchivedPlayers: value(() => onChain.archived) },
+      People: { People: value(() => ({ key: "0xd6" })) },
+      Members: { Members: value(() => onChain.member), RingKeysStatus: value(() => ({ included: onChain.included ?? 0 })) },
     },
+    constants: { Game: { NonPlayingKickoutTime: async () => 3_888_000 }, System: { Version: async () => ({ spec_version: 3_007_000 }) } },
+  }
+  return {
+    client: { getUnsafeApi: () => api, getBestBlocks: async () => [BEST], getChainSpecData: async () => ({ genesisHash: GENESIS }) },
+    chain: {},
+    api,
   } as never
 }
 
@@ -112,7 +147,7 @@ const seenGame = {
   memberBefore: false,
 }
 
-const candidate = { tag: "Candidate", score: 1, personhoodThreshold: 3, gamesRemaining: 2 }
+const candidate = { tag: "Candidate", score: 1, personhoodThreshold: 4, gamesRemaining: 2 }
 const member = { tag: "Member", activeWeeks: 3, lastAttendedGame: 7 }
 
 /** The score row behind a personhood state: a member is recognized, and MembershipReady has reached personhood unrecognized. */
@@ -122,8 +157,33 @@ function standingOf(state: unknown) {
   return { recognition: recognized ? "Recognized" : "NotRecognized", reachedPersonhood: recognized || tag === "MembershipReady" }
 }
 
+/** The `Score.Participants` row behind a personhood state, as the chain stores it, for the standing reads. */
+function scoreRow(state: unknown, lastAttendedGame: number | null) {
+  const { tag, score, misses } = state as { tag: string; score?: number; misses?: number }
+  const { recognition, reachedPersonhood } = tag === "Suspended" ? { recognition: "Suspended", reachedPersonhood: false } : standingOf(state)
+  return {
+    score: score ?? (reachedPersonhood ? 3 : 0),
+    streak: { type: "Attended", value: 1 },
+    // the newest games missed, as many as the state names
+    attendance_history: (0xff << (misses ?? 0)) & 0xff,
+    ...(lastAttendedGame === null ? {} : { last_attended_game: lastAttendedGame }),
+    recognition: recognition === "NotRecognized" ? { type: recognition } : { type: recognition, value: { id: 126n, newly_recognized: false } },
+    reached_personhood: reachedPersonhood,
+    has_ever_reached_personhood: reachedPersonhood,
+  }
+}
+
 async function personhood(state: unknown, lastAttendedGame: number | null) {
   const sdk = await withDrawList([])
+  const { personhoodThreshold, allowedMisses, window } = state as { personhoodThreshold?: number; allowedMisses?: number; window?: number }
+  onChain = {
+    participant: scoreRow(state, lastAttendedGame),
+    player: { registered: true },
+    member: { type: "Included", value: { ring_index: 67, ring_position: 22 } },
+    included: 23,
+    ...(personhoodThreshold === undefined ? {} : { threshold: personhoodThreshold }),
+    ...(window === undefined ? {} : { ratio: `0x${[allowedMisses ?? 0, window].map((byte) => byte.toString(16).padStart(2, "0")).join("")}` }),
+  }
   vi.mocked(sdk.readPersonhoodState).mockResolvedValue({
     ok: true,
     value: {
@@ -142,6 +202,7 @@ async function personhood(state: unknown, lastAttendedGame: number | null) {
 beforeEach(() => {
   vi.resetModules()
   vi.clearAllMocks()
+  onChain = {}
 })
 
 describe("game reading works", () => {
@@ -179,7 +240,9 @@ describe("game reading works", () => {
       airdropsScheduled: 2,
       registered: true,
       drawOpen: true,
+      players: null,
     })
+    expect(read?.lastIndex).toBe(7)
     expect(sdk.readPrizeStatus).toHaveBeenCalledWith(expect.anything(), { game: { index: 7, airdropsScheduled: 2 } })
     expect(read?.upcoming).toEqual([
       // opens when the running game ends (#1699), not at the schedule projection 1_800_080_000
@@ -187,7 +250,7 @@ describe("game reading works", () => {
     ])
   })
 
-  it("keeps the draw closed while one does not take entries yet, as Opening soon", async () => {
+  it("keeps the draw closed while one does not take entries yet, before sign-up opens", async () => {
     // Given
     const sdk = await withDraws("Registering", "Upcoming")
     vi.mocked(sdk.readCurrentGame).mockResolvedValue({
@@ -239,7 +302,7 @@ describe("game reading works", () => {
 
     // Then
     expect(sdk.readCurrentGame).toHaveBeenCalledWith(expect.anything())
-    expect(read).toMatchObject({ running: null, upcoming: [], member: null })
+    expect(read).toMatchObject({ running: null, upcoming: [], member: null, lastIndex: 7 })
     expect(Math.abs(read!.clockOffsetMs)).toBeLessThan(5_000)
   })
 
@@ -366,6 +429,82 @@ describe("game reading works", () => {
         tags: expect.objectContaining({ reason: "read-failed", fallback: "none" }),
       }),
     )
+  })
+})
+
+describe("the count of players reading works", () => {
+  // Read from Previewnet (runtime 3_007_000) and paseo-next-v2 (3_006_000).
+  const registration = (count: number) => ({ index: 489, state: { type: "Registration", value: { next_player_index: count } } })
+  const shuffle = { index: 489, state: { type: "Shuffle", value: { step: { type: "Step1Insert", value: {} } } } }
+  // the index it walks the players with, 485 of the 599 signed up: not the count
+  const retrieving = { index: 490, state: { type: "Shuffle", value: { step: { type: "Step2Retrieve", value: { next_player_index: 485, phase: { type: "Recognized" } } } } } }
+  const reporting = { index: 489, state: { type: "Reporting", value: { player_count: 562 } } }
+  const processing = {
+    index: 489,
+    state: { type: "PlayerProcess", value: { step: { type: "Step1ProcessPlayers", value: { last_iteration: { type: "Account", value: "5Eby" }, player_count: 525 } } } },
+  }
+
+  it.each<[string, unknown, number | null]>([
+    ["sign-up as it opens", registration(0), 0],
+    ["sign-up, three in", registration(3), 3],
+    ["the shuffle, which carries none", shuffle, null],
+    ["the shuffle that retrieves, whose index is not the count", retrieving, null],
+    ["reporting", reporting, 562],
+    ["processing", processing, 525],
+    ["a cancelled game", { state: { type: "Cancelling", value: { player_count: 4 } } }, null],
+    ["a state it does not know", { state: { type: "Lobby", value: { next_player_index: 4 } } }, null],
+    ["a count that is not a whole number", { state: { type: "Registration", value: { next_player_index: "4" } } }, null],
+    ["a negative count", { state: { type: "Reporting", value: { player_count: -1 } } }, null],
+    ["no game", undefined, null],
+  ])("says %s", async (_case, record, count) => {
+    // Given
+    const { playerCountOf } = await import("./chain")
+
+    // When
+    const read = playerCountOf(record)
+
+    // Then
+    expect(read).toBe(count)
+  })
+
+  it("counts the players from the game record the SDK reads, with no read of its own", async () => {
+    // Given
+    const sdk = await withDraws("Registering", "Registering")
+    const getValue = vi.fn().mockResolvedValue(registration(558))
+    vi.mocked(sdk.readCurrentGame).mockImplementation((async (chain: { individuality: { query: { Game: { Game: { getValue(at: unknown): Promise<unknown> } } } } }) => {
+      await chain.individuality.query.Game.Game.getValue({ at: "0x00" })
+      return { ok: true, value: { tag: "Running", at, game, registration: { tag: "NotRegistered" }, upcoming: [], durations: { registration: 3600 } } }
+    }) as never)
+    const { readGame } = await import("./chain")
+    const read = people()
+    ;(read as unknown as { chain: unknown }).chain = { individuality: { query: { Game: { Game: { getValue } } } }, raw: {} }
+
+    // When
+    const chainRead = await readGame(storage(), read, ADDRESS)
+
+    // Then
+    expect(getValue).toHaveBeenCalledTimes(1)
+    expect(chainRead?.running?.players).toBe(558)
+  })
+
+  it("says no count for a record without one, and keeps the SDK's when it read no record", async () => {
+    // Given
+    const sdk = await withDraws("Registering", "Registering")
+    const { readGame } = await import("./chain")
+    const shuffling = people()
+    ;(shuffling as unknown as { chain: unknown }).chain = { individuality: { query: { Game: { Game: { getValue: vi.fn().mockResolvedValue(shuffle) } } } }, raw: {} }
+    vi.mocked(sdk.readCurrentGame).mockImplementation((async (chain: { individuality?: { query: { Game: { Game: { getValue(): Promise<unknown> } } } } }) => {
+      await chain.individuality?.query.Game.Game.getValue()
+      return { ok: true, value: { tag: "Running", at, game: { ...game, phase: "Shuffle", playerCount: 9 }, registration: { tag: "NotRegistered" }, upcoming: [], durations: {} } }
+    }) as never)
+
+    // When
+    const inTheShuffle = await readGame(storage(), shuffling, ADDRESS)
+    const untapped = await readGame(storage(), people(), ADDRESS)
+
+    // Then
+    expect(inTheShuffle?.running?.players).toBeNull()
+    expect(untapped?.running?.players).toBe(9)
   })
 })
 
@@ -506,51 +645,56 @@ describe("past games reading works", () => {
 
 describe("name readiness reading works", () => {
   const RING = "0x706f703a706f6c6b61646f742e6e6574776f726b2f70656f706c652020202020"
-
-  function ringChain(recognition: unknown, member?: unknown, included = 0) {
-    const members = vi.fn().mockResolvedValue(member)
-    const query = {
-      Score: { Participants: { getValue: vi.fn().mockResolvedValue(recognition === undefined ? undefined : { recognition }) } },
-      People: { People: { getValue: vi.fn().mockResolvedValue({ key: "0xd6" }) } },
-      Members: { Members: { getValue: members }, RingKeysStatus: { getValue: vi.fn().mockResolvedValue({ included }) } },
-    }
-    return { people: { client: {}, chain: {}, api: { query } } as never, members }
-  }
+  const recognized = { type: "Recognized", value: 126n }
   const included = { type: "Included", value: { ring_index: 67, ring_page: 0, ring_position: 22 } }
 
-  it("is not ready while the member key waits in the onboarding queue", async () => {
+  /** Whether the name can be claimed, from the standing read over a chain that holds this row and this ring. */
+  async function nameReady(recognition: unknown, member?: unknown, includedUpTo = 0) {
     const chain = await import("./chain")
-    const { people, members } = ringChain({ type: "Recognized", value: 126n }, { type: "Onboarding", value: { queue_page: 0, queued_at: 1n } })
+    onChain = { participant: recognition === undefined ? undefined : scoreRow({ tag: "Member" }, 7), member, included: includedUpTo }
+    if (recognition !== undefined) (onChain.participant as { recognition: unknown }).recognition = recognition
+    const ring = people()
+    const read = await chain.readPlayerStanding(ring, ADDRESS)
+    return { read, ready: read && chain.nameReadyOf(read.chain), ring: ring as unknown as { api: { query: { Members: { Members: { getValue: ReturnType<typeof vi.fn> } } } } } }
+  }
 
-    expect(await chain.readNameReady(people, ADDRESS)).toBe(false)
-    expect(members).toHaveBeenCalledWith(RING, "0xd6", { at: "best" })
+  it("is not ready while the member key waits in the onboarding queue", async () => {
+    const { read, ready, ring } = await nameReady(recognized, { type: "Onboarding", value: { queue_page: 0, queued_at: 1n } })
+
+    expect(ready).toBe(false)
+    expect(read?.chain.ring).toBe("onboarding")
+    // the walk goes from the personal id on the row to the key, at the block of the row
+    expect(ring.api.query.Members.Members.getValue).toHaveBeenCalledWith(RING, "0xd6", { at: BEST.hash })
   })
 
   it("is not ready before Score.register, with no person behind the participant", async () => {
-    const chain = await import("./chain")
-
-    expect(await chain.readNameReady(ringChain({ type: "NotRecognized" }).people, ADDRESS)).toBe(false)
-    expect(await chain.readNameReady(ringChain(undefined).people, ADDRESS)).toBe(false)
+    expect((await nameReady({ type: "NotRecognized" })).ready).toBe(false)
+    expect((await nameReady(undefined)).ready).toBe(false)
   })
 
-  it("is not ready while the ring root does not cover the key's slot yet", async () => {
-    const chain = await import("./chain")
+  it("is not ready while the ring root does not cover the key's slot yet, as for a key restored and queued again", async () => {
+    const { read, ready } = await nameReady(recognized, included, 22)
 
-    expect(await chain.readNameReady(ringChain({ type: "Recognized", value: 126n }, included, 22).people, ADDRESS)).toBe(false)
+    expect(ready).toBe(false)
+    expect(read?.chain.ring).toBe("onboarding")
   })
 
   it("is ready once the key is included under a root that covers it", async () => {
-    const chain = await import("./chain")
+    const { read, ready } = await nameReady(recognized, included, 23)
 
-    expect(await chain.readNameReady(ringChain({ type: "Recognized", value: 126n }, included, 23).people, ADDRESS)).toBe(true)
+    expect(ready).toBe(true)
+    expect(read?.chain.ring).toBe("included")
   })
 
-  it("is null when the chain does not answer", async () => {
-    const chain = await import("./chain")
-    const { people, members } = ringChain({ type: "Recognized", value: 126n })
-    members.mockRejectedValue(new Error("down"))
+  it("is ready for a member recognised outside the game, who carries no id to walk from", async () => {
+    expect((await nameReady({ type: "ExternallyRecognized" })).ready).toBe(true)
+  })
 
-    expect(await chain.readNameReady(people, ADDRESS)).toBeNull()
+  it("is no read at all when the chain does not answer", async () => {
+    const chain = await import("./chain")
+    onChain = { fail: true }
+
+    expect(await chain.readPlayerStanding(people(), ADDRESS)).toBeNull()
   })
 })
 
@@ -581,8 +725,9 @@ describe("outcome reading works", () => {
     expect(outcome).toEqual({
       cancelled: false,
       gamesToMembership: 2,
-      paused: false,
-      missesLeft: null,
+      standing: expect.objectContaining({ row: expect.objectContaining({ participant: expect.objectContaining({ recognition: "NotRecognized", score: 1 }) }) }),
+      // the tier at the block the row was read at, which a past card judges it by
+      tier: { personhoodThreshold: expect.any(Number), absence: expect.anything() },
       gameIndex: 7,
       registered: true,
       memberBefore: false,
@@ -599,32 +744,39 @@ describe("outcome reading works", () => {
 
   it("is missed when the player last attended another game", async () => {
     // Given
-    const { chain } = await personhood({ tag: "Lite" }, 6)
+    const { chain } = await personhood(candidate, 6)
 
     // When
     const outcome = await chain.readOutcome(people(), ADDRESS, seenGame)
 
     // Then
-    expect(outcome).toEqual({ cancelled: false, results: null, gamesToMembership: null, paused: false, missesLeft: null, gameIndex: 7, registered: true, memberBefore: false })
+    expect(outcome).toEqual({ cancelled: false, results: null, gamesToMembership: 2, standing: expect.anything(), tier: expect.anything(), gameIndex: 7, registered: true, memberBefore: false })
   })
 
-  it("keeps a member who missed inside the grace window a member, and pauses only one the chain suspended", async () => {
-    // Given
-    const metrics = { score: 2, personhoodThreshold: 3, misses: 2, allowedMisses: 5, window: 6 }
-    const read = async (state: unknown) => {
-      const { sdk, chain } = await personhood(state, 6)
-      const resolved = await sdk.readPersonhoodState({} as never, { account: ADDRESS })
-      if (resolved.ok && resolved.value.tag === "Resolved") Object.assign(resolved.value.metrics, metrics)
-      return chain.readOutcome(people(), ADDRESS, { ...seenGame, memberBefore: true })
+  it("stores what the chain held, from which the card says where a missed game left the player", async () => {
+    // Given: 5 misses allowed in 6
+    const grace = { allowedMisses: 5, window: 6 }
+    const after = async (state: unknown) => {
+      const { chain } = await personhood(state, 6)
+      const outcome = await chain.readOutcome(people(1_800_000_000_000), ADDRESS, { ...seenGame, memberBefore: true })
+      const stored = JSON.parse(JSON.stringify(outcome?.standing)) as NonNullable<typeof outcome>["standing"]
+      const read = await chain.readPlayerStanding(people(), ADDRESS)
+      return { outcome, standing: playerStanding(stored, read!.rules, { state: "unknown" }, 1_800_000_000_000) }
     }
 
     // When
-    const inGrace = await read(member)
-    const suspended = await read({ tag: "Suspended" })
+    const inGrace = await after({ ...member, ...grace, misses: 2 })
+    const lastMiss = await after({ ...member, ...grace, misses: 5 })
+    const suspended = await after({ tag: "Suspended", ...grace })
 
-    // Then
-    expect(inGrace).toMatchObject({ results: null, paused: false, missesLeft: 3 })
-    expect(suspended).toMatchObject({ results: null, paused: true, missesLeft: null })
+    // Then: the stored standing survives storage, and says the same under the rules of a later read
+    // the ring is not walked for a past game: the lines read the row and the seat
+    expect(inGrace.outcome).toMatchObject({ results: null, standing: { at: { ...BEST, timestampMs: 1_800_000_000_000 }, ring: null, seat: { list: "players" } } })
+    expect(inGrace.standing).toMatchObject({ stage: "member", atRisk: false })
+    expect(lastMiss.standing).toMatchObject({ stage: "member", atRisk: true })
+    expect(suspended.standing).toMatchObject({ stage: "suspended", cause: "missed-games" })
+    expect(suspended.outcome).not.toHaveProperty("paused")
+    expect(suspended.outcome).not.toHaveProperty("missesLeft")
   })
 
   it("greets a new member only when the game made one", async () => {
@@ -1212,10 +1364,10 @@ describe("outcome reading fails", () => {
     expect(outcome).toMatchObject({ prizeUnread: true, results: { passed: true, prize: null } })
   })
 
-  it("is null when the personhood read fails", async () => {
+  it("is null when the standing read fails", async () => {
     // Given
-    const { sdk, chain } = await personhood(member, 7)
-    vi.mocked(sdk.readPersonhoodState).mockResolvedValue({ ok: false, error: new Error("down") } as never)
+    const { chain } = await personhood(member, 7)
+    onChain = { fail: true }
 
     // When
     const outcome = await chain.readOutcome(people(), ADDRESS, seenGame)
@@ -1332,15 +1484,16 @@ describe("early verdict reading works", () => {
 })
 
 describe("membership reading works", () => {
-  it("counts a member at risk as a member for the banner", async () => {
+  it("counts a member at risk as a member going in, by the SDK's own rule", async () => {
     // Given
     const { chain } = await personhood({ tag: "Caution", misses: 1, allowedMisses: 1, window: 4, lastAttendedGame: 7 }, 7)
 
     // When
-    const isMember = isMemberStanding((await chain.readStanding(people(), ADDRESS))?.tag ?? null)
+    const read = await chain.readPlayerStanding(people(), ADDRESS)
 
     // Then
-    expect(isMember).toBe(true)
+    expect(read?.member).toBe(true)
+    expect(playerStanding(read!.chain, read!.rules, { state: "unknown" }, Date.now())).toMatchObject({ stage: "member", atRisk: true })
   })
 
   it("counts a player who reached personhood as a member before recognition", async () => {
@@ -1348,23 +1501,29 @@ describe("membership reading works", () => {
     const { chain } = await personhood({ tag: "MembershipReady" }, 7)
 
     // When
-    const isMember = isMemberStanding((await chain.readStanding(people(), ADDRESS))?.tag ?? null)
+    const read = await chain.readPlayerStanding(people(), ADDRESS)
     const outcome = await chain.readOutcome(people(), ADDRESS, seenGame)
 
     // Then
-    expect(isMember).toBe(true)
+    expect(read?.member).toBe(true)
     expect(outcome?.results?.membership).toEqual({ member: true, justBecameMember: true, gamesToMembership: null })
   })
 
-  it("does not count a candidate as a member for the banner", async () => {
-    // Given
-    const { chain } = await personhood(candidate, 7)
+  it("keeps the SDK's narrower rule for the member going in: over the threshold without the chain's flag is no member yet", async () => {
+    // Given: the pallet would take the register, so the standing says finishing, but the SDK says candidate
+    const { chain } = await personhood({ ...candidate, score: 4 }, 7)
 
     // When
-    const isMember = isMemberStanding((await chain.readStanding(people(), ADDRESS))?.tag ?? null)
+    const read = await chain.readPlayerStanding(people(), ADDRESS)
 
     // Then
-    expect(isMember).toBe(false)
+    expect(playerStanding(read!.chain, read!.rules, { state: "unknown" }, Date.now())).toMatchObject({ stage: "finishing", step: "register" })
+    expect(read?.member).toBe(false)
+  })
+
+  it("does not count a candidate, or a suspended member, as a member", async () => {
+    expect((await (await personhood(candidate, 7)).chain.readPlayerStanding(people(), ADDRESS))?.member).toBe(false)
+    expect((await (await personhood({ tag: "Suspended" }, 7)).chain.readPlayerStanding(people(), ADDRESS))?.member).toBe(false)
   })
 
   it("reads the games a candidate still has to play", async () => {
@@ -1372,32 +1531,61 @@ describe("membership reading works", () => {
     const { chain } = await personhood(candidate, 7)
 
     // When
-    const standing = await chain.readStanding(people(), ADDRESS)
+    const read = await chain.readPlayerStanding(people(), ADDRESS)
 
     // Then
-    expect(standing).toEqual({ tag: "Candidate", gamesToMembership: 2 })
+    expect(read?.gamesToMembership).toBe(2)
   })
 
-  it("reads no games to membership for a member", async () => {
-    // Given
-    const { chain } = await personhood({ tag: "MembershipReady" }, 7)
-
-    // When
-    const standing = await chain.readStanding(people(), ADDRESS)
-
-    // Then
-    expect(standing).toEqual({ tag: "MembershipReady", gamesToMembership: null })
+  it("reads no games to membership for a member, or for a candidate with none left to play", async () => {
+    expect((await (await personhood({ tag: "MembershipReady" }, 7)).chain.readPlayerStanding(people(), ADDRESS))?.gamesToMembership).toBeNull()
+    expect((await (await personhood({ ...candidate, score: 4, gamesRemaining: 0 }, 7)).chain.readPlayerStanding(people(), ADDRESS))?.gamesToMembership).toBeNull()
   })
 
-  it("reads no games to membership for a candidate with none left to play", async () => {
+  it("reads the chain, the tier at the row's block, and the kickout delay of the runtime, once", async () => {
     // Given
-    const { chain } = await personhood({ ...candidate, gamesRemaining: 0 }, 7)
+    const { chain } = await personhood(member, 7)
+    const chainPeople = people(1_800_000_000_000)
+    const kickout = vi.spyOn((chainPeople as unknown as { api: { constants: { Game: { NonPlayingKickoutTime(): Promise<number> } } } }).api.constants.Game, "NonPlayingKickoutTime")
 
     // When
-    const standing = await chain.readStanding(people(), ADDRESS)
+    const first = await chain.readPlayerStanding(chainPeople, ADDRESS)
+    await chain.readPlayerStanding(chainPeople, ADDRESS)
 
     // Then
-    expect(standing).toEqual({ tag: "Candidate", gamesToMembership: null })
+    expect(first).toMatchObject({
+      genesis: GENESIS,
+      chain: { at: { ...BEST, timestampMs: 1_800_000_000_000 }, seat: { list: "players", registration: "Registered" }, ring: "included" },
+      rules: { personhoodThreshold: 3, absence: { allowedMisses: 5, window: 6 }, kickoutDelayBlocks: 3_888_000, blockTimeMs: null },
+    })
+    // the constant holds for the runtime: one read for the life of the worker
+    expect(kickout).toHaveBeenCalledTimes(1)
+  })
+
+  it("measures the block time from a block an earlier run kept for this chain", async () => {
+    // Given: 400 blocks ago, 6 s a block
+    const { chain } = await personhood(member, 7)
+    const earlier = vi.fn((genesis: string) => (genesis === GENESIS ? { number: BEST.number - 400, timestampMs: 1_800_000_000_000 - 400 * 6_000 } : null))
+
+    // When
+    const read = await chain.readPlayerStanding(people(1_800_000_000_000), ADDRESS, earlier)
+
+    // Then
+    expect(earlier).toHaveBeenCalledWith(GENESIS, expect.objectContaining({ number: 500 }))
+    expect(read?.rules.blockTimeMs).toBe(6_000)
+  })
+
+  it("reads an archived seat, which no personhood read of the SDK sees", async () => {
+    // Given
+    const { chain } = await personhood(member, 7)
+    onChain = { ...onChain, player: undefined, archived: { type: "Kickable", value: { first_game: 2, archived_since: 120 } } }
+
+    // When
+    const read = await chain.readPlayerStanding(people(), ADDRESS)
+
+    // Then
+    expect(read?.chain.seat).toEqual({ list: "archived", archivedSince: 120 })
+    expect(playerStanding(read!.chain, read!.rules, { state: "unknown" }, Date.now())).toMatchObject({ stage: "member", seat: "out" })
   })
 })
 

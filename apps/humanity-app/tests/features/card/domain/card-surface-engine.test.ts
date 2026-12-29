@@ -14,8 +14,8 @@ import {
 } from "@features/card/domain/card-surface-engine.ts";
 import { REST_TILT, type Tilt } from "@features/card/domain/card-tilt.ts";
 
-const FACE: CanvasFace = { name: "alice", look: lookOf({ kind: "member", tenureGames: 0 }) };
-const OTHER: CanvasFace = { name: "bob", look: lookOf({ kind: "member", tenureGames: 0 }) };
+const FACE: CanvasFace = { name: "alice", look: lookOf({ stage: "member", tenureGames: 0, mark: null }) };
+const OTHER: CanvasFace = { name: "bob", look: lookOf({ stage: "member", tenureGames: 0, mark: null }) };
 
 /** A page clock that runs only when told: frames on `frame()`, timers on `advance()`. */
 function testClock() {

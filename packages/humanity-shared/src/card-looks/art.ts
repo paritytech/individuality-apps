@@ -251,9 +251,9 @@ const qr: Draw = (ctx) => {
 /** A path drawn in the overlay's box: `x` from the card's right edge, moved into the mask. */
 const inBox = (box: { x: number; y: number }) => (x: number, y: number) => [box.x + x, y - box.y] as const;
 
-/** Caution's tab, in three masks: the die-cut shape, the printed field, the "!". */
+/** The tab, in three masks: the die-cut shape, the printed field, the "!". */
 function tabMasks(): Channel[] {
-  const at = inBox(OVERLAY_BOX.caution);
+  const at = inBox(OVERLAY_BOX.tab);
   const rounded = (ctx: Ctx, part: { x: number; y: number; width: number; height: number; radius: number }) => {
     const [x, y] = at(part.x, part.y);
     ctx.beginPath();
@@ -283,7 +283,7 @@ function tabMasks(): Channel[] {
 
 /** Suspended's punch, in three masks: the lit rims, the shaded rim, the hole and the cut corner. */
 function punchMasks(): Channel[] {
-  const at = inBox(OVERLAY_BOX.suspended);
+  const at = inBox(OVERLAY_BOX.cut);
   const { hole, cut, rim, shade } = SUSPENDED_PUNCH;
   const [hx, hy] = at(hole.x, hole.y);
   const [cornerX, bottom] = at(-cut, CARD_HEIGHT);
@@ -349,9 +349,9 @@ export async function drawCardArt({ name, look }: ArtInput, limits: ArtLimits = 
   const overlay =
     look.overlay === "none"
       ? null
-      : look.overlay === "caution"
-        ? maskPng(OVERLAY_BOX.caution.width, OVERLAY_BOX.caution.height, tabMasks(), limits)
-        : maskPng(OVERLAY_BOX.suspended.width, OVERLAY_BOX.suspended.height, punchMasks(), limits);
+      : look.overlay === "tab"
+        ? maskPng(OVERLAY_BOX.tab.width, OVERLAY_BOX.tab.height, tabMasks(), limits)
+        : maskPng(OVERLAY_BOX.cut.width, OVERLAY_BOX.cut.height, punchMasks(), limits);
   const [art, glyph, over] = await Promise.all([
     maskPng(ART_WIDTH, CARD_HEIGHT, [{ draw: words(name, look.status) }, wordmarkChannel(look), { draw: mark }], limits),
     maskPng(QR_BOX.size, QR_BOX.size, [{ draw: qr }], limits),

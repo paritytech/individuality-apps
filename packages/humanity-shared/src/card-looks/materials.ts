@@ -90,7 +90,7 @@ export const CARD_MATERIALS = {
     id: "0x3b440726ddcfb3d1e933b97a998eded76d27e2096ff05065aa39dc5536062977",
     controls: [["gloss", "float"], ["sharpness", "float"], ...TILT_CONTROLS],
   },
-  /** A vinyl sticker standing off the card: Caution's tab. */
+  /** A vinyl sticker standing off the card: the tab. */
   sticker: {
     file: "card-sticker.glsl",
     id: "0x2ba8be4430bf0ec0715b53999b2b608639bd12b7f58b635b9cfcb050a299f42c",

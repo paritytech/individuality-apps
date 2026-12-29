@@ -40,6 +40,14 @@ const ICONS: Record<string, string> = {
   qr: `<rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><path d="M14 14h3v3h-3zM19 19h2v2h-2z"/>`,
 };
 
+/** One `{ __html }` per icon, made once. React rewrites an element's inner
+ *  HTML whenever this object is a new one, even with the same string, and a
+ *  rewrite repaints: on an Android WebView the strip of screen around an icon
+ *  that rewrote on every render of the home (each tick of its clock, each
+ *  poll) showed blurred for a frame while it was drawn again. */
+const FALLBACK_HTML = { __html: FALLBACK_ICON };
+const ICON_HTML = new Map(Object.entries(ICONS).map(([name, body]) => [name, { __html: body }]));
+
 export interface IconProps {
   name: string;
   size?: number;
@@ -48,7 +56,7 @@ export interface IconProps {
 }
 
 export function Icon({ name, size = 20, className, style }: IconProps) {
-  const body = ICONS[name] ?? FALLBACK_ICON;
+  const html = ICON_HTML.get(name) ?? FALLBACK_HTML;
   return (
     <svg
       className={"icn" + (className ? " " + className : "")}
@@ -62,7 +70,7 @@ export function Icon({ name, size = 20, className, style }: IconProps) {
       strokeLinejoin="round"
       aria-hidden="true"
       style={style}
-      dangerouslySetInnerHTML={{ __html: body }}
+      dangerouslySetInnerHTML={html}
     />
   );
 }

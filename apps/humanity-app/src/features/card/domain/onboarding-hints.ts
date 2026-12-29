@@ -83,7 +83,7 @@ export function onboardingHintCopy(id: OnboardingHintId): HintCopy {
     case "register":
       return {
         title: "This signs you up for the weekly game",
-        body: "Register here and play at game time. Your card updates after you play.",
+        body: "Tap I’ll be there and play at game time. Your card updates after you play.",
       };
     case "stripe":
       return {

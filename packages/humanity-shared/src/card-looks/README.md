@@ -13,10 +13,10 @@ A card is drawn in three steps, each in its own file:
 1. **State to look** (`look.ts`): `lookOf(standing)` turns a `CardStanding` into a `CardLook`, made of
    independent aspects: `stage` (device, candidate, member), `rank` (a member's tenure rank, `tenure.ts`),
    `progress` (a candidate's share of the threshold), `status` (the line under the name) and `overlay`
-   (none, caution, suspended). Every surface asks this one function, so none decides a look on its own.
+   (none, tab, cut). Every surface asks this one function, so none decides a look on its own.
 2. **Look to design** (`designs.ts`): the values each aspect is drawn with. `designOf(look)` picks the
    card's `CardDesign` (body, ink, mark, QR, coat, stipple); the candidate's print ramp, the progress
-   line, the caution tab and the suspended punch have their own constants.
+   line, the tab and the punch have their own constants.
 3. **Design to layers** (`layers.ts`): `cardLayers(look, art)` returns the `MaterialInstance[]` the host
    draws, bottom first, one small function per aspect: `bodyLayer`, `wordmarkPrintLayer`, `nameLayer`,
    `markLayer`, `qrLayer`, `progressLayer`, `coatLayer`, `overlayLayers`.
@@ -29,7 +29,7 @@ brand shapes it draws are the SVG text in `assets.ts`, which the app's CSS card 
 ships them once. Every part sits where `card-layout.ts` puts it, the geometry every surface shares. The
 wordmark runs whole to the widest phone's card (`CARD_PHONE_MAX_WIDTH`, 412dp) and fades out over the next
 `WORDMARK_FADE` dp, so a wider card sees it end softly; a longer fade means a wider art, and 24dp put the
-caution and suspended cards' art past the host's limit at full scale.
+the art of a card with the tab or the cut past the host's limit at full scale.
 
 Two canvas features `art.ts` leans on are WebKit risks: `ctx.letterSpacing` (the name's and status
 line's tracking) and `ctx.filter` (the blur that rounds the wordmark's relief). Safari came to both late;
@@ -38,23 +38,30 @@ touching that code.
 
 This folder stands alone. It imports nothing from `pocket/`, `card/` or the app (the renderer vocabulary
 aside, whose types `flat.ts` speaks): they import it. A surface hands `lookOf` its own record of a
-standing, which only has to be a `CardStanding` (the Pocket card's stored `PocketFaceState` is one, with
-more beside it). `eslint.config.mjs` holds the rule, so a reach back fails `npm run humanity:lint`.
+standing, which only has to be a `CardStanding` (the Pocket card's stored `PocketFaceState` is one). `eslint.config.mjs` holds the rule, so a reach back fails `npm run humanity:lint`.
 
 ## What each standing shows
 
-| Standing (`CardStanding.kind`) | Look | Card |
+| Standing (`CardStanding`) | Look | Card |
 | :-- | :-- | :-- |
-| `not-enrolled`, `devicehood` | device, no status | White plastic: name, mark and QR glyph. No wordmark, no line. |
-| `candidate` | candidate, `Candidate`, progress | The same plastic, the wordmark printed in an ink that darkens and thickens as progress rises (`candidatePrint`), and the progress line under the status. |
-| `membership-ready`, `member` | member, `<Rank> Member` | The rank's metal (`RANK_DESIGNS`) with a raised wordmark, a foil mark that catches the rank's colour at the tilt's edge, and a white sheen or the rank's own. |
-| `caution` | member, `<Rank> Member · Caution`, overlay caution | The member's card unchanged, with an amber sticker tab on the right edge. |
-| `suspended` | member, `<Rank> Member · Suspended`, overlay suspended | The member's card unchanged, with a punched hole and a cut corner, both truly transparent. The hole's upper rim is in shade, or on the black card, where a shade cannot show, a faint light edge (`punchShadeOf`). |
+| `new` | device, no status | White plastic: name, mark and QR glyph. No wordmark, no line. |
+| `candidate` (any seat) | candidate, `Candidate`, progress | The same plastic, the wordmark printed in an ink that darkens and thickens as progress rises (`candidatePrint`), and the progress line under the status. |
+| `member`, no mark (finishing included) | member, `<Rank> Member` | The rank's metal (`RANK_DESIGNS`) with a raised wordmark, a foil mark that catches the rank's colour at the tilt's edge, and a white sheen or the rank's own. |
+| `member`, mark `at-risk` | member, `<Rank> Member · At risk`, overlay `tab` | The member's card unchanged, with an amber sticker tab on the right edge. |
+| `member`, mark `out` | member, `<Rank> Member · Not playing`, no overlay | The member's card unchanged. |
+| `member`, mark `removable` | member, `<Rank> Member · Can be removed`, overlay `tab` | The member's card unchanged, with the tab. |
+| `suspended`, restoring | member, `<Rank> Member · Restoring…`, overlay `cut` | The member's card unchanged, with a punched hole and a cut corner, both truly transparent. The hole's upper rim is in shade, or on the black card, where a shade cannot show, a faint light edge (`punchShadeOf`). |
+| `suspended` | member, `<Rank> Member · Suspended`, overlay `cut` | The same. |
+| `removed` | member, `Membership ended`, overlay `cut` | The same, and the line no longer says Member. |
+
+The standing is `@individuality/standing`'s (stage, seat, at risk); `toPocketFaceState` turns a card's
+state into this, the seat before the risk, and this table only says what each looks like. The two
+overlays are the only art: the tab and the cut.
 
 A member's rank is their tenure's (`tenureGames`, the games attended while recognised). Where the tenure
 is not known (`null`: no participant record, a runtime that does not keep the count, a face stored
 before the field existed), the look has no rank: the card is the first rank's metal and its status reads
-plain `Member` (`Member · Caution`, `Member · Suspended`), so it never claims a rank nothing backs. A known
+plain `Member` (`Member · At risk`, `Member · Suspended`), so it never claims a rank nothing backs. A known
 0 is the first rank. Each surface turns what it read into `null` once, where it reads it
 (`toPocketFaceState`, `sanitizePocketFaceState`); `lookOf` takes it from there.
 
@@ -97,7 +104,7 @@ ranks doc). The history of the design is in
 A layer's arguments are given by name (`materialLayer` in `layers.ts`) and laid out in the order of
 `CARD_MATERIALS[..].controls` (`materials.ts`), so two arguments of one type cannot trade places unseen.
 `tests/card-looks/layers.test.ts` checks, for every look (the device card, candidates, each rank plain,
-under Caution and under Suspended, and a member whose tenure is not known):
+with the tab and with the cut, and a member whose tenure is not known):
 
 - that each material's `controls` are its file's `// @control` lines, names and types in order, so a named
   argument lands where the host reads it;
@@ -123,7 +130,7 @@ renewing the materials").
 | body | `card-body.glsl` | The card itself: plastic or metal, its gradient, sheen, frost, the raised wordmark (`relief`), the procedural stipple, lit by the tilt. |
 | ink | `card-ink.glsl` | One channel of a mask in a colour: satin band, grain, foil and its catch colour. With `cut` it erases instead (the punch). |
 | coat | `card-coat.glsl` | The glossy clear coat over everything beneath it: a softbox reflection and a highlight that slide with the tilt. |
-| sticker | `card-sticker.glsl` | The caution tab: a lifted, glossy sticker with its symbol. |
+| sticker | `card-sticker.glsl` | The tab: a lifted, glossy sticker with its symbol. |
 | progress | `card-progress.glsl` | The candidate's progress line, inlaid, with no image. |
 
 The last layer's output is drawn over whatever is behind the card by its alpha, without premultiplication,
@@ -158,7 +165,7 @@ npm run humanity:card:gallery
 npm run humanity:card:gallery -- --explorer <path to the design explorer's html>
 ```
 
-Draws every look (device, candidates at five progress points, every rank, caution and suspended on a few
+Draws every look (device, candidates at five progress points, every rank, at risk and suspended on a few
 ranks) with `webgl.ts`, the browser renderer that follows the host's Shaderlab semantics (uniforms, noise,
 tilt, the last layer's blending), in headless Chromium. Beside the card at rest it draws the look's flat
 face (`pocket/humanity-face.ts`), laid out as the DOM the way the Android host lays out a renderer tree
@@ -227,7 +234,7 @@ presets and images from the worker archive. `flat.ts` turns a look's `CardDesign
 - **Progress line.** One continuous bar in a faint channel at `STRIPE_BOX`, its length the share reached;
   a bar shorter than it is tall fades in as a dot, as on the materials card. The bar is the line's colour
   lifted as the materials' enamel is at rest, its band and lip included (`FLAT_LIGHT.enamel`, `glaze`).
-- **Caution.** The member's card unchanged, with the tab at `CAUTION_TAB`'s box: white vinyl, `FgWarning`
+- **The tab** (at risk, can be removed). The member's card unchanged, with the tab at `CAUTION_TAB`'s box: white vinyl, `FgWarning`
   field, the "!" as a bar and a dot.
 - **Suspended.** The member's card unchanged, with the hole and the cut corner painted in `BgSurfaceMain`
   (see the gaps), the hole's rims as crescents of its own circle (the upper one a faint light edge on

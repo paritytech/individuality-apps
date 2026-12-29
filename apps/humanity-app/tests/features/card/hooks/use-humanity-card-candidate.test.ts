@@ -11,6 +11,11 @@
  * That includes the participant key: the account key is our own road, and
  * the `Person(alias)` fallback behind it, which only an alias bound in
  * `Score.score_context()` may answer.
+ *
+ * The score row, the game seat, the block's time and the tier come from the
+ * shared read (`readChainStanding` of `@individuality/standing/chain`), which
+ * runs for real here over the stubbed storage, and so do the rules kept
+ * between reads (`standing-rules.ts`).
  */
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vitest";
 
@@ -28,6 +33,14 @@ const LITE_KEY = `0x${"22".repeat(32)}`;
 const PERSON_ALIAS = `0x${"33".repeat(32)}`;
 /** `Score.score_context()`: the only context whose alias keys a participant. */
 const SCORE_CONTEXT = `0x${"5c".repeat(32)}`;
+
+const BLOCK_NUMBER = 500;
+const BLOCK_TIME_MS = 1_800_000_000_000;
+
+/** The key the shared read asks `Score.Participants` and the seat lists under. */
+const ACCOUNT_KEY = { type: "Account", value: CANDIDATE };
+/** The key Humanity's own alias read asks under (`Enum` is stubbed to a pair). */
+const PERSON_KEY = ["Person", PERSON_ALIAS];
 
 const INCLUDED = {
   type: "Included",
@@ -115,14 +128,16 @@ vi.mock("@features/card/hooks/use-username-upgrade-marker.ts", () => ({
   useUsernameUpgradeOverlay: (card: unknown) => card,
 }));
 vi.mock("@humanity/shared/logging/logger.ts", () => ({
-  loggerFor: () => ({ debug: vi.fn(), info: vi.fn(), warning: vi.fn() }),
+  loggerFor: () => ({ debug: vi.fn(), info: vi.fn(), warning: vi.fn(), error: vi.fn() }),
 }));
 
 import { useHumanityCard } from "@features/card/hooks/use-humanity-card.ts";
 import { toHumanityCardResult } from "@humanity/shared/card/humanity-card-data.ts";
+import { resetStandingRulesForTests } from "@humanity/shared/card/standing-rules.ts";
+import { resetLocalKvStore } from "@humanity/shared/storage/local-kv.ts";
 
 /** The real assembly, for the tests that assert a derived card state. */
-const { toHumanityCardResult: assembleCard } = await vi.importActual<
+const { toHumanityCardResult: assembleCard, toChainRow } = await vi.importActual<
   typeof CardData
 >("@humanity/shared/card/humanity-card-data.ts");
 
@@ -145,6 +160,16 @@ function cardInputs(): HumanityCardReadInputs {
   return call[0] as HumanityCardReadInputs;
 }
 
+/** The score row the card read found, decoded as the standing carries it; null for none. */
+function rowRead() {
+  return cardInputs().standing.row;
+}
+
+/** Whether a `Score.Participants` key, in either read's shape, names the person's alias. */
+function isPersonKey(key: unknown): boolean {
+  return Array.isArray(key) && key[0] === "Person" && key[1] === PERSON_ALIAS;
+}
+
 /** Which ring key the host holds, by ring. Absent means the host has none. */
 function hostHoldsKeys(keys: { people?: string; "people-lite"?: string }): void {
   mocks.readPersonhoodRingKey.mockImplementation((_network, ring: string) =>
@@ -154,10 +179,15 @@ function hostHoldsKeys(keys: { people?: string; "people-lite"?: string }): void 
 
 function chainApi() {
   const usernameOwnerOf = { getValue: vi.fn().mockResolvedValue(OWNER) };
-  const participants = { getValue: vi.fn().mockResolvedValue(null) };
+  // papi answers undefined for an entry that holds nothing.
+  const participants = { getValue: vi.fn().mockResolvedValue(undefined) };
   const litePeople = { getValue: vi.fn().mockResolvedValue(null) };
   const personhoodThreshold = { getValue: vi.fn().mockResolvedValue(7) };
   const absenceGraceRatio = { getValue: vi.fn().mockResolvedValue("0x0506") };
+  // The game seat: neither list holds anyone until a test says so.
+  const players = { getValue: vi.fn().mockResolvedValue(undefined) };
+  const archivedPlayers = { getValue: vi.fn().mockResolvedValue(undefined) };
+  const kickoutTime = vi.fn().mockResolvedValue(1_000);
   const aliases = { getValue: vi.fn().mockResolvedValue(null) };
   // Keyed by account, so the two-account Membership walk is observable.
   const personalIds = new Map<string, bigint>();
@@ -187,6 +217,8 @@ function chainApi() {
         PersonhoodThreshold: personhoodThreshold,
         AbsenceGraceRatio: absenceGraceRatio,
       },
+      Game: { Players: players, ArchivedPlayers: archivedPlayers },
+      Timestamp: { Now: { getValue: vi.fn().mockResolvedValue(BLOCK_TIME_MS) } },
       People: {
         AccountToAlias: aliases,
         AccountToPersonalId: accountToPersonalId,
@@ -195,19 +227,31 @@ function chainApi() {
       Members: {
         Members: ringMembers,
         RingKeysStatus: {
-          getValue: vi.fn().mockResolvedValue({ total: 1, included: 1 }),
+          // The root covers every slot the fixtures name (`INCLUDED` sits at 3).
+          getValue: vi.fn().mockResolvedValue({ total: 4, included: 4 }),
         },
         Root: { getValue: vi.fn().mockResolvedValue({ revision: 1 }) },
         StaleRings: { getEntries: vi.fn().mockResolvedValue([]) },
       },
       PeopleLite: { LitePeople: litePeople },
     },
-    constants: { Score: { score_context: scoreContext } },
+    constants: {
+      Score: { score_context: scoreContext },
+      Game: { NonPlayingKickoutTime: kickoutTime },
+      System: { Version: vi.fn().mockResolvedValue({ spec_version: 3_007_000 }) },
+    },
   };
   return {
     // The untyped API reads the records whose shape differs between runtimes.
-    client: { getFinalizedBlock: vi.fn().mockResolvedValue({ hash: "0xblock" }), getUnsafeApi: () => api },
+    client: {
+      getFinalizedBlock: vi.fn().mockResolvedValue({ hash: "0xblock", number: BLOCK_NUMBER }),
+      getChainSpecData: vi.fn().mockResolvedValue({ genesisHash: "0x9e", name: "People", properties: {} }),
+      getUnsafeApi: () => api,
+    },
     api,
+    archivedPlayers,
+    kickoutTime,
+    players,
     absenceGraceRatio,
     accountToPersonalId,
     aliases,
@@ -250,6 +294,8 @@ afterEach(() => {
   mocks.gameAccountQuery.isPending = true;
   mocks.useGameAccount.mockClear();
   mocks.queries.length = 0;
+  resetStandingRulesForTests();
+  resetLocalKvStore();
 });
 
 describe("useHumanityCard candidate account", () => {
@@ -317,8 +363,8 @@ describe("useHumanityCard candidate account", () => {
       last_attended_game: 3,
     };
     const chain = chainApi();
-    chain.participants.getValue.mockImplementation(([, account]: [string, string]) =>
-      Promise.resolve(account === CANDIDATE ? record : null),
+    chain.participants.getValue.mockImplementation((key: { value?: string }) =>
+      Promise.resolve(key.value === CANDIDATE ? record : undefined),
     );
     mocks.getPeopleClient.mockResolvedValue(chain);
 
@@ -326,13 +372,64 @@ describe("useHumanityCard candidate account", () => {
 
     expect(chain.participants.getValue).toHaveBeenCalledTimes(1);
     expect(chain.participants.getValue).toHaveBeenCalledWith(
-      ["Account", CANDIDATE], expect.objectContaining({ at: "0xblock" }),
+      ACCOUNT_KEY, expect.objectContaining({ at: "0xblock" }),
     );
     expect(cardInputs()).toMatchObject({
       gameAccount: CANDIDATE,
-      rawParticipant: record,
       participantKey: "account",
     });
+    expect(rowRead()).toEqual(toChainRow(record));
+  });
+
+  it("reads the seat, the block's time and the tier at the card's own block, and the rules beside them", async () => {
+    resolvedIdentity();
+    const chain = chainApi();
+    chain.archivedPlayers.getValue.mockResolvedValue({ type: "Kickable", value: { first_game: 1, archived_since: 120 } });
+    mocks.getPeopleClient.mockResolvedValue(chain);
+
+    await renderCard().queryFn({ signal: new AbortController().signal });
+
+    for (const entry of [chain.players, chain.archivedPlayers]) {
+      expect(entry.getValue).toHaveBeenCalledWith(ACCOUNT_KEY, { at: "0xblock" });
+    }
+    expect(chain.personhoodThreshold.getValue).toHaveBeenCalledWith({ at: "0xblock" });
+    expect(chain.absenceGraceRatio.getValue).toHaveBeenCalledWith({ at: "0xblock" });
+    const inputs = cardInputs();
+    expect(inputs.standing).toMatchObject({
+      at: { hash: "0xblock", number: BLOCK_NUMBER, timestampMs: BLOCK_TIME_MS },
+      row: null,
+      seat: { list: "archived", archivedSince: 120 },
+    });
+    // One block read so far: the block time is not measured yet, and no date is claimed.
+    expect(inputs.rules).toEqual({
+      personhoodThreshold: 7,
+      absence: { allowedMisses: 5, window: 6 },
+      kickoutDelayBlocks: 1_000,
+      blockTimeMs: null,
+    });
+  });
+
+  it("reads the kickout delay once per runtime, and keeps it for the reads after", async () => {
+    resolvedIdentity();
+    const chain = chainApi();
+    mocks.getPeopleClient.mockResolvedValue(chain);
+
+    await renderCard().queryFn({ signal: new AbortController().signal });
+    await renderCard().queryFn({ signal: new AbortController().signal });
+
+    expect(chain.kickoutTime).toHaveBeenCalledTimes(1);
+    expect(cardInputs().rules.kickoutDelayBlocks).toBe(1_000);
+  });
+
+  it("still resolves a card when the constants cannot be read, with no kickout delay to go by", async () => {
+    resolvedIdentity();
+    const chain = chainApi();
+    chain.kickoutTime.mockRejectedValue(new Error("no such constant"));
+    mocks.getPeopleClient.mockResolvedValue(chain);
+
+    await renderCard().queryFn({ signal: new AbortController().signal });
+
+    expect(cardInputs().rules).toMatchObject({ personhoodThreshold: 7, kickoutDelayBlocks: null });
   });
 
   it("short-circuits a null candidate account to account-unavailable without Score or PeopleLite reads", async () => {
@@ -405,10 +502,8 @@ describe("useHumanityCard alias-keyed participant", () => {
 
   /** Only the `Person(PERSON_ALIAS)` key holds a record. */
   function answerPersonKey(participants: StorageSpy): void {
-    participants.getValue.mockImplementation((key: [string, string]) =>
-      Promise.resolve(
-        key[0] === "Person" && key[1] === PERSON_ALIAS ? PERSON_PARTICIPANT : null,
-      ),
+    participants.getValue.mockImplementation((key: unknown) =>
+      Promise.resolve(isPersonKey(key) ? PERSON_PARTICIPANT : undefined),
     );
   }
 
@@ -422,12 +517,13 @@ describe("useHumanityCard alias-keyed participant", () => {
 
     expect(chain.participants.getValue).toHaveBeenCalledTimes(1);
     expect(chain.participants.getValue).toHaveBeenCalledWith(
-      ["Account", CANDIDATE],
+      ACCOUNT_KEY,
       expect.any(Object),
     );
     // The score context is a further read, so it is never asked for here.
     expect(chain.scoreContext).not.toHaveBeenCalled();
-    expect(cardInputs().rawParticipant).toEqual(ACCOUNT_PARTICIPANT);
+    expect(rowRead()).toEqual(toChainRow(ACCOUNT_PARTICIPANT));
+    expect(cardInputs().participantKey).toBe("account");
   });
 
   it("falls back to the game account's alias when the account key is empty", async () => {
@@ -443,14 +539,38 @@ describe("useHumanityCard alias-keyed participant", () => {
 
     // The account key is still our own road, and still asked first.
     expect(chain.participants.getValue.mock.calls.map((call) => call[0])).toEqual([
-      ["Account", CANDIDATE],
-      ["Person", PERSON_ALIAS],
+      ACCOUNT_KEY,
+      PERSON_KEY,
     ]);
-    expect(cardInputs().rawParticipant).toMatchObject({
+    expect(rowRead()?.participant).toMatchObject({
       score: 11,
-      recognition: { type: "ExternallyRecognized" },
-      last_attended_game: 14,
+      recognition: "ExternallyRecognized",
+      lastAttendedGame: 14,
     });
+    expect(cardInputs().participantKey).toBe("person");
+  });
+
+  it("reads the seat of a person who plays under their alias under that alias", async () => {
+    // `Game.Players` holds an alias player under `Person(alias)`, where the
+    // shared read, which asks under the account, finds no seat.
+    resolvedIdentity();
+    const chain = chainApi();
+    bindAliases(chain.aliases, {
+      [CANDIDATE]: { context: SCORE_CONTEXT, alias: PERSON_ALIAS },
+    });
+    answerPersonKey(chain.participants);
+    const personSeat = { type: "Person", value: PERSON_ALIAS };
+    chain.archivedPlayers.getValue.mockImplementation((key: { type?: string }) =>
+      Promise.resolve(key.type === "Person" ? { type: "Unkickable", value: { first_game: 1 } } : undefined),
+    );
+    mocks.getPeopleClient.mockResolvedValue(chain);
+
+    await renderCard().queryFn({ signal: new AbortController().signal });
+
+    expect(chain.players.getValue).toHaveBeenCalledWith(personSeat, { at: "0xblock" });
+    expect(chain.archivedPlayers.getValue).toHaveBeenCalledWith(personSeat, { at: "0xblock" });
+    // An alias seat nobody can kick out.
+    expect(cardInputs().standing.seat).toEqual({ list: "archived", archivedSince: null });
   });
 
   it("reads the username owner's alias when the game account has no binding", async () => {
@@ -469,10 +589,10 @@ describe("useHumanityCard alias-keyed participant", () => {
     expect(chain.aliases.getValue).toHaveBeenCalledWith(CANDIDATE, expect.any(Object));
     expect(chain.aliases.getValue).toHaveBeenCalledWith(OWNER, expect.any(Object));
     expect(chain.participants.getValue).toHaveBeenCalledWith(
-      ["Person", PERSON_ALIAS],
+      PERSON_KEY,
       expect.any(Object),
     );
-    expect(cardInputs().rawParticipant).toEqual(PERSON_PARTICIPANT);
+    expect(rowRead()).toEqual(toChainRow(PERSON_PARTICIPANT));
   });
 
   it("asks for the alias once when the owner is the game account", async () => {
@@ -502,9 +622,9 @@ describe("useHumanityCard alias-keyed participant", () => {
 
     expect(chain.scoreContext).toHaveBeenCalledTimes(1);
     expect(chain.participants.getValue.mock.calls.map((call) => call[0])).toEqual([
-      ["Account", CANDIDATE],
+      ACCOUNT_KEY,
     ]);
-    expect(cardInputs().rawParticipant).toBeNull();
+    expect(rowRead()).toBeNull();
   });
 
   it("matches the score context regardless of hex case", async () => {
@@ -519,10 +639,10 @@ describe("useHumanityCard alias-keyed participant", () => {
     await renderCard().queryFn({ signal: new AbortController().signal });
 
     expect(chain.participants.getValue).toHaveBeenCalledWith(
-      ["Person", PERSON_ALIAS],
+      PERSON_KEY,
       expect.any(Object),
     );
-    expect(cardInputs().rawParticipant).toEqual(PERSON_PARTICIPANT);
+    expect(rowRead()).toEqual(toChainRow(PERSON_PARTICIPANT));
   });
 
   it("reads no alias beyond the game account when the name has no owner", async () => {
@@ -535,7 +655,7 @@ describe("useHumanityCard alias-keyed participant", () => {
 
     expect(chain.aliases.getValue).toHaveBeenCalledTimes(1);
     expect(chain.aliases.getValue).toHaveBeenCalledWith(CANDIDATE, expect.any(Object));
-    expect(cardInputs().rawParticipant).toBeNull();
+    expect(rowRead()).toBeNull();
   });
 });
 
@@ -569,13 +689,50 @@ describe("useHumanityCard unregistered DotNS name", () => {
       expect.anything(),
     );
     expect(assembleCard(cardInputs()).state).toEqual({
-      kind: "member",
+      stage: "member",
+      origin: "other",
+      atRisk: false,
+      tenureGames: null,
+      recent: null,
+      seat: "none",
       activeWeeks: 0,
       lastAttendedGame: null,
-      attendanceHistory: null,
-      window: 6,
-      tenureGames: null,
     });
+  });
+
+  it("holds an included key the ring's root does not cover yet at finishing, like a queued one", async () => {
+    resolvedIdentity();
+    const chain = chainApi();
+    chain.ringEntries.set(`${ringIdentifier("people")}|${MEMBERSHIP_KEY}`, INCLUDED);
+    // Three keys built into the root; the person's slot is the fourth.
+    chain.api.query.Members.RingKeysStatus.getValue.mockResolvedValue({ total: 4, included: 3 });
+    chain.participants.getValue.mockResolvedValue({
+      score: 7,
+      streak: { type: "Attended", value: 2 },
+      attendance_history: 0xff,
+      reached_personhood: true,
+      has_ever_reached_personhood: true,
+      recognition: { type: "Recognized", value: 3n },
+      last_attended_game: 12,
+    });
+    hostHoldsKeys({ people: MEMBERSHIP_KEY });
+    mocks.getPeopleClient.mockResolvedValue(chain);
+
+    await renderCard().queryFn({ signal: new AbortController().signal });
+
+    expect(assembleCard(cardInputs()).state).toMatchObject({ stage: "finishing", step: "ring" });
+  });
+
+  it("reads a suspended key with no score row as a Membership that ended", async () => {
+    resolvedIdentity();
+    const chain = chainApi();
+    chain.ringEntries.set(`${ringIdentifier("people")}|${MEMBERSHIP_KEY}`, { type: "Suspended", value: undefined });
+    hostHoldsKeys({ people: MEMBERSHIP_KEY });
+    mocks.getPeopleClient.mockResolvedValue(chain);
+
+    await renderCard().queryFn({ signal: new AbortController().signal });
+
+    expect(assembleCard(cardInputs()).state).toEqual({ stage: "removed" });
   });
 
   it("reports no display address when neither the name nor the game account resolves", async () => {
@@ -624,8 +781,8 @@ describe("useHumanityCard ring reads", () => {
       expect.any(Object),
     );
     const inputs = cardInputs();
+    expect(inputs.standing.row).toBeNull();
     expect(inputs).toMatchObject({
-      rawParticipant: null,
       membershipStanding: { position: { kind: "absent" } },
       devicehoodRing: {
         kind: "placed",
@@ -634,7 +791,7 @@ describe("useHumanityCard ring reads", () => {
       },
     });
     expect(chain.accountToPersonalId.getValue).not.toHaveBeenCalled();
-    expect(assembleCard(inputs).state).toEqual({ kind: "devicehood", personhoodThreshold: 7 });
+    expect(assembleCard(inputs).state).toEqual({ stage: "new", devicehood: true, personhoodThreshold: 7 });
   });
 
   it("places nothing in the lite ring when the host holds a lite key but the chain has no record", async () => {
@@ -686,7 +843,7 @@ describe("useHumanityCard ring reads", () => {
         position: { kind: "included", ringIndex: 0 },
       },
     });
-    expect(assembleCard(inputs).state).toEqual({ kind: "devicehood", personhoodThreshold: 7 });
+    expect(assembleCard(inputs).state).toEqual({ stage: "new", devicehood: true, personhoodThreshold: 7 });
   });
 
   it("walks the candidate account then the owner for Membership without a host key", async () => {

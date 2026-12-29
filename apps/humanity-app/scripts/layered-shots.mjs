@@ -25,7 +25,7 @@ const SCREENS = [
   { name: "candidate", hash: "#/?demo=candidate" },
   { name: "not-enrolled", hash: "#/?demo=not-enrolled" },
   { name: "suspended", hash: "#/?demo=suspended" },
-  { name: "caution-sheet", hash: "#/?demo=caution-today" },
+  { name: "at-risk-sheet", hash: "#/?demo=at-risk-skipping" },
   { name: "promotion", hash: "#/?demo=promotion" },
   { name: "scratch", hash: "#/scratch?demo=win" },
   { name: "claim-username", hash: "#/claim-username" },

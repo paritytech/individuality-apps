@@ -106,6 +106,6 @@ describe("onboardingHintCopy", () => {
     expect(onboardingHintCopy("card").title).toBe("This is your card");
     expect(onboardingHintCopy("card").body).toBe("Flip it over for a code others can scan to chat with you.");
     expect(onboardingHintCopy("register").title).toBe("This signs you up for the weekly game");
-    expect(onboardingHintCopy("register").body).toContain("Register here");
+    expect(onboardingHintCopy("register").body).toContain("Tap I’ll be there");
   });
 });

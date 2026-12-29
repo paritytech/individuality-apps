@@ -1,7 +1,7 @@
 # The Pocket card
 
-The product's Pocket card: a live face drawn by the worker, and static faces for the host's approval
-sheet.
+The product's Pocket card: a live face drawn by the worker, and a static one, its preview, for the host's
+approval sheet.
 
 - `src/pocket-card.ts` registers the card with `getPocketManager().drawCard` and draws it while the
   host has its render open.
@@ -9,8 +9,9 @@ sheet.
   the faces are built in `@humanity/shared/pocket/` (`card-blueprint.ts`, `humanity-face.ts` for the flat
   face) and `@humanity/shared/card-looks/` (the materials: [its guide](../../packages/humanity-shared/src/card-looks/README.md)),
   all laid out by `card-looks/card-layout.ts`. **The same modules for both surfaces.**
-- `public/pocket/*.json` are generated from them — `npm run humanity:pocket:faces` from the repo root. Never
-  edit them by hand; the sheet must not disagree with the card it offers.
+- `public/pocket/blueprint.json`, the preview, is generated from them — `npm run humanity:pocket:faces` from the
+  repo root. Never edit it by hand; the sheet must not disagree with the card it offers. To look at the face of
+  every standing, run `npm run humanity:card:gallery`.
 - `public/pocket/*.png` and the wordmark's slices in `public/pocket/*wordmark-slices/` (the mark, the QR glyph
   and the wordmark, flat in dark and light and traced, and the flat body's `shade.png` and `sheen.png`) are
   rendered from the SVGs in `packages/humanity-shared/src/card-looks/assets/` at the spots `card-looks/card-layout.ts`
@@ -27,7 +28,7 @@ The card has three faces, and the same rule picks one on every host (`cardFaceKi
 | Set up, the host draws materials | **Materials**, over the blueprint while the host loads them |
 | Set up, the host draws none, reported them failing in the last 10 minutes, or the art failed or took over 10 s | **Flat** |
 
-Every standing has a materials face, Caution and Suspended included.
+Every standing has a materials face, at risk, suspended and removed included.
 
 - **Blueprint** (`card-blueprint.ts`): a drafting sheet of the card in hairlines on the screen's ground, the
   grid and guide circles of an icon template with the mark, QR glyph and wordmark traced where the card
@@ -46,7 +47,7 @@ A read that *failed* never replaces a face from a read that worked, so a hiccup 
 its blueprint; a read that finds the card *not set up* does, since that is the truth about it (see
 "Keeping the face current").
 
-Vite copies `public/` into `dist/` verbatim, so the faces land at `pocket/*.json` inside the worker
+Vite copies `public/` into `dist/` verbatim, so the preview lands at `pocket/blueprint.json` inside the worker
 archive — where a published `pocket.cards[].preview` path resolves from. No build config change.
 
 ## Publishing it
@@ -72,11 +73,11 @@ back a few seconds later. `npm run humanity:pocket:publish -- --env preview --dr
 
 The app's debug panel (`#/debug`, in a build with `VITE_DEBUG_PANEL=true`) writes the picked card
 scenario to the product's host storage, and a worker built with the same flag polls it every two
-seconds while its card is on screen, so **Candidate**, **Caution** and the rest show up on the
+seconds while its card is on screen, so **Candidate**, **At risk** and the rest show up on the
 native card as well as in the app. With **Candidate** picked, the panel's **Score** and
 **Threshold** steppers move the progress stripe, its heat and the home copy on both cards (past
 twelve point is a tenth of the threshold's share of the stripe). With **Membership ready**,
-**Member**, **Caution** or **Suspended** picked, the **Tenure** chips pick the rank the card is
+a member's or a suspended scenario picked, the **Tenure** chips pick the rank the card is
 drawn at (each rank's first week, carried as the record's games while recognised); Member and
 Membership ready also have a **Streak** stepper, the run of weeks the home counts (no card is
 ranked by it). **Devicehood** is the plain card. **Read from chain** clears it. A
@@ -107,7 +108,7 @@ is where the materials card's art puts it (`card-looks/card-layout.ts`). The voc
 composes: the body is `FgPrimary`, `FgSecondary` and a hue token (`FgError`, `FgWarning`, `FgSuccess`)
 laid over the `BgSurfaceMain` ground at the opacities closest to the design's colour at rest, with
 `shade.png` and `sheen.png` over it for the body's gradient and its sheen. The ink is the ground's near-black
-or `FgPrimary`'s near-white at the opacity that lands on the design's ink. Caution adds the amber tab and
+or `FgPrimary`'s near-white at the opacity that lands on the design's ink. At risk (and a seat that can be removed) adds the amber tab and
 Suspended the hole and the cut corner, over the member's unchanged card. How each look maps, and what it
 cannot match, is in [the card looks' guide](../../packages/humanity-shared/src/card-looks/README.md#the-flat-card);
 `npm run humanity:card:gallery` draws each flat card beside its materials card.
@@ -148,7 +149,7 @@ fake here, and has been raised with the host:
   cut that way, and off the right as a row of 12dp slices past the narrowest card (`WORDMARK_SLICES`):
   Android fits an image wider than its card into the card instead of clipping it.
 - **Layout.** No flex weight or fractional fill, so the progress line is sized for a 330dp card and
-  ends short of the materials line on a wider one. No per-corner radius (the caution tab squares its
+  ends short of the materials line on a wider one. No per-corner radius (the tab squares its
   right-hand corners with a second box), no `Clip`.
 - **Filters and shadows.** No blur, no drop shadow under the card or the tab, no inset shadow.
 - **Image formats.** Android decodes SVG, iOS does not (SwiftUI `AsyncImage`), so a face ships
@@ -173,7 +174,7 @@ fake here, and has been raised with the host:
 Where the host draws [materials](https://github.com/paritytech/trinity-user-agents/blob/main/docs/rfcs/materials.md)
 (the Android and iOS apps with them switched on), the card is a physical object rather than flat greys:
 white plastic for Devicehood, plastic whose print darkens as a candidate nears membership, and a metal per
-tenure rank for a member, each lit by the phone's tilt; Caution adds a sticker tab on the edge, Suspended
+tenure rank for a member, each lit by the phone's tilt; at risk adds a sticker tab on the edge, Suspended
 a punched hole and a cut corner. The card on a host that does not draw materials is flat. What each
 standing looks like, and how to change it, is in [the card looks' guide](../../packages/humanity-shared/src/card-looks/README.md).
 
@@ -262,7 +263,7 @@ Two sources feed the face while the host has its render open, and the later read
 1. **The worker's own read**, once a minute (`REFRESH_INTERVAL_MS` in `src/pocket-card.ts`), and
    fresh each time the host opens a render. This is what keeps the card current while the app is
    closed.
-2. **The app's read**, handed over through the product's host storage under `pocket:face-hint`
+2. **The app's read**, handed over through the product's host storage under `pocket:face-hint:standing`
    (`@humanity/shared/pocket/pocket-face-hint.ts`). The app writes `{ face, readAt }` whenever a live
    card read made since the page mounted changes what the face would show (`useHumanityCard` →
    `usePocketFaceHint`). The app reads the card every 12s while it is open, and again right after a

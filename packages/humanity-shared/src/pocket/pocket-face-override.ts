@@ -18,25 +18,30 @@
  */
 import { getLocalKvStore } from "@humanity/shared/storage/local-kv.ts";
 import { loggerFor } from "@humanity/shared/logging/logger.ts";
-import type { TenureGames } from "@humanity/shared/card-looks/look.ts";
+import type { MemberMark, TenureGames } from "@humanity/shared/card-looks/look.ts";
 import type { PocketFaceState } from "@humanity/shared/pocket/humanity-face.ts";
 
 const logger = loggerFor("pocket", "face-override");
 
-export const POCKET_FACE_OVERRIDE_KEY = "pocket:face-override";
+/**
+ * The key carries the face's shape: `standing` since the faces follow
+ * `@individuality/standing` (stage, mark), so a worker and an app of two
+ * builds never read each other's.
+ */
+export const POCKET_FACE_OVERRIDE_KEY = "pocket:face-override:standing";
 
-const KNOWN_KIND: Record<PocketFaceState["kind"], true> = {
-  "not-enrolled": true,
-  devicehood: true,
+const KNOWN_STAGE: Record<PocketFaceState["stage"], true> = {
+  new: true,
   candidate: true,
-  "membership-ready": true,
   member: true,
-  caution: true,
   suspended: true,
+  removed: true,
 };
 
-function isFaceKind(kind: string): kind is PocketFaceState["kind"] {
-  return Object.hasOwn(KNOWN_KIND, kind);
+const KNOWN_MARK: Record<MemberMark, true> = { "at-risk": true, out: true, removable: true };
+
+function isFaceStage(stage: string): stage is PocketFaceState["stage"] {
+  return Object.hasOwn(KNOWN_STAGE, stage);
 }
 
 /** A stored tenure as a face carries it: a count of games, or null for anything else (missing, not a count). */
@@ -44,27 +49,34 @@ export function tenureGamesOf(raw: unknown): TenureGames {
   return typeof raw === "number" && Number.isFinite(raw) && raw >= 0 ? raw : null;
 }
 
-/** The kinds whose face carries a tenure. */
-const RANKED_KIND: ReadonlySet<PocketFaceState["kind"]> = new Set(["membership-ready", "member", "caution", "suspended"]);
+const numberOf = (raw: unknown): number => (typeof raw === "number" && Number.isFinite(raw) ? raw : 0);
 
 /**
  * A stored face's state (the override, or the face hint's), or null when
- * nothing is simulated or the value is not one. The kind is what is checked:
- * the fields are this product's own writing, and the face tolerates a
- * missing number by drawing less.
- *
- * The tenure is the exception, because it is newer than the keys: a face an
- * older build stored has none, and one that is not a count of games is no
- * better. Both are read as null, a tenure not known, which the look draws as
- * plain "Member" rather than a rank.
+ * nothing is simulated or the value is not one. Rebuilt field by field, so a
+ * value this build did not write draws less rather than something else: a
+ * tenure that is no count of games is null (not known, plain "Member"), a
+ * mark it does not know is none, and a missing number is 0.
  */
 export function sanitizePocketFaceState(raw: unknown): PocketFaceState | null {
-  if (raw == null || typeof raw !== "object" || !("kind" in raw)) return null;
-  if (typeof raw.kind !== "string" || !isFaceKind(raw.kind)) return null;
-  // Narrowed by kind above; the rest of the shape is this build's own writing.
-  const state = raw as PocketFaceState;
-  if (!RANKED_KIND.has(state.kind)) return state;
-  return { ...state, tenureGames: tenureGamesOf((raw as { tenureGames?: unknown }).tenureGames) } as PocketFaceState;
+  if (raw == null || typeof raw !== "object" || !("stage" in raw)) return null;
+  if (typeof raw.stage !== "string" || !isFaceStage(raw.stage)) return null;
+  const stored = raw as Record<string, unknown>;
+  const tenureGames = tenureGamesOf(stored["tenureGames"]);
+  switch (raw.stage) {
+    case "new":
+      return { stage: "new" };
+    case "candidate":
+      return { stage: "candidate", score: numberOf(stored["score"]), threshold: numberOf(stored["threshold"]) };
+    case "member": {
+      const mark = stored["mark"];
+      return { stage: "member", tenureGames, mark: typeof mark === "string" && Object.hasOwn(KNOWN_MARK, mark) ? (mark as MemberMark) : null };
+    }
+    case "suspended":
+      return { stage: "suspended", tenureGames, restoring: stored["restoring"] === true };
+    case "removed":
+      return { stage: "removed", tenureGames };
+  }
 }
 
 export async function readPocketFaceOverride(): Promise<PocketFaceState | null> {

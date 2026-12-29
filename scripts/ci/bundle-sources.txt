@@ -24,6 +24,7 @@ packages/individuality-sign-up/
 packages/individuality-game-outcome/
 packages/individuality-prize/
 packages/individuality-daily-dollar/
+packages/individuality-standing/
 packages/jollity-statement-core/
 deploy/
 package.json

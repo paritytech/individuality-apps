@@ -16,6 +16,8 @@ import type { UsernameUpgradeAction } from "@features/card/components/UsernameUp
 import type { UsernameAvailability } from "@features/card/hooks/use-username-availability.ts";
 import { useDebugStore } from "@features/debug/debug-store.ts";
 
+import { state } from "../../../support/card-states.ts";
+
 beforeEach(() => {
   // The card is drawn only when the debug panel shows it.
   useDebugStore.setState({ cardHidden: false });
@@ -46,7 +48,7 @@ function action(overrides: Partial<UsernameUpgradeAction> = {}): UsernameUpgrade
 }
 
 const card = {
-  state: { kind: "member", activeWeeks: 1, lastAttendedGame: 4, attendanceHistory: 1, window: 8 } as const,
+  state: state.member(),
   accountAddress: "5GrwvaEF5zXb26Fz9rcQpDWS57CtERHpNehXCPcNoHGKutQY",
   displayName: "humanity.42",
 };

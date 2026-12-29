@@ -27,6 +27,9 @@
   },
   "dependencies": {
     "@individuality/daily-dollar": "*",
+    "@individuality/people-chain": "*",
+    "@individuality/shared-records": "*",
+    "@individuality/standing": "*",
     "@logtape/logtape": "^2.3.1",
     "@parity/product-sdk": "0.42.0",
     "@parity/product-sdk-descriptors": "0.17.0",

@@ -51,7 +51,7 @@ export type PngHex = `0x${string}`;
  *   candidate's print, sharp; nothing on a device card), blue the Polkadot
  *   mark. The dark silver's stipple is the body material's own, not art.
  * - `qr`: the QR glyph in red, `QR_BOX.size` dp square.
- * - `overlay`: Caution's tab or Suspended's punch, in `OVERLAY_BOX` (see there
+ * - `overlay`: the tab or Suspended's punch, in `OVERLAY_BOX` (see there
  *   for the channels), only on a card that has one.
  */
 export interface CardArt {
@@ -65,15 +65,15 @@ export interface CardArt {
  * (`box` of `CAUTION_TAB` and `SUSPENDED_PUNCH`, beside the shapes it holds:
  * `tests/card-looks/layers.test.ts` checks each shape fits its box).
  *
- * - `caution`: the tab. Red is the die-cut shape, green the printed field
+ * - `tab`: the tab. Red is the die-cut shape, green the printed field
  *   (with the "!" drawn into it too, so the field runs solid under it), blue
  *   the "!" (`materials/card-sticker.glsl`).
- * - `suspended`: the punch. Red is the lit rim, green the shaded rim, blue the
+ * - `cut`: the punch. Red is the lit rim, green the shaded rim, blue the
  *   hole and the cut corner, taken out of the card.
  */
 export const OVERLAY_BOX: Readonly<Record<Exclude<CardOverlay, "none">, OverlayBox>> = {
-  caution: CAUTION_TAB.box,
-  suspended: SUSPENDED_PUNCH.box,
+  tab: CAUTION_TAB.box,
+  cut: SUSPENDED_PUNCH.box,
 };
 
 /** IEEE 754 single-precision bit patterns, which is how a material takes numbers. */
@@ -254,14 +254,14 @@ export function coatLayer(design: CardDesign): MaterialInstance[] {
 /** Box of an overlay's mask, as the materials take it: right inset, top, width, height. */
 const overlayBox = ({ x, y, width, height }: OverlayBox) => [x - width, y, width, height] as const;
 
-/** What a member's state adds on top of the unchanged card: Caution's tab, Suspended's hole and cut. */
+/** What a member's state adds on top of the unchanged card: the tab, Suspended's hole and cut. */
 export function overlayLayers(look: CardLook, art: CardArt): MaterialInstance[] {
   if (look.overlay === "none" || art.overlay === undefined) return [];
-  if (look.overlay === "caution") {
+  if (look.overlay === "tab") {
     return [
       materialLayer("sticker", {
         art: image(art.overlay),
-        box: vec4(overlayBox(OVERLAY_BOX.caution)),
+        box: vec4(overlayBox(OVERLAY_BOX.tab)),
         anchor: float(ANCHOR.right),
         colour: vec3(CAUTION_TAB.colour),
         symbol: vec3(CAUTION_TAB.symbol),
@@ -272,7 +272,7 @@ export function overlayLayers(look: CardLook, art: CardArt): MaterialInstance[] 
       }),
     ];
   }
-  const box = overlayBox(OVERLAY_BOX.suspended);
+  const box = overlayBox(OVERLAY_BOX.cut);
   const at = { image: art.overlay, box, anchor: ANCHOR.right, grain: 0 } as const;
   const { rim } = SUSPENDED_PUNCH;
   const shade = punchShadeOf(designOf(look));

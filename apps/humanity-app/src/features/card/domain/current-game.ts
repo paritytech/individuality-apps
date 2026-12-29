@@ -47,7 +47,24 @@ export type CurrentGameResult =
       /** Lite sign-up verdict at the same pinned block; `null` when the read could
        *  not run (no candidate account, outside a host, or a failed read). */
       liteSignUp: LiteSignUpVerdict | null;
+      /** How many players the game has: those signed up so far while its
+       *  sign-up is open, those who play from then on. `null` or absent when
+       *  the read carries none, as through the shuffle; `keepPlayers` keeps
+       *  the last count of the same game through such a read. */
+      players?: number | null;
     };
+
+/**
+ * `next`, with the count of players of `before` where `next` reads none for
+ * the same game: the shuffle carries no count for half a minute or so, and the
+ * block keeps the one it showed rather than drop it. A game it never read a
+ * count for shows none.
+ */
+export function keepPlayers(next: CurrentGameResult, before: CurrentGameResult | undefined): CurrentGameResult {
+  if (next.kind !== "game" || next.players != null) return next;
+  const kept = before?.kind === "game" && before.gameIndex === next.gameIndex ? before.players : null;
+  return kept == null ? next : { ...next, players: kept };
+}
 
 /**
  * Whether the block would offer Register on this answer: a game the account

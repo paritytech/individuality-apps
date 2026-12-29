@@ -12,6 +12,7 @@ import { useFullPersonhood } from "@features/card/hooks/use-full-personhood.ts";
 import { membershipRootPending, usernameClaimTarget } from "@humanity/shared/card/username-claim.ts";
 import { parseHumanityUserId } from "@humanity/shared/identity/humanity-user-id.ts";
 import { blockingError } from "@shared/chain/query-state.ts";
+import { scenarioState } from "@features/debug/debug-scenarios.ts";
 import { useHumanityActionSession } from "@shared/navigation/humanity-action-session.tsx";
 
 function unavailableMessage(
@@ -130,22 +131,15 @@ function LiveClaimPage() {
  *  reads as taken so the taken line can be seen; anything else valid reads
  *  as free. `?demo=failed` names a last claim that never landed. Any `demo`
  *  value opens it; the card shown is always a member. */
-const DEMO_FIXTURE = {
+const demoFixture = () => ({
   accountAddress: "15oF4uVJwmo4TdGW7VfQxNLavjCXviqxT9S1MgbjMNHr6Sp5",
   displayName: "marlow.42",
-  state: {
-    kind: "member",
-    activeWeeks: 3,
-    lastAttendedGame: 42,
-    attendanceHistory: 0b1110_1111,
-    window: 8,
-    tenureGames: 3,
-  },
-} as const;
+  state: scenarioState("member", undefined, 3, 3),
+});
 
 function DemoClaimPage({ demo }: { demo: string }) {
   const navigate = useNavigate();
-  const fixture = DEMO_FIXTURE;
+  const [fixture] = useState(demoFixture);
   const [typed, setTyped] = useState("marlow");
   const [submitted, setSubmitted] = useState(false);
   const valid = /^[a-z]{6,32}$/.test(typed);

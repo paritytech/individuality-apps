@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import {
-  isHumanityCardStateKind,
+  isHumanityCardState,
   type HumanityCardState,
 } from "@humanity/shared/card/humanity-card-state.ts";
 
@@ -21,7 +21,7 @@ export interface LastCardPayload {
   kind: "card";
   primaryUsername: string;
   accountAddress: string;
-  state: { kind: HumanityCardState["kind"] };
+  state: { stage: HumanityCardState["stage"] };
 }
 
 /** The last resolved card, scoped to the username that produced it. */
@@ -78,14 +78,7 @@ export function parseLastCard(raw: string | null): LastCardSnapshot | null {
     ) {
       return null;
     }
-    const state: unknown = card.state;
-    if (
-      typeof state !== "object" ||
-      state == null ||
-      !isHumanityCardStateKind((state as { kind?: unknown }).kind)
-    ) {
-      return null;
-    }
+    if (!isHumanityCardState(card.state)) return null;
     return snapshot as LastCardSnapshot;
   } catch {
     return null;

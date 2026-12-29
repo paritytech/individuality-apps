@@ -241,3 +241,23 @@ describe("toGamePhaseView over GamePhase", () => {
     });
   });
 });
+
+describe("the count of players of the game", () => {
+  it("reads the sign-ups of an open game from the record the SDK read", () => {
+    const record = { index: 7, state: { type: "Registration", value: { next_player_index: 599 } } };
+    expect(toCurrentGameResult(running(), NOW, null, record)).toMatchObject({ players: 599 });
+  });
+
+  it("reads no count from a record of a shape it does not know, nor from the shuffle", () => {
+    const shuffle = { index: 7, state: { type: "Shuffle", value: { step: { type: "Step1Insert", value: {} } } } };
+    expect(toCurrentGameResult(running({ playerCount: 3 }), NOW, null, shuffle)).toMatchObject({ players: null });
+    expect(toCurrentGameResult(running(), NOW, null, { state: { type: "Lobby" } })).toMatchObject({ players: null });
+  });
+
+  it("falls back to the SDK's count with no record, and has none between games", () => {
+    expect(toCurrentGameResult(running({ phase: "Reporting", playerCount: 562 }), NOW)).toMatchObject({ players: 562 });
+    expect(toCurrentGameResult(running(), NOW)).toMatchObject({ players: null });
+    const between: SdkCurrentGameResult = { ...running(), tag: "BetweenGames", lastGameIndex: 7 } as never;
+    expect(toCurrentGameResult(between, NOW)).not.toHaveProperty("players");
+  });
+});

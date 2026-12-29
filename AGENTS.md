@@ -11,7 +11,7 @@ guide is next to its app: read it before you change that product.
 | `scripts/`, `deploy/`, `tools/`, `docs/` | Jollity | the same |
 | `apps/humanity-app` (`@humanity/app`), `apps/humanity-worker`, `packages/humanity-shared` | Humanity | [`apps/humanity-app/README.md`](apps/humanity-app/README.md) |
 | `packages/shared-records` (`@individuality/shared-records`) | Both | the records one product keeps in host storage for the other to read: shape, key, lifetimes and the store over them, with no product or SDK imports; each product hands the store its own storage handle. A change runs both products' tests (`test:shared-records`). |
-| `packages/individuality-*` (`@individuality/people-chain`, `name-link`, `sign-up`, `game-outcome`, `prize`, `daily-dollar`) | Both | each package's `AGENTS.md` |
+| `packages/individuality-*` (`@individuality/people-chain`, `name-link`, `sign-up`, `game-outcome`, `prize`, `daily-dollar`, `standing`) | Both | each package's `AGENTS.md` |
 
 Each product's glossary is the `CONTEXT.md` next to its guide:
 [Jollity's](apps/jollity-app/CONTEXT.md), [Humanity's](apps/humanity-app/CONTEXT.md).
@@ -38,7 +38,11 @@ yourself. A rule for one product goes in its guide, a rule for both goes here.
   `apps/jollity-app/lib/build/descriptor-stub.ts` stands in for the
   descriptors Jollity does not use, so check that the SDK modules Jollity
   loads still read only the genesis of those as they load
-  (`CloudStorageNetworks` in `product-sdk-cloud-storage`).
+  (`CloudStorageNetworks` in `product-sdk-cloud-storage`), and
+  `packages/individuality-standing/AGENTS.md` lists what that package ports
+  from the runtime (the next-miss projection, the one-miss step, the kickout
+  guard, the restore guard, no restore while parked, the restore and the
+  `Game.unregister` transactions) and the pallet lines to hold each against.
 - **Shared packages.** `packages/individuality-*` are packages any product
   can import, one concern each, and a product takes only the ones it needs.
   They sit between `@parity/product-sdk-individuality` and the products: the
@@ -62,6 +66,13 @@ yourself. A rule for one product goes in its guide, a rule for both goes here.
     registry core: parsing, reconciliation, registration planning and
     reducers. Each product retains its own extra record fields, planner
     defaults, storage and chain I/O; Jollity owns chat and notifications.
+  - `@individuality/standing`: where a player stands, defined once: the
+    stage of their Membership (new, candidate, finishing, member, suspended,
+    removed), their game seat (playing, sitting out, out, removable), whether
+    the next miss suspends them, and what the next-game block shows for it,
+    with the chain reads, the rules and the restore transaction under
+    `/chain`. Each product keeps its own words, looks and storage, and the
+    chat worker its signing.
 
   They import no product's package, so any product can tie in without the
   other's code, and the products depend on them, never the reverse. Each

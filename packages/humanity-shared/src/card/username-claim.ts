@@ -64,7 +64,7 @@ export function usernameClaimTarget(
   const identity = parseHumanityUserId(card.primaryUsername);
   if (identity?.isUpgraded === true) return { kind: "already-claimed" };
   if (card.usernameUpgradeSupported !== true) return { kind: "upgrade-unavailable" };
-  if (identity == null || (!fullPersonhood && card.state.kind !== "member")) {
+  if (identity == null || (!fullPersonhood && card.state.stage !== "member")) {
     return { kind: "not-ready" };
   }
   if (membershipRootPending(card)) return { kind: "not-ready" };

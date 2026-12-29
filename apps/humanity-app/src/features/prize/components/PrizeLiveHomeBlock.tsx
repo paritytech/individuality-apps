@@ -1,8 +1,10 @@
 // Copyright 2026 Parity Technologies (UK) Ltd.
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { useNavigate } from "@tanstack/react-router";
+import { missCost } from "@individuality/standing";
 
 import type { RegisterForGameState } from "@features/card/hooks/use-register-for-game.ts";
+import type { ParticipationControl } from "@features/card/hooks/use-participation.ts";
 import { MemberHomeScreen } from "@features/card/components/MemberHomeScreen.tsx";
 import { cardQrPayload } from "@features/card/domain/card-qr.ts";
 import { PromotionScreen } from "@features/card/components/PromotionScreen.tsx";
@@ -10,10 +12,12 @@ import type { CurrentGameResult } from "@features/card/domain/current-game.ts";
 import type { CardPromotionResult } from "@features/card/hooks/use-card-promotion.ts";
 import type { HumanityCardResult } from "@humanity/shared/card/read-humanity-card.ts";
 import { usernameClaimTarget } from "@humanity/shared/card/username-claim.ts";
-import { suspensionRecovery } from "@features/card/domain/suspension-recovery.ts";
+import { useHomeCardState } from "@features/card/hooks/use-home-card-state.ts";
+import { useLeaveGame } from "@features/card/hooks/use-leave-game.ts";
 
 interface PrizeLiveHomeBlockProps {
   signUp: RegisterForGameState;
+  participation: ParticipationControl;
   cardResult: Extract<HumanityCardResult, { kind: "card" }>;
   game: CurrentGameResult | null;
   gamePending: boolean;
@@ -29,6 +33,7 @@ interface PrizeLiveHomeBlockProps {
 export function PrizeLiveHomeBlock({
   cardResult,
   signUp,
+  participation,
   game,
   gamePending,
   gameUnavailable,
@@ -39,10 +44,11 @@ export function PrizeLiveHomeBlock({
 }: PrizeLiveHomeBlockProps) {
   const { accountAddress, primaryUsername } = cardResult;
   const navigate = useNavigate();
-  // Score.register(None) resumes only an account Score itself suspended, so
-  // the recovery line is only as specific as the participant key allows.
-  const recovery =
-    cardResult.participantKey === "account" ? suspensionRecovery(cardResult.snapshot) : "unknown";
+  // The card read holds no choice: the home derives the standing again with it.
+  const state = useHomeCardState(cardResult, participation.standing);
+  const leave = useLeaveGame();
+  // A card restored from an older cache may carry no snapshot: no number then.
+  const snapshot = cardResult.snapshot as typeof cardResult.snapshot | undefined;
   const target = usernameClaimTarget(cardResult);
   const openNameFlow = () => void navigate({ to: "/claim-username" });
   const usernameClaim =
@@ -56,7 +62,7 @@ export function PrizeLiveHomeBlock({
   return (
     <>
       <MemberHomeScreen
-        state={cardResult.state}
+        state={state}
         accountAddress={cardResult.accountAddress}
         displayName={cardResult.primaryUsername}
         ownerAccount={cardResult.ownerAccount}
@@ -64,14 +70,16 @@ export function PrizeLiveHomeBlock({
         gamePending={gamePending}
         gameUnavailable={gameUnavailable}
         signUp={signUp}
+        participation={participation}
         onOpenPrize={openDaily}
         dailyPrizeAvailable={dailyPrizeAvailable}
         usernameClaim={usernameClaim}
         qrPayload={cardQrPayload(cardResult)}
         hints={{ enabled: promotion == null }}
-        cautionSheet={{ enabled: promotion == null }}
-        suspendedRecovery={recovery}
+        atRiskSheet={{ enabled: promotion == null }}
         membershipNote={membershipNote}
+        leave={leave}
+        missCost={snapshot == null ? null : missCost(state, snapshot.chain, snapshot.rules)}
       />
       {promotion !== null && (
         <PromotionScreen

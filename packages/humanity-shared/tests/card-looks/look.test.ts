@@ -4,7 +4,7 @@
 import { describe, expect, it } from "vitest";
 
 import { designOf, RANK_DESIGNS } from "@humanity/shared/card-looks/designs.ts";
-import { lookOf, progressOf, STATUS_DOT } from "@humanity/shared/card-looks/look.ts";
+import { lookOf, progressOf, STATUS_DOT, type CardStanding } from "@humanity/shared/card-looks/look.ts";
 import {
   FIRST_RANK,
   GAMES_PER_WEEK,
@@ -75,13 +75,11 @@ describe("the tenure ladder", () => {
 
 describe("lookOf", () => {
   it("draws the plain device card before games, with no status line", () => {
-    for (const kind of ["not-enrolled", "devicehood"] as const) {
-      expect(lookOf({ kind })).toEqual({ stage: "device", rank: null, progress: null, status: null, overlay: "none" });
-    }
+    expect(lookOf({ stage: "new" })).toEqual({ stage: "device", rank: null, progress: null, status: null, overlay: "none" });
   });
 
   it("draws a candidate's share of the threshold", () => {
-    expect(lookOf({ kind: "candidate", score: 30, threshold: 120 })).toMatchObject({
+    expect(lookOf({ stage: "candidate", score: 30, threshold: 120 })).toMatchObject({
       stage: "candidate",
       progress: 0.25,
       status: "Candidate",
@@ -97,49 +95,62 @@ describe("lookOf", () => {
 
   it("ranks a member by tenure, its label on the status line", () => {
     for (const rank of TENURE_RANKS) {
-      for (const kind of ["member", "membership-ready"] as const) {
-        const look = lookOf({ kind, tenureGames: rank.fromGames });
-        expect(look).toMatchObject({ stage: "member", rank, status: `${rank.label} Member`, overlay: "none" });
-        expect(designOf(look)).toBe(RANK_DESIGNS[rank.id]);
-      }
+      const look = lookOf({ stage: "member", tenureGames: rank.fromGames, mark: null });
+      expect(look).toMatchObject({ stage: "member", rank, status: `${rank.label} Member`, overlay: "none" });
+      expect(designOf(look)).toBe(RANK_DESIGNS[rank.id]);
     }
   });
 
   it("claims no rank for a tenure that is not known: the first rank's metal, read as plain Member", () => {
-    const look = lookOf({ kind: "member", tenureGames: null });
+    const look = lookOf({ stage: "member", tenureGames: null, mark: null });
     expect(look).toMatchObject({ stage: "member", rank: null, status: "Member", overlay: "none" });
     expect(designOf(look)).toBe(RANK_DESIGNS[FIRST_RANK.id]);
-    expect(lookOf({ kind: "caution", tenureGames: null }).status).toBe(`Member${STATUS_DOT}Caution`);
-    expect(lookOf({ kind: "suspended", tenureGames: null })).toMatchObject({
+    expect(lookOf({ stage: "member", tenureGames: null, mark: "at-risk" }).status).toBe(`Member${STATUS_DOT}At risk`);
+    expect(lookOf({ stage: "suspended", tenureGames: null, restoring: false })).toMatchObject({
       rank: null,
       status: `Member${STATUS_DOT}Suspended`,
-      overlay: "suspended",
+      overlay: "cut",
     });
   });
 
   it("ranks a known tenure of no games as the first rank", () => {
-    const look = lookOf({ kind: "member", tenureGames: 0 });
+    const look = lookOf({ stage: "member", tenureGames: 0, mark: null });
     expect(look.rank).toBe(FIRST_RANK);
     expect(look.status).toBe(`${FIRST_RANK.label} Member`);
   });
 
-  it("keeps the rank under Caution and Suspended, and only adds the overlay", () => {
+  // The words and overlays of .claude/plans/standing/words-draft.md, "Card status".
+  it.each([
+    [{ stage: "member", mark: "at-risk" }, "At risk", "tab"],
+    [{ stage: "member", mark: "out" }, "Not playing", "none"],
+    [{ stage: "member", mark: "removable" }, "Can be removed", "tab"],
+    [{ stage: "suspended", restoring: true }, "Restoring\u2026", "cut"],
+    [{ stage: "suspended", restoring: false }, "Suspended", "cut"],
+  ] as const)("keeps the rank under %o, and only adds the words and the overlay", (standing, words, overlay) => {
     for (const rank of TENURE_RANKS) {
-      const tenureGames = rank.fromGames;
-      expect(lookOf({ kind: "caution", tenureGames })).toEqual({
+      expect(lookOf({ ...standing, tenureGames: rank.fromGames } as CardStanding)).toEqual({
         stage: "member",
         rank,
         progress: null,
-        status: `${rank.label} Member${STATUS_DOT}Caution`,
-        overlay: "caution",
-      });
-      expect(lookOf({ kind: "suspended", tenureGames })).toEqual({
-        stage: "member",
-        rank,
-        progress: null,
-        status: `${rank.label} Member${STATUS_DOT}Suspended`,
-        overlay: "suspended",
+        status: `${rank.label} Member${STATUS_DOT}${words}`,
+        overlay,
       });
     }
+  });
+
+  it("reads an ended Membership as its words alone, on the metal it earned, cut", () => {
+    expect(lookOf({ stage: "removed", tenureGames: null })).toEqual({
+      stage: "member",
+      rank: null,
+      progress: null,
+      status: "Membership ended",
+      overlay: "cut",
+    });
+    const veteran = TENURE_RANKS.at(-1)!;
+    expect(lookOf({ stage: "removed", tenureGames: veteran.fromGames })).toMatchObject({ rank: veteran, status: "Membership ended" });
+  });
+
+  it("says Candidate for a candidate whatever their seat: the card has no seat to show", () => {
+    expect(lookOf({ stage: "candidate", score: 0, threshold: 10 })).toMatchObject({ status: "Candidate", overlay: "none" });
   });
 });

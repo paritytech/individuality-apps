@@ -73,27 +73,18 @@ export function recordedGames(
 
 /**
  * Null for states with no attendance to show: not a member, no participant
- * record at all (a person recognised another way), or no game played or
- * missed yet. A `window` of 0 means the runtime keeps no grace window at
- * all; the byte still holds games, so the row shows them all as counting.
+ * record at all (a person recognised another way), no game played or
+ * missed yet, or a grace window the chain has not set (`recent` is null, as
+ * the standing has it: which games count is then not known).
  */
 export function attendanceRow(state: HumanityCardState): AttendanceRow | null {
-  if (
-    state.kind !== "member" &&
-    state.kind !== "membership-ready" &&
-    state.kind !== "caution"
-  ) {
-    return null;
-  }
-  if (state.attendanceHistory == null) return null;
-  const history = state.attendanceHistory & 0xff;
+  if (state.stage !== "member" && state.stage !== "finishing") return null;
+  if (state.recent == null) return null;
+  const history = state.recent.history & 0xff;
   const streak = state.activeWeeks;
   const recorded = recordedGames(history, streak, state.lastAttendedGame);
   if (recorded === 0) return null;
-  const window =
-    state.window > 0
-      ? Math.min(state.window, ATTENDANCE_HISTORY_BITS)
-      : ATTENDANCE_HISTORY_BITS;
+  const window = Math.min(state.recent.window, ATTENDANCE_HISTORY_BITS);
   const anchor = anchorGame(history, state.lastAttendedGame);
   const marks: AttendanceMark[] = [];
   for (let gamesAgo = ATTENDANCE_HISTORY_BITS - 1; gamesAgo >= 0; gamesAgo -= 1) {

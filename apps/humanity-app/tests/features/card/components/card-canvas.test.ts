@@ -20,17 +20,21 @@ import {
 import { cardLookOf } from "@features/card/domain/card-look.ts";
 import type { HumanityCardState } from "@humanity/shared/card/humanity-card-state.ts";
 
+import { state } from "../../../support/card-states.ts";
+
 const ART: CardArt = { art: "0x01", qr: "0x02", overlay: "0x03" };
 const NOTHING: PngHex = "0x00";
 const NAME_OF = Object.fromEntries(
   (Object.keys(CARD_MATERIALS) as CardMaterialName[]).map((name) => [CARD_MATERIALS[name].id, name]),
 );
-const member = (kind: "member" | "caution" | "suspended"): HumanityCardState =>
+const member = (kind: "member" | "at-risk" | "suspended" | "removed"): HumanityCardState =>
   kind === "suspended"
-    ? { kind, reason: "attendance", tenureGames: 26 }
-    : kind === "caution"
-      ? { kind, activeWeeks: 1, misses: 1, allowedMisses: 1, window: 4, lastAttendedGame: 1, attendanceHistory: 0, tenureGames: 26 }
-      : { kind, activeWeeks: 1, lastAttendedGame: 1, attendanceHistory: 0, window: 8, tenureGames: 26 };
+    ? state.suspended({ tenureGames: 26 })
+    : kind === "removed"
+      ? state.removed()
+      : kind === "at-risk"
+        ? state.atRisk({ tenureGames: 26 })
+        : state.member({ tenureGames: 26 });
 
 describe("materialsAvailable", () => {
   it("is false where there is no WebGL2, so no context is ever asked for", () => {
@@ -58,8 +62,9 @@ describe("backLayers", () => {
 
   it("is the front's body and coat with nothing printed, the punch going through", () => {
     expect(names(member("member"))).toEqual(["body", "coat"]);
-    expect(names(member("caution"))).toEqual(["body", "coat"]);
+    expect(names(member("at-risk"))).toEqual(["body", "coat"]);
     expect(names(member("suspended"))).toEqual(["body", "coat", "ink", "ink", "ink"]);
+    expect(names(member("removed"))).toEqual(["body", "coat", "ink", "ink", "ink"]);
   });
 
   it("lays the body over blank art, in the front's materials", () => {
@@ -114,8 +119,8 @@ function deferred<T>() {
   return { promise, resolve };
 }
 
-const FACE: CanvasFace = { name: "alice", look: lookOf({ kind: "member", tenureGames: 0 }) };
-const OTHER: CanvasFace = { name: "bob", look: lookOf({ kind: "member", tenureGames: 0 }) };
+const FACE: CanvasFace = { name: "alice", look: lookOf({ stage: "member", tenureGames: 0, mark: null }) };
+const OTHER: CanvasFace = { name: "bob", look: lookOf({ stage: "member", tenureGames: 0, mark: null }) };
 const FRAME = { back: false, tilt: [0, 0.4] as const, time: 0 };
 
 function setup(renderers: MaterialRenderer[], drawArt?: CardCanvasDeps["drawArt"]) {

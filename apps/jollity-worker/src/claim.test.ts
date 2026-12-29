@@ -66,6 +66,20 @@ describe("the claim of the card", () => {
     expect(failures).toEqual([])
   })
 
+  it("says a claim is on its way from its start to its end, so nothing else signs with the account meanwhile", async () => {
+    // Given
+    const { claims } = claimsWith({ sends: [{ ok: true }] })
+    expect(claims.busy()).toBe(false)
+
+    // When
+    const claiming = claims.claim(7, 0)
+
+    // Then
+    expect(claims.busy()).toBe(true)
+    await claiming
+    expect(claims.busy()).toBe(false)
+  })
+
   it("lets the player claim again after closing the signing sheet", async () => {
     const { claims, sent } = claimsWith({ sends: [{ ok: false, error: "signing was rejected" }, { ok: true }] })
     await claims.claim(7, 0)

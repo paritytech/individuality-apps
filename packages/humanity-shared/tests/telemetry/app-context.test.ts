@@ -51,7 +51,7 @@ const candidate = {
   accountAddress: "5Fcandidate",
   ownerAccount: null,
   participantKey: "account",
-  state: { kind: "candidate", score: 4, personhoodThreshold: 10, gamesRemaining: 6 },
+  state: { stage: "candidate", gamesToMembership: 6, progress: { score: 4, threshold: 10 }, seat: "playing" },
 } as unknown as ResolvedHumanityCard;
 
 beforeAll(() => {
@@ -88,10 +88,10 @@ describe("app context", () => {
     expect(event.tags?.["username"]).toBeUndefined();
     expect(event.contexts?.["identity"]).toEqual({ kind: "lite" });
     expect(event.contexts?.["card"]).toEqual({
-      kind: "candidate",
-      score: 4,
-      personhoodThreshold: 10,
-      gamesRemaining: 6,
+      stage: "candidate",
+      gamesToMembership: 6,
+      progress: { score: 4, threshold: 10 },
+      seat: "playing",
     });
     expect(JSON.stringify(event)).not.toMatch(/alice|5Fcandidate|5Fgame/);
   });
@@ -107,9 +107,8 @@ describe("app context", () => {
     expect(event.tags).toMatchObject({ "card.kind": "candidate", username: "alice.01" });
     expect(event.contexts?.["identity"]).toMatchObject({ username: "alice.01", kind: "lite" });
     expect(event.contexts?.["card"]).toMatchObject({
-      kind: "candidate",
-      score: 4,
-      personhoodThreshold: 10,
+      stage: "candidate",
+      progress: { score: 4, threshold: 10 },
       accountAddress: "5Fcandidate",
       gameAccount: "5Fgame",
     });
@@ -121,7 +120,7 @@ describe("app context", () => {
     setCardContext(undefined, "5Fgame");
     captureMessage("during refetch");
     await flush();
-    expect(lastEvent().contexts?.["card"]).toMatchObject({ kind: "candidate" });
+    expect(lastEvent().contexts?.["card"]).toMatchObject({ stage: "candidate" });
 
     setCardContext({ kind: "account-unavailable" }, null);
     captureMessage("no account");

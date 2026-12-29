@@ -30,7 +30,7 @@ export function imagesIn(node: RendererNode, padding: unknown = null): { path: s
   return ((value?.["children"] ?? []) as RendererNode[]).flatMap((child) => imagesIn(child, own));
 }
 
-/** What the Android host's validator says of `face`, measured as the pretty-printed file `write-pocket-faces.mts` ships. */
+/** What the Android host's validator says of `face`, measured pretty-printed, as `write-pocket-faces.mts` ships the preview. */
 export function androidVerdict(face: RendererNode): { errors: unknown[]; warnings: unknown[] } {
   const verdict = validateFace(JSON.stringify(face, null, 2), { host: androidLimits });
   return { errors: verdict.errors, warnings: verdict.warnings };

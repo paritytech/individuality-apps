@@ -105,7 +105,7 @@ with d.frag("loop", "[ every 3 s ]"):
 with d.frag("loop", "[ every 1 s ]"):
     d.call("worker", "host", "send(gameCardNode(gameSlot(...), ui, now, { hostPill, docked, slide }))")
 with d.frag("alt", "[ registration not open yet, or its draws not open yet ]") as f:
-    d.sees("host", "user", ["Next game", "Opening soon"])
+    d.sees("host", "user", ["Next game", "Thu, Dec 17 at 17:20"])
     f.divider("[ open, not registered ]")
     d.sees("host", "user", ["Next game", "Register | Slide to register"])
     f.divider("[ registered, more than 5 min to the start ]")

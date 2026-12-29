@@ -12,10 +12,9 @@
  * from chain clears it.
  */
 import { useEffect } from "react";
-import { deriveHumanityCardState } from "@humanity/shared/card/humanity-card-state.ts";
 import { toPocketFaceState } from "@humanity/shared/pocket/pocket-face-state.ts";
 import { writePocketFaceOverride } from "@humanity/shared/pocket/pocket-face-override.ts";
-import { scenarioSnapshot } from "./debug-scenarios.ts";
+import { scenarioState } from "./debug-scenarios.ts";
 import { useDebugStore } from "./debug-store.ts";
 
 export function usePocketFaceMirror(): void {
@@ -26,7 +25,7 @@ export function usePocketFaceMirror(): void {
 
   useEffect(() => {
     void writePocketFaceOverride(
-      scenario == null ? null : toPocketFaceState(deriveHumanityCardState(scenarioSnapshot(scenario, candidateProgress, memberWeeks, tenureGames))),
+      scenario == null ? null : toPocketFaceState(scenarioState(scenario, candidateProgress, memberWeeks, tenureGames)),
     );
   }, [scenario, candidateProgress, memberWeeks, tenureGames]);
 }

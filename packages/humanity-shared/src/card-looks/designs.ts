@@ -19,7 +19,7 @@
  *   printed on a candidate's plastic in an ink that darkens with progress
  *   (`CANDIDATE_PRINT`), absent from the device card;
  * - **progress line**: a candidate's, inlaid in the card (`PROGRESS_LINE`);
- * - **overlays**: Caution's tab (`CAUTION_TAB`) and Suspended's punched hole
+ * - **overlays**: the tab (`CAUTION_TAB`) and Suspended's punched hole
  *   and cut corner (`SUSPENDED_PUNCH`), each with the box its mask is drawn
  *   in;
  * - **coat**: the clear coat's highlight, each card's `coat` at the
@@ -327,7 +327,7 @@ export interface OverlayBox {
 }
 
 /**
- * Caution's tab: an amber vinyl tab folded over the card's right edge, with
+ * The tab: an amber vinyl tab folded over the card's right edge, with
  * a "!" printed on it (`materials/card-sticker.glsl`). Geometry is in dp,
  * `x` measured from the card's right edge (negative: inside the card), so it
  * sits on the edge of a card of any width. `shape` is the die-cut vinyl,

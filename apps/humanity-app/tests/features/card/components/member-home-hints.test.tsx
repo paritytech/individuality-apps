@@ -12,6 +12,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MemberHomeScreen } from "@features/card/components/MemberHomeScreen.tsx";
 import type { HumanityCardState } from "@humanity/shared/card/humanity-card-state.ts";
 import { useDebugStore } from "@features/debug/debug-store.ts";
+
+import { state } from "../../../support/card-states.ts";
 import {
   resetOnboardingHintsStoreForTests,
   startNewVisitForTests,
@@ -57,7 +59,7 @@ function home(state: HumanityCardState) {
 
 describe("MemberHomeScreen tips", () => {
   it("shows a newcomer the card tip, describing the glyph", () => {
-    const view = home({ kind: "devicehood" });
+    const view = home(state.devicehood());
     const tip = view.getByRole("tooltip");
     expect(tip.textContent).toContain("This is your card");
     expect(view.getByRole("button", { name: "Flip the card" }).getAttribute("aria-describedby")).toBe(tip.id);
@@ -65,18 +67,18 @@ describe("MemberHomeScreen tips", () => {
 
   it("shows no card tip while the card is hidden: there is nothing to point at", () => {
     useDebugStore.setState({ cardHidden: true });
-    const view = home({ kind: "devicehood" });
+    const view = home(state.devicehood());
     expect(view.queryByRole("button", { name: "Flip the card" })).toBeNull();
     expect(view.queryByText("This is your card")).toBeNull();
   });
 
   it("never shows a member a tip", () => {
-    const view = home({ kind: "member", activeWeeks: 4, lastAttendedGame: 42, attendanceHistory: 0xff, window: 8 });
+    const view = home(state.member());
     expect(view.queryByRole("tooltip")).toBeNull();
   });
 
   it("puts the card tip away when the card turns over", async () => {
-    const view = home({ kind: "devicehood" });
+    const view = home(state.devicehood());
     expect(view.queryByRole("tooltip")).not.toBeNull();
     await act(async () => {
       fireEvent.click(view.getByRole("button", { name: "Flip the card" }));

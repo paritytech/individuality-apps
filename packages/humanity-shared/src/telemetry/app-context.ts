@@ -21,6 +21,7 @@ import { getCurrentScope } from "@sentry/browser";
 
 import { sendsIdentity } from "@humanity/shared/telemetry/redact.ts";
 
+import { cardStateTag } from "@humanity/shared/card/humanity-card-state.ts";
 import type { HumanityCardResult } from "@humanity/shared/card/read-humanity-card.ts";
 import type { HumanityUserId } from "@humanity/shared/identity/humanity-user-id.ts";
 
@@ -61,7 +62,7 @@ export function setCardContext(card: HumanityCardResult | undefined, gameAccount
   }
   if (!identity) {
     scope.setContext("card", { ...card.state });
-    scope.setTag("card.kind", card.state.kind);
+    scope.setTag("card.kind", cardStateTag(card.state));
     return;
   }
   scope.setContext("card", {
@@ -72,7 +73,7 @@ export function setCardContext(card: HumanityCardResult | undefined, gameAccount
     participantKey: card.participantKey ?? null,
     primaryUsername: card.primaryUsername,
   });
-  scope.setTag("card.kind", card.state.kind);
+  scope.setTag("card.kind", cardStateTag(card.state));
 }
 
 /** The debug panel's forced scenario, so a tester's card is not read as a real one. */

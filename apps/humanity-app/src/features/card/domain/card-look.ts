@@ -44,22 +44,23 @@ export function cardLookOf(state: HumanityCardState): CardLook {
  * member's is the first rank's.
  */
 export const STAGE_LOOKS = {
-  device: lookOf({ kind: "devicehood" }),
-  candidate: lookOf({ kind: "candidate", score: 0, threshold: 1 }),
-  member: lookOf({ kind: "member", tenureGames: 0 }),
+  device: lookOf({ stage: "new" }),
+  candidate: lookOf({ stage: "candidate", score: 0, threshold: 1 }),
+  member: lookOf({ stage: "member", tenureGames: 0, mark: null }),
 } as const satisfies Record<CardLook["stage"], CardLook>;
 
 /**
  * What a screen reader says the card is: the state's own words
  * (`cardStatusLabel`), led by a member's rank, which the card shows and the
  * words do not: "Strong Member", "Strong Member, at risk". A member whose
- * tenure is not known has no rank on the card, and none here.
+ * tenure is not known has no rank on the card, and none here; a Membership
+ * that ended is no member's, and reads as its words alone.
  */
 export function cardReaderLabel(state: HumanityCardState, look: CardLook = cardLookOf(state)): string {
   const label = cardStatusLabel(state);
-  if (look.stage !== "member") return label;
+  if (look.stage !== "member" || state.stage === "removed") return label;
   const rank = look.rank === null ? "" : `${look.rank.label} `;
-  return state.kind === "suspended" ? `${rank}Member, suspended` : `${rank}${label}`;
+  return `${rank}${label}`;
 }
 
 /** `n` dp as CSS: the card sets `--dp` to its height over the layout's `CARD_HEIGHT`. */
@@ -160,10 +161,10 @@ function wordmarkOf(look: CardLook): Pick<CardFace, "wordmark" | "vars"> {
   return { wordmark: "raised", vars: {} };
 }
 
-/** The overlays' colours: Caution's tab, Suspended's lit rim and shade (a faint light edge on a black card). */
+/** The overlays' colours: the tab's, and the cut's lit rim and shade (a faint light edge on a black card). */
 function overlayVars(overlay: CardOverlay, design: CardDesign): CardFace["vars"] {
-  if (overlay === "caution") return { "--c-tab": CAUTION_TAB.colour, "--c-tab-symbol": CAUTION_TAB.symbol };
-  if (overlay === "suspended") {
+  if (overlay === "tab") return { "--c-tab": CAUTION_TAB.colour, "--c-tab-symbol": CAUTION_TAB.symbol };
+  if (overlay === "cut") {
     const { rim } = SUSPENDED_PUNCH;
     const shade = punchShadeOf(design);
     return { "--c-rim": rgba(rim.colour, rim.amount), "--c-shade": rgba(shade.colour, shade.amount) };
