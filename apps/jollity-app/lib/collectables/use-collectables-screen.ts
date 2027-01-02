@@ -10,10 +10,12 @@
  * `health` verdict.
  */
 import { useEffect, useState, useSyncExternalStore } from "react"
+import { useRouter } from "next/navigation"
 import { useChainHealthCard } from "@/lib/use-chain-health-card"
 import { useLaunchStall } from "@/lib/use-launch-stall"
 import { useReconnectWindow } from "@/lib/use-reconnect-window"
 import { useScene } from "@/lib/telemetry/use-scene"
+import { useNextGameCall } from "@/lib/use-next-game-call"
 import { browserCollectablesScreenDeps } from "./collectables-screen-deps"
 import { createCollectablesScreenHost, type CollectablesScreenHost } from "./collectables-screen-host"
 import type { CollectablesScreenView } from "./collectables-screen"
@@ -28,7 +30,8 @@ export interface CollectablesScreen {
 }
 
 export function useCollectablesScreen(): CollectablesScreen {
-  const [host] = useState(() => createCollectablesScreenHost(browserCollectablesScreenDeps()))
+  const router = useRouter()
+  const [host] = useState(() => createCollectablesScreenHost(browserCollectablesScreenDeps(router)))
   const view = useSyncExternalStore(host.subscribe, host.view, host.view)
   const source = useSyncExternalStore(host.subscribe, host.source, host.source)
 
@@ -36,6 +39,9 @@ export function useCollectablesScreen(): CollectablesScreen {
     host.attach()
     return () => host.detach()
   }, [host])
+
+  // not under the album: it is closing the screen already, and goes home itself
+  useNextGameCall(view.kind === "chest" && view.closing !== null)
 
   const { card, consecutiveLost, probe } = useChainHealthCard({
     source,

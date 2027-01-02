@@ -84,7 +84,8 @@ const h = vi.hoisted(() => {
     album: null as null | { onDone: () => void },
     picker: null as PickerProps | null,
   }
-  return { rec, ctl }
+  const router = { replace: (href: string) => rec.note(`router.replace ${href}`) }
+  return { rec, ctl, router }
 })
 
 vi.mock("@/lib/game-source", () => ({
@@ -121,6 +122,12 @@ vi.mock("@/lib/worker-bridge", () => ({
   markSeen: async (game: number, what: string) => h.rec.note(`markSeen ${game} ${what}`),
   markPocketed: async (game: number, hashes: string[]) => h.rec.note(`markPocketed ${game} ${hashes.length}`),
 }))
+vi.mock("next/navigation", () => ({ useRouter: () => h.router }))
+vi.mock("@/lib/checkpoint-store", () => ({
+  saveCheckpoint: async (game: number, step: string) => h.rec.note(`saveCheckpoint ${game} ${step}`),
+  leaveCheckpoint: async (game: number) => h.rec.note(`leaveCheckpoint ${game}`),
+}))
+vi.mock("@/lib/use-next-game-call", () => ({ useNextGameCall: () => {} }))
 vi.mock("@/lib/membership/humanity-target", () => ({
   openHumanity: async () => {
     h.rec.note("openHumanity")

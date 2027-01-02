@@ -17,7 +17,9 @@ import { collectablesOpened, collectablesReadRecovered, collectablesShown, payof
 import { openHumanity } from "@/lib/membership/humanity-target"
 import { pageHidden, watchPageHidden } from "@/lib/page-lifecycle"
 import { createPayoffScreenRunner } from "@/lib/payoff-screen-runner"
-import { postGameIndex } from "@/lib/post-game"
+import { nextGameCalls } from "@/lib/next-game-seat"
+import { forgetPostGame, postGameIndex } from "@/lib/post-game"
+import { leaveCheckpoint, saveCheckpoint } from "@/lib/checkpoint-store"
 import { devUrlParam } from "@/lib/debug/dev-url"
 import { markPocketed, markSeen } from "@/lib/worker-bridge"
 import { holdCollectablesFeed, runCollectablesFeed, type CollectablesFeedReads } from "./collectables-feed"
@@ -72,7 +74,7 @@ export function preloadCollectablesFeed(): void {
     .catch(() => {})
 }
 
-export function browserCollectablesScreenDeps(): CollectablesScreenDeps {
+export function browserCollectablesScreenDeps(router: { replace(href: string): void }): CollectablesScreenDeps {
   const reads = feedReads()
   const { game, player: override } = reads
   return {
@@ -97,15 +99,29 @@ export function browserCollectablesScreenDeps(): CollectablesScreenDeps {
     payoffHandedOff,
     payoffSettled,
     // out of the game, to the player's Humanity card. A host that would not
-    // open it leaves the player here, with Continue to try again.
-    leaveForHumanity: (refused) =>
+    // open it leaves the player here, with Continue to try again. With a seat
+    // in a game about to start, out is home, which takes them into it.
+    leaveForHumanity: (refused) => {
+      void leaveCheckpoint(game)
+      if (nextGameCalls()) {
+        devLog("payoff", "the next game is close, on to home instead of Humanity")
+        forgetPostGame()
+        return router.replace("/")
+      }
       void openHumanity().catch((error: unknown) => {
         devLog("payoff", "the hand-off to Humanity failed", { detail: describeError(error) }, "warn")
         refused()
-      }),
-    markSeen: (game) => void markSeen(game, "chest"),
+      })
+    },
+    markSeen: (game) => {
+      void markSeen(game, "chest")
+      void saveCheckpoint(game, "done")
+    },
     // the worker mints with the stored picks as soon as it reads this mark, so a piece whose pick is not stored waits
-    pocketed: (game, hashes) => void unsavedPicks().then((unsaved) => markPocketed(game, hashes.filter((hash) => !unsaved.has(hash)))),
+    pocketed: (game, hashes) => {
+      void saveCheckpoint(game, "done")
+      void unsavedPicks().then((unsaved) => markPocketed(game, hashes.filter((hash) => !unsaved.has(hash))))
+    },
     savePick: (hash, collectionId) => void saveCollectablesPick(hash, collectionId),
     timer(ms, onElapsed) {
       const timer = setTimeout(onElapsed, ms)

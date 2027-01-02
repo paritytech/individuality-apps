@@ -13,12 +13,15 @@ import { useRouter } from "next/navigation"
 import { useScene } from "@/lib/telemetry/use-scene"
 import { browserDrawScreenDeps } from "@/lib/draw/draw-screen-deps"
 import { createDrawScreenHost, type DrawScreenHost } from "@/lib/draw/draw-screen-host"
+import { useNextGameCall } from "@/lib/use-next-game-call"
 import type { DrawScreenView } from "@/lib/draw/draw-screen"
 
 export function usePrizeDraw(): { view: DrawScreenView; host: DrawScreenHost } {
   const router = useRouter()
   const [host] = useState(() => createDrawScreenHost(browserDrawScreenDeps(router)))
   const view = useSyncExternalStore(host.subscribe, host.view, host.view)
+
+  useNextGameCall()
 
   useEffect(() => {
     host.attach()

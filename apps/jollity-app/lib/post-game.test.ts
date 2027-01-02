@@ -13,7 +13,7 @@ vi.stubGlobal("sessionStorage", {
   removeItem: (key: string) => void store.delete(key),
 })
 
-const { forgetPostGame, postGameHref, postGameIndex, rememberPostGame } = await import("./post-game")
+const { forgetPostGame, postGameHref, postGameIndex, rememberPostGame, rememberPostGameOf } = await import("./post-game")
 const { devLog } = await import("./debug/log-store")
 
 beforeEach(() => forgetPostGame())
@@ -53,6 +53,17 @@ describe("the game the post-game screens are about", () => {
     rememberPostGame(150)
     vi.advanceTimersByTime(4 * 60 * 60 * 1000)
     expect(postGameIndex("")).toBeUndefined()
+  })
+
+  it("knows the game of a screen home opens before the address bar does, also one remembered hours ago", () => {
+    vi.useFakeTimers()
+    rememberPostGameOf("/prize-draw?game=150")
+    expect(postGameIndex("")).toBe(150)
+    vi.advanceTimersByTime(4 * 60 * 60 * 1000)
+    rememberPostGameOf("/collectables?game=150")
+    expect(postGameIndex("")).toBe(150)
+    rememberPostGameOf("/game")
+    expect(postGameIndex("")).toBe(150)
   })
 
   it("ignores a ?game= that is not a game index", () => {
