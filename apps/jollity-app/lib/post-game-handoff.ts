@@ -17,6 +17,7 @@ import { hasJoined } from "./joined"
 import { drawEntryPath, peekDrawSchedule } from "./draw/draw-schedule"
 import { postGameIndex, rememberPostGame } from "./post-game"
 import { markSeen } from "./worker-bridge"
+import { saveCheckpoint } from "./checkpoint-store"
 
 export interface PostGameHandoff {
   gameIndex: number
@@ -28,10 +29,13 @@ export function handoffFromStatus(status: ReportStatus): PostGameHandoff | null 
   if (!status.closed || status.gameIndex === undefined || status.report === "unknown") return null
   const gameIndex = status.gameIndex
   rememberPostGame(gameIndex)
-  if (status.report === "sent") void markSeen(gameIndex, "report")
   const path = status.report === "sent"
     ? drawEntryPath(peekDrawSchedule(gameIndex))
     : "/collectables"
+  if (status.report === "sent") {
+    void markSeen(gameIndex, "report")
+    void saveCheckpoint(gameIndex, path === "/prize-draw" ? "draw" : "collectables", status.gameDate)
+  }
   return { gameIndex, href: `${path}?game=${gameIndex}`, report: status.report }
 }
 

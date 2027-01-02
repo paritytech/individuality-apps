@@ -18,6 +18,7 @@ import { createBrowserDrawIdle, touchOnPointerDown } from "@/lib/draw/draw-idle"
 import { createDrawCeremony } from "@/lib/draw/wheel/ceremony"
 import { startStage } from "@/lib/draw/wheel/stage-runner"
 import { markSeen } from "@/lib/worker-bridge"
+import { saveCheckpoint } from "@/lib/checkpoint-store"
 import { drawShown } from "@/lib/journeys/game-trace"
 import { reportDrawCeremony } from "@/lib/telemetry"
 import { devLog } from "@/lib/debug/log-store"
@@ -53,7 +54,11 @@ export function browserDrawScreenDeps(router: { replace(href: string): void }): 
     drawShown,
     markSeen: (index) => void markSeen(index, "draw"),
     // the draw plays FIRST, while the chain is still tallying what the collectables screen will hold
-    toCollectables: () => router.replace(collectablesHref()),
+    // (every way on comes through here, the idle and the skips too, so a closed app comes back past the draw)
+    toCollectables: () => {
+      void saveCheckpoint(game, "collectables")
+      router.replace(collectablesHref())
+    },
     // the collectables screen comes next: its claims are read while the wheel plays
     preloadCollectables: () => {
       void import("@/lib/collectables/collectables-screen-deps").then(({ preloadCollectablesFeed }) => preloadCollectablesFeed()).catch(() => {})

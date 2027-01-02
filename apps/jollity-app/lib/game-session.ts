@@ -113,6 +113,7 @@ import { seatTakesTap } from "./tile-tap"
 import { voteForRound } from "./round-vote"
 import { captureReplayObservation } from "./telemetry/replay-capture"
 import { markSeen } from "./worker-bridge"
+import { saveCheckpoint } from "./checkpoint-store"
 import { createReplayTurnObserver } from "./telemetry/replay-turns"
 import {
   emptyTurnBooks,
@@ -516,6 +517,8 @@ export function useGameSession(): GameSessionView {
     reportLanded(gameIndex)
     void markSeen(gameIndex, "report")
     const scheduled = peekDrawSchedule(gameIndex)
+    // where a player who closes the app from here on comes back to
+    void saveCheckpoint(gameIndex, scheduled === 0 ? "collectables" : "draw", readJoinedGameAt())
     if (scheduled === 0) drawShown({ kind: "none" }, null, gameIndex)
     router.replace(`${drawEntryPath(scheduled)}?game=${gameIndex}`)
   }
@@ -2129,7 +2132,10 @@ export function useGameSession(): GameSessionView {
           liveView.timing.reportEnds,
         )
         if (!mountedRef.current || reportGenerationRef.current !== generation) {
-          if (result === "sent") void markSeen(gameIndex, "report")
+          if (result === "sent") {
+            void markSeen(gameIndex, "report")
+            void saveCheckpoint(gameIndex, peekDrawSchedule(gameIndex) === 0 ? "collectables" : "draw", readJoinedGameAt())
+          }
           return
         }
         if (result === "sent") {

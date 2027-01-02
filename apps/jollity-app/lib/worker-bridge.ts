@@ -24,13 +24,15 @@
  * through lib/host/game-registration.ts, since that is where the home learns
  * what to show in place of Register.
  */
-import { useEffect } from "react"
+import { useEffect, useState } from "react"
 import { useRouter } from "next/navigation"
 import { hostStorage } from "./host/storage"
 import { devUrlParam } from "./debug/dev-url"
 
 const TUTORIAL_KEY = "jollity.showTutorial"
 const SEEN_KEY = "jollity.seen"
+/** home waits no longer than this to hear that no tutorial was asked for */
+const TUTORIAL_WAIT_MS = 3_000
 
 const seenWrites = new Map<string, Promise<void>>()
 
@@ -94,17 +96,25 @@ export async function consumeTutorialRequest(): Promise<boolean> {
 /**
  * Routes to /nux when the worker sent the player here for the tutorial.
  *
- * Mount it on the entry surface of the app.
+ * Mount it on the entry surface of the app. Returns whether it did, undefined
+ * until the flag has been read.
  */
-export function useWorkerHandoff(): void {
+export function useWorkerHandoff(): boolean | undefined {
   const router = useRouter()
+  const [routed, setRouted] = useState<boolean>()
   useEffect(() => {
     let cancelled = false
+    const timer = setTimeout(() => setRouted((was) => was ?? false), TUTORIAL_WAIT_MS)
     void consumeTutorialRequest().then((requested) => {
-      if (requested && !cancelled) router.push("/nux")
+      clearTimeout(timer)
+      if (cancelled) return
+      setRouted(requested)
+      if (requested) router.push("/nux")
     })
     return () => {
       cancelled = true
+      clearTimeout(timer)
     }
   }, [router])
+  return routed
 }

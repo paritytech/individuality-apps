@@ -31,6 +31,10 @@
  * It is also the FRONT DOOR (lib/front-door): a page load that landed on a
  * game page is sent here first, shows the bare title while the gates run, and
  * goes on to that page; an old build gets the update screen instead.
+ *
+ * And the WAY BACK (lib/checkpoint): a player whose app was closed on the last
+ * game's draw or collectables goes straight on to them, or, when the next game
+ * asks something of them, finds a button to them here.
  */
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react"
 import { useRouter } from "next/navigation"
@@ -54,9 +58,12 @@ import { formatCountdown, formatGameAt } from "@/lib/format"
 import { usePermissionGate } from "@/lib/use-permission-gate"
 import { describeError } from "@/lib/host/error-detail"
 import { devLog } from "@/lib/debug/log-store"
-import { hasJoined, markJoined } from "@/lib/joined"
+import { hasJoined, markJoined, readJoinedGameAt } from "@/lib/joined"
 import { arrivalStep, dropArrival, heldArrival, openFrontDoor, watchFrontDoor } from "@/lib/front-door"
 import { useWorkerHandoff } from "@/lib/worker-bridge"
+import { checkpointHref, returnPlan } from "@/lib/checkpoint"
+import { rememberPostGameOf } from "@/lib/post-game"
+import { useCheckpoint } from "@/lib/use-checkpoint"
 import { useScene } from "@/lib/telemetry/use-scene"
 import { settlePendingReportFailure } from "@/lib/report-failure-outbox"
 import { reportFailedAfterTheFact } from "@/lib/journeys/game-trace"
@@ -81,6 +88,9 @@ import { waitingFooter } from "@/lib/waiting-room"
 
 /** the prerender holds no page load (lib/front-door) */
 const noArrival = () => null
+
+/** a page load goes back to the last game's screens by itself once at most (lib/checkpoint) */
+let returnSpent = false
 
 export default function Home() {
   const router = useRouter()
@@ -107,16 +117,39 @@ export default function Home() {
         ? real.status.reportingGameAt
         : undefined
   const joined = statusGameAt !== undefined && hasJoined(statusGameAt)
+  // chat card's "How it works" → the worker's storage flag → /nux
+  const tutorial = useWorkerHandoff()
+  // THE WAY BACK to the last game's draw or collectables (lib/checkpoint), for
+  // a player whose app was closed on them. It goes through the front door's
+  // gates as a page load on that page does.
+  const checkpoint = useCheckpoint()
+  const plan = returnPlan({
+    arrival,
+    checkpoint: checkpoint && tutorial === undefined ? undefined : checkpoint,
+    status: real.status,
+    now,
+    hostOnly: real.hostOnly,
+    joinedAt: readJoinedGameAt(),
+    auto: !returnSpent && tutorial === false,
+  })
+  const target = plan.kind === "go" ? plan.href : null
+  // a load on a game page is still held while the plan waits
+  const held = target !== null || (plan.kind === "wait" && arrival !== null)
+  const offer = plan.kind === "home" ? plan.offer : null
+  const stays = plan.kind === "home"
+  useEffect(() => {
+    if (stays) returnSpent = true
+  }, [stays])
   // an old build is told to restart before the game (lib/release), and asked
   // again on the way into one (#1102)
   const build = useStaleBuild(
-    gateDone && buildCheckWanted(real.status, now, { joined, held: arrival !== null }),
+    gateDone && buildCheckWanted(real.status, now, { joined, held }),
     entryRecheck(real.status, now, joined),
   )
   const arrivalNext =
-    arrival === null
+    target === null
       ? null
-      : arrivalStep({ href: arrival, status: real.status, now, hostOnly: real.hostOnly, joined, gateDone, build })
+      : arrivalStep({ href: target, status: real.status, now, hostOnly: real.hostOnly, joined, gateDone, build })
   const platform = useUpdatePlatform(build.state === "stale")
   // the status and the gate over it, as ONE view (lib/home-gate)
   const view = {
@@ -125,9 +158,6 @@ export default function Home() {
     platform,
   }
   const { status } = view
-
-  // chat card's "How it works" → the worker's storage flag → /nux
-  useWorkerHandoff()
 
   // what the hooks below key off, from the status alone (lib/home-screen).
   // Not the screen: a card over the waiting room still keeps it warm. LATE
@@ -222,15 +252,18 @@ export default function Home() {
     // a page load held here goes on to its page once the gates have run
     // (lib/front-door, which lets it go when it arrives); "drop" leaves it to
     // the handover below
-    if (arrival !== null) {
+    if (plan.kind === "wait") return
+    if (target !== null) {
       if (arrivalNext === "go") {
-        devLog("front-door", "home sends the page load on", { href: arrival })
-        router.replace(arrival)
+        devLog("front-door", "home sends the page load on", { href: target, arrival })
+        returnSpent = true
+        rememberPostGameOf(target)
+        router.replace(target)
         return
       }
       if (arrivalNext !== "drop") return
-      dropArrival()
     }
+    if (arrival !== null) dropArrival()
     if (!waitingNetworkAllowsHandover({ inWaiting, done: waitingCheckDone, result: waitingCheckResult })) return
     const handover = homeHandover(status, now, camera.kind === "live")
     if (!handover) return
@@ -239,7 +272,7 @@ export default function Home() {
     if (!entryBuildClear(status, now, joined, build)) return
     markJoined(handover.gameAt, handover.door)
     router.replace("/game")
-  }, [status, now, router, camera.kind, inWaiting, waitingCheckDone, waitingCheckResult, arrival, arrivalNext, joined, build])
+  }, [status, now, router, camera.kind, inWaiting, waitingCheckDone, waitingCheckResult, arrival, arrivalNext, plan.kind, target, joined, build])
 
   const [settingsUnopened, setSettingsUnopened] = useState(false)
   const registerTaps = useRef(0)
@@ -289,7 +322,7 @@ export default function Home() {
   // ONE value says what is on screen (lib/home-screen): the gates in their
   // order, then the status. Everything below only draws it.
   const screen = homeScreen(
-    { view, restart, reconnecting, passing: arrivalNext === "wait" || arrivalNext === "go" },
+    { view, restart, reconnecting, passing: plan.kind === "wait" || arrivalNext === "wait" || arrivalNext === "go" },
     now,
   )
 
@@ -304,6 +337,22 @@ export default function Home() {
       />
     )
   }
+
+  // the way back to the last game, on every home that is not taking the player into the next one
+  const wayBack = offer ? (
+    <Button
+      variant="secondary"
+      className="mt-4"
+      onClick={() => {
+        const href = checkpointHref(offer)
+        rememberPostGameOf(href)
+        router.push(href)
+      }}
+      data-testid="home-way-back"
+    >
+      {offer.step === "draw" ? `See the prize draw of game ${offer.game}` : `See your collectables from game ${offer.game}`}
+    </Button>
+  ) : null
 
   // ── the register / you're-in band ─────────────────────────────────────────
   const band = (screen: Extract<HomeScreen, { kind: "registered" | "unfunded" | "register" }>) => {
@@ -351,6 +400,7 @@ export default function Home() {
               <span className="text-xs font-medium text-muted-foreground">{countdown.label}</span>
             </div>
           )}
+          {wayBack}
         </main>
         {/* minimum height and centred: its contents swap in place and nothing
             above moves. Only iOS supports -webkit-touch-callout. An Android app
@@ -441,6 +491,7 @@ export default function Home() {
             </p>
           </>
         )}
+        {screen.kind === "loading" ? null : wayBack}
       </main>
     </div>
   )
@@ -495,6 +546,7 @@ export default function Home() {
           eyebrow="Registration closed"
           heading="You missed this one"
           body="The next game will be announced in chat."
+          action={wayBack}
         />
       )
 

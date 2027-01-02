@@ -83,6 +83,19 @@ export function postGameHref(path: string): string {
   return game === undefined ? path : `${path}?game=${game}`
 }
 
+/**
+ * Home is about to open `href`, a post-game screen (lib/checkpoint): its game
+ * is remembered first. The screen mounts before the address bar has the new
+ * URL, so on a fresh page load it would find no game at all.
+ */
+export function rememberPostGameOf(href: string): void {
+  const game = new URLSearchParams(href.split("?")[1]).get("game")
+  if (!game) return
+  // afresh: one remembered hours ago has gone stale
+  forgetPostGame()
+  rememberPostGame(Number(game))
+}
+
 /** forget the remembered game: the player left the finished game behind
  *  (lib/start-over), and tests */
 export function forgetPostGame(): void {

@@ -113,6 +113,10 @@ vi.mock("@/lib/draw/auto-claim", () => ({
 vi.mock("@/lib/worker-bridge", () => ({
   markSeen: async (game: number, what: string) => h.rec.note(`markSeen ${game} ${what}`),
 }))
+vi.mock("@/lib/checkpoint-store", () => ({
+  saveCheckpoint: async (game: number, step: string) => h.rec.note(`saveCheckpoint ${game} ${step}`),
+}))
+vi.mock("@/lib/use-next-game-call", () => ({ useNextGameCall: () => {} }))
 vi.mock("@/lib/journeys/game-trace", () => ({
   drawShown: (state: { kind: string }, check: { ok: boolean; code?: string } | null, game?: number) =>
     h.rec.note(`drawShown ${state.kind} ${check === null ? "no-check" : check.ok ? "ok" : check.code} game=${game}`),
